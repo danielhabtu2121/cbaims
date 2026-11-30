@@ -416,15 +416,59 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
   };
 
   // Helper: check if task was created by the current user (Four-Eyes Principle)
-  const isMakerSelfTask = (taskOrMakerId?: WorkflowTask | string | null): boolean => {
-    if (!taskOrMakerId || !currentUser) return false;
-    const maker = (typeof taskOrMakerId === 'string' ? taskOrMakerId : taskOrMakerId.makerId || '')
+  const normalizeIdentity = (val?: string | null): string =>
+    (val || '')
       .trim()
       .toLowerCase()
-      .replace(/_user$/, '');
-    const uname = (currentUser.username || '').trim().toLowerCase().replace(/_user$/, '');
-    const uid = (currentUser.userId || '').trim().toLowerCase().replace(/_user$/, '');
-    return Boolean(maker && (maker === uname || (uid !== '' && maker === uid)));
+      .replace(/_user$/, '')
+      .replace(/^usr[-_ ]?/, '')
+      .replace(/-/g, '');
+
+  const isMakerSelfTask = (taskOrMakerId?: WorkflowTask | string | null): boolean => {
+    if (!taskOrMakerId || !currentUser) return false;
+    const maker = normalizeIdentity(typeof taskOrMakerId === 'string' ? taskOrMakerId : taskOrMakerId.makerId);
+    const uname = normalizeIdentity(currentUser.username);
+    const uid = normalizeIdentity(currentUser.userId);
+    return Boolean(maker && ((uname !== '' && maker === uname) || (uid !== '' && maker === uid)));
+  };
+
+  const NEVER_APPROVES_ROLES = new Set([
+    'SYSADMIN', 'ADMIN', 'RDONLY', 'AUDITOR', 'AUDIT',
+    'TEST_AUDIT_VIEW', 'TEST_SYSADMIN', 'TEST_RISK_VIEW', 'TEST_COMPLIANCE_VIEW',
+    'CRO', 'BRO', 'RO', 'MAKER', 'LOAN_OFFICER',
+  ]);
+
+  const CHECKER_SENIORITY: Record<string, number> = {
+    RM: 2,
+    BRM: 2,
+    CRM: 2,
+    SRM: 3,
+    BRMGR: 3,
+    MGRCOLLDOC: 3,
+    RISK: 4,
+    COMPLIANCE: 4,
+    DISTDIR: 4,
+    HODEPT: 5,
+    SRMGMT: 6,
+    EXEC: 7,
+  };
+
+  const isCheckerAuthorizedForTask = (task: WorkflowTask): boolean => {
+    const acting = (currentUser?.role || '').trim().toUpperCase();
+    if (!acting || NEVER_APPROVES_ROLES.has(acting)) return false;
+    const candidate = (task.candidateRole || '').trim().toUpperCase();
+    if (!candidate || acting === candidate) return true;
+    const actingRank = CHECKER_SENIORITY[acting];
+    const candidateRank = CHECKER_SENIORITY[candidate];
+    if (actingRank && candidateRank && actingRank > candidateRank) return true;
+    // Check active delegation where currentUser is the delegate
+    const hasDelegatedRole = delegations.some(
+      (d) =>
+        d.status === 'Active' &&
+        (normalizeIdentity(d.delegateId) === normalizeIdentity(currentUser?.userId) ||
+          normalizeIdentity(d.delegateId) === normalizeIdentity(currentUser?.username))
+    );
+    return hasDelegatedRole;
   };
 
   // Helper: Evaluate Understandable 4-Part Validations (§Requirement 5)
@@ -681,10 +725,11 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
   // Filter Tasks based on user input
   const filteredTasks = useMemo(() => {
     return tasks.filter((t) => {
-      // Four-Eyes Segregation: If viewing pending approvals, exclude maker's own submissions
-      // (Maker's own submissions are tracked under "My Submissions" tab)
-      if (statusFilter === 'Pending' && isMakerSelfTask(t)) {
-        return false;
+      // Four-Eyes Segregation & Hierarchy Routing:
+      // Pending queue shows tasks the signed-in checker is authorized to act on (excluding own submissions).
+      if (statusFilter === 'Pending') {
+        if (isMakerSelfTask(t)) return false;
+        if (!isCheckerAuthorizedForTask(t)) return false;
       }
 
       // Status Filter
@@ -1346,6 +1391,11 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
                       <td className="p-3 text-slate-700">{t.candidateRole}</td>
                       <td className="p-3">
                         <StatusChip label={t.status} />
+                        {(t.status === 'Returned' || t.status === 'Rejected') && t.remarks && (
+                          <div className="text-[11px] text-slate-600 mt-1 max-w-xs truncate" title={t.remarks}>
+                            Note: {t.remarks}
+                          </div>
+                        )}
                       </td>
                       <td className="p-3 text-slate-500">
                         {t.submittedAt?.replace('T', ' ').substring(0, 16)}

@@ -50,14 +50,19 @@ public class RoleHierarchyService {
      * Seniority hierarchy among authorized checkers, used as fallback when no explicit
      * ApprovalHierarchyConfig escalation path is seeded (e.g. in test environments).
      */
-    private static final Map<String, Integer> CHECKER_SENIORITY = Map.of(
-            "BRMGR", 2,
-            "MGRCOLLDOC", 2,
-            "CRM", 2,
-            "DISTDIR", 4,
-            "HODEPT", 5,
-            "SRMGMT", 6,
-            "EXEC", 7
+    private static final Map<String, Integer> CHECKER_SENIORITY = Map.ofEntries(
+            Map.entry("RM", 2),
+            Map.entry("BRM", 2),
+            Map.entry("CRM", 2),
+            Map.entry("SRM", 3),
+            Map.entry("BRMGR", 3),
+            Map.entry("MGRCOLLDOC", 3),
+            Map.entry("RISK", 4),
+            Map.entry("COMPLIANCE", 4),
+            Map.entry("DISTDIR", 4),
+            Map.entry("HODEPT", 5),
+            Map.entry("SRMGMT", 6),
+            Map.entry("EXEC", 7)
     );
 
     /**

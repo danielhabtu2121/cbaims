@@ -598,8 +598,16 @@ public class CimsService {
         Set<String> exceptionIds = exceptions.stream().map(CimsException::getId).filter(Objects::nonNull)
                 .collect(java.util.stream.Collectors.toSet());
 
+        Set<String> linkIds = links.stream().map(LoanCollateralLink::getId).filter(Objects::nonNull)
+                .collect(java.util.stream.Collectors.toSet());
+        Set<String> collateralCodes = collaterals.stream().map(Collateral::getCode).filter(Objects::nonNull)
+                .collect(java.util.stream.Collectors.toSet());
+        Set<String> policyNumbers = policies.stream().map(InsurancePolicy::getPolicyNumber).filter(Objects::nonNull)
+                .collect(java.util.stream.Collectors.toSet());
+
         List<WorkflowTask> tasks = workflowTaskRepository.findAll().stream()
-                .filter(t -> isWorkflowTaskVisible(t, customerIds, collateralIds, policyIds, facilityIds, exceptionIds))
+                .filter(t -> isWorkflowTaskVisible(t, currentUser, customerIds, collateralIds, collateralCodes,
+                        policyIds, policyNumbers, facilityIds, linkIds, exceptionIds))
                 .toList();
         Set<String> taskIds = tasks.stream().map(WorkflowTask::getId).filter(Objects::nonNull)
                 .collect(java.util.stream.Collectors.toSet());
@@ -675,14 +683,113 @@ public class CimsService {
         return state;
     }
 
-    private boolean isWorkflowTaskVisible(WorkflowTask t, Set<String> customerIds, Set<String> collateralIds,
-                                          Set<String> policyIds, Set<String> facilityIds, Set<String> exceptionIds) {
-        if (t == null || t.getEntityId() == null) return true;
+    private boolean isWorkflowTaskVisible(WorkflowTask t, User currentUser,
+                                          Set<String> customerIds, Set<String> collateralIds, Set<String> collateralCodes,
+                                          Set<String> policyIds, Set<String> policyNumbers, Set<String> facilityIds,
+                                          Set<String> linkIds, Set<String> exceptionIds) {
+        if (t == null) return false;
+        if (currentUser != null && t.getMakerId() != null) {
+            String tm = normalizeActorIdentity(t.getMakerId());
+            if (!tm.isEmpty() && (tm.equalsIgnoreCase(normalizeActorIdentity(currentUser.getUsername()))
+                    || tm.equalsIgnoreCase(normalizeActorIdentity(currentUser.getId())))) {
+                return true;
+            }
+        }
+        if (t.getEntityId() == null) return true;
         String entityId = t.getEntityId();
-        if (customerIds.contains(entityId) || collateralIds.contains(entityId)
-                || policyIds.contains(entityId) || facilityIds.contains(entityId)
-                || exceptionIds.contains(entityId)) return true;
+        if (customerIds.contains(entityId) || collateralIds.contains(entityId) || collateralCodes.contains(entityId)
+                || policyIds.contains(entityId) || policyNumbers.contains(entityId)
+                || facilityIds.contains(entityId) || linkIds.contains(entityId)
+                || exceptionIds.contains(entityId)) {
+            return true;
+        }
         return t.getEntityType() == null;
+    }
+
+    /**
+     * Returns workflow tasks for the authenticated actor:
+     * 1) Checker queue tasks matching the actor's role/hierarchy AND organizational scope (branch/district/segment).
+     * 2) Maker's own submitted tasks (matched by username or userId).
+     */
+    public List<WorkflowTask> getWorkflowTasksForActor(User actor, String status) {
+        if (actor == null) return List.of();
+        AuthorizationScopeService.Scope scope = authorizationScopeService.resolve(actor);
+        String effectiveStatus = (status == null || status.isBlank()) ? "Pending" : status.trim();
+        String effectiveRole = actor.getRole();
+
+        List<Customer> customers = customerRepository.findAll().stream()
+                .filter(scope::allowsCustomer)
+                .toList();
+        Set<String> customerIds = customers.stream().map(Customer::getId).filter(Objects::nonNull)
+                .collect(java.util.stream.Collectors.toSet());
+
+        List<Collateral> collaterals = collateralRepository.findAll().stream()
+                .filter(c -> scope.allowsCollateral(c, customerIds))
+                .toList();
+        Set<String> collateralIds = collaterals.stream().map(Collateral::getId).filter(Objects::nonNull)
+                .collect(java.util.stream.Collectors.toSet());
+        Set<String> collateralCodes = collaterals.stream().map(Collateral::getCode).filter(Objects::nonNull)
+                .collect(java.util.stream.Collectors.toSet());
+
+        List<LoanAccount> facilities = loanAccountRepository.findAll().stream()
+                .filter(f -> scope.allowsFacility(f, customerIds))
+                .toList();
+        Set<String> facilityIds = facilities.stream().map(LoanAccount::getId).filter(Objects::nonNull)
+                .collect(java.util.stream.Collectors.toSet());
+
+        Set<String> linkIds = loanCollateralLinkRepository.findAll().stream()
+                .filter(l -> (l.getCollateralId() != null && collateralIds.contains(l.getCollateralId()))
+                        || (l.getLoanAccountId() != null && facilityIds.contains(l.getLoanAccountId())))
+                .map(LoanCollateralLink::getId)
+                .filter(Objects::nonNull)
+                .collect(java.util.stream.Collectors.toSet());
+
+        List<InsurancePolicy> policies = insurancePolicyRepository.findAll().stream()
+                .filter(p -> p.getCollateralId() == null || collateralIds.contains(p.getCollateralId()))
+                .toList();
+        Set<String> policyIds = policies.stream().map(InsurancePolicy::getId).filter(Objects::nonNull)
+                .collect(java.util.stream.Collectors.toSet());
+        Set<String> policyNumbers = policies.stream().map(InsurancePolicy::getPolicyNumber).filter(Objects::nonNull)
+                .collect(java.util.stream.Collectors.toSet());
+
+        Set<String> exceptionIds = cimsExceptionRepository.findAll().stream()
+                .filter(e -> scope.allowsException(e, customerIds, collateralIds))
+                .map(CimsException::getId)
+                .filter(Objects::nonNull)
+                .collect(java.util.stream.Collectors.toSet());
+
+        LinkedHashMap<String, WorkflowTask> result = new LinkedHashMap<>();
+        for (WorkflowTask t : workflowTaskRepository.findAll()) {
+            if (!"ALL".equalsIgnoreCase(effectiveStatus) && !effectiveStatus.equalsIgnoreCase(t.getStatus())) {
+                continue;
+            }
+            boolean isOwnSubmission = t.getMakerId() != null && (
+                    normalizeActorIdentity(t.getMakerId()).equalsIgnoreCase(normalizeActorIdentity(actor.getUsername()))
+                    || normalizeActorIdentity(t.getMakerId()).equalsIgnoreCase(normalizeActorIdentity(actor.getId())));
+
+            if (isOwnSubmission && !"Pending".equalsIgnoreCase(effectiveStatus)) {
+                result.put(t.getId(), t);
+                continue;
+            }
+
+            if (effectiveRole != null && !effectiveRole.isBlank()) {
+                boolean roleMatch = effectiveRole.equalsIgnoreCase(t.getCandidateRole())
+                        || roleHierarchyService.isAuthorizedToActOn(effectiveRole, t.getCandidateRole());
+                if (roleMatch && !isOwnSubmission && isWorkflowTaskVisible(t, actor, customerIds, collateralIds, collateralCodes,
+                        policyIds, policyNumbers, facilityIds, linkIds, exceptionIds)) {
+                    if ("Level 2 Review".equalsIgnoreCase(t.getCurrentStep())) {
+                        List<ApprovalHistory> histories = approvalHistoryRepository.findByWorkflowTaskIdOrderByDecidedAtDesc(t.getId());
+                        boolean alreadyApprovedLevel1 = histories.stream().anyMatch(h ->
+                                "Approved".equalsIgnoreCase(h.getDecision())
+                                && (normalizeActorIdentity(h.getActorId()).equalsIgnoreCase(normalizeActorIdentity(actor.getUsername()))
+                                    || normalizeActorIdentity(h.getActorId()).equalsIgnoreCase(normalizeActorIdentity(actor.getId()))));
+                        if (alreadyApprovedLevel1) continue;
+                    }
+                    result.put(t.getId(), t);
+                }
+            }
+        }
+        return new ArrayList<>(result.values());
     }
 
     /**
@@ -1557,8 +1664,11 @@ public class CimsService {
                 .orElseThrow(() -> new IllegalStateException("Workflow task not found: " + taskId));
         if (!"Returned".equalsIgnoreCase(task.getStatus())) throw new IllegalStateException("Only returned tasks can be resubmitted.");
         String tm = normalizeActorIdentity(task.getMakerId());
-        String mm = normalizeActorIdentity(effectiveMakerId);
-        if (tm.isEmpty() || !tm.equalsIgnoreCase(mm)) throw new IllegalStateException("Only the original maker can resubmit this returned task.");
+        String mmId = normalizeActorIdentity(actor.getId());
+        String mmUser = normalizeActorIdentity(actor.getUsername());
+        if (tm.isEmpty() || (!tm.equalsIgnoreCase(mmId) && !tm.equalsIgnoreCase(mmUser))) {
+            throw new IllegalStateException("Only the original maker can resubmit this returned task.");
+        }
 
         // Restore the underlying business entity state to pending review. A maintenance
         // request's base record is already authorized and stays that way - only the task

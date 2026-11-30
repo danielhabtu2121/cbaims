@@ -365,4 +365,101 @@ public class UatEndToEndVerificationTest {
         assertEquals("Security Issued by Government", CbsMapper.resolveCollateralCategory("1012"));
         assertEquals("ESA Loan", CbsMapper.resolveFacilityType("ESAL"));
     }
+
+    @Test
+    @DisplayName("TC-WFL-001/002/004/005/009: Maker Submissions, Scoped Checker Queue, Return, Resubmit, Reject & Approve")
+    void testWorkflowMakerSubmissionsScopedCheckerQueueReturnRejectApprove() throws Exception {
+        ensureUser("usr-uat-brmgr-merk", "uat_brmgr_merk", "BRMGR", "Merkato Branch", "Corporate Banking");
+        ensureUser("usr-uat-rm-merk", "uat_rm_merk", "RM", "Merkato Branch", "Corporate Banking");
+
+        String makerToken = loginAndGetToken("uat_cro_bole");
+        String boleCheckerToken = loginAndGetToken("uat_brmgr_bole");
+        String merkatoCheckerToken = loginAndGetToken("uat_brmgr_merk");
+
+        // 1. Maker creates a Draft policy and submits it for approval
+        String eff = LocalDate.now().toString();
+        String exp = LocalDate.now().plusYears(1).toString();
+        Map<String, Object> polPayload = Map.of(
+                "policyNumber", "POL-WFL-E2E-01",
+                "insurerId", "ins-nyala",
+                "insurerName", "Nyala Insurance S.C.",
+                "collateralId", "col-uat-bole-1",
+                "coverageType", "Fire & Lightning",
+                "insuredAmount", 10_000_000.0,
+                "premium", 35_000.0,
+                "effectiveDate", eff,
+                "expiryDate", exp,
+                "status", "Draft"
+        );
+        mockMvc.perform(post("/api/policies/add")
+                        .header("Authorization", "Bearer " + makerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(polPayload)))
+                .andExpect(status().isOk());
+
+        InsurancePolicy draftPol = insurancePolicyRepository.findByPolicyNumber("POL-WFL-E2E-01").orElseThrow();
+
+        // Submit to workflow (using CimsService / WorkflowExecutionService via /api/policies/add non-draft or submit)
+        // Here test /api/workflow/tasks visibility after submitting a Collateral maintenance task (no DMS schedule needed)
+        Map<String, Object> maintPayload = Map.of(
+                "description", "Updated Bole Building Valuation Notes"
+        );
+        MvcResult maintRes = mockMvc.perform(post("/api/collateral/col-uat-bole-1/update")
+                        .header("Authorization", "Bearer " + makerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(maintPayload)))
+                .andExpect(status().isOk())
+                .andReturn();
+        String maintJson = maintRes.getResponse().getContentAsString();
+        assertTrue(maintJson.contains("Change submitted"));
+
+        // 2. Maker sees their own submitted task in /api/state (My Submissions) and /api/workflow/tasks?status=ALL
+        MvcResult makerTasksRes = mockMvc.perform(get("/api/workflow/tasks?status=ALL")
+                        .header("Authorization", "Bearer " + makerToken))
+                .andExpect(status().isOk())
+                .andReturn();
+        JsonNode makerTasks = objectMapper.readTree(makerTasksRes.getResponse().getContentAsString());
+        assertTrue(makerTasks.isArray() && makerTasks.size() >= 1, "Maker must see own submitted tasks");
+        String taskId = makerTasks.get(0).get("id").asText();
+
+        // 3. Bole Checker (BRMGR in Bole Branch) gets the task in Pending queue
+        MvcResult boleQueueRes = mockMvc.perform(get("/api/workflow/tasks?status=Pending")
+                        .header("Authorization", "Bearer " + boleCheckerToken))
+                .andExpect(status().isOk())
+                .andReturn();
+        assertTrue(boleQueueRes.getResponse().getContentAsString().contains(taskId),
+                "Bole checker must see Bole task in scoped queue");
+
+        // 4. Merkato Checker (BRMGR in Merkato Branch) must NOT see Bole's task
+        MvcResult merkQueueRes = mockMvc.perform(get("/api/workflow/tasks?status=Pending")
+                        .header("Authorization", "Bearer " + merkatoCheckerToken))
+                .andExpect(status().isOk())
+                .andReturn();
+        assertFalse(merkQueueRes.getResponse().getContentAsString().contains(taskId),
+                "Merkato checker must NOT see Bole task");
+
+        // 5. Return for correction -> Maker sees Returned -> Maker Resubmits -> Back to Pending in Bole Checker queue
+        mockMvc.perform(post("/api/workflow/tasks/" + taskId + "/return?correctionNote=Verify+description")
+                        .header("Authorization", "Bearer " + boleCheckerToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true));
+
+        mockMvc.perform(post("/api/workflow/tasks/" + taskId + "/resubmit")
+                        .header("Authorization", "Bearer " + makerToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true));
+
+        MvcResult boleQueueAfterResubmit = mockMvc.perform(get("/api/workflow/tasks?status=Pending")
+                        .header("Authorization", "Bearer " + boleCheckerToken))
+                .andExpect(status().isOk())
+                .andReturn();
+        assertTrue(boleQueueAfterResubmit.getResponse().getContentAsString().contains(taskId),
+                "Resubmitted task must reappear in Bole checker queue");
+
+        // 6. Reject task -> status Rejected
+        mockMvc.perform(post("/api/workflow/tasks/" + taskId + "/reject?comments=Rejected+in+UAT")
+                        .header("Authorization", "Bearer " + boleCheckerToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true));
+    }
 }

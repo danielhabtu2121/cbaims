@@ -55,46 +55,7 @@ public class WorkflowController {
         // role/makerId values are never used to widen visibility.
         User actor = currentActor();
         if (actor == null) return ResponseEntity.ok(List.of());
-
-        String effectiveRole = actor.getRole();
-        String effectiveMakerId = actor.getId() != null && !actor.getId().isBlank()
-                ? actor.getId() : actor.getUsername();
-        LinkedHashMap<String, WorkflowTask> result = new LinkedHashMap<>();
-        String effectiveStatus = (status == null || status.isBlank()) ? "Pending" : status;
-
-        if (effectiveRole != null && !effectiveRole.isBlank()) {
-            for (WorkflowTask t : workflowTaskRepository.findAll()) {
-                if ("ALL".equalsIgnoreCase(effectiveStatus) || effectiveStatus.equalsIgnoreCase(t.getStatus())) {
-                    boolean roleMatch = effectiveRole.equalsIgnoreCase(t.getCandidateRole())
-                            || roleHierarchyService.isAuthorizedToActOn(effectiveRole, t.getCandidateRole());
-                    if (!roleMatch) continue;
-
-                    if ("Pending".equalsIgnoreCase(effectiveStatus)
-                            && effectiveMakerId != null && !effectiveMakerId.isBlank()
-                            && isSamePerson(t.getMakerId(), effectiveMakerId)) {
-                        continue;
-                    }
-                    if ("Level 2 Review".equalsIgnoreCase(t.getCurrentStep())
-                            && effectiveMakerId != null && !effectiveMakerId.isBlank()) {
-                        List<ApprovalHistory> histories = approvalHistoryRepository.findByWorkflowTaskIdOrderByDecidedAtDesc(t.getId());
-                        boolean alreadyApprovedLevel1 = histories.stream().anyMatch(h ->
-                                "Approved".equalsIgnoreCase(h.getDecision()) && isSamePerson(h.getActorId(), effectiveMakerId));
-                        if (alreadyApprovedLevel1) continue;
-                    }
-                    result.put(t.getId(), t);
-                }
-            }
-        }
-
-        if (effectiveMakerId != null && !effectiveMakerId.isBlank()) {
-            for (WorkflowTask t : workflowTaskRepository.findByMakerIdIgnoreCase(effectiveMakerId)) {
-                if ("ALL".equalsIgnoreCase(effectiveStatus) || effectiveStatus.equalsIgnoreCase(t.getStatus())) {
-                    result.put(t.getId(), t);
-                }
-            }
-        }
-
-        return ResponseEntity.ok(new java.util.ArrayList<>(result.values()));
+        return ResponseEntity.ok(cimsService.getWorkflowTasksForActor(actor, status));
     }
 
     private boolean isSamePerson(String id1, String id2) {
