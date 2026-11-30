@@ -714,7 +714,7 @@ public class CimsService {
     public List<WorkflowTask> getWorkflowTasksForActor(User actor, String status) {
         if (actor == null) return List.of();
         AuthorizationScopeService.Scope scope = authorizationScopeService.resolve(actor);
-        String effectiveStatus = (status == null || status.isBlank()) ? "Pending" : status.trim();
+        String effectiveStatus = (status == null || status.isBlank()) ? "ALL" : status.trim();
         String effectiveRole = actor.getRole();
 
         List<Customer> customers = customerRepository.findAll().stream()
@@ -767,7 +767,7 @@ public class CimsService {
                     normalizeActorIdentity(t.getMakerId()).equalsIgnoreCase(normalizeActorIdentity(actor.getUsername()))
                     || normalizeActorIdentity(t.getMakerId()).equalsIgnoreCase(normalizeActorIdentity(actor.getId())));
 
-            if (isOwnSubmission && !"Pending".equalsIgnoreCase(effectiveStatus)) {
+            if (isOwnSubmission) {
                 result.put(t.getId(), t);
                 continue;
             }
@@ -775,7 +775,7 @@ public class CimsService {
             if (effectiveRole != null && !effectiveRole.isBlank()) {
                 boolean roleMatch = effectiveRole.equalsIgnoreCase(t.getCandidateRole())
                         || roleHierarchyService.isAuthorizedToActOn(effectiveRole, t.getCandidateRole());
-                if (roleMatch && !isOwnSubmission && isWorkflowTaskVisible(t, actor, customerIds, collateralIds, collateralCodes,
+                if (roleMatch && isWorkflowTaskVisible(t, actor, customerIds, collateralIds, collateralCodes,
                         policyIds, policyNumbers, facilityIds, linkIds, exceptionIds)) {
                     if ("Level 2 Review".equalsIgnoreCase(t.getCurrentStep())) {
                         List<ApprovalHistory> histories = approvalHistoryRepository.findByWorkflowTaskIdOrderByDecidedAtDesc(t.getId());

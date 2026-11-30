@@ -210,15 +210,19 @@ public class AuthorizationScopeService {
         }
 
         List<UserOrgAssignment> assignments = safeAssignments(user);
+        boolean isBranchOrDistrictMgr = BRANCH_SCOPED_ROLES.contains(role) && ("BRMGR".equals(role) || "MGRCOLLDOC".equals(role))
+                || DISTRICT_SCOPED_ROLES.contains(role);
         Set<String> segments = new LinkedHashSet<>();
-        if (user.getSegmentIds() != null && !user.getSegmentIds().isBlank()) {
-            segments.addAll(parseSegments(user.getSegmentIds()));
-        }
-        for (UserOrgAssignment a : assignments) {
-            if (!isBlank(a.getSegmentId())) segments.add(a.getSegmentId());
-        }
-        if (segments.isEmpty() && !isBlank(user.getSegment()) && !isHeadOffice(user.getSegment())) {
-            segments.add(user.getSegment());
+        if (!isBranchOrDistrictMgr) {
+            if (user.getSegmentIds() != null && !user.getSegmentIds().isBlank()) {
+                segments.addAll(parseSegments(user.getSegmentIds()));
+            }
+            for (UserOrgAssignment a : assignments) {
+                if (!isBlank(a.getSegmentId())) segments.add(a.getSegmentId());
+            }
+            if (segments.isEmpty() && !isBlank(user.getSegment()) && !isHeadOffice(user.getSegment())) {
+                segments.add(user.getSegment());
+            }
         }
         addSegments(scope, segments);
 
