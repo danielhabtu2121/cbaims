@@ -2005,7 +2005,8 @@ public class DashboardService {
         // 15. Genuine Historical Snapshots Check (§5 & §27: renders ONLY if >= 2 genuine snapshots exist)
         String scopeLevel = scope.scopeLevel != null ? scope.scopeLevel : "BANK";
         String scopeId = scope.effectiveBranch != null ? scope.effectiveBranch : (scope.effectiveDistrict != null ? scope.effectiveDistrict : (scope.effectiveSegment != null ? scope.effectiveSegment : "ALL"));
-        Map<String, Object> histResult = getHistoricalSnapshots(scopeLevel, scopeId, userId);
+        String histUserId = scope.user != null ? scope.user.getUsername() : null;
+        Map<String, Object> histResult = getHistoricalSnapshots(scopeLevel, scopeId, histUserId);
         Boolean hasSufficient = (Boolean) histResult.getOrDefault("hasSufficientData", false);
         if (Boolean.TRUE.equals(hasSufficient)) {
             @SuppressWarnings("unchecked")
