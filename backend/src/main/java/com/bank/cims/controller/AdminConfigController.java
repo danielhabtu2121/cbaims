@@ -19,6 +19,9 @@ public class AdminConfigController {
     @Autowired
     private BusinessSegmentRepository businessSegmentRepository;
 
+    @Autowired(required = false)
+    private javax.sql.DataSource dataSource;
+
     @Autowired
     private jakarta.servlet.http.HttpServletRequest httpRequest;
 
@@ -1039,5 +1042,41 @@ public class AdminConfigController {
         dto.setRiskWarnings(warnings);
         dto.setAffectedOfficers(officers);
         return ResponseEntity.ok(dto);
+    }
+
+    @GetMapping("/security/hardening-status")
+    public ResponseEntity<Map<String, Object>> getSecurityHardeningStatus() {
+        Map<String, Object> status = new LinkedHashMap<>();
+        status.put("applicationName", "CBAIMS2 (Collateral & Insurance Management System)");
+        status.put("cardStore", "No (CBAIMS2 does not store payment card or PAN data)");
+        status.put("passwordStorageEncryption", "BCrypt (salted one-way hash)");
+        status.put("passwordPolicy", authService != null ? authService.getPasswordPolicy() : Map.of());
+
+        List<User> users = userRepository.findAll();
+        long activeUsers = users.stream().filter(User::isActive).count();
+        long lockedUsers = users.stream().filter(u -> u.getLockedUntil() != null && u.getLockedUntil().isAfter(java.time.LocalDateTime.now())).count();
+        long expiredPasswords = users.stream().filter(User::isPasswordExpired).count();
+        status.put("userSummary", Map.of(
+                "total", users.size(),
+                "active", activeUsers,
+                "inactive", users.size() - activeUsers,
+                "locked", lockedUsers,
+                "passwordExpired", expiredPasswords
+        ));
+
+        if (dataSource != null) {
+            try (java.sql.Connection conn = dataSource.getConnection()) {
+                java.sql.DatabaseMetaData meta = conn.getMetaData();
+                status.put("database", Map.of(
+                        "vendor", meta.getDatabaseProductName(),
+                        "version", meta.getDatabaseProductVersion(),
+                        "url", meta.getURL(),
+                        "user", meta.getUserName()
+                ));
+            } catch (Exception ex) {
+                status.put("databaseError", ex.getMessage());
+            }
+        }
+        return ResponseEntity.ok(status);
     }
 }
