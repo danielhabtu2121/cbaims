@@ -404,7 +404,6 @@ public class CbsMapper {
 
     public static String resolveBankingTypeFromCif(String cif) {
         return resolveBankingTypeFromCif(cif, null);
->>>>>>> Implement two-tier Conventional/IFB classification, complete CBS mappings, and bidirectional link draft/exception handling
     }
 
     public static boolean isPlaceholderSegment(String segment) {
