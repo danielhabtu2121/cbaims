@@ -107,15 +107,30 @@ public class DashboardService {
 
     private final java.util.concurrent.ConcurrentHashMap<String, CachedValue<DashboardSummaryDto>> summaryCache = new java.util.concurrent.ConcurrentHashMap<>();
     private final java.util.concurrent.ConcurrentHashMap<String, CachedValue<DashboardChartDataDto>> chartsCache = new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.concurrent.ConcurrentHashMap<String, CachedValue<Map<String, Object>>> hierarchyCache = new java.util.concurrent.ConcurrentHashMap<>();
 
     public void invalidateCache() {
         summaryCache.clear();
         chartsCache.clear();
+        hierarchyCache.clear();
+    }
+
+    private String currentRequestedBankingType() {
+        try {
+            org.springframework.web.context.request.ServletRequestAttributes attrs =
+                    (org.springframework.web.context.request.ServletRequestAttributes) org.springframework.web.context.request.RequestContextHolder.getRequestAttributes();
+            if (attrs != null) {
+                String bt = attrs.getRequest().getParameter("bankingType");
+                if (bt != null && !bt.isBlank()) return bt.trim().toUpperCase(Locale.ROOT);
+            }
+        } catch (Exception ignored) {}
+        return "ALL";
     }
 
     private String buildCacheKey(String userId, String segment, String district, String branch, String category, String status, String expiry) {
         return String.join("|",
                 userId != null ? userId : "",
+                currentRequestedBankingType(),
                 segment != null ? segment : "",
                 district != null ? district : "",
                 branch != null ? branch : "",
@@ -1269,11 +1284,40 @@ public class DashboardService {
      * Evaluates actual loan booking/maturity dates, policy effective/expiry dates,
      * and monthly protection inflows vs runoff outflows without requiring manual snapshots.
      */
+    private EffectiveInsuranceService.CollateralProtectionResult getOrEvaluateCollateral(ScopedDataset ds, Collateral c) {
+        if (c.getId() != null) {
+            EffectiveInsuranceService.CollateralProtectionResult cached = ds.evaluationsByCollateralId.get(c.getId());
+            if (cached != null) return cached;
+        }
+        List<LoanCollateralLink> links = ds.linksByCollateralId.getOrDefault(c.getId(), Collections.emptyList());
+        List<LoanAccount> linkedFacs = links.stream()
+                .map(l -> ds.facilityById.get(l.getFacilityId() != null ? l.getFacilityId() : l.getLoanAccountId()))
+                .filter(Objects::nonNull)
+                .toList();
+        EffectiveInsuranceService.CollateralProtectionResult eval = effectiveInsuranceService.evaluateCollateral(
+                c,
+                links,
+                linkedFacs,
+                ds.policiesByCollateralId.getOrDefault(c.getId(), Collections.emptyList()),
+                ds.currentDate,
+                ds.linksByFacilityId
+        );
+        if (c.getId() != null) {
+            ds.evaluationsByCollateralId.put(c.getId(), eval);
+        }
+        return eval;
+    }
+
     public List<Map<String, Object>> computePortfolioTimeline(ScopedDataset ds) {
         List<Map<String, Object>> timeline = new ArrayList<>();
         LocalDate baseDate = ds.currentDate != null ? ds.currentDate : getCurrentSystemDate();
         DateTimeFormatter monthFmt = DateTimeFormatter.ofPattern("MMM yyyy");
         DateTimeFormatter keyFmt = DateTimeFormatter.ofPattern("yyyy-MM");
+
+        double baseReqIns = 0.0;
+        for (Collateral c : ds.collaterals) {
+            baseReqIns += getOrEvaluateCollateral(ds, c).insuranceRequired;
+        }
 
         for (int i = -6; i <= 5; i++) {
             LocalDate monthRef = baseDate.plusMonths(i);
@@ -1328,17 +1372,8 @@ public class DashboardService {
                 }
             }
 
-            // Required insurance for collaterals active in this month
-            double reqIns = 0.0;
-            for (Collateral c : ds.collaterals) {
-                EffectiveInsuranceService.CollateralProtectionResult eval = effectiveInsuranceService.evaluateCollateral(
-                        c,
-                        ds.linksByCollateralId.getOrDefault(c.getId(), Collections.emptyList()).stream().map(l -> ds.facilityById.get(l.getFacilityId() != null ? l.getFacilityId() : l.getLoanAccountId())).filter(Objects::nonNull).toList(),
-                        ds.policiesByCollateralId.getOrDefault(c.getId(), Collections.emptyList()),
-                        endOfMonth
-                );
-                reqIns += eval.insuranceRequired;
-            }
+            // Required insurance for collaterals (pre-computed once outside monthly loop)
+            double reqIns = baseReqIns;
 
             double gap = Math.max(0, reqIns - activeProt);
             double covPct = reqIns > 0 ? (activeProt / reqIns) * 100.0 : 100.0;
@@ -1373,7 +1408,12 @@ public class DashboardService {
         }
         ResolvedScope scope = resolveUserScope(userId, segment, district, branch);
         ScopedDataset ds = loadScopedDataset(scope, category, status, expiry);
+        DashboardChartDataDto charts = computeCharts(ds, scope);
+        chartsCache.put(key, new CachedValue<>(charts, DASHBOARD_CACHE_TTL_MS));
+        return charts;
+    }
 
+    public DashboardChartDataDto computeCharts(ScopedDataset ds, ResolvedScope scope) {
         DashboardChartDataDto charts = new DashboardChartDataDto();
 
         // 1. Exposure vs Protection by Segment (§15 Chart 2: Outstanding Exposure, Insurance Requirement, Active Valid Insurance)
@@ -1987,7 +2027,6 @@ public class DashboardService {
         }
 
         charts.setPortfolioTimeline(computePortfolioTimeline(ds));
-        chartsCache.put(key, new CachedValue<>(charts, DASHBOARD_CACHE_TTL_MS));
         return charts;
     }
 
@@ -3093,9 +3132,14 @@ public class DashboardService {
                 if (c.getId() != null) btColIds.add(c.getId());
                 if (c.getCode() != null) btColIds.add(c.getCode());
             }
+            Set<String> btCustIds = new HashSet<>();
+            for (Customer c : btCusts) {
+                if (c.getId() != null) btCustIds.add(c.getId().toUpperCase(Locale.ROOT));
+                if (c.getCif() != null) btCustIds.add(c.getCif().toUpperCase(Locale.ROOT));
+            }
             List<InsurancePolicy> btPols = ds.policies.stream().filter(p -> p.getCollateralId() != null && btColIds.contains(p.getCollateralId())).toList();
             List<CimsException> btExcs = ds.exceptions.stream()
-                    .filter(e -> e.getEntityId() != null && (btColIds.contains(e.getEntityId()) || btCusts.stream().anyMatch(c -> c.getId().equalsIgnoreCase(e.getEntityId()) || (c.getCif() != null && c.getCif().equalsIgnoreCase(e.getEntityId())))))
+                    .filter(e -> e.getEntityId() != null && (btColIds.contains(e.getEntityId()) || btCustIds.contains(e.getEntityId().toUpperCase(Locale.ROOT))))
                     .toList();
 
             BigDecimal btExp = btFacs.stream().map(f -> BigDecimal.valueOf(f.getOutstandingBalance())).reduce(BigDecimal.ZERO, BigDecimal::add);
@@ -3105,14 +3149,7 @@ public class DashboardService {
             long btInsured = 0, btUnder = 0, btUninsured = 0;
 
             for (Collateral c : btColls) {
-                EffectiveInsuranceService.CollateralProtectionResult eval = effectiveInsuranceService.evaluateCollateral(
-                        c,
-                        ds.linksByCollateralId.getOrDefault(c.getId(), Collections.emptyList()),
-                        ds.linksByCollateralId.getOrDefault(c.getId(), Collections.emptyList()).stream().map(l -> ds.facilityById.get(l.getFacilityId() != null ? l.getFacilityId() : l.getLoanAccountId())).filter(Objects::nonNull).toList(),
-                        ds.policiesByCollateralId.getOrDefault(c.getId(), Collections.emptyList()),
-                        ds.currentDate,
-                        ds.linksByFacilityId
-                );
+                EffectiveInsuranceService.CollateralProtectionResult eval = getOrEvaluateCollateral(ds, c);
                 btReq = btReq.add(BigDecimal.valueOf(eval.insuranceRequired));
                 btAct = btAct.add(BigDecimal.valueOf(eval.effectiveInsurance));
                 if ("Adequate".equalsIgnoreCase(eval.adequacyStatus)) btInsured++;
@@ -3207,6 +3244,11 @@ public class DashboardService {
 
     /** Level 1: Bank Overview (All Segments Comparison) */
     public Map<String, Object> getHierarchyBank(String userId) {
+        String cacheKey = "BANK|" + buildCacheKey(userId, "ALL", "ALL", "ALL", null, null, null);
+        CachedValue<Map<String, Object>> cached = hierarchyCache.get(cacheKey);
+        if (cached != null && cached.isValid()) {
+            return cached.value;
+        }
         ResolvedScope scope = resolveUserScope(userId, "ALL", "ALL", "ALL");
         if (!scope.isBankWide || scope.lockedSegment || scope.lockedDistrict || scope.lockedBranch) {
             throw new IllegalArgumentException("Access Denied: User does not have Bank-Wide authorization");
@@ -3301,8 +3343,8 @@ public class DashboardService {
             segmentList.add(segMap);
         }
 
-        DashboardSummaryDto sumDto = getSummary(userId, "ALL", "ALL", "ALL", null, null, null);
-        DashboardChartDataDto chartDto = getCharts(userId, "ALL", "ALL", "ALL", null, null, null);
+        DashboardSummaryDto sumDto = computeSummary(ds, scope);
+        DashboardChartDataDto chartDto = computeCharts(ds, scope);
 
         Map<String, Object> res = new LinkedHashMap<>();
         res.put("scopeLevel", "BANK");
@@ -3326,6 +3368,7 @@ public class DashboardService {
         res.put("sharedCollaterals", computeSharedCollaterals(ds));
         res.put("requiresAttention", computeRequiresAttentionV2(ds));
         res.put("portfolioTimeline", chartDto.getPortfolioTimeline());
+        hierarchyCache.put("BANK|" + buildCacheKey(userId, "ALL", "ALL", "ALL", null, null, null), new CachedValue<>(res, DASHBOARD_CACHE_TTL_MS));
         return res;
     }
 
@@ -3420,8 +3463,8 @@ public class DashboardService {
             districtList.add(distMap);
         }
 
-        DashboardSummaryDto sumDto = getSummary(userId, effSegment, "ALL", "ALL", null, null, null);
-        DashboardChartDataDto chartDto = getCharts(userId, effSegment, "ALL", "ALL", null, null, null);
+        DashboardSummaryDto sumDto = computeSummary(ds, scope);
+        DashboardChartDataDto chartDto = computeCharts(ds, scope);
 
         Map<String, Object> res = new LinkedHashMap<>();
         res.put("scopeLevel", "SEGMENT");
@@ -3564,8 +3607,8 @@ public class DashboardService {
                 .toList();
         Set<String> areaNames = hierarchies.stream().map(DistrictHierarchy::getAreaOffice).collect(Collectors.toCollection(LinkedHashSet::new));
 
-        DashboardSummaryDto sumDto = getSummary(userId, targetSeg, targetDist, "ALL", null, null, null);
-        DashboardChartDataDto chartDto = getCharts(userId, targetSeg, targetDist, "ALL", null, null, null);
+        DashboardSummaryDto sumDto = computeSummary(ds, scope);
+        DashboardChartDataDto chartDto = computeCharts(ds, scope);
 
         Map<String, Object> res = new LinkedHashMap<>();
         res.put("scopeLevel", "DISTRICT");
@@ -3822,11 +3865,35 @@ public class DashboardService {
             segmentDistribution.put(seg, segmentDistribution.getOrDefault(seg, 0) + 1);
         }
 
+        Map<String, List<LoanAccount>> facsByCust = new HashMap<>();
+        for (LoanAccount f : ds.facilities) {
+            if (f.getCustomerId() != null) {
+                facsByCust.computeIfAbsent(f.getCustomerId().toUpperCase(Locale.ROOT), k -> new ArrayList<>()).add(f);
+            }
+        }
+        Map<String, List<Collateral>> colsByCust = new HashMap<>();
+        for (Collateral col : ds.collaterals) {
+            if (col.getCustomerId() != null) {
+                colsByCust.computeIfAbsent(col.getCustomerId().toUpperCase(Locale.ROOT), k -> new ArrayList<>()).add(col);
+            }
+        }
+        Map<String, List<InsurancePolicy>> polsByCust = new HashMap<>();
+        for (InsurancePolicy p : ds.policies) {
+            if (p.getCustomerId() != null) {
+                polsByCust.computeIfAbsent(p.getCustomerId().toUpperCase(Locale.ROOT), k -> new ArrayList<>()).add(p);
+            }
+        }
+
         List<Map<String, Object>> customerList = new ArrayList<>();
         for (Customer c : ds.customers) {
-            List<LoanAccount> cFacs = ds.facilities.stream().filter(f -> f.getCustomerId() != null && (f.getCustomerId().equalsIgnoreCase(c.getId()) || (c.getCif() != null && f.getCustomerId().equalsIgnoreCase(c.getCif())))).toList();
-            List<Collateral> cCols = ds.collaterals.stream().filter(col -> col.getCustomerId() != null && (col.getCustomerId().equalsIgnoreCase(c.getId()) || (c.getCif() != null && col.getCustomerId().equalsIgnoreCase(c.getCif())))).toList();
-            List<InsurancePolicy> cPols = ds.policies.stream().filter(p -> p.getCustomerId() != null && (p.getCustomerId().equalsIgnoreCase(c.getId()) || (c.getCif() != null && p.getCustomerId().equalsIgnoreCase(c.getCif())))).toList();
+            String idKey = c.getId() != null ? c.getId().toUpperCase(Locale.ROOT) : "";
+            String cifKey = c.getCif() != null ? c.getCif().toUpperCase(Locale.ROOT) : "";
+            List<LoanAccount> cFacs = new ArrayList<>(facsByCust.getOrDefault(idKey, Collections.emptyList()));
+            if (!cifKey.isEmpty() && !cifKey.equals(idKey)) cFacs.addAll(facsByCust.getOrDefault(cifKey, Collections.emptyList()));
+            List<Collateral> cCols = new ArrayList<>(colsByCust.getOrDefault(idKey, Collections.emptyList()));
+            if (!cifKey.isEmpty() && !cifKey.equals(idKey)) cCols.addAll(colsByCust.getOrDefault(cifKey, Collections.emptyList()));
+            List<InsurancePolicy> cPols = new ArrayList<>(polsByCust.getOrDefault(idKey, Collections.emptyList()));
+            if (!cifKey.isEmpty() && !cifKey.equals(idKey)) cPols.addAll(polsByCust.getOrDefault(cifKey, Collections.emptyList()));
 
             BigDecimal cExp = cFacs.stream().map(f -> BigDecimal.valueOf(f.getOutstandingBalance())).reduce(BigDecimal.ZERO, BigDecimal::add);
             BigDecimal cVal = cCols.stream().map(col -> BigDecimal.valueOf(col.getValuationAmount())).reduce(BigDecimal.ZERO, BigDecimal::add);
@@ -3852,8 +3919,8 @@ public class DashboardService {
             customerList.add(cMap);
         }
 
-        DashboardSummaryDto sumDto = getSummary(userId, effSeg, null, effBranch, null, null, null);
-        DashboardChartDataDto chartDto = getCharts(userId, effSeg, null, effBranch, null, null, null);
+        DashboardSummaryDto sumDto = computeSummary(ds, scope);
+        DashboardChartDataDto chartDto = computeCharts(ds, scope);
 
         Map<String, Object> res = new LinkedHashMap<>();
         res.put("scopeLevel", "BRANCH");
