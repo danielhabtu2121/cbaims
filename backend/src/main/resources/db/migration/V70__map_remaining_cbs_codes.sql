@@ -64,7 +64,7 @@ UPDATE cims_collaterals
 SET type = CASE UPPER(TRIM(type))
     WHEN 'V' THEN 'Vehicle'
     WHEN 'P' THEN 'Property'
-    WHEN 'E' THEN NULL
+    WHEN 'E' THEN 'Empty / Unspecified'
     WHEN 'M' THEN 'Miscellaneous'
     WHEN 'G' THEN 'Guarantee'
     WHEN 'Y' THEN 'Plant and machinery'

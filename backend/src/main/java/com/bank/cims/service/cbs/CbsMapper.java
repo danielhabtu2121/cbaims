@@ -317,9 +317,9 @@ public class CbsMapper {
     }
 
     public static String resolveCollateralType(String rawType) {
-        if (rawType == null || rawType.isBlank()) return null;
+        if (rawType == null || rawType.isBlank()) return "Empty / Unspecified";
         String key = rawType.trim().toUpperCase(java.util.Locale.ROOT);
-        if ("E".equals(key)) return null;
+        if ("E".equals(key)) return "Empty / Unspecified";
         return COLLATERAL_TYPE_MAP.getOrDefault(key, rawType.trim());
     }
 

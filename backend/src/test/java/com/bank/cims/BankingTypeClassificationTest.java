@@ -66,7 +66,7 @@ class BankingTypeClassificationTest {
 
         assertEquals("Vehicle", CbsMapper.resolveCollateralType("V"));
         assertEquals("Property", CbsMapper.resolveCollateralType("P"));
-        assertNull(CbsMapper.resolveCollateralType("E"));
+        assertEquals("Empty / Unspecified", CbsMapper.resolveCollateralType("E"));
         assertEquals("Guarantee", CbsMapper.resolveCollateralType("G"));
         assertEquals("Plant and machinery", CbsMapper.resolveCollateralType("Y"));
         assertEquals("Precious Metal", CbsMapper.resolveCollateralType("L"));
