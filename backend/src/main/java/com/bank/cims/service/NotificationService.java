@@ -255,8 +255,11 @@ public class NotificationService {
                     || n.getTargetBranch().equalsIgnoreCase(u.getBranch()));
             boolean segmentMatch = (n.getTargetSegment() == null || n.getTargetSegment().isBlank()
                     || n.getTargetSegment().equalsIgnoreCase(u.getSegment()));
+            boolean bankingTypeMatch = (n.getTargetBankingType() == null || n.getTargetBankingType().isBlank()
+                    || "ALL".equalsIgnoreCase(u.getBankingType())
+                    || n.getTargetBankingType().equalsIgnoreCase(u.getBankingType()));
 
-            if (roleMatch && branchMatch && segmentMatch) {
+            if (roleMatch && branchMatch && segmentMatch && bankingTypeMatch) {
                 return true;
             }
         }

@@ -277,7 +277,9 @@ export const TopBar: React.FC<TopBarProps> = ({
   const canSelectSegment = isMultiSegmentRole || userSegmentList.length > 1;
 
   const segmentOptions = isMultiSegmentRole
-    ? (availableSegments && availableSegments.length > 0 ? availableSegments : ['Corporate Banking', 'Retail Banking', 'MSME Banking', 'Interest-Free Banking (IFB)'])
+    ? (availableSegments && availableSegments.length > 0
+        ? availableSegments.filter((s) => !s.toUpperCase().includes('IFB') && !s.toUpperCase().includes('INTEREST-FREE'))
+        : ['Corporate Banking', 'MSME Banking', 'Retail Banking'])
     : userSegmentList;
 
   const userInitials = currentUser.name

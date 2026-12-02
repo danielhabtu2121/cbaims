@@ -143,16 +143,18 @@ public class CbsSyncService {
                 }
             }
 
-            // Extract all distinct CIFs required by facilities and collaterals
+            // Extract all distinct CIFs required by facilities (customers with loans, may or may not have collateral)
             Set<String> neededCifs = new HashSet<>();
+            Map<String, CbsFacility> latestFacilityByCif = new HashMap<>();
             for (CbsFacility f : cbsFacilities) {
                 if (f.getCustomerCif() != null && !f.getCustomerCif().isBlank()) {
-                    neededCifs.add(f.getCustomerCif().trim());
-                }
-            }
-            for (CbsCollateral c : cbsCollaterals) {
-                if (c.getCustomerCif() != null && !c.getCustomerCif().isBlank()) {
-                    neededCifs.add(c.getCustomerCif().trim());
+                    String cifTrimmed = f.getCustomerCif().trim();
+                    neededCifs.add(cifTrimmed);
+                    latestFacilityByCif.merge(cifTrimmed.toUpperCase(), f, (a, b) -> {
+                        String dA = a.getLineStartDate() != null ? a.getLineStartDate() : "";
+                        String dB = b.getLineStartDate() != null ? b.getLineStartDate() : "";
+                        return dB.compareTo(dA) >= 0 ? b : a;
+                    });
                 }
             }
 
@@ -246,6 +248,14 @@ public class CbsSyncService {
                     }
                     Customer existing = findExistingCustomer(cc.getCif(), cimsCustByCif);
                     Customer mapped = cbsMapper.mapCustomer(cc, existing, sourceSystem);
+                    mapped.setBankingType(CbsMapper.resolveBankingTypeFromCif(mapped.getCif(), cc.getBusinessSegment()));
+                    CbsFacility latestLoan = latestFacilityByCif.get(cc.getCif().trim().toUpperCase());
+                    if (latestLoan != null && latestLoan.getBusinessSegment() != null && !latestLoan.getBusinessSegment().isBlank()) {
+                        String loanSeg = CbsMapper.resolveBusinessSegment(latestLoan.getBusinessSegment());
+                        if (loanSeg != null && !loanSeg.isBlank()) {
+                            mapped.setSegment(loanSeg);
+                        }
+                    }
                     if (mapped.getName() == null || mapped.getName().isBlank()) {
                         mapped.setName("CBS Customer " + cc.getCif().trim());
                     }

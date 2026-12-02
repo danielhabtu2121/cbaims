@@ -119,6 +119,9 @@ public class LoanAccount {
     @Column(name = "assigned_cro")
     private String assignedCro;
 
+    @Column(name = "banking_type")
+    private String bankingType = "CONVENTIONAL";
+
     private String district;
 
     @Column(name = "customer_match_status")
@@ -228,4 +231,7 @@ public class LoanAccount {
     public void setLinkedAssetCount(Integer linkedAssetCount) { this.linkedAssetCount = linkedAssetCount; }
     public String getCustomerName() { return customerName; }
     public void setCustomerName(String customerName) { this.customerName = customerName; }
+
+    public String getBankingType() { return bankingType != null && !bankingType.isBlank() ? bankingType : "CONVENTIONAL"; }
+    public void setBankingType(String bankingType) { this.bankingType = bankingType; }
 }

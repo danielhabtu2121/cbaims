@@ -18,6 +18,9 @@ export type RoleCode =
   | 'AUDITOR'
   | 'RDONLY';
 
+export type BankingType = 'ALL' | 'CONVENTIONAL' | 'IFB';
+export type BranchBankingMode = 'IFB_DEDICATED' | 'CONVENTIONAL' | 'HYBRID';
+
 export interface UserSession {
   userId: string;
   username: string;
@@ -31,6 +34,7 @@ export interface UserSession {
   district?: string;
   segment: string;
   segmentIds: string[];
+  bankingType?: BankingType | string;
   canApprove: boolean;
   canCreate?: boolean;
   canEdit?: boolean;
@@ -42,7 +46,6 @@ export type BusinessSegmentName =
   | 'Corporate Banking'
   | 'Retail Banking'
   | 'MSME Banking'
-  | 'Interest-Free Banking (IFB)'
   | string;
 
 export interface BusinessSegment {
@@ -58,6 +61,7 @@ export interface Branch {
   code: string;
   name: string;
   type: 'HeadOffice' | 'DistrictOffice' | 'CorporateCenter' | 'Branch' | string;
+  bankingMode?: BranchBankingMode | string;
   parentDistrictId?: string;
   canonicalDistrictId?: string;
   areaOffice?: string;
@@ -2253,6 +2257,13 @@ export interface FacilityCollateralSummaryDto {
 
 export interface RelationshipRequestDto {
   id?: string;
+  status?: string;
+  isDraft?: boolean;
+  submitWithException?: boolean;
+  exceptionType?: string;
+  exceptionReason?: string;
+  exceptionComments?: string;
+  exceptionTargetDate?: string;
   collateralId: string;
   loanAccountId: string;
   facilityId?: string;

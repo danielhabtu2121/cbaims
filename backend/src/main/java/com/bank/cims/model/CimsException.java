@@ -31,6 +31,9 @@ public class CimsException {
     
     @Column(name = "assigned_to_user_id")
     private String assignedToUserId;
+
+    @Column(name = "banking_type")
+    private String bankingType = "CONVENTIONAL";
     
     @Column(nullable = false)
     private String status = "Open";
@@ -281,4 +284,7 @@ public class CimsException {
     public void setPolicyNumber(String policyNumber) { this.policyNumber = policyNumber; }
     public String getAssignedToUser() { return assignedToUser != null ? assignedToUser : assignedToUserId; }
     public void setAssignedToUser(String assignedToUser) { this.assignedToUser = assignedToUser; }
+
+    public String getBankingType() { return bankingType != null && !bankingType.isBlank() ? bankingType : "CONVENTIONAL"; }
+    public void setBankingType(String bankingType) { this.bankingType = bankingType; }
 }

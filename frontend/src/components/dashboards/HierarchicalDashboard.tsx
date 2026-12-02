@@ -104,6 +104,12 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
   // Drill State
   const [currentLevel, setCurrentLevel] = useState<DrillLevel>(initialSetup.level);
   const [selectedSegment, setSelectedSegment] = useState<string>(initialSetup.segment || (segments[0]?.name || ''));
+  const [selectedBankingType, setSelectedBankingType] = useState<string>(
+    currentUser.bankingType && currentUser.bankingType !== 'ALL' ? currentUser.bankingType : 'ALL'
+  );
+  const [expandedBankingType, setExpandedBankingType] = useState<string | null>(
+    currentUser.bankingType && currentUser.bankingType !== 'ALL' ? currentUser.bankingType : null
+  );
   const [selectedDistrict, setSelectedDistrict] = useState<string>(initialSetup.district || '');
   const [selectedArea, setSelectedArea] = useState<string>('');
   const [selectedBranch, setSelectedBranch] = useState<string>(initialSetup.branch || '');
@@ -172,19 +178,19 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
 
       switch (currentLevel) {
         case 'BANK':
-          res = await cimsApi.getHierarchyBank(uid);
+          res = await cimsApi.getHierarchyBank(uid, selectedBankingType);
           break;
         case 'SEGMENT':
-          res = await cimsApi.getHierarchySegment(selectedSegment, uid);
+          res = await cimsApi.getHierarchySegment(selectedSegment, uid, selectedBankingType);
           break;
         case 'DISTRICT':
-          res = await cimsApi.getHierarchyDistrict(selectedDistrict, selectedSegment, uid);
+          res = await cimsApi.getHierarchyDistrict(selectedDistrict, selectedSegment, uid, selectedBankingType);
           break;
         case 'AREA':
-          res = await cimsApi.getHierarchyArea(selectedArea, selectedDistrict, selectedSegment, uid);
+          res = await cimsApi.getHierarchyArea(selectedArea, selectedDistrict, selectedSegment, uid, selectedBankingType);
           break;
         case 'BRANCH':
-          res = await cimsApi.getHierarchyBranch(selectedBranch, selectedSegment, uid);
+          res = await cimsApi.getHierarchyBranch(selectedBranch, selectedSegment, uid, selectedBankingType);
           break;
         case 'CUSTOMER':
           res = await cimsApi.getHierarchyCustomer(selectedCif, uid);
@@ -208,6 +214,7 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
     }
   }, [
     currentLevel,
+    selectedBankingType,
     selectedSegment,
     selectedDistrict,
     selectedArea,
@@ -225,10 +232,170 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
   }, [loadLevelData]);
 
   // Navigation handlers
-  const drillToSegment = (seg: string) => {
+  const drillToSegment = (seg: string, bankingTypeOverride?: string) => {
+    if (bankingTypeOverride) {
+      setSelectedBankingType(bankingTypeOverride);
+    }
     setSelectedSegment(seg);
     setCurrentLevel('SEGMENT');
     if (onSelectSegment) onSelectSegment(seg);
+  };
+
+  const renderBranchModeBadge = (mode?: string) => {
+    const m = (mode || 'HYBRID').toUpperCase();
+    if (m === 'IFB_DEDICATED') {
+      return (
+        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300">
+          IFB Dedicated
+        </span>
+      );
+    }
+    if (m === 'CONVENTIONAL') {
+      return (
+        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-100 text-blue-800 border border-blue-300">
+          Conventional
+        </span>
+      );
+    }
+    return (
+      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-300">
+        Conv + IFB Window
+      </span>
+    );
+  };
+
+  const renderBankingTypeCards = (bankingTypes: any[], context: 'BANK' | 'DISTRICT') => {
+    if (!bankingTypes || bankingTypes.length === 0) return null;
+    const activeCard = bankingTypes.find((b: any) => b.bankingType === expandedBankingType);
+    return (
+      <div className="space-y-4">
+        <div className="flex items-center justify-between flex-wrap gap-2">
+          <div>
+            <h3 className="text-base font-bold text-[#101828]">
+              Banking Classification ({context === 'BANK' ? 'Bank-Wide' : 'District'})
+            </h3>
+            <p className="text-xs text-[#5B6472]">
+              Select Conventional or IFB to inspect its Corporate, MSME, and Retail portfolios
+            </p>
+          </div>
+          {selectedBankingType !== 'ALL' && (
+            <button
+              onClick={() => {
+                setSelectedBankingType('ALL');
+                setExpandedBankingType(null);
+              }}
+              className="text-xs font-semibold px-3 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700"
+            >
+              Show Both (Conventional & IFB)
+            </button>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {bankingTypes.map((bt: any) => {
+            const isIfb = bt.bankingType === 'IFB';
+            const isSelected = expandedBankingType === bt.bankingType || selectedBankingType === bt.bankingType;
+            const comp = bt.compliancePct ?? 0;
+            return (
+              <div
+                key={bt.bankingType}
+                onClick={() => {
+                  const next = expandedBankingType === bt.bankingType ? null : bt.bankingType;
+                  setExpandedBankingType(next);
+                  setSelectedBankingType(next || 'ALL');
+                }}
+                className={`bg-white border-2 rounded-xl p-5 shadow-xs hover:shadow-md cursor-pointer transition-all ${
+                  isSelected
+                    ? isIfb
+                      ? 'border-emerald-500 ring-2 ring-emerald-100'
+                      : 'border-[#2C6295] ring-2 ring-blue-100'
+                    : 'border-[#E2E8F0] hover:border-[#3E7AB0]'
+                }`}
+              >
+                <div className="flex items-center justify-between mb-2">
+                  <span className={`text-xs font-extrabold uppercase tracking-wider px-2.5 py-1 rounded-full ${
+                    isIfb ? 'bg-emerald-100 text-emerald-800' : 'bg-[#EFF5FB] text-[#1F4E7A]'
+                  }`}>
+                    {bt.bankingType}
+                  </span>
+                  <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-800 border border-slate-200">
+                    {comp}% Covered
+                  </span>
+                </div>
+                <h4 className="font-extrabold text-lg text-[#101828] mt-1">{bt.label}</h4>
+                <div className="mt-3 grid grid-cols-2 gap-2 text-xs">
+                  <div>
+                    <span className="text-[#5B6472]">Exposure:</span>{' '}
+                    <strong className="text-[#1F4E7A]">ETB {((bt.exposure ?? 0) / 1e6).toFixed(1)}M</strong>
+                  </div>
+                  <div>
+                    <span className="text-[#5B6472]">Collateral Value:</span>{' '}
+                    <strong className="text-[#101828]">ETB {((bt.collateralValue ?? 0) / 1e6).toFixed(1)}M</strong>
+                  </div>
+                  <div>
+                    <span className="text-[#5B6472]">Active Cover:</span>{' '}
+                    <strong className="text-emerald-700">ETB {((bt.activeInsurance ?? 0) / 1e6).toFixed(1)}M</strong>
+                  </div>
+                  <div>
+                    <span className="text-[#5B6472]">Insurance Gap:</span>{' '}
+                    <strong className="text-red-600">ETB {((bt.insuranceGap ?? 0) / 1e6).toFixed(1)}M</strong>
+                  </div>
+                  <div className="col-span-2 pt-1 border-t border-slate-100 flex justify-between text-[11px]">
+                    <span className="text-[#5B6472]">Customers / Collaterals:</span>
+                    <span className="font-semibold text-slate-700">{bt.customerCount ?? 0} / {bt.collateralCount ?? 0}</span>
+                  </div>
+                </div>
+                <div className="mt-3 pt-2 border-t border-slate-100 flex items-center justify-between text-xs font-bold text-[#2C6295]">
+                  <span>{isSelected ? 'Viewing Corporate / MSME / Retail Breakdown' : 'Click to view Corporate, MSME & Retail'}</span>
+                  <ChevronRight className="w-4 h-4" />
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        {activeCard && activeCard.segments && (
+          <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <h4 className="text-sm font-bold text-[#101828]">
+                {activeCard.label} — Business Segments (Corporate, MSME, Retail)
+              </h4>
+              <span className="text-[11px] font-semibold text-slate-500">
+                Strictly isolated to {activeCard.bankingType} customers & loans
+              </span>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              {activeCard.segments.map((seg: any) => (
+                <div
+                  key={`${activeCard.bankingType}-${seg.segmentName}`}
+                  onClick={() => drillToSegment(seg.segmentName, activeCard.bankingType)}
+                  className="bg-white border border-[#E2E8F0] hover:border-[#2C6295] rounded-lg p-4 cursor-pointer transition-all shadow-xs hover:shadow-sm"
+                >
+                  <div className="flex items-center justify-between mb-1">
+                    <span className="font-bold text-sm text-[#101828]">{seg.segmentName}</span>
+                    <span className="text-[11px] font-bold text-[#1F4E7A]">{seg.compliancePct ?? 0}%</span>
+                  </div>
+                  <div className="space-y-1 text-xs text-[#5B6472] mt-2">
+                    <div className="flex justify-between">
+                      <span>Exposure:</span>
+                      <strong className="text-[#1F4E7A]">ETB {((seg.exposure ?? 0) / 1e6).toFixed(1)}M</strong>
+                    </div>
+                    <div className="flex justify-between">
+                      <span>Active Cover:</span>
+                      <strong className="text-emerald-700">ETB {((seg.activeInsurance ?? 0) / 1e6).toFixed(1)}M</strong>
+                    </div>
+                    <div className="flex justify-between">
+                      <span>Customers / Collaterals:</span>
+                      <strong className="text-slate-700">{seg.customerCount ?? 0} / {seg.collateralCount ?? 0}</strong>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+    );
   };
 
   const drillToDistrict = (dist: string) => {
@@ -306,6 +473,7 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
     return crumbs;
   }, [
     currentLevel,
+    selectedBankingType,
     selectedSegment,
     selectedDistrict,
     selectedArea,
@@ -745,7 +913,10 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
                 onDrillToCollateral={drillToCollateral}
               />
 
-              {/* 4 Business Segments Comparison Cards (Click to Drill Down) */}
+              {/* Conventional vs IFB Top-Level Classification Cards */}
+              {renderBankingTypeCards(data.bankingTypes, 'BANK')}
+
+              {/* Business Segments Comparison Cards (Click to Drill Down) */}
               <div>
                 <div className="flex items-center justify-between mb-3">
                   <div>
@@ -1629,6 +1800,9 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
                 </div>
               )}
 
+              {/* District Conventional vs IFB Classification Cards */}
+              {renderBankingTypeCards(data.bankingTypes, 'DISTRICT')}
+
               {/* Branches under District */}
               <div>
                 <h3 className="text-base font-bold text-[#101828] mb-3">Branches & Corporate Centers</h3>
@@ -1644,9 +1818,12 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
                           <span className="p-2 bg-slate-100 text-slate-700 rounded-lg group-hover:bg-[#2C6295] group-hover:text-white transition-colors">
                             <Landmark className="w-5 h-5" />
                           </span>
-                          <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-[#EFF5FB] text-[#1F4E7A] border border-[#B9D3EB]">
-                            {brn.branchCode || 'BRANCH'}
-                          </span>
+                          <div className="flex items-center gap-1.5">
+                            {renderBranchModeBadge(brn.branchBankingMode)}
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-[#EFF5FB] text-[#1F4E7A] border border-[#B9D3EB]">
+                              {brn.branchCode || 'BRANCH'}
+                            </span>
+                          </div>
                         </div>
 
                         <h4 className="font-extrabold text-base text-[#101828] group-hover:text-[#2C6295] transition-colors">

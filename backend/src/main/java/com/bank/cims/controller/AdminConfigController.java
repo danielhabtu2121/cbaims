@@ -204,6 +204,7 @@ public class AdminConfigController {
         m.put("role", u.getRole());
         m.put("branch", u.getBranch());
         m.put("segment", u.getSegment());
+        m.put("bankingType", u.getBankingType());
         m.put("active", u.isActive());
         if (u.getSegmentIds() != null && !u.getSegmentIds().isBlank()) {
             String raw = u.getSegmentIds().trim();

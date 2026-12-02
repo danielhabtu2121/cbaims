@@ -1637,40 +1637,47 @@ export const cimsApi = {
   },
 
   // --- 9-Level Progressive Hierarchical Drill-Down APIs ---
-  async getHierarchyBank(userId?: string): Promise<any> {
-    const qs = userId ? `?userId=${encodeURIComponent(userId)}` : '';
+  async getHierarchyBank(userId?: string, bankingType?: string): Promise<any> {
+    const q = new URLSearchParams();
+    if (userId) q.set('userId', userId);
+    if (bankingType && bankingType !== 'ALL') q.set('bankingType', bankingType);
+    const qs = q.toString() ? `?${q.toString()}` : '';
     return requestJson<any>(`${API_BASE}/dashboard/hierarchy/bank${qs}`);
   },
 
-  async getHierarchySegment(segment: string, userId?: string): Promise<any> {
+  async getHierarchySegment(segment: string, userId?: string, bankingType?: string): Promise<any> {
     const q = new URLSearchParams();
     if (segment) q.set('segment', segment);
     if (userId) q.set('userId', userId);
+    if (bankingType && bankingType !== 'ALL') q.set('bankingType', bankingType);
     return requestJson<any>(`${API_BASE}/dashboard/hierarchy/segment?${q.toString()}`);
   },
 
-  async getHierarchyDistrict(district: string, segment?: string, userId?: string): Promise<any> {
+  async getHierarchyDistrict(district: string, segment?: string, userId?: string, bankingType?: string): Promise<any> {
     const q = new URLSearchParams();
     if (district) q.set('district', district);
     if (segment && segment !== 'ALL') q.set('segment', segment);
     if (userId) q.set('userId', userId);
+    if (bankingType && bankingType !== 'ALL') q.set('bankingType', bankingType);
     return requestJson<any>(`${API_BASE}/dashboard/hierarchy/district?${q.toString()}`);
   },
 
-  async getHierarchyArea(area: string, district?: string, segment?: string, userId?: string): Promise<any> {
+  async getHierarchyArea(area: string, district?: string, segment?: string, userId?: string, bankingType?: string): Promise<any> {
     const q = new URLSearchParams();
     if (area) q.set('area', area);
     if (district) q.set('district', district);
     if (segment && segment !== 'ALL') q.set('segment', segment);
     if (userId) q.set('userId', userId);
+    if (bankingType && bankingType !== 'ALL') q.set('bankingType', bankingType);
     return requestJson<any>(`${API_BASE}/dashboard/hierarchy/area?${q.toString()}`);
   },
 
-  async getHierarchyBranch(branch: string, segment?: string, userId?: string): Promise<any> {
+  async getHierarchyBranch(branch: string, segment?: string, userId?: string, bankingType?: string): Promise<any> {
     const q = new URLSearchParams();
     if (branch) q.set('branch', branch);
     if (segment && segment !== 'ALL') q.set('segment', segment);
     if (userId) q.set('userId', userId);
+    if (bankingType && bankingType !== 'ALL') q.set('bankingType', bankingType);
     return requestJson<any>(`${API_BASE}/dashboard/hierarchy/branch?${q.toString()}`);
   },
 

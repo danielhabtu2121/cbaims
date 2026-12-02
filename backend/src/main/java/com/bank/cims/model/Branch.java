@@ -43,6 +43,9 @@ public class Branch {
     @Column(name = "is_active")
     private boolean active = true;
 
+    @Column(name = "banking_mode")
+    private String bankingMode = "HYBRID"; // IFB_DEDICATED, CONVENTIONAL, HYBRID
+
     public Branch() {}
 
     public String getId() { return id; }
@@ -67,4 +70,18 @@ public class Branch {
     public void setSegmentIds(String segmentIds) { this.segmentIds = segmentIds; }
     public boolean isActive() { return active; }
     public void setActive(boolean active) { this.active = active; }
+
+    public String getBankingMode() {
+        if (bankingMode != null && !bankingMode.isBlank()) return bankingMode;
+        if (isIfbDedicatedByPattern()) return "IFB_DEDICATED";
+        return "HYBRID";
+    }
+    public void setBankingMode(String bankingMode) { this.bankingMode = bankingMode; }
+
+    public boolean isIfbDedicatedByPattern() {
+        String n = name != null ? name.toUpperCase() : "";
+        String c = code != null ? code.toUpperCase() : "";
+        String cbs = cbsBranchCode != null ? cbsBranchCode.toUpperCase() : "";
+        return n.contains("IFB") || c.startsWith("CBS-I") || cbs.startsWith("I");
+    }
 }

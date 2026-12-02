@@ -138,7 +138,87 @@ public class CbsMapper {
             Map.entry("DBAL", "Dube Ale Loan Services"),
             Map.entry("PERS", "Personal Loans"),
             Map.entry("EDFI", "Student Loan"),
-            Map.entry("SMAD", "DBE SME- ADELE")
+            Map.entry("SMAD", "DBE SME- ADELE"),
+            // Additional Confirmed CBS Product Codes
+            Map.entry("ESAL", "ESA Loan"),
+            Map.entry("STFL", "Staff Loan"),
+            Map.entry("PLSN", "Personal Loan For NGO Staff"),
+            Map.entry("MRBH", "Murabaha Financing Product"),
+            Map.entry("PLSD", "Personal loan for good depositor"),
+            Map.entry("IESL", "IFB ESA"),
+            Map.entry("DMTSOD", "Domestic Trade Service OD"),
+            Map.entry("MACD", "MASTERCARD FOUNDATION FOR IFB"),
+            Map.entry("DBCI", "Dube Ale-i non staff"),
+            Map.entry("RESA", "RESA Account Class"),
+            Map.entry("GTEE", "Guarantee facility"),
+            Map.entry("MNFGOD", "Manufacturing OD"),
+            Map.entry("IMPTOD", "Import OD"),
+            Map.entry("QARD", "Qard Al Hassen Financing Product"),
+            Map.entry("EXPTOD", "Export OD"),
+            Map.entry("CURRNT", "Current Account Class"),
+            Map.entry("DACI", "Dube Ale-i staff"),
+            Map.entry("MERC", "Merchandise Term Loans"),
+            Map.entry("ODRAFT", "Overdraft Account Class"),
+            Map.entry("CMWFOD", "Construction Machinery OD"),
+            Map.entry("MNTL", "Manufacturing Term Loans"),
+            Map.entry("IMTL", "Import Term Loans"),
+            Map.entry("AECI", "MURABAHA AEC"),
+            Map.entry("ALBC", "Advance loans for bills"),
+            Map.entry("BLCO", "Building and Construction TL"),
+            Map.entry("FSDG", "Guilit Financing (Cosap)"),
+            Map.entry("AGCROD", "Agricultural Overdraft"),
+            Map.entry("TRTL", "Transport Term Loans"),
+            Map.entry("TRSTOD", "Transport OD Account Class"),
+            Map.entry("TWRF", "SHARIK WAREHOUSE RECEIPT TIJARAH FINANCING"),
+            Map.entry("MRBA", "Murabaha Automobile Financing"),
+            Map.entry("AGTL", "Agricultural Term Loan"),
+            Map.entry("MRBP", "Murabaha Plus Financing Product"),
+            Map.entry("NSCL", "Non staff consumer loans-others"),
+            Map.entry("OEAF", "Overseas Employment Agency Financing"),
+            Map.entry("RMBH", "RMBH (Not exist)"),
+            Map.entry("EXTL", "Export Term loans"),
+            Map.entry("GQWF", "Gulit Women's Qard Working Finance"),
+            Map.entry("MEWC", "Mekenet Womans Credit"),
+            Map.entry("SRVF", "Sharik Revolving Value Chain Financing"),
+            Map.entry("MRLC", "Murabaha L/C settlement Financing"),
+            Map.entry("KTEE", "Kafala Guarantee - Local"),
+            Map.entry("SMAS", "DBE-Agri-MSME Program"),
+            Map.entry("QARP", "Qard Al Hassan Financing Product"),
+            Map.entry("MNGLOD", "Mining OD Account Class"),
+            Map.entry("SMCP", "DBE-KFW-Post Conflict Program")
+    );
+
+    private static final Map<String, String> COLLATERAL_TYPE_MAP = Map.of(
+            "V", "Vehicle",
+            "P", "Property",
+            "M", "Miscellaneous",
+            "G", "Guarantee",
+            "Y", "Plant and machinery",
+            "L", "Precious Metal"
+    );
+
+    private static final Map<String, String> COLLATERAL_CATEGORY_MAP = Map.of(
+            "1", "Building & CDT"
+    );
+
+    private static final Map<String, String> CUSTOMER_TYPE_MAP = Map.of(
+            "I", "Individual",
+            "C", "Corporate",
+            "B", "Bank"
+    );
+
+    private static final Map<String, String> LOAN_STATUS_MAP = Map.of(
+            "A", "Active",
+            "V", "Reversed",
+            "L", "Liquidated",
+            "H", "Hold",
+            "Y", "Sales confirmation pending"
+    );
+
+    private static final Map<String, String> LINKAGE_TYPE_MAP = Map.of(
+            "C", "Collateral",
+            "F", "Facility",
+            "P", "Pool collateral"
     );
 
     private static final Map<String, String> BUSINESS_SEGMENT_MAP = Map.of(
@@ -205,10 +285,70 @@ public class CbsMapper {
         return FACILITY_TYPE_MAP.getOrDefault(key, rawType.trim());
     }
 
+    public static String resolveCollateralType(String rawType) {
+        if (rawType == null || rawType.isBlank()) return null;
+        String key = rawType.trim().toUpperCase();
+        if ("E".equals(key)) return null;
+        return COLLATERAL_TYPE_MAP.getOrDefault(key, rawType.trim());
+    }
+
+    public static String resolveCollateralCategory(String rawCategory) {
+        if (rawCategory == null || rawCategory.isBlank()) return null;
+        String key = normalizeNumericCode(rawCategory);
+        return COLLATERAL_CATEGORY_MAP.getOrDefault(key, rawCategory.trim());
+    }
+
+    public static String resolveCustomerType(String rawType) {
+        if (rawType == null || rawType.isBlank()) return "Individual";
+        String key = rawType.trim().toUpperCase();
+        return CUSTOMER_TYPE_MAP.getOrDefault(key, rawType.trim());
+    }
+
+    public static String resolveLoanStatus(String rawStatus) {
+        if (rawStatus == null || rawStatus.isBlank()) return null;
+        String key = rawStatus.trim().toUpperCase();
+        return LOAN_STATUS_MAP.getOrDefault(key, rawStatus.trim());
+    }
+
+    public static String resolveLinkageType(String rawType) {
+        if (rawType == null || rawType.isBlank()) return null;
+        String key = rawType.trim().toUpperCase();
+        return LINKAGE_TYPE_MAP.getOrDefault(key, rawType.trim());
+    }
+
     public static String resolveBusinessSegment(String rawSegment) {
         if (rawSegment == null || rawSegment.isBlank()) return null;
-        String key = normalizeNumericCode(rawSegment);
-        return BUSINESS_SEGMENT_MAP.getOrDefault(key, rawSegment.trim());
+        String trimmed = rawSegment.trim();
+        if (trimmed.equalsIgnoreCase("IFB") || trimmed.toUpperCase().contains("INTEREST-FREE") || trimmed.toUpperCase().contains("INTEREST FREE")) {
+            return "Corporate Banking";
+        }
+        String key = normalizeNumericCode(trimmed);
+        return BUSINESS_SEGMENT_MAP.getOrDefault(key, trimmed);
+    }
+
+    /**
+     * Classifies a customer/facility/collateral as IFB or CONVENTIONAL from its CBS CIF.
+     * Real CBS rule: CIF beginning with an alphabet letter [A-Za-z] is IFB; numeric CIF is CONVENTIONAL.
+     * Synthetic simulator/seed prefixes (CIF-..., CUST-...) fall back to segment-based detection.
+     */
+    public static String resolveBankingTypeFromCif(String cif, String fallbackSegment) {
+        if (cif != null && !cif.isBlank()) {
+            String trimmed = cif.trim();
+            String upper = trimmed.toUpperCase();
+            if (!upper.startsWith("CIF-") && !upper.startsWith("CUST-")) {
+                return Character.isLetter(trimmed.charAt(0)) ? "IFB" : "CONVENTIONAL";
+            }
+        }
+        if (fallbackSegment != null && (fallbackSegment.equalsIgnoreCase("IFB")
+                || fallbackSegment.toUpperCase().contains("INTEREST-FREE")
+                || fallbackSegment.toUpperCase().contains("INTEREST FREE"))) {
+            return "IFB";
+        }
+        return "CONVENTIONAL";
+    }
+
+    public static String resolveBankingTypeFromCif(String cif) {
+        return resolveBankingTypeFromCif(cif, null);
     }
 
     private static String normalizeNumericCode(String raw) {
@@ -263,6 +403,7 @@ public class CbsMapper {
         } else {
             cust.setSegment("General");
         }
+        cust.setBankingType(resolveBankingTypeFromCif(cust.getCif(), cc.getBusinessSegment()));
 
         cust.setBranch(resolveBranchName(cc.getBranch()));
         cust.setRiskRating(cc.getRiskRating() != null && !cc.getRiskRating().isBlank() ? cc.getRiskRating() : "Medium");
@@ -318,6 +459,8 @@ public class CbsMapper {
         } else {
             la.setSegment("Corporate Banking");
         }
+        String cifForType = matchedCustomer != null ? matchedCustomer.getCif() : cf.getCustomerCif();
+        la.setBankingType(resolveBankingTypeFromCif(cifForType, cf.getBusinessSegment()));
 
         String branch = resolveBranchName(cf.getBranch());
         if (branch != null && !branch.isBlank()) {
@@ -414,6 +557,8 @@ public class CbsMapper {
         } else {
             col.setOwningSegment("Corporate Banking");
         }
+        String colCifForType = matchedCustomer != null ? matchedCustomer.getCif() : ccol.getCustomerCif();
+        col.setBankingType(resolveBankingTypeFromCif(colCifForType, ccol.getBusinessSegment()));
 
         // Safe non-null fallback for PostgreSQL NOT NULL constraint on branch
         String colBranch = resolveBranchName(ccol.getBranch());
@@ -539,7 +684,7 @@ public class CbsMapper {
         cust.setName(row.getCustomerName1() != null && !row.getCustomerName1().isBlank()
                 ? row.getCustomerName1().trim()
                 : (row.getCustomerNo() != null && !row.getCustomerNo().isBlank() ? "CBS Customer " + row.getCustomerNo().trim() : "Unnamed Customer"));
-        cust.setCustomerType(row.getCustomerType() != null && !row.getCustomerType().isBlank() ? row.getCustomerType() : "Individual");
+        cust.setCustomerType(resolveCustomerType(row.getCustomerType()));
         cust.setNationalId(row.getPNationalId());
         cust.setBusinessRegNo(row.getPassportNo());
         cust.setTaxIdNo(row.getTaxidNo());
@@ -548,10 +693,13 @@ public class CbsMapper {
         cust.setAddress(row.getAddress());
         String seg = resolveBusinessSegment(row.getBusinessSegment());
         cust.setSegment(seg != null && !seg.isBlank() ? seg : "General");
+        cust.setBankingType(resolveBankingTypeFromCif(cust.getCif(), row.getBusinessSegment()));
         cust.setBranch(resolveBranchName(row.getBranchCode()));
 
-        // Status mapping
-        if ("A".equalsIgnoreCase(row.getCustomerStatus())) {
+        // Status mapping (O = Open, A = Active, C = Closed)
+        if ("O".equalsIgnoreCase(row.getCustomerStatus())) {
+            cust.setStatus("Open");
+        } else if ("A".equalsIgnoreCase(row.getCustomerStatus())) {
             cust.setStatus("Active");
         } else if ("C".equalsIgnoreCase(row.getCustomerStatus())) {
             cust.setStatus("Closed");
@@ -605,6 +753,8 @@ public class CbsMapper {
 
         la.setFacilityType(resolveFacilityType(row.getProductCode()));
         la.setSegment(resolveBusinessSegment(row.getBusinessSegment()));
+        String facCif = matchedCustomer != null ? matchedCustomer.getCif() : row.getCustomerId();
+        la.setBankingType(resolveBankingTypeFromCif(facCif, row.getBusinessSegment()));
         la.setBranch(resolveBranchName(row.getBranchCode()));
 
         if (row.getSancationAmount() != null) {
@@ -626,17 +776,19 @@ public class CbsMapper {
             la.setLineStartDate(row.getValueDate().toString());
         }
 
-        // Status mapping
+        // Status mapping (O = Open, C = Closed, A = Active)
         String actStatus = row.getAccountStatus();
         if ("C".equalsIgnoreCase(actStatus) || "Closed".equalsIgnoreCase(actStatus)) {
             la.setStatus("Closed");
+        } else if ("O".equalsIgnoreCase(actStatus) || "Open".equalsIgnoreCase(actStatus)) {
+            la.setStatus("Open");
         } else if ("A".equalsIgnoreCase(actStatus)) {
             la.setStatus("Active");
         } else {
             la.setStatus(actStatus != null ? actStatus : "Active");
         }
 
-        la.setRecordStat(row.getLoanStatus());
+        la.setRecordStat(resolveLoanStatus(row.getLoanStatus()));
         la.setAuthStat(row.getAuthStat());
         la.setSource(sourceSystem != null ? sourceSystem : "CBS_ORACLE");
         la.setCbsSyncStatus("Synced");
@@ -662,9 +814,9 @@ public class CbsMapper {
         col.setOriginType("CBS_IMPORTED");
         col.setDescription(row.getCollateralDescription());
 
-        // Do not default type, currency, ownerType or segment!
-        col.setType(row.getCollateralType());
-        col.setCategory(row.getCollateralCategory() != null ? row.getCollateralCategory().toString() : null);
+        // Map CBS Collateral Type (V/P/E/M/G/Y/L) & Category (1 -> Building & CDT)
+        col.setType(resolveCollateralType(row.getCollateralType()));
+        col.setCategory(row.getCollateralCategory() != null ? resolveCollateralCategory(row.getCollateralCategory().toString()) : null);
         col.setCurrency(row.getCollateralCurrency());
         col.setOwnerType(row.getOwnerBorrowerRelationship());
         col.setOwningSegment(null); // Explicitly unmapped until organizational routing resolves it
@@ -680,7 +832,8 @@ public class CbsMapper {
         }
 
         col.setChargeType(row.getChargeType());
-        col.setSecured("Y".equalsIgnoreCase(row.getSecured()));
+        String secRaw = row.getSecured() != null ? row.getSecured().trim().toUpperCase() : "";
+        col.setSecured("Y".equals(secRaw) || "S".equals(secRaw) || "L".equals(secRaw));
         col.setTangible("Y".equalsIgnoreCase(row.getTangible()));
 
         if (row.getStartDate() != null) col.setStartDate(row.getStartDate().toString());
@@ -688,8 +841,12 @@ public class CbsMapper {
 
         if (matchedCustomer != null) {
             col.setCustomerId(matchedCustomer.getId());
+            col.setBankingType(matchedCustomer.getBankingType());
         } else if (row.getCollateralOwnerCif() != null) {
             col.setCustomerId(row.getCollateralOwnerCif().trim());
+            col.setBankingType(resolveBankingTypeFromCif(row.getCollateralOwnerCif()));
+        } else if (row.getBorrowerCif() != null) {
+            col.setBankingType(resolveBankingTypeFromCif(row.getBorrowerCif()));
         }
 
         col.setSource(sourceSystem != null ? sourceSystem : "CBS_ORACLE");

@@ -103,6 +103,9 @@ public class Customer {
 
     private String district;
 
+    @Column(name = "banking_type")
+    private String bankingType = "CONVENTIONAL";
+
     public Customer() {}
 
     public Customer(String id, String name, String segment, String email, String phone) {
@@ -193,4 +196,7 @@ public class Customer {
 
     public String getDistrict() { return district; }
     public void setDistrict(String district) { this.district = district; }
+
+    public String getBankingType() { return bankingType != null && !bankingType.isBlank() ? bankingType : "CONVENTIONAL"; }
+    public void setBankingType(String bankingType) { this.bankingType = bankingType; }
 }
