@@ -177,7 +177,8 @@ public class DashboardService {
     public ResolvedScope resolveUserScope(String userId, String reqSegment, String reqDistrict, String reqBranch) {
         String reqBankingType = null;
         try {
-            ServletRequestAttributes attrs = (ServletRequestAttributes) RequestContextHolder.getRequestAttributes();
+            org.springframework.web.context.request.ServletRequestAttributes attrs =
+                    (org.springframework.web.context.request.ServletRequestAttributes) org.springframework.web.context.request.RequestContextHolder.getRequestAttributes();
             if (attrs != null) {
                 String bt = attrs.getRequest().getParameter("bankingType");
                 if (bt != null && !bt.isBlank()) reqBankingType = bt.trim();

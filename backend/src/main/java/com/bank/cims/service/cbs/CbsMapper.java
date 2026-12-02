@@ -211,8 +211,24 @@ public class CbsMapper {
             "L", "Precious Metal"
     );
 
-    private static final Map<String, String> COLLATERAL_CATEGORY_MAP = Map.of(
-            "1", "Building & CDT"
+    private static final Map<String, String> COLLATERAL_CATEGORY_MAP = Map.ofEntries(
+            Map.entry("1", "Building & CDT"),
+            Map.entry("2", "CASA Account"),
+            Map.entry("3", "Export LC"),
+            Map.entry("4", "Guarantee"),
+            Map.entry("5", "Term Deposit"),
+            Map.entry("1001", "Building"),
+            Map.entry("1002", "Vehicle"),
+            Map.entry("1003", "Cash"),
+            Map.entry("1004", "Share Certificate"),
+            Map.entry("1005", "Merchandise"),
+            Map.entry("1006", "Personal Guarantee"),
+            Map.entry("1007", "Business Mortgage"),
+            Map.entry("1008", "Clean"),
+            Map.entry("1009", "Negotiable Bill of Payment"),
+            Map.entry("1010", "ECG"),
+            Map.entry("1011", "Foreign Bank Guarantee"),
+            Map.entry("1012", "Security Issued by Government")
     );
 
     private static final Map<String, String> CUSTOMER_TYPE_MAP = Map.of(
@@ -233,32 +249,6 @@ public class CbsMapper {
             "C", "Collateral",
             "F", "Facility",
             "P", "Pool collateral"
-    );
-
-    private static final Map<String, String> COLLATERAL_TYPE_MAP = Map.ofEntries(
-            Map.entry("V", "Vehicle"),
-            Map.entry("P", "Property"),
-            Map.entry("M", "Marketable Share"),
-            Map.entry("G", "Guarantee")
-    );
-
-    private static final Map<String, String> COLLATERAL_CATEGORY_MAP = Map.ofEntries(
-            Map.entry("2", "CASA Account"),
-            Map.entry("3", "Export LC"),
-            Map.entry("4", "Guarantee"),
-            Map.entry("5", "Term Deposit"),
-            Map.entry("1001", "Building"),
-            Map.entry("1002", "Vehicle"),
-            Map.entry("1003", "Cash"),
-            Map.entry("1004", "Share Certificate"),
-            Map.entry("1005", "Merchandise"),
-            Map.entry("1006", "Personal Guarantee"),
-            Map.entry("1007", "Business Mortgage"),
-            Map.entry("1008", "Clean"),
-            Map.entry("1009", "Negotiable Bill of Payment"),
-            Map.entry("1010", "ECG"),
-            Map.entry("1011", "Foreign Bank Guarantee"),
-            Map.entry("1012", "Security Issued by Government")
     );
 
     private static final Map<String, String> BUSINESS_SEGMENT_MAP = Map.ofEntries(
