@@ -203,6 +203,7 @@ public class AdminConfigController {
         m.put("role", u.getRole());
         m.put("branch", u.getBranch());
         m.put("segment", u.getSegment());
+        m.put("bankingType", u.getBankingType());
         m.put("active", u.isActive());
         m.put("isAdmin", u.getRole() != null && (u.getRole().toUpperCase(Locale.ROOT).contains("SYSADMIN") || u.getRole().equalsIgnoreCase("ADMIN") || u.getRole().toUpperCase(Locale.ROOT).endsWith("_ADMIN")));
         if (u.getSegmentIds() != null && !u.getSegmentIds().isBlank()) {

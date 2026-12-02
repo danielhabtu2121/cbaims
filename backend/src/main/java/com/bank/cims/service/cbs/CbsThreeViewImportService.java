@@ -337,17 +337,18 @@ public class CbsThreeViewImportService {
         result.setBatchReference(finalBatchRef);
         result.setStartTime(startTime);
 
-        // Step 1: Bulk Fetch from Adapter (Facilities & Collaterals first to isolate required customer CIFs)
+        // Step 1: Bulk Fetch from Adapter (Facilities first: retrieve only customers who have loans)
         List<CbsFacilityViewRow> facilityRows = cbsGateway.fetchFacilityViewRows();
         List<CbsCollateralViewRow> collateralRows = cbsGateway.fetchCollateralViewRows();
 
         Set<String> neededImportCifs = new HashSet<>();
+        Map<String, CbsFacilityViewRow> latestFacilityByCif = new HashMap<>();
         for (CbsFacilityViewRow f : facilityRows) {
-            if (f.getCustomerId() != null && !f.getCustomerId().isBlank()) neededImportCifs.add(f.getCustomerId().trim());
-        }
-        for (CbsCollateralViewRow c : collateralRows) {
-            if (c.getCollateralOwnerCif() != null && !c.getCollateralOwnerCif().isBlank()) neededImportCifs.add(c.getCollateralOwnerCif().trim());
-            if (c.getBorrowerCif() != null && !c.getBorrowerCif().isBlank()) neededImportCifs.add(c.getBorrowerCif().trim());
+            if (f.getCustomerId() != null && !f.getCustomerId().isBlank()) {
+                String cifKey = f.getCustomerId().trim().toUpperCase();
+                neededImportCifs.add(f.getCustomerId().trim());
+                latestFacilityByCif.merge(cifKey, f, this::pickMoreRecentFacilityRow);
+            }
         }
 
         List<CbsCustomerViewRow> customerRows = ("REAL".equalsIgnoreCase(cbsGateway.getMode()) && !neededImportCifs.isEmpty())
@@ -456,8 +457,8 @@ public class CbsThreeViewImportService {
                 cust.setImportBatchId(batchId);
                 cust.setImportDate(startTime);
 
-                // Organizational Routing: Branch, Segment, District, CRO
-                resolveCustomerOrg(cust, crow, branchMap, segmentMap, districtByBranch, activeCros, customCodeMap, batchId);
+                // Organizational Routing: Branch, BankingType, Loan-Driven Segment, District, CRO
+                resolveCustomerOrg(cust, crow, latestFacilityByCif.get(cifKey), branchMap, segmentMap, districtByBranch, activeCros, customCodeMap, batchId);
 
                 customersToSave.add(cust);
                 customersByCif.put(cifKey, cust);
@@ -814,7 +815,25 @@ public class CbsThreeViewImportService {
     // Organizational Routing Helper Methods
     // =========================================================================
 
-    private void resolveCustomerOrg(Customer cust, CbsCustomerViewRow row, Map<String, Branch> branchMap,
+    private CbsFacilityViewRow pickMoreRecentFacilityRow(CbsFacilityViewRow a, CbsFacilityViewRow b) {
+        if (a == null) return b;
+        if (b == null) return a;
+        if (a.getValueDate() != null && b.getValueDate() != null) {
+            int cmp = a.getValueDate().compareTo(b.getValueDate());
+            if (cmp != 0) return cmp >= 0 ? a : b;
+        } else if (b.getValueDate() != null) {
+            return b;
+        } else if (a.getValueDate() != null) {
+            return a;
+        }
+        if (a.getFaciltyId() != null && b.getFaciltyId() != null) {
+            return a.getFaciltyId().compareTo(b.getFaciltyId()) >= 0 ? a : b;
+        }
+        return b;
+    }
+
+    private void resolveCustomerOrg(Customer cust, CbsCustomerViewRow row, CbsFacilityViewRow latestLoan,
+                                    Map<String, Branch> branchMap,
                                     Map<String, BusinessSegment> segmentMap, Map<String, String> districtByBranch,
                                     List<User> activeCros, Map<String, String> customCodeMap, String batchId) {
         String brCode = row.getBranchCode() != null ? row.getBranchCode().trim().toUpperCase() : null;
@@ -828,9 +847,22 @@ public class CbsThreeViewImportService {
             recordUnresolvedOrg("CUSTOMER", cust.getCif(), "Unmapped Branch Code: " + brCode, batchId);
         }
 
-        String segCode = row.getBusinessSegment() != null ? row.getBusinessSegment().trim().toUpperCase() : null;
+        // Banking Type strictly from CIF (alphabet prefix -> IFB, numeric -> CONVENTIONAL)
+        cust.setBankingType(CbsMapper.resolveBankingTypeFromCif(cust.getCif()));
+
+        // Customer takes the business segment of their most recent loan (customer view segment is ignored unless no loan segment exists)
+        String rawSeg = (latestLoan != null && latestLoan.getBusinessSegment() != null && !latestLoan.getBusinessSegment().isBlank())
+                ? latestLoan.getBusinessSegment()
+                : row.getBusinessSegment();
+        String segCode = rawSeg != null ? rawSeg.trim().toUpperCase() : null;
         if (segCode != null) {
             String mappedSeg = customCodeMap.get("SEGMENT:" + segCode);
+            if (mappedSeg == null) {
+                String canonical = CbsMapper.resolveBusinessSegment(segCode);
+                if (canonical != null && !canonical.equalsIgnoreCase(segCode)) {
+                    mappedSeg = canonical;
+                }
+            }
             BusinessSegment seg = mappedSeg != null ? segmentMap.get(mappedSeg.toUpperCase()) : segmentMap.get(segCode);
             if (seg != null) {
                 cust.setSegment(seg.getName());
@@ -842,8 +874,8 @@ public class CbsThreeViewImportService {
             }
         }
 
-        // CRO Assignment
-        User assignedCro = findMatchingCro(cust.getBranch(), cust.getDistrict(), cust.getSegment(), activeCros);
+        // CRO Assignment (scoped by branch/district + bankingType + segment)
+        User assignedCro = findMatchingCro(cust.getBranch(), cust.getDistrict(), cust.getBankingType(), cust.getSegment(), activeCros);
         if (assignedCro != null) {
             cust.setAssignedCro(assignedCro.getUsername());
         }
@@ -863,9 +895,17 @@ public class CbsThreeViewImportService {
             recordUnresolvedOrg("FACILITY", fac.getLoanReference(), "Unmapped Branch Code: " + brCode, batchId);
         }
 
+        fac.setBankingType(CbsMapper.resolveBankingTypeFromCif(row.getCustomerId(), row.getBusinessSegment()));
+
         String segCode = row.getBusinessSegment() != null ? row.getBusinessSegment().trim().toUpperCase() : null;
         if (segCode != null) {
             String mappedSeg = customCodeMap.get("SEGMENT:" + segCode);
+            if (mappedSeg == null) {
+                String canonical = CbsMapper.resolveBusinessSegment(segCode);
+                if (canonical != null && !canonical.equalsIgnoreCase(segCode)) {
+                    mappedSeg = canonical;
+                }
+            }
             BusinessSegment seg = mappedSeg != null ? segmentMap.get(mappedSeg.toUpperCase()) : segmentMap.get(segCode);
             if (seg != null) {
                 fac.setSegment(seg.getName());
@@ -878,7 +918,7 @@ public class CbsThreeViewImportService {
         }
 
         // CRO Assignment
-        User assignedCro = findMatchingCro(fac.getBranch(), fac.getDistrict(), fac.getSegment(), activeCros);
+        User assignedCro = findMatchingCro(fac.getBranch(), fac.getDistrict(), fac.getBankingType(), fac.getSegment(), activeCros);
         if (assignedCro != null) {
             fac.setAssignedCro(assignedCro.getUsername());
             fac.setRmUserId(assignedCro.getUsername());
@@ -901,15 +941,29 @@ public class CbsThreeViewImportService {
             recordUnresolvedOrg("COLLATERAL", col.getCode(), "Unmapped Branch Code: " + brCode, batchId);
         }
 
-        // 2. Owning Segment resolution from linked facilities (Section 13.5)
+        // 2. Owning Segment & Banking Type resolution from linked facilities (Section 13.5)
         Set<String> linkedSegments = new HashSet<>();
+        Set<String> linkedBankingTypes = new HashSet<>();
         for (CbsCollateralViewRow r : groupRows) {
             if (r.getAccountNumber() != null) {
                 LoanAccount fac = loanByRef.get(r.getAccountNumber().trim().toUpperCase());
-                if (fac != null && fac.getSegment() != null && !fac.getSegment().isBlank()) {
-                    linkedSegments.add(fac.getSegment());
+                if (fac != null) {
+                    if (fac.getSegment() != null && !fac.getSegment().isBlank()) {
+                        linkedSegments.add(fac.getSegment());
+                    }
+                    if (fac.getBankingType() != null && !fac.getBankingType().isBlank()) {
+                        linkedBankingTypes.add(fac.getBankingType());
+                    }
                 }
             }
+        }
+
+        if (linkedBankingTypes.size() == 1) {
+            col.setBankingType(linkedBankingTypes.iterator().next());
+        } else if (masterRow.getBorrowerCif() != null && !masterRow.getBorrowerCif().isBlank()) {
+            col.setBankingType(CbsMapper.resolveBankingTypeFromCif(masterRow.getBorrowerCif()));
+        } else if (masterRow.getCollateralOwnerCif() != null && !masterRow.getCollateralOwnerCif().isBlank()) {
+            col.setBankingType(CbsMapper.resolveBankingTypeFromCif(masterRow.getCollateralOwnerCif()));
         }
 
         if (linkedSegments.size() == 1) {
@@ -922,21 +976,22 @@ public class CbsThreeViewImportService {
         }
 
         // 3. CRO Assignment
-        User assignedCro = findMatchingCro(col.getBranch(), col.getDistrict(), col.getOwningSegment(), activeCros);
+        User assignedCro = findMatchingCro(col.getBranch(), col.getDistrict(), col.getBankingType(), col.getOwningSegment(), activeCros);
         if (assignedCro != null) {
             col.setAssignedCro(assignedCro.getUsername());
         }
     }
 
-    private User findMatchingCro(String branch, String district, String segment, List<User> activeCros) {
+    private User findMatchingCro(String branch, String district, String bankingType, String segment, List<User> activeCros) {
         if (activeCros == null || activeCros.isEmpty()) return null;
 
         for (User u : activeCros) {
             boolean branchMatch = branch != null && u.getBranch() != null && branch.equalsIgnoreCase(u.getBranch());
             boolean districtMatch = district != null && u.getDistrict() != null && district.equalsIgnoreCase(u.getDistrict());
             boolean segMatch = segment == null || u.getSegment() == null || segment.equalsIgnoreCase(u.getSegment());
+            boolean typeMatch = bankingType == null || "ALL".equalsIgnoreCase(u.getBankingType()) || bankingType.equalsIgnoreCase(u.getBankingType());
 
-            if ((branchMatch || districtMatch) && segMatch) {
+            if ((branchMatch || districtMatch) && segMatch && typeMatch) {
                 return u;
             }
         }
