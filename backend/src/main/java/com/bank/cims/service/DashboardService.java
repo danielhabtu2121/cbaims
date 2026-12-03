@@ -3375,6 +3375,11 @@ public class DashboardService {
 
     /** Level 2: Segment Dashboard (District Comparison) */
     public Map<String, Object> getHierarchySegment(String userId, String segment) {
+        String cacheKey = "SEGMENT|" + buildCacheKey(userId, segment, "ALL", "ALL", null, null, null);
+        CachedValue<Map<String, Object>> cached = hierarchyCache.get(cacheKey);
+        if (cached != null && cached.isValid()) {
+            return cached.value;
+        }
         String requestedSegment = (segment != null && !segment.isBlank() && !segment.equalsIgnoreCase("ALL")) ? segment : null;
         ResolvedScope scope = resolveUserScope(userId, requestedSegment, "ALL", "ALL");
         String effSegment = scope.effectiveSegment != null ? scope.effectiveSegment : requestedSegment;
@@ -3488,11 +3493,17 @@ public class DashboardService {
         res.put("sharedCollaterals", computeSharedCollaterals(ds));
         res.put("requiresAttention", computeRequiresAttentionV2(ds));
         res.put("portfolioTimeline", chartDto.getPortfolioTimeline());
+        hierarchyCache.put(cacheKey, new CachedValue<>(res, DASHBOARD_CACHE_TTL_MS));
         return res;
     }
 
     /** Level 3: District Dashboard (Branch Comparison) */
     public Map<String, Object> getHierarchyDistrict(String userId, String district, String segment) {
+        String cacheKey = "DISTRICT|" + buildCacheKey(userId, segment, district, "ALL", null, null, null);
+        CachedValue<Map<String, Object>> cached = hierarchyCache.get(cacheKey);
+        if (cached != null && cached.isValid()) {
+            return cached.value;
+        }
         if (district == null || district.isBlank() || district.equalsIgnoreCase("ALL")) {
             ResolvedScope tempScope = resolveUserScope(userId, null, null, null);
             district = tempScope.effectiveDistrict != null ? tempScope.effectiveDistrict : (!tempScope.allowedDistricts.isEmpty() ? tempScope.allowedDistricts.iterator().next() : null);
@@ -3634,6 +3645,7 @@ public class DashboardService {
         res.put("sharedCollaterals", computeSharedCollaterals(ds));
         res.put("requiresAttention", computeRequiresAttentionV2(ds));
         res.put("portfolioTimeline", chartDto.getPortfolioTimeline());
+        hierarchyCache.put(cacheKey, new CachedValue<>(res, DASHBOARD_CACHE_TTL_MS));
         return res;
     }
 
@@ -3844,6 +3856,11 @@ public class DashboardService {
 
     /** Level 5: Branch / Corporate Center Dashboard (Multi-Segment) */
     public Map<String, Object> getHierarchyBranch(String userId, String branch, String segment) {
+        String cacheKey = "BRANCH|" + buildCacheKey(userId, segment, "ALL", branch, null, null, null);
+        CachedValue<Map<String, Object>> cached = hierarchyCache.get(cacheKey);
+        if (cached != null && cached.isValid()) {
+            return cached.value;
+        }
         if (branch == null || branch.isBlank() || branch.equalsIgnoreCase("ALL")) {
             ResolvedScope tempScope = resolveUserScope(userId, null, null, null);
             branch = tempScope.effectiveBranch != null ? tempScope.effectiveBranch : (!tempScope.allowedBranches.isEmpty() ? tempScope.allowedBranches.get(0) : null);
@@ -3952,6 +3969,7 @@ public class DashboardService {
         res.put("sharedCollaterals", computeSharedCollaterals(ds));
         res.put("requiresAttention", computeRequiresAttentionV2(ds));
         res.put("portfolioTimeline", chartDto.getPortfolioTimeline());
+        hierarchyCache.put(cacheKey, new CachedValue<>(res, DASHBOARD_CACHE_TTL_MS));
         return res;
     }
 
