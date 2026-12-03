@@ -169,8 +169,8 @@ public class CimsController {
         if (!items.isEmpty()) {
             java.util.Set<String> custKeys = new java.util.HashSet<>();
             for (Customer c : items) {
-                if (c.getId() != null && !c.getId().isBlank()) custKeys.add(c.getId());
-                if (c.getCif() != null && !c.getCif().isBlank()) custKeys.add(c.getCif());
+                if (c.getId() != null && !c.getId().isBlank()) custKeys.add(c.getId().trim().toUpperCase(java.util.Locale.ROOT));
+                if (c.getCif() != null && !c.getCif().isBlank()) custKeys.add(c.getCif().trim().toUpperCase(java.util.Locale.ROOT));
             }
             if (!custKeys.isEmpty()) {
                 Map<String, Integer> facCounts = new java.util.HashMap<>();
@@ -181,14 +181,23 @@ public class CimsController {
                 for (Object[] row : collateralRepository.countByCustomerKeys(custKeys)) {
                     if (row[0] != null && row[1] != null) colCounts.put(row[0].toString(), ((Number) row[1]).intValue());
                 }
+                Map<String, Integer> linkedColCounts = new java.util.HashMap<>();
+                for (Object[] row : loanAccountRepository.countLinkedCollateralsByCustomerKeys(custKeys)) {
+                    if (row[0] != null && row[1] != null) linkedColCounts.put(row[0].toString(), ((Number) row[1]).intValue());
+                }
                 Map<String, Integer> polCounts = new java.util.HashMap<>();
                 for (Object[] row : insurancePolicyRepository.countByCustomerKeys(custKeys)) {
                     if (row[0] != null && row[1] != null) polCounts.put(row[0].toString(), ((Number) row[1]).intValue());
                 }
                 for (Customer c : items) {
-                    int fc = facCounts.getOrDefault(c.getId(), 0) + (c.getCif() != null && !c.getCif().equals(c.getId()) ? facCounts.getOrDefault(c.getCif(), 0) : 0);
-                    int cc = colCounts.getOrDefault(c.getId(), 0) + (c.getCif() != null && !c.getCif().equals(c.getId()) ? colCounts.getOrDefault(c.getCif(), 0) : 0);
-                    int pc = polCounts.getOrDefault(c.getId(), 0) + (c.getCif() != null && !c.getCif().equals(c.getId()) ? polCounts.getOrDefault(c.getCif(), 0) : 0);
+                    String idKey = c.getId() != null ? c.getId().trim().toUpperCase(java.util.Locale.ROOT) : "";
+                    String cifKey = c.getCif() != null ? c.getCif().trim().toUpperCase(java.util.Locale.ROOT) : "";
+                    boolean sameKey = cifKey.isEmpty() || cifKey.equals(idKey);
+                    int fc = facCounts.getOrDefault(idKey, 0) + (!sameKey ? facCounts.getOrDefault(cifKey, 0) : 0);
+                    int directCol = colCounts.getOrDefault(idKey, 0) + (!sameKey ? colCounts.getOrDefault(cifKey, 0) : 0);
+                    int linkCol = linkedColCounts.getOrDefault(idKey, 0) + (!sameKey ? linkedColCounts.getOrDefault(cifKey, 0) : 0);
+                    int cc = Math.max(directCol, linkCol);
+                    int pc = polCounts.getOrDefault(idKey, 0) + (!sameKey ? polCounts.getOrDefault(cifKey, 0) : 0);
                     c.setLinkedFacilityCount(fc);
                     c.setLinkedCollateralCount(cc);
                     c.setActivePolicyCount(pc);

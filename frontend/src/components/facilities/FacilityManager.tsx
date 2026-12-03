@@ -151,7 +151,10 @@ export const FacilityManager: React.FC<FacilityManagerProps> = ({
         return (
           <button
             type="button"
-            onClick={() => onNavigate && onNavigate('customers', { customerId: cust?.id || r.customerId, cif: cust?.cif || r.customerId })}
+            onClick={(e) => {
+              e.stopPropagation();
+              if (onNavigate) onNavigate('customers', { customerId: cust?.id || r.customerId, cif: cust?.cif || r.customerId });
+            }}
             className="text-left font-medium text-blue-700 hover:text-blue-900 hover:underline flex items-center gap-1 cursor-pointer"
             title="Open Customer 360"
           >

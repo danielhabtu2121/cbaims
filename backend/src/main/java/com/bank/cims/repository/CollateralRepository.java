@@ -45,7 +45,7 @@ public interface CollateralRepository extends JpaRepository<Collateral, String> 
            "AND (:bankingType IS NULL OR :bankingType = '' OR UPPER(COALESCE(c.bankingType, 'CONVENTIONAL')) = UPPER(:bankingType)) " +
            "AND (:origin IS NULL OR :origin = '' OR UPPER(c.originType) = UPPER(:origin)) " +
            "AND (:applyBranchFilter = false OR (c.branch IS NOT NULL AND UPPER(TRIM(c.branch)) IN :branches)) " +
-           "AND (:query IS NULL OR :query = '' OR LOWER(c.code) LIKE LOWER(CONCAT('%', :query, '%')) " +
+           "AND (:query IS NULL OR :query = '' OR LOWER(c.id) = LOWER(:query) OR LOWER(c.code) LIKE LOWER(CONCAT('%', :query, '%')) " +
            "OR (c.description IS NOT NULL AND LOWER(c.description) LIKE LOWER(CONCAT('%', :query, '%'))) " +
            "OR (c.customerId IS NOT NULL AND LOWER(c.customerId) LIKE LOWER(CONCAT('%', :query, '%'))))")
     org.springframework.data.domain.Page<Collateral> findPaged(
@@ -57,6 +57,6 @@ public interface CollateralRepository extends JpaRepository<Collateral, String> 
             @Param("branches") Collection<String> branches,
             Pageable pageable);
 
-    @Query("SELECT c.customerId, COUNT(c) FROM Collateral c WHERE c.customerId IN :custKeys GROUP BY c.customerId")
+    @Query("SELECT UPPER(TRIM(c.customerId)), COUNT(c) FROM Collateral c WHERE c.customerId IS NOT NULL AND UPPER(TRIM(c.customerId)) IN :custKeys GROUP BY UPPER(TRIM(c.customerId))")
     List<Object[]> countByCustomerKeys(@Param("custKeys") Collection<String> custKeys);
 }

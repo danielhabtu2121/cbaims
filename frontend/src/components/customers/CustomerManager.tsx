@@ -91,13 +91,21 @@ export const CustomerManager: React.FC<CustomerManagerProps> = ({
       return;
     }
     let active = true;
-    cimsApi.getPagedCustomers(0, 10, initialCustomerId, '').then((res) => {
-      if (!active || !res?.content?.length) return;
-      const remoteMatch = res.content.find(
-        (c: Customer) => c.id?.toLowerCase() === target || c.cif?.toLowerCase() === target
-      ) || res.content[0];
-      if (remoteMatch) load360Data(remoteMatch);
-    }).catch(() => {});
+    cimsApi.fetchCustomer360(initialCustomerId).then((data) => {
+      if (!active || !data?.customer) return;
+      setSelectedCustomer(data.customer);
+      setCustomer360(data);
+      setShow360Modal(true);
+      setLoading360(false);
+    }).catch(() => {
+      cimsApi.getPagedCustomers(0, 10, initialCustomerId, '').then((res) => {
+        if (!active || !res?.content?.length) return;
+        const remoteMatch = res.content.find(
+          (c: Customer) => c.id?.toLowerCase() === target || c.cif?.toLowerCase() === target
+        ) || res.content[0];
+        if (remoteMatch) load360Data(remoteMatch);
+      }).catch(() => {});
+    });
     return () => { active = false; };
   }, [initialCustomerId, customers]);
 
