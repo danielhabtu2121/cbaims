@@ -6,6 +6,19 @@ export function formatEtb(value?: number | string | null): string {
   return `ETB ${formatEtbNumber(value)}`;
 }
 
+export function formatCompactEtb(value?: number | string | null): string {
+  const numeric = typeof value === 'number'
+    ? value
+    : Number(String(value ?? '').replace(/,/g, '').trim());
+  if (!Number.isFinite(numeric)) return 'ETB 0';
+  const abs = Math.abs(numeric);
+  const sign = numeric < 0 ? '-' : '';
+  if (abs >= 1e9) return `${sign}ETB ${(abs / 1e9).toFixed(2)}B`;
+  if (abs >= 1e6) return `${sign}ETB ${(abs / 1e6).toFixed(1)}M`;
+  if (abs >= 1e3) return `${sign}ETB ${(abs / 1e3).toFixed(1)}K`;
+  return `${sign}ETB ${abs.toFixed(0)}`;
+}
+
 export function formatEtbNumber(value?: number | string | null): string {
   const numeric = typeof value === 'number'
     ? value

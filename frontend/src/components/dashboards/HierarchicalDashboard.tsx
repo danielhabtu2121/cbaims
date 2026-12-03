@@ -1,4 +1,4 @@
-import { formatEtbNumber } from '../../utils/format.ts';
+import { formatEtbNumber, formatCompactEtb } from '../../utils/format.ts';
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   Building2,
@@ -322,25 +322,25 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
                   </div>
                   <h4 className="font-extrabold text-lg text-[#101828] mt-1">{bt.label}</h4>
                   <div className="mt-3 grid grid-cols-2 gap-2 text-xs">
-                    <div>
+                    <div className="min-w-0 truncate">
                       <span className="text-[#5B6472]">Exposure:</span>{' '}
-                      <strong className="text-[#1F4E7A]">ETB {((bt.exposure ?? 0) / 1e6).toFixed(1)}M</strong>
+                      <strong className="text-[#1F4E7A] tabular-nums">{formatCompactEtb(bt.exposure)}</strong>
                     </div>
-                    <div>
-                      <span className="text-[#5B6472]">Collateral Value:</span>{' '}
-                      <strong className="text-[#101828]">ETB {((bt.collateralValue ?? 0) / 1e6).toFixed(1)}M</strong>
+                    <div className="min-w-0 truncate">
+                      <span className="text-[#5B6472]">Collateral:</span>{' '}
+                      <strong className="text-[#101828] tabular-nums">{formatCompactEtb(bt.collateralValue)}</strong>
                     </div>
-                    <div>
-                      <span className="text-[#5B6472]">Active Cover:</span>{' '}
-                      <strong className="text-emerald-700">ETB {((bt.activeInsurance ?? 0) / 1e6).toFixed(1)}M</strong>
+                    <div className="min-w-0 truncate">
+                      <span className="text-[#5B6472]">Cover:</span>{' '}
+                      <strong className="text-emerald-700 tabular-nums">{formatCompactEtb(bt.activeInsurance)}</strong>
                     </div>
-                    <div>
-                      <span className="text-[#5B6472]">Insurance Gap:</span>{' '}
-                      <strong className="text-red-600">ETB {((bt.insuranceGap ?? 0) / 1e6).toFixed(1)}M</strong>
+                    <div className="min-w-0 truncate">
+                      <span className="text-[#5B6472]">Gap:</span>{' '}
+                      <strong className="text-red-600 tabular-nums">{formatCompactEtb(bt.insuranceGap)}</strong>
                     </div>
                     <div className="col-span-2 pt-1 border-t border-slate-100 flex justify-between text-[11px]">
                       <span className="text-[#5B6472]">Customers / Collaterals:</span>
-                      <span className="font-semibold text-slate-700">{bt.customerCount ?? 0} / {bt.collateralCount ?? 0}</span>
+                      <span className="font-semibold text-slate-700 tabular-nums">{(bt.customerCount ?? 0).toLocaleString()} / {(bt.collateralCount ?? 0).toLocaleString()}</span>
                     </div>
                   </div>
                 </div>
@@ -351,26 +351,26 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
                       <div
                         key={`${bt.bankingType}-${seg.segmentName}`}
                         onClick={() => drillToSegment(seg.segmentName, bt.bankingType)}
-                        className="bg-slate-50/80 hover:bg-[#EFF5FB]/60 border border-[#E2E8F0] hover:border-[#2C6295] rounded-lg p-3 cursor-pointer transition-all group"
+                        className="bg-slate-50/80 hover:bg-[#EFF5FB]/60 border border-[#E2E8F0] hover:border-[#2C6295] rounded-lg p-3 cursor-pointer transition-all group min-w-0"
                       >
-                        <div className="flex items-center justify-between mb-1.5">
+                        <div className="flex items-center justify-between mb-1.5 gap-1">
                           <span className="font-bold text-xs text-[#101828] group-hover:text-[#2C6295] truncate">
                             {seg.segmentName}
                           </span>
                           <ChevronRight className="w-3.5 h-3.5 text-slate-400 group-hover:text-[#2C6295] shrink-0" />
                         </div>
                         <div className="space-y-1 text-[11px] text-[#5B6472]">
-                          <div className="flex justify-between">
-                            <span>Exposure:</span>
-                            <strong className="text-[#1F4E7A]">ETB {((seg.exposure ?? 0) / 1e6).toFixed(1)}M</strong>
+                          <div className="flex justify-between gap-1 min-w-0">
+                            <span className="shrink-0">Exp:</span>
+                            <strong className="text-[#1F4E7A] tabular-nums truncate">{formatCompactEtb(seg.exposure)}</strong>
                           </div>
-                          <div className="flex justify-between">
-                            <span>Cover:</span>
-                            <strong className="text-emerald-700">{seg.compliancePct ?? 0}%</strong>
+                          <div className="flex justify-between gap-1 min-w-0">
+                            <span className="shrink-0">Cover:</span>
+                            <strong className="text-emerald-700 tabular-nums">{seg.compliancePct ?? 0}%</strong>
                           </div>
-                          <div className="flex justify-between">
-                            <span>Cust / Col:</span>
-                            <strong className="text-slate-700">{seg.customerCount ?? 0} / {seg.collateralCount ?? 0}</strong>
+                          <div className="flex justify-between gap-1 min-w-0">
+                            <span className="shrink-0">Cust/Col:</span>
+                            <strong className="text-slate-700 tabular-nums truncate">{(seg.customerCount ?? 0).toLocaleString()} / {(seg.collateralCount ?? 0).toLocaleString()}</strong>
                           </div>
                         </div>
                       </div>
@@ -1558,17 +1558,17 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
                             <span className="text-[#5B6472]">Collaterals:</span>
                             <span className="font-bold text-[#101828]">{dist.collateralCount ?? 0}</span>
                           </div>
-                          <div className="flex justify-between">
-                            <span className="text-[#5B6472]">Exposure:</span>
-                            <span className="font-bold text-[#1F4E7A]">ETB {((dist.exposure ?? 0) / 1e6).toFixed(1)}M</span>
+                          <div className="flex justify-between gap-2 min-w-0">
+                            <span className="text-[#5B6472] shrink-0">Exposure:</span>
+                            <span className="font-bold text-[#1F4E7A] tabular-nums truncate">{formatCompactEtb(dist.exposure)}</span>
                           </div>
-                          <div className="flex justify-between">
-                            <span className="text-[#5B6472]">Active Cover:</span>
-                            <span className="font-bold text-emerald-700">ETB {((dist.activeInsurance ?? 0) / 1e6).toFixed(1)}M</span>
+                          <div className="flex justify-between gap-2 min-w-0">
+                            <span className="text-[#5B6472] shrink-0">Active Cover:</span>
+                            <span className="font-bold text-emerald-700 tabular-nums truncate">{formatCompactEtb(dist.activeInsurance)}</span>
                           </div>
-                          <div className="flex justify-between">
-                            <span className="text-[#5B6472]">Protection Gap:</span>
-                            <span className="font-bold text-red-600">ETB {((dist.insuranceGap ?? 0) / 1e6).toFixed(1)}M</span>
+                          <div className="flex justify-between gap-2 min-w-0">
+                            <span className="text-[#5B6472] shrink-0">Protection Gap:</span>
+                            <span className="font-bold text-red-600 tabular-nums truncate">{formatCompactEtb(dist.insuranceGap)}</span>
                           </div>
                         </div>
                       </div>

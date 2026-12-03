@@ -335,9 +335,7 @@ public class DashboardService {
         String normalizedReqBankingType = (reqBankingType != null && !reqBankingType.isBlank() && !reqBankingType.equalsIgnoreCase("ALL"))
                 ? reqBankingType.trim().toUpperCase()
                 : null;
-        scope.allowedBankingTypes = List.of("CONVENTIONAL", "IFB");
-        scope.effectiveBankingType = normalizedReqBankingType;
-        scope.lockedBankingType = false;
+        applyUserBankingTypeScope(scope, user, normalizedReqBankingType);
 
         switch (role) {
             case "EXEC":
@@ -366,19 +364,6 @@ public class DashboardService {
                 scope.isBankWide = false;
                 if (userAssignedSegments.isEmpty()) {
                     throw new org.springframework.security.access.AccessDeniedException("Access Denied: no business segment is assigned to user " + user.getUsername());
-                }
-                String userBt = user.getBankingType() != null ? user.getBankingType().trim().toUpperCase() : "ALL";
-                if ("CONVENTIONAL".equals(userBt) || "IFB".equals(userBt)) {
-                    scope.allowedBankingTypes = List.of(userBt);
-                    scope.lockedBankingType = true;
-                    if (normalizedReqBankingType != null && !normalizedReqBankingType.equalsIgnoreCase(userBt)) {
-                        throw new IllegalArgumentException("Access Denied: User is locked to banking type " + userBt + ", cannot access: " + normalizedReqBankingType);
-                    }
-                    scope.effectiveBankingType = userBt;
-                } else {
-                    scope.allowedBankingTypes = List.of("CONVENTIONAL", "IFB");
-                    scope.lockedBankingType = false;
-                    scope.effectiveBankingType = normalizedReqBankingType;
                 }
                 scope.allowedSegments = userAssignedSegments;
                 if (reqSegment != null && !reqSegment.equalsIgnoreCase("ALL")) {
@@ -409,7 +394,14 @@ public class DashboardService {
                 scope.scopeLevel = "DISTRICT";
                 scope.isBankWide = false;
                 scope.allowedSegments = userAssignedSegments.isEmpty() ? allSegments : userAssignedSegments;
-                scope.effectiveSegment = (reqSegment != null && !reqSegment.equalsIgnoreCase("ALL")) ? reqSegment : null;
+                if (reqSegment != null && !reqSegment.equalsIgnoreCase("ALL")) {
+                    if (scope.allowedSegments.stream().noneMatch(s -> isSegmentMatch(s, reqSegment))) {
+                        throw new IllegalArgumentException("Access Denied: User is not authorized for segment: " + reqSegment);
+                    }
+                    scope.effectiveSegment = reqSegment;
+                } else {
+                    scope.effectiveSegment = userAssignedSegments.size() == 1 ? userAssignedSegments.get(0) : null;
+                }
                 String resolvedDist = resolveDistrictForBranch(user.getBranch());
                 final String assignedDistrict = (user.getDistrict() != null && !user.getDistrict().isBlank())
                         ? user.getDistrict() : resolvedDist;
@@ -420,7 +412,7 @@ public class DashboardService {
                     throw new IllegalArgumentException("Access Denied: District Director is locked to district '" + assignedDistrict + "', cannot access district: " + reqDistrict);
                 }
                 scope.effectiveDistrict = assignedDistrict;
-                scope.lockedSegment = false;
+                scope.lockedSegment = userAssignedSegments.size() == 1;
                 scope.lockedDistrict = true;
 
                 if (reqBranch != null && !reqBranch.equalsIgnoreCase("ALL")) {
@@ -444,34 +436,6 @@ public class DashboardService {
                 break;
 
             case "BRMGR":
-                if (user.getBranch() == null || user.getBranch().isBlank()) {
-                    throw new org.springframework.security.access.AccessDeniedException("Access Denied: no branch assignment is configured for user " + user.getUsername());
-                }
-                if (reqBranch != null && !reqBranch.equalsIgnoreCase("ALL") && !reqBranch.equalsIgnoreCase(user.getBranch())) {
-                    throw new IllegalArgumentException("Access Denied: Branch user is locked to branch '" + user.getBranch() + "', cannot access branch: " + reqBranch);
-                }
-                scope.scopeLevel = "BRANCH";
-                scope.isBankWide = false;
-                scope.allowedSegments = allSegments; // Branch manager has multi-segment visibility within branch
-                scope.effectiveSegment = (reqSegment != null && !reqSegment.equalsIgnoreCase("ALL")) ? reqSegment : null;
-                scope.effectiveBranch = user.getBranch();
-                String brmgrDist = resolveDistrictForBranch(user.getBranch());
-                scope.effectiveDistrict = (brmgrDist != null && !brmgrDist.isBlank())
-                        ? brmgrDist : user.getDistrict();
-                scope.lockedSegment = false;
-                scope.lockedDistrict = true;
-                scope.lockedBranch = true;
-
-                auth.setRootLevel("BRANCH");
-                auth.setRootEntity(user.getBranch());
-                auth.setAllowedBranches(List.of(user.getBranch()));
-                auth.setAllowedSegments(allSegments);
-                auth.setAllowedDistricts(List.of(scope.effectiveDistrict));
-                auth.setLockedBranch(true);
-                auth.setLockedDistrict(true);
-                auth.setPermittedDrillLevels(Set.of("BRANCH", "CUSTOMER", "FACILITY", "COLLATERAL", "POLICY"));
-                break;
-
             case "RM":
             case "SRM":
             case "BRM":
@@ -482,51 +446,76 @@ public class DashboardService {
                     throw new org.springframework.security.access.AccessDeniedException("Access Denied: no branch assignment is configured for user " + user.getUsername());
                 }
                 if (reqBranch != null && !reqBranch.equalsIgnoreCase("ALL") && !reqBranch.equalsIgnoreCase(user.getBranch())) {
-                    throw new IllegalArgumentException("Access Denied: Relationship officer is locked to branch '" + user.getBranch() + "', cannot access branch: " + reqBranch);
+                    throw new IllegalArgumentException("Access Denied: Branch user is locked to branch '" + user.getBranch() + "', cannot access branch: " + reqBranch);
                 }
-                scope.scopeLevel = "PORTFOLIO";
+                scope.scopeLevel = "BRANCH";
                 scope.isBankWide = false;
-                scope.allowedSegments = allSegments;
-                scope.effectiveSegment = (reqSegment != null && !reqSegment.equalsIgnoreCase("ALL")) ? reqSegment : null;
+                scope.allowedSegments = userAssignedSegments.isEmpty() ? allSegments : userAssignedSegments;
+                if (reqSegment != null && !reqSegment.equalsIgnoreCase("ALL")) {
+                    if (scope.allowedSegments.stream().noneMatch(s -> isSegmentMatch(s, reqSegment))) {
+                        throw new IllegalArgumentException("Access Denied: User is not authorized for segment: " + reqSegment);
+                    }
+                    scope.effectiveSegment = reqSegment;
+                } else {
+                    scope.effectiveSegment = userAssignedSegments.size() == 1 ? userAssignedSegments.get(0) : null;
+                }
                 scope.effectiveBranch = user.getBranch();
-                String rmDist = resolveDistrictForBranch(user.getBranch());
-                scope.effectiveDistrict = (rmDist != null && !rmDist.isBlank()) ? rmDist : user.getDistrict();
-                scope.portfolioOwner = user.getFullName() != null ? user.getFullName() : user.getUsername();
-                scope.lockedSegment = false;
+                String branchDist = resolveDistrictForBranch(user.getBranch());
+                scope.effectiveDistrict = (branchDist != null && !branchDist.isBlank()) ? branchDist : user.getDistrict();
+                scope.portfolioOwner = null; // Branch/Segment/BankingType scope governs visibility
+                scope.lockedSegment = userAssignedSegments.size() == 1;
                 scope.lockedDistrict = true;
                 scope.lockedBranch = true;
 
-                auth.setRootLevel("PORTFOLIO");
-                auth.setRootEntity(scope.portfolioOwner);
+                auth.setRootLevel("BRANCH");
+                auth.setRootEntity(user.getBranch());
                 auth.setAllowedBranches(List.of(user.getBranch()));
-                auth.setAllowedPortfolioOwners(List.of(scope.portfolioOwner, user.getUsername()));
+                auth.setAllowedSegments(scope.allowedSegments);
+                auth.setAllowedDistricts(scope.effectiveDistrict != null && !scope.effectiveDistrict.isBlank()
+                        ? List.of(scope.effectiveDistrict) : Collections.emptyList());
+                auth.setLockedBranch(true);
+                auth.setLockedDistrict(true);
+                auth.setLockedSegment(scope.lockedSegment);
                 auth.setPermittedDrillLevels(Set.of("BRANCH", "CUSTOMER", "FACILITY", "COLLATERAL", "POLICY"));
                 break;
 
             default:
-                // Auditor, Compliance, Risk, Sysadmin: check organizational assignment
-                boolean isHo = user.getBranch() == null || "Head Office".equalsIgnoreCase(user.getBranch()) || "All Branches".equalsIgnoreCase(user.getBranch());
+                // Auditor, Compliance, Risk, Collateral Doc Officer, Sysadmin: check organizational assignment
+                boolean isHo = user.getBranch() == null || user.getBranch().isBlank()
+                        || "Head Office".equalsIgnoreCase(user.getBranch())
+                        || "All Branches".equalsIgnoreCase(user.getBranch());
                 scope.scopeLevel = isHo ? "BANK_WIDE" : "BRANCH";
                 scope.isBankWide = isHo;
-                scope.allowedSegments = allSegments;
-                scope.effectiveSegment = (reqSegment != null && !reqSegment.equalsIgnoreCase("ALL")) ? reqSegment : null;
-                scope.effectiveDistrict = (reqDistrict != null && !reqDistrict.equalsIgnoreCase("ALL")) ? reqDistrict : null;
+                scope.allowedSegments = userAssignedSegments.isEmpty() ? allSegments : userAssignedSegments;
+                if (reqSegment != null && !reqSegment.equalsIgnoreCase("ALL")) {
+                    if (scope.allowedSegments.stream().noneMatch(s -> isSegmentMatch(s, reqSegment))) {
+                        throw new IllegalArgumentException("Access Denied: User is not authorized for segment: " + reqSegment);
+                    }
+                    scope.effectiveSegment = reqSegment;
+                } else {
+                    scope.effectiveSegment = userAssignedSegments.size() == 1 ? userAssignedSegments.get(0) : null;
+                }
+                scope.effectiveDistrict = isHo
+                        ? ((reqDistrict != null && !reqDistrict.equalsIgnoreCase("ALL")) ? reqDistrict : null)
+                        : ((resolveDistrictForBranch(user.getBranch()) != null) ? resolveDistrictForBranch(user.getBranch()) : user.getDistrict());
                 scope.effectiveBranch = isHo ? ((reqBranch != null && !reqBranch.equalsIgnoreCase("ALL")) ? reqBranch : null) : user.getBranch();
-                scope.lockedSegment = false;
+                scope.lockedSegment = userAssignedSegments.size() == 1;
                 scope.lockedDistrict = !isHo;
                 scope.lockedBranch = !isHo;
 
                 auth.setRootLevel(isHo ? "BANK" : "BRANCH");
                 auth.setRootEntity(isHo ? "Bank-Wide" : user.getBranch());
                 auth.setBankWide(isHo);
-                auth.setAllowedSegments(allSegments);
+                auth.setAllowedSegments(scope.allowedSegments);
                 String defDist = resolveDistrictForBranch(user.getBranch());
                 String safeDist = (defDist != null && !defDist.isBlank()) ? defDist : user.getDistrict();
                 auth.setAllowedDistricts(isHo ? allDistrictNames
                         : (safeDist == null ? Collections.emptyList() : List.of(safeDist)));
                 auth.setAllowedBranches(isHo ? allBranchNames
                         : (user.getBranch() == null ? Collections.emptyList() : List.of(user.getBranch())));
-                auth.setPermittedDrillLevels(Set.of("BANK", "SEGMENT", "DISTRICT", "AREA", "BRANCH", "CUSTOMER", "FACILITY", "COLLATERAL", "POLICY"));
+                auth.setPermittedDrillLevels(isHo
+                        ? Set.of("BANK", "SEGMENT", "DISTRICT", "AREA", "BRANCH", "CUSTOMER", "FACILITY", "COLLATERAL", "POLICY")
+                        : Set.of("BRANCH", "CUSTOMER", "FACILITY", "COLLATERAL", "POLICY"));
                 break;
         }
 
@@ -534,6 +523,22 @@ public class DashboardService {
         scope.allowedDistricts = auth.getAllowedDistricts() != null ? auth.getAllowedDistricts() : Collections.emptyList();
         scope.allowedBranches = auth.getAllowedBranches() != null ? auth.getAllowedBranches() : Collections.emptyList();
         return scope;
+    }
+
+    private void applyUserBankingTypeScope(ResolvedScope scope, User user, String normalizedReqBankingType) {
+        String userBt = user.getBankingType() != null ? user.getBankingType().trim().toUpperCase() : "ALL";
+        if ("CONVENTIONAL".equals(userBt) || "IFB".equals(userBt)) {
+            scope.allowedBankingTypes = List.of(userBt);
+            scope.lockedBankingType = true;
+            if (normalizedReqBankingType != null && !normalizedReqBankingType.equalsIgnoreCase(userBt)) {
+                throw new IllegalArgumentException("Access Denied: User is locked to banking type " + userBt + ", cannot access: " + normalizedReqBankingType);
+            }
+            scope.effectiveBankingType = userBt;
+        } else {
+            scope.allowedBankingTypes = List.of("CONVENTIONAL", "IFB");
+            scope.lockedBankingType = false;
+            scope.effectiveBankingType = normalizedReqBankingType;
+        }
     }
 
     public DashboardAuthorizationScope resolveAuthorizationScope(String userId, String reqSegment, String reqDistrict, String reqBranch) {
@@ -683,7 +688,33 @@ public class DashboardService {
         public Map<String, List<InsurancePolicy>> policiesByCollateralId = new HashMap<>();
         public Map<String, List<OwnershipDocument>> documentsByCollateralId = new HashMap<>();
         public Map<String, EffectiveInsuranceService.CollateralProtectionResult> evaluationsByCollateralId = new HashMap<>();
+        public Map<String, Set<String>> customerSegmentsByKey = new HashMap<>();
         public LocalDate currentDate;
+    }
+
+    private Set<String> getCustomerEffectiveSegments(Customer c, ScopedDataset ds) {
+        Set<String> segs = new LinkedHashSet<>();
+        if (ds != null && ds.customerSegmentsByKey != null) {
+            if (c.getId() != null) {
+                Set<String> byId = ds.customerSegmentsByKey.get(c.getId().trim().toUpperCase(Locale.ROOT));
+                if (byId != null) segs.addAll(byId);
+            }
+            if (c.getCif() != null) {
+                Set<String> byCif = ds.customerSegmentsByKey.get(c.getCif().trim().toUpperCase(Locale.ROOT));
+                if (byCif != null) segs.addAll(byCif);
+            }
+        }
+        if (segs.isEmpty() && c.getSegment() != null && !c.getSegment().isBlank()) {
+            segs.add(c.getSegment().trim());
+        }
+        return segs;
+    }
+
+    private boolean customerMatchesSegment(Customer c, String targetSegment, ScopedDataset ds) {
+        if (targetSegment == null || targetSegment.isBlank() || "ALL".equalsIgnoreCase(targetSegment)) return true;
+        Set<String> segs = getCustomerEffectiveSegments(c, ds);
+        if (segs.isEmpty()) return false;
+        return segs.stream().anyMatch(s -> isSegmentMatch(targetSegment, s));
     }
 
     /**
@@ -723,10 +754,25 @@ public class DashboardService {
             if (f.getId() != null) ds.facilityById.put(f.getId(), f);
             if (f.getLoanReference() != null) ds.facilityById.put(f.getLoanReference(), f);
             if (f.getLineCode() != null) ds.facilityById.put(f.getLineCode(), f);
+            if (f.getCustomerId() != null && !f.getCustomerId().isBlank() && f.getSegment() != null && !f.getSegment().isBlank()) {
+                ds.customerSegmentsByKey
+                        .computeIfAbsent(f.getCustomerId().trim().toUpperCase(Locale.ROOT), k -> new LinkedHashSet<>())
+                        .add(f.getSegment().trim());
+            }
         });
         allCustomers.forEach(c -> {
             if (c.getCif() != null) ds.customerByCif.put(c.getCif(), c);
             if (c.getId() != null) ds.customerByCif.put(c.getId(), c);
+            if (c.getId() != null && c.getCif() != null) {
+                Set<String> fromCif = ds.customerSegmentsByKey.get(c.getCif().trim().toUpperCase(Locale.ROOT));
+                Set<String> fromId = ds.customerSegmentsByKey.get(c.getId().trim().toUpperCase(Locale.ROOT));
+                if (fromCif != null && !fromCif.isEmpty()) {
+                    ds.customerSegmentsByKey.computeIfAbsent(c.getId().trim().toUpperCase(Locale.ROOT), k -> new LinkedHashSet<>()).addAll(fromCif);
+                }
+                if (fromId != null && !fromId.isEmpty()) {
+                    ds.customerSegmentsByKey.computeIfAbsent(c.getCif().trim().toUpperCase(Locale.ROOT), k -> new LinkedHashSet<>()).addAll(fromId);
+                }
+            }
         });
 
         ds.collaterals = allCollaterals.stream().filter(c -> {
@@ -904,9 +950,10 @@ public class DashboardService {
             }
 
             if (scope.effectiveSegment != null && !scope.effectiveSegment.equalsIgnoreCase("ALL")) {
-                if (c.getSegment() != null && !isSegmentMatch(c.getSegment(), scope.effectiveSegment)) return false;
+                if (!customerMatchesSegment(c, scope.effectiveSegment, ds)) return false;
             } else if (!scope.allowedSegments.isEmpty()) {
-                if (c.getSegment() != null && scope.allowedSegments.stream().noneMatch(s -> isSegmentMatch(s, c.getSegment()))) return false;
+                Set<String> custSegs = getCustomerEffectiveSegments(c, ds);
+                if (!custSegs.isEmpty() && scope.allowedSegments.stream().noneMatch(s -> custSegs.stream().anyMatch(cs -> isSegmentMatch(s, cs)))) return false;
             }
 
             if (scope.effectiveDistrict != null && !scope.effectiveDistrict.equalsIgnoreCase("ALL")) {
@@ -3172,7 +3219,7 @@ public class DashboardService {
             for (String seg : canonicalSegments) {
                 List<Collateral> sColls = btColls.stream().filter(c -> isSegmentMatch(seg, c.getOwningSegment())).toList();
                 List<LoanAccount> sFacs = btFacs.stream().filter(f -> isSegmentMatch(seg, f.getSegment())).toList();
-                List<Customer> sCusts = btCusts.stream().filter(c -> isSegmentMatch(seg, c.getSegment())).toList();
+                List<Customer> sCusts = btCusts.stream().filter(c -> customerMatchesSegment(c, seg, ds)).toList();
                 BigDecimal sExp = sFacs.stream().map(f -> BigDecimal.valueOf(f.getOutstandingBalance())).reduce(BigDecimal.ZERO, BigDecimal::add);
                 BigDecimal sVal = sColls.stream().map(c -> BigDecimal.valueOf(c.getValuationAmount())).reduce(BigDecimal.ZERO, BigDecimal::add);
                 BigDecimal sReq = BigDecimal.ZERO;
@@ -3271,7 +3318,7 @@ public class DashboardService {
                     .toList();
 
             List<Customer> segCusts = ds.customers.stream()
-                    .filter(c -> isSegmentMatch(seg, c.getSegment()))
+                    .filter(c -> customerMatchesSegment(c, seg, ds))
                     .toList();
 
             List<InsurancePolicy> segPols = ds.policies.stream()
