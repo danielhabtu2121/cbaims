@@ -42,4 +42,7 @@ public interface LoanAccountRepository extends JpaRepository<LoanAccount, String
             @Param("applyBranchFilter") boolean applyBranchFilter,
             @Param("branches") Collection<String> branches,
             Pageable pageable);
+
+    @Query("SELECT l.customerId, COUNT(l) FROM LoanAccount l WHERE l.customerId IN :custKeys GROUP BY l.customerId")
+    List<Object[]> countByCustomerKeys(@Param("custKeys") Collection<String> custKeys);
 }

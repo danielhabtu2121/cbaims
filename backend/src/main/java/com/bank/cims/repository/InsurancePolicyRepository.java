@@ -27,4 +27,7 @@ public interface InsurancePolicyRepository extends JpaRepository<InsurancePolicy
     List<InsurancePolicy> findByRenewedFromPolicyId(String renewedFromPolicyId);
     List<InsurancePolicy> findByInsurerId(String insurerId);
     List<InsurancePolicy> findByLoanAccountId(String loanAccountId);
+
+    @org.springframework.data.jpa.repository.Query("SELECT p.customerId, COUNT(p) FROM InsurancePolicy p WHERE p.customerId IN :custKeys GROUP BY p.customerId")
+    List<Object[]> countByCustomerKeys(@org.springframework.data.repository.query.Param("custKeys") Collection<String> custKeys);
 }

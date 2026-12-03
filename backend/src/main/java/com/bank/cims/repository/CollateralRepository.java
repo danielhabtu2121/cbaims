@@ -54,4 +54,7 @@ public interface CollateralRepository extends JpaRepository<Collateral, String> 
             @Param("applyBranchFilter") boolean applyBranchFilter,
             @Param("branches") Collection<String> branches,
             Pageable pageable);
+
+    @Query("SELECT c.customerId, COUNT(c) FROM Collateral c WHERE c.customerId IN :custKeys GROUP BY c.customerId")
+    List<Object[]> countByCustomerKeys(@Param("custKeys") Collection<String> custKeys);
 }

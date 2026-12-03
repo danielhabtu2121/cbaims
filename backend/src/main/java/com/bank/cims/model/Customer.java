@@ -199,4 +199,22 @@ public class Customer {
 
     public String getBankingType() { return bankingType != null && !bankingType.isBlank() ? bankingType : "CONVENTIONAL"; }
     public void setBankingType(String bankingType) { this.bankingType = bankingType; }
+
+    @Transient
+    private Integer linkedFacilityCount;
+
+    @Transient
+    private Integer linkedCollateralCount;
+
+    @Transient
+    private Integer activePolicyCount;
+
+    public Integer getLinkedFacilityCount() { return linkedFacilityCount; }
+    public void setLinkedFacilityCount(Integer linkedFacilityCount) { this.linkedFacilityCount = linkedFacilityCount; }
+
+    public Integer getLinkedCollateralCount() { return linkedCollateralCount; }
+    public void setLinkedCollateralCount(Integer linkedCollateralCount) { this.linkedCollateralCount = linkedCollateralCount; }
+
+    public Integer getActivePolicyCount() { return activePolicyCount; }
+    public void setActivePolicyCount(Integer activePolicyCount) { this.activePolicyCount = activePolicyCount; }
 }

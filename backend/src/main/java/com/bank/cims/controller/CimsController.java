@@ -52,6 +52,9 @@ public class CimsController {
     private LoanCollateralLinkRepository loanCollateralLinkRepository;
 
     @Autowired
+    private InsurancePolicyRepository insurancePolicyRepository;
+
+    @Autowired
     private com.bank.cims.service.InsuranceRequirementService insuranceRequirementService;
 
     @Autowired
@@ -153,9 +156,40 @@ public class CimsController {
         PagedScope pScope = resolvePagedScope(request, segment);
         String q = (search != null && !search.isBlank()) ? search.trim() : null;
         int safeSize = Math.min(Math.max(size, 1), 200);
-        return ResponseEntity.ok(customerRepository.findPaged(
+        Page<Customer> result = customerRepository.findPaged(
                 q, pScope.segment(), pScope.applyBranchFilter(), pScope.branches(),
-                PageRequest.of(Math.max(page, 0), safeSize)));
+                PageRequest.of(Math.max(page, 0), safeSize));
+        List<Customer> items = result.getContent();
+        if (!items.isEmpty()) {
+            java.util.Set<String> custKeys = new java.util.HashSet<>();
+            for (Customer c : items) {
+                if (c.getId() != null && !c.getId().isBlank()) custKeys.add(c.getId());
+                if (c.getCif() != null && !c.getCif().isBlank()) custKeys.add(c.getCif());
+            }
+            if (!custKeys.isEmpty()) {
+                Map<String, Integer> facCounts = new java.util.HashMap<>();
+                for (Object[] row : loanAccountRepository.countByCustomerKeys(custKeys)) {
+                    if (row[0] != null && row[1] != null) facCounts.put(row[0].toString(), ((Number) row[1]).intValue());
+                }
+                Map<String, Integer> colCounts = new java.util.HashMap<>();
+                for (Object[] row : collateralRepository.countByCustomerKeys(custKeys)) {
+                    if (row[0] != null && row[1] != null) colCounts.put(row[0].toString(), ((Number) row[1]).intValue());
+                }
+                Map<String, Integer> polCounts = new java.util.HashMap<>();
+                for (Object[] row : insurancePolicyRepository.countByCustomerKeys(custKeys)) {
+                    if (row[0] != null && row[1] != null) polCounts.put(row[0].toString(), ((Number) row[1]).intValue());
+                }
+                for (Customer c : items) {
+                    int fc = facCounts.getOrDefault(c.getId(), 0) + (c.getCif() != null && !c.getCif().equals(c.getId()) ? facCounts.getOrDefault(c.getCif(), 0) : 0);
+                    int cc = colCounts.getOrDefault(c.getId(), 0) + (c.getCif() != null && !c.getCif().equals(c.getId()) ? colCounts.getOrDefault(c.getCif(), 0) : 0);
+                    int pc = polCounts.getOrDefault(c.getId(), 0) + (c.getCif() != null && !c.getCif().equals(c.getId()) ? polCounts.getOrDefault(c.getCif(), 0) : 0);
+                    c.setLinkedFacilityCount(fc);
+                    c.setLinkedCollateralCount(cc);
+                    c.setActivePolicyCount(pc);
+                }
+            }
+        }
+        return ResponseEntity.ok(result);
     }
 
     @GetMapping("/facilities/paged")
