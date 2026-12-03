@@ -93,7 +93,7 @@ public class DashboardService {
 
     private static final DateTimeFormatter DATE_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd");
     private static final DateTimeFormatter DISPLAY_DT_FMT = DateTimeFormatter.ofPattern("dd MMM yyyy HH:mm");
-    private static final long DASHBOARD_CACHE_TTL_MS = 60_000L;
+    private static final long DASHBOARD_CACHE_TTL_MS = 300_000L;
 
     private static class CachedValue<T> {
         final T value;
@@ -105,16 +105,78 @@ public class DashboardService {
         boolean isValid() { return System.currentTimeMillis() < expiresAt; }
     }
 
+    private static class RawBankSnapshot {
+        List<Collateral> collaterals;
+        List<Customer> customers;
+        List<LoanAccount> facilities;
+        List<LoanCollateralLink> links;
+        List<InsurancePolicy> policies;
+        List<OwnershipDocument> docs;
+        List<CimsException> exceptions;
+        List<WorkflowTask> tasks;
+    }
+
+    private volatile CachedValue<RawBankSnapshot> rawSnapshotCache;
+    private final Object rawSnapshotLock = new Object();
+
     private final java.util.concurrent.ConcurrentHashMap<String, CachedValue<DashboardSummaryDto>> summaryCache = new java.util.concurrent.ConcurrentHashMap<>();
     private final java.util.concurrent.ConcurrentHashMap<String, CachedValue<DashboardChartDataDto>> chartsCache = new java.util.concurrent.ConcurrentHashMap<>();
     private final java.util.concurrent.ConcurrentHashMap<String, CachedValue<Map<String, Object>>> hierarchyCache = new java.util.concurrent.ConcurrentHashMap<>();
     private final java.util.concurrent.ConcurrentHashMap<String, CachedValue<ScopedDataset>> datasetCache = new java.util.concurrent.ConcurrentHashMap<>();
 
     public void invalidateCache() {
+        rawSnapshotCache = null;
         summaryCache.clear();
         chartsCache.clear();
         hierarchyCache.clear();
         datasetCache.clear();
+    }
+
+    @org.springframework.context.event.EventListener(org.springframework.boot.context.event.ApplicationReadyEvent.class)
+    public void warmUpCacheOnStartup() {
+        java.util.concurrent.CompletableFuture.runAsync(() -> {
+            try {
+                getOrLoadRawSnapshot();
+            } catch (Exception ignored) {}
+        });
+    }
+
+    private RawBankSnapshot getOrLoadRawSnapshot() {
+        CachedValue<RawBankSnapshot> snap = rawSnapshotCache;
+        if (snap != null && snap.isValid()) {
+            return snap.value;
+        }
+        synchronized (rawSnapshotLock) {
+            snap = rawSnapshotCache;
+            if (snap != null && snap.isValid()) {
+                return snap.value;
+            }
+            RawBankSnapshot raw = new RawBankSnapshot();
+            raw.collaterals = collateralRepository.findAll();
+            raw.customers = customerRepository.findAll();
+            raw.facilities = loanAccountRepository.findAll();
+            raw.links = loanCollateralLinkRepository.findAll();
+            raw.policies = insurancePolicyRepository.findAll();
+            raw.docs = ownershipDocumentRepository.findAllSummaries().stream().map(s -> {
+                OwnershipDocument d = new OwnershipDocument();
+                d.setId(s.getId());
+                d.setEntityType(s.getEntityType());
+                d.setEntityId(s.getEntityId());
+                d.setCollateralId(s.getCollateralId());
+                d.setName(s.getName());
+                d.setType(s.getType());
+                d.setVerificationStatus(s.getVerificationStatus());
+                d.setStatus(s.getStatus());
+                d.setExpiryDate(s.getExpiryDate());
+                d.setVersion(s.getVersion());
+                d.setLatest(s.isLatest());
+                return d;
+            }).toList();
+            raw.exceptions = cimsExceptionRepository.findAll();
+            raw.tasks = workflowTaskRepository.findAll();
+            rawSnapshotCache = new CachedValue<>(raw, DASHBOARD_CACHE_TTL_MS);
+            return raw;
+        }
     }
 
     private String currentRequestedBankingType() {
@@ -646,69 +708,16 @@ public class DashboardService {
         ScopedDataset ds = new ScopedDataset();
         ds.currentDate = getCurrentSystemDate();
 
-        // 1. Scoped entity retrieval
-        List<Collateral> allCollaterals;
-        List<Customer> allCustomers;
-        List<LoanAccount> allFacilities;
-
-        if (scope.effectiveBranch != null && !scope.effectiveBranch.equalsIgnoreCase("ALL")) {
-            allCollaterals = collateralRepository.findByBranch(scope.effectiveBranch);
-            allCustomers = customerRepository.findByBranch(scope.effectiveBranch);
-            allFacilities = loanAccountRepository.findByBranch(scope.effectiveBranch);
-        } else if (scope.effectiveDistrict != null && !scope.effectiveDistrict.equalsIgnoreCase("ALL")) {
-            List<String> brs = branchRepository.findAll().stream()
-                    .filter(b -> isBranchInDistrict(b.getName(), scope.effectiveDistrict))
-                    .map(Branch::getName)
-                    .toList();
-            allCollaterals = brs.isEmpty() ? Collections.emptyList() : collateralRepository.findByBranchIn(brs);
-            allCustomers = brs.isEmpty() ? Collections.emptyList() : customerRepository.findByBranchIn(brs);
-            allFacilities = brs.isEmpty() ? Collections.emptyList() : loanAccountRepository.findByBranchIn(brs);
-        } else if (scope.effectiveSegment != null && !scope.effectiveSegment.equalsIgnoreCase("ALL")) {
-            allCollaterals = collateralRepository.findByOwningSegment(scope.effectiveSegment);
-            allCustomers = customerRepository.findBySegment(scope.effectiveSegment);
-            allFacilities = loanAccountRepository.findBySegment(scope.effectiveSegment);
-        } else {
-            allCollaterals = collateralRepository.findAll();
-            allCustomers = customerRepository.findAll();
-            allFacilities = loanAccountRepository.findAll();
-        }
-
-        List<LoanCollateralLink> allLinks;
-        if ((scope.effectiveBranch != null && !scope.effectiveBranch.equalsIgnoreCase("ALL"))
-                || (scope.effectiveDistrict != null && !scope.effectiveDistrict.equalsIgnoreCase("ALL"))
-                || (scope.effectiveSegment != null && !scope.effectiveSegment.equalsIgnoreCase("ALL"))) {
-            if (allCollaterals.isEmpty()) {
-                allLinks = Collections.emptyList();
-            } else if (allCollaterals.size() <= 5000) {
-                List<String> colIds = allCollaterals.stream().map(Collateral::getId).filter(Objects::nonNull).toList();
-                allLinks = colIds.isEmpty() ? Collections.emptyList() : loanCollateralLinkRepository.findByCollateralIdIn(colIds);
-            } else {
-                allLinks = loanCollateralLinkRepository.findAll();
-            }
-        } else {
-            allLinks = loanCollateralLinkRepository.findAll();
-        }
-        List<InsurancePolicy> allPolicies = insurancePolicyRepository.findAll();
-
-        // High-scale optimization: load lightweight document summaries without base64 binary fileContent
-        List<OwnershipDocument> allDocs = ownershipDocumentRepository.findAllSummaries().stream().map(s -> {
-            OwnershipDocument d = new OwnershipDocument();
-            d.setId(s.getId());
-            d.setEntityType(s.getEntityType());
-            d.setEntityId(s.getEntityId());
-            d.setCollateralId(s.getCollateralId());
-            d.setName(s.getName());
-            d.setType(s.getType());
-            d.setVerificationStatus(s.getVerificationStatus());
-            d.setStatus(s.getStatus());
-            d.setExpiryDate(s.getExpiryDate());
-            d.setVersion(s.getVersion());
-            d.setLatest(s.isLatest());
-            return d;
-        }).toList();
-
-        List<CimsException> allExceptions = cimsExceptionRepository.findAll();
-        List<WorkflowTask> allTasks = workflowTaskRepository.findAll();
+        // 1. Scoped entity retrieval (reuses shared in-memory RawBankSnapshot across all users)
+        RawBankSnapshot raw = getOrLoadRawSnapshot();
+        List<Collateral> allCollaterals = raw.collaterals;
+        List<Customer> allCustomers = raw.customers;
+        List<LoanAccount> allFacilities = raw.facilities;
+        List<LoanCollateralLink> allLinks = raw.links;
+        List<InsurancePolicy> allPolicies = raw.policies;
+        List<OwnershipDocument> allDocs = raw.docs;
+        List<CimsException> allExceptions = raw.exceptions;
+        List<WorkflowTask> allTasks = raw.tasks;
 
         allFacilities.forEach(f -> {
             if (f.getId() != null) ds.facilityById.put(f.getId(), f);
@@ -2367,14 +2376,7 @@ public class DashboardService {
             boolean sharedAcrossSegments = segments.size() > 1;
 
             if (sharedAcrossFacilities || sharedAcrossSegments) {
-                EffectiveInsuranceService.CollateralProtectionResult eval = effectiveInsuranceService.evaluateCollateral(
-                        col,
-                        links,
-                        linkedFacs,
-                        ds.policiesByCollateralId.getOrDefault(col.getId(), Collections.emptyList()),
-                        ds.currentDate,
-                        ds.linksByFacilityId
-                );
+                EffectiveInsuranceService.CollateralProtectionResult eval = getOrEvaluateCollateral(col, ds);
 
                 Map<String, Object> item = new LinkedHashMap<>();
                 item.put("collateralId", col.getId());
@@ -2412,6 +2414,9 @@ public class DashboardService {
                 item.put("branch", col.getBranch());
                 item.put("insuranceStatus", col.getInsuranceStatus() != null ? col.getInsuranceStatus() : eval.adequacyStatus);
                 sharedList.add(item);
+                if (sharedList.size() >= 200) {
+                    break;
+                }
             }
         }
         return sharedList;

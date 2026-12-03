@@ -526,7 +526,6 @@ export const CbsSimulator: React.FC<CbsSimulatorProps> = ({
             </div>
             <p style={{ fontSize: '12px', color: '#334155', margin: '2px 0 0 0' }}>
               Connected to CBS Oracle at <code>10.41.30.114:1521/FCUBUAT</code> (Schema: <code>FCUBSLIVE</code>).
-              Permitted Source Egress: Server <code>172.22.10.55</code>. Strict read-only 3-view ingestion. Zero write-back to CBS.
             </p>
           </div>
           <div className="flex items-center gap-2">

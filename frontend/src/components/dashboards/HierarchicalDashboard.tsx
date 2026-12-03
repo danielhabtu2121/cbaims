@@ -267,18 +267,12 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
 
   const renderBankingTypeCards = (bankingTypes: any[], context: 'BANK' | 'DISTRICT' | 'BRANCH') => {
     if (!bankingTypes || bankingTypes.length === 0) return null;
-    const activeCard = bankingTypes.find((b: any) => b.bankingType === expandedBankingType);
     return (
       <div className="space-y-4">
         <div className="flex items-center justify-between flex-wrap gap-2">
-          <div>
-            <h3 className="text-base font-bold text-[#101828]">
-              Banking Classification ({context === 'BANK' ? 'Bank-Wide' : context === 'DISTRICT' ? 'District' : 'Branch'})
-            </h3>
-            <p className="text-xs text-[#5B6472]">
-              Select Conventional or IFB to inspect its Corporate, MSME, and Retail portfolios
-            </p>
-          </div>
+          <h3 className="text-base font-bold text-[#101828]">
+            {context === 'BANK' ? 'Banking Classification' : context === 'DISTRICT' ? 'District Banking Classification' : 'Branch Banking Classification'}
+          </h3>
           {selectedBankingType !== 'ALL' && (
             <button
               onClick={() => {
@@ -287,12 +281,12 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
               }}
               className="text-xs font-semibold px-3 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700"
             >
-              Show Both (Conventional & IFB)
+              Show All
             </button>
           )}
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           {bankingTypes.map((bt: any) => {
             const isIfb = bt.bankingType === 'IFB';
             const isSelected = expandedBankingType === bt.bankingType || selectedBankingType === bt.bankingType;
@@ -300,101 +294,93 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
             return (
               <div
                 key={bt.bankingType}
-                onClick={() => {
-                  const next = expandedBankingType === bt.bankingType ? null : bt.bankingType;
-                  setExpandedBankingType(next);
-                  setSelectedBankingType(next || 'ALL');
-                }}
-                className={`bg-white border-2 rounded-xl p-5 shadow-xs hover:shadow-md cursor-pointer transition-all ${
+                className={`bg-white border-2 rounded-xl p-5 shadow-xs transition-all space-y-4 ${
                   isSelected
                     ? isIfb
                       ? 'border-emerald-500 ring-2 ring-emerald-100'
                       : 'border-[#2C6295] ring-2 ring-blue-100'
-                    : 'border-[#E2E8F0] hover:border-[#3E7AB0]'
+                    : 'border-[#E2E8F0]'
                 }`}
               >
-                <div className="flex items-center justify-between mb-2">
-                  <span className={`text-xs font-extrabold uppercase tracking-wider px-2.5 py-1 rounded-full ${
-                    isIfb ? 'bg-emerald-100 text-emerald-800' : 'bg-[#EFF5FB] text-[#1F4E7A]'
-                  }`}>
-                    {bt.bankingType}
-                  </span>
-                  <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-800 border border-slate-200">
-                    {comp}% Covered
-                  </span>
+                <div
+                  onClick={() => {
+                    const next = selectedBankingType === bt.bankingType ? 'ALL' : bt.bankingType;
+                    setExpandedBankingType(next === 'ALL' ? null : next);
+                    setSelectedBankingType(next);
+                  }}
+                  className="cursor-pointer"
+                >
+                  <div className="flex items-center justify-between mb-2">
+                    <span className={`text-xs font-extrabold uppercase tracking-wider px-2.5 py-1 rounded-full ${
+                      isIfb ? 'bg-emerald-100 text-emerald-800' : 'bg-[#EFF5FB] text-[#1F4E7A]'
+                    }`}>
+                      {bt.bankingType}
+                    </span>
+                    <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-800 border border-slate-200">
+                      {comp}% Covered
+                    </span>
+                  </div>
+                  <h4 className="font-extrabold text-lg text-[#101828] mt-1">{bt.label}</h4>
+                  <div className="mt-3 grid grid-cols-2 gap-2 text-xs">
+                    <div>
+                      <span className="text-[#5B6472]">Exposure:</span>{' '}
+                      <strong className="text-[#1F4E7A]">ETB {((bt.exposure ?? 0) / 1e6).toFixed(1)}M</strong>
+                    </div>
+                    <div>
+                      <span className="text-[#5B6472]">Collateral Value:</span>{' '}
+                      <strong className="text-[#101828]">ETB {((bt.collateralValue ?? 0) / 1e6).toFixed(1)}M</strong>
+                    </div>
+                    <div>
+                      <span className="text-[#5B6472]">Active Cover:</span>{' '}
+                      <strong className="text-emerald-700">ETB {((bt.activeInsurance ?? 0) / 1e6).toFixed(1)}M</strong>
+                    </div>
+                    <div>
+                      <span className="text-[#5B6472]">Insurance Gap:</span>{' '}
+                      <strong className="text-red-600">ETB {((bt.insuranceGap ?? 0) / 1e6).toFixed(1)}M</strong>
+                    </div>
+                    <div className="col-span-2 pt-1 border-t border-slate-100 flex justify-between text-[11px]">
+                      <span className="text-[#5B6472]">Customers / Collaterals:</span>
+                      <span className="font-semibold text-slate-700">{bt.customerCount ?? 0} / {bt.collateralCount ?? 0}</span>
+                    </div>
+                  </div>
                 </div>
-                <h4 className="font-extrabold text-lg text-[#101828] mt-1">{bt.label}</h4>
-                <div className="mt-3 grid grid-cols-2 gap-2 text-xs">
-                  <div>
-                    <span className="text-[#5B6472]">Exposure:</span>{' '}
-                    <strong className="text-[#1F4E7A]">ETB {((bt.exposure ?? 0) / 1e6).toFixed(1)}M</strong>
+
+                {bt.segments && bt.segments.length > 0 && (
+                  <div className="pt-3 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    {bt.segments.map((seg: any) => (
+                      <div
+                        key={`${bt.bankingType}-${seg.segmentName}`}
+                        onClick={() => drillToSegment(seg.segmentName, bt.bankingType)}
+                        className="bg-slate-50/80 hover:bg-[#EFF5FB]/60 border border-[#E2E8F0] hover:border-[#2C6295] rounded-lg p-3 cursor-pointer transition-all group"
+                      >
+                        <div className="flex items-center justify-between mb-1.5">
+                          <span className="font-bold text-xs text-[#101828] group-hover:text-[#2C6295] truncate">
+                            {seg.segmentName}
+                          </span>
+                          <ChevronRight className="w-3.5 h-3.5 text-slate-400 group-hover:text-[#2C6295] shrink-0" />
+                        </div>
+                        <div className="space-y-1 text-[11px] text-[#5B6472]">
+                          <div className="flex justify-between">
+                            <span>Exposure:</span>
+                            <strong className="text-[#1F4E7A]">ETB {((seg.exposure ?? 0) / 1e6).toFixed(1)}M</strong>
+                          </div>
+                          <div className="flex justify-between">
+                            <span>Cover:</span>
+                            <strong className="text-emerald-700">{seg.compliancePct ?? 0}%</strong>
+                          </div>
+                          <div className="flex justify-between">
+                            <span>Cust / Col:</span>
+                            <strong className="text-slate-700">{seg.customerCount ?? 0} / {seg.collateralCount ?? 0}</strong>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
                   </div>
-                  <div>
-                    <span className="text-[#5B6472]">Collateral Value:</span>{' '}
-                    <strong className="text-[#101828]">ETB {((bt.collateralValue ?? 0) / 1e6).toFixed(1)}M</strong>
-                  </div>
-                  <div>
-                    <span className="text-[#5B6472]">Active Cover:</span>{' '}
-                    <strong className="text-emerald-700">ETB {((bt.activeInsurance ?? 0) / 1e6).toFixed(1)}M</strong>
-                  </div>
-                  <div>
-                    <span className="text-[#5B6472]">Insurance Gap:</span>{' '}
-                    <strong className="text-red-600">ETB {((bt.insuranceGap ?? 0) / 1e6).toFixed(1)}M</strong>
-                  </div>
-                  <div className="col-span-2 pt-1 border-t border-slate-100 flex justify-between text-[11px]">
-                    <span className="text-[#5B6472]">Customers / Collaterals:</span>
-                    <span className="font-semibold text-slate-700">{bt.customerCount ?? 0} / {bt.collateralCount ?? 0}</span>
-                  </div>
-                </div>
-                <div className="mt-3 pt-2 border-t border-slate-100 flex items-center justify-between text-xs font-bold text-[#2C6295]">
-                  <span>{isSelected ? 'Viewing Corporate / MSME / Retail Breakdown' : 'Click to view Corporate, MSME & Retail'}</span>
-                  <ChevronRight className="w-4 h-4" />
-                </div>
+                )}
               </div>
             );
           })}
         </div>
-
-        {activeCard && activeCard.segments && (
-          <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3">
-            <div className="flex items-center justify-between">
-              <h4 className="text-sm font-bold text-[#101828]">
-                {activeCard.label} — Business Segments (Corporate, MSME, Retail)
-              </h4>
-              <span className="text-[11px] font-semibold text-slate-500">
-                Strictly isolated to {activeCard.bankingType} customers & loans
-              </span>
-            </div>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-              {activeCard.segments.map((seg: any) => (
-                <div
-                  key={`${activeCard.bankingType}-${seg.segmentName}`}
-                  onClick={() => drillToSegment(seg.segmentName, activeCard.bankingType)}
-                  className="bg-white border border-[#E2E8F0] hover:border-[#2C6295] rounded-lg p-4 cursor-pointer transition-all shadow-xs hover:shadow-sm"
-                >
-                  <div className="flex items-center justify-between mb-1">
-                    <span className="font-bold text-sm text-[#101828]">{seg.segmentName}</span>
-                    <span className="text-[11px] font-bold text-[#1F4E7A]">{seg.compliancePct ?? 0}%</span>
-                  </div>
-                  <div className="space-y-1 text-xs text-[#5B6472] mt-2">
-                    <div className="flex justify-between">
-                      <span>Exposure:</span>
-                      <strong className="text-[#1F4E7A]">ETB {((seg.exposure ?? 0) / 1e6).toFixed(1)}M</strong>
-                    </div>
-                    <div className="flex justify-between">
-                      <span>Active Cover:</span>
-                      <strong className="text-emerald-700">ETB {((seg.activeInsurance ?? 0) / 1e6).toFixed(1)}M</strong>
-                    </div>
-                    <div className="flex justify-between">
-                      <span>Customers / Collaterals:</span>
-                      <strong className="text-slate-700">{seg.customerCount ?? 0} / {seg.collateralCount ?? 0}</strong>
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
       </div>
     );
   };
@@ -914,93 +900,17 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
                 onDrillToCollateral={drillToCollateral}
               />
 
-              {/* Conventional vs IFB Top-Level Classification Cards */}
+              {/* Conventional vs IFB Top-Level Classification Cards (with 3 Segments each) */}
               {renderBankingTypeCards(data.bankingTypes, 'BANK')}
 
-              {/* Business Segments Comparison Cards (Click to Drill Down) */}
-              <div>
-                <div className="flex items-center justify-between mb-3">
-                  <div>
-                    <h3 className="text-base font-bold text-[#101828]">Business Segment Portfolios</h3>
-                    <p className="text-xs text-[#5B6472]">Click on any segment card to drill down into its district performance</p>
-                  </div>
-                  <span className="text-xs font-semibold bg-[#EFF5FB] text-[#1F4E7A] border border-[#B9D3EB] px-2.5 py-1 rounded-full">
-                    {data.segments?.length ?? 4} Active Segments
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-                  {data.segments?.map((seg: any) => {
-                    const comp = seg.compliancePct ?? 0;
-                    const compBadge =
-                      comp >= 100
-                        ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
-                        : comp > 0
-                          ? 'bg-amber-100 text-amber-800 border-amber-300'
-                          : 'bg-red-100 text-red-800 border-red-300';
-
-                    return (
-                      <div
-                        key={seg.segmentName}
-                        onClick={() => drillToSegment(seg.segmentName)}
-                        className="bg-white border-2 border-[#E2E8F0] hover:border-[#3E7AB0] rounded-xl p-5 shadow-xs hover:shadow-md cursor-pointer transition-all group flex flex-col justify-between"
-                      >
-                        <div>
-                          <div className="flex items-center justify-between mb-2">
-                            <span className="p-2 bg-[#EFF5FB] text-[#1F4E7A] rounded-lg group-hover:bg-[#2C6295] group-hover:text-white transition-colors">
-                              <Building2 className="w-5 h-5" />
-                            </span>
-                            <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full border ${compBadge}`}>
-                              {comp}% Covered
-                            </span>
-                          </div>
-
-                          <h4 className="font-extrabold text-base text-[#101828] group-hover:text-[#2C6295] transition-colors">
-                            {seg.segmentName}
-                          </h4>
-
-                          <div className="mt-4 space-y-2 text-xs">
-                            <div className="flex justify-between">
-                              <span className="text-[#5B6472]">Collateral Market Value:</span>
-                              <span className="font-bold text-[#101828]">ETB {((seg.collateralValue ?? 0) / 1e6).toFixed(1)}M</span>
-                            </div>
-                            <div className="flex justify-between">
-                              <span className="text-[#5B6472]">Outstanding Exposure:</span>
-                              <span className="font-bold text-[#1F4E7A]">ETB {((seg.exposure ?? 0) / 1e6).toFixed(1)}M</span>
-                            </div>
-                            <div className="flex justify-between">
-                              <span className="text-[#5B6472]">Active Insurance:</span>
-                              <span className="font-bold text-emerald-700">ETB {((seg.activeInsurance ?? 0) / 1e6).toFixed(1)}M</span>
-                            </div>
-                            <div className="flex justify-between">
-                              <span className="text-[#5B6472]">Insurance Gap:</span>
-                              <span className="font-bold text-red-600">ETB {((seg.insuranceGap ?? 0) / 1e6).toFixed(1)}M</span>
-                            </div>
-                            <div className="flex justify-between pt-1 border-t border-slate-100 text-[11px]">
-                              <span className="text-[#5B6472]">Collaterals / Customers:</span>
-                              <span className="font-semibold text-slate-700">{seg.collateralCount ?? 0} / {seg.customerCount ?? 0}</span>
-                            </div>
-                          </div>
-                        </div>
-
-                        <div className="mt-5 pt-3 border-t border-slate-100 flex items-center justify-between text-xs font-bold text-[#2C6295] group-hover:translate-x-1 transition-transform">
-                          <span>Drill Down into Districts</span>
-                          <ChevronRight className="w-4 h-4" />
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* SECTION 4 & 5: Portfolio & Insurance Overview + Adequacy Distribution (§14 & §15) */}
+              {/* SECTION 4 & 5: Portfolio & Insurance Overview + Adequacy Distribution */}
               <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
                 {/* Chart 1: Insurance Adequacy Distribution Donut (§14: Adequate, Underinsured, Uninsured) */}
                 <div className="bg-white border border-[#E2E8F0] rounded-xl p-5 shadow-xs flex flex-col justify-between">
                   <div className="flex items-center justify-between mb-2">
                     <div className="flex items-center gap-2">
                       <PieChartIcon className="w-4 h-4 text-[#2C6295]" />
-                      <h4 className="font-bold text-sm text-[#101828]">Insurance Adequacy Distribution (§14)</h4>
+                      <h4 className="font-bold text-sm text-[#101828]">Insurance Adequacy Distribution</h4>
                     </div>
                     <span className="text-[10px] text-[#5B6472]">Adequacy Split</span>
                   </div>
@@ -1614,8 +1524,7 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
               <div>
                 <div className="flex items-center justify-between mb-3">
                   <div>
-                    <h3 className="text-base font-bold text-[#101828]">District Performance Breakdown</h3>
-                    <p className="text-xs text-[#5B6472]">Select a district to view its area offices and branch operations</p>
+                    <h3 className="text-base font-bold text-[#101828]">Districts</h3>
                   </div>
                 </div>
 
