@@ -53,6 +53,9 @@ public class CbsSyncService {
     @Autowired(required = false)
     private BranchRepository branchRepository;
 
+    @Autowired(required = false)
+    private DashboardService dashboardService;
+
     @jakarta.persistence.PersistenceContext
     private jakarta.persistence.EntityManager entityManager;
 
@@ -601,6 +604,9 @@ public class CbsSyncService {
             ));
 
             cbsSyncLogRepository.save(syncLog);
+            if (dashboardService != null) {
+                dashboardService.invalidateCache();
+            }
 
             log.info("CBS batch synchronization completed in {}ms: status={}, customers={}/{}, facilities={}/{}, collaterals={}/{}, links={}/{}",
                     (System.currentTimeMillis() - totalStart), resultStatus,

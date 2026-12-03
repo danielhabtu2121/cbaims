@@ -653,13 +653,23 @@ public class RealCbsAdapter implements CbsAdapter {
         f.setLoanRefNo(loanRef);
         f.setLineCode(r.getFaciltyId() != null ? r.getFaciltyId().toPlainString() : loanRef);
         f.setCustomerCif(r.getCustomerId());
-        f.setFacilityType(r.getProductCode() != null ? r.getProductCode() : "Term Loan");
+        f.setFacilityType(r.getProductCode() != null ? CbsMapper.resolveFacilityType(r.getProductCode()) : "Term Loan");
         f.setBranch(r.getBranchCode() != null ? r.getBranchCode() : "");
-        f.setBusinessSegment(r.getBusinessSegment() != null ? r.getBusinessSegment() : "");
+        String resolvedSeg = CbsMapper.resolveBusinessSegment(r.getBusinessSegment());
+        f.setBusinessSegment(resolvedSeg != null ? resolvedSeg : "");
         f.setApprovedLimit(r.getSancationAmount() != null ? r.getSancationAmount().doubleValue() : 0.0);
         f.setOutstandingAmount(r.getOutstandingBalance() != null ? r.getOutstandingBalance().doubleValue() : 0.0);
         f.setAvailableAmount(0.0);
+        if (r.getValueDate() != null) f.setLineStartDate(r.getValueDate().toString());
         if (r.getMaturityDate() != null) f.setLineExpiryDate(r.getMaturityDate().toString());
+        String actStatus = r.getAccountStatus();
+        if ("C".equalsIgnoreCase(actStatus) || "Closed".equalsIgnoreCase(actStatus)) {
+            f.setLimitStatus("Closed");
+        } else if ("O".equalsIgnoreCase(actStatus) || "Open".equalsIgnoreCase(actStatus)) {
+            f.setLimitStatus("Open");
+        } else {
+            f.setLimitStatus(actStatus != null && !actStatus.isBlank() ? actStatus.trim() : "Active");
+        }
         return f;
     }
 
@@ -668,14 +678,23 @@ public class RealCbsAdapter implements CbsAdapter {
         String code = r.getCollateralCode() != null ? r.getCollateralCode().trim() : "";
         c.setId(code);
         c.setCollateralCode(code);
-        c.setCollateralType(r.getCollateralType());
+        c.setCollateralType(CbsMapper.resolveCollateralType(r.getCollateralType()));
+        if (r.getCollateralCategory() != null) {
+            c.setCategory(CbsMapper.resolveCollateralCategory(r.getCollateralCategory().toPlainString()));
+        }
+        c.setOwnershipType(r.getOwnerBorrowerRelationship());
         c.setDescription(r.getCollateralDescription());
         c.setCollateralValue(r.getCollateralValue() != null ? r.getCollateralValue().doubleValue() : 0.0);
         c.setCustomerCif(r.getCollateralOwnerCif());
         c.setCurrency(r.getCollateralCurrency());
         c.setBranch(r.getBranchCode());
         c.setTangible("Y".equalsIgnoreCase(r.getTangible()));
-        c.setLinkedAccountNo(r.getAccountNumber());
+        if (r.getStartDate() != null) c.setStartDate(r.getStartDate().toString());
+        if (r.getReviewDate() != null) c.setReviewDate(r.getReviewDate().toString());
+        c.setLinkedAccountNo(r.getAccountNumber() != null && !r.getAccountNumber().isBlank()
+                ? r.getAccountNumber().trim()
+                : (r.getFacilityId() != null ? "FAC-" + r.getFacilityId().toPlainString() : null));
+        if (r.getLinkageType() != null) c.setLinkageType(CbsMapper.resolveLinkageType(r.getLinkageType()));
         return c;
     }
 
@@ -1218,9 +1237,10 @@ public class RealCbsAdapter implements CbsAdapter {
         List<CbsCollateralViewRow> rows = fetchCollateralViewRows();
         Map<String, CbsAccCollLinkDtls> uniqueLinks = new LinkedHashMap<>();
         for (CbsCollateralViewRow r : rows) {
-            if (r.getAccountNumber() != null && !r.getAccountNumber().isBlank()
-                    && r.getCollateralCode() != null && !r.getCollateralCode().isBlank()) {
-                String accNum = r.getAccountNumber().trim();
+            String accNum = (r.getAccountNumber() != null && !r.getAccountNumber().isBlank())
+                    ? r.getAccountNumber().trim()
+                    : (r.getFacilityId() != null ? "FAC-" + r.getFacilityId().toPlainString() : null);
+            if (accNum != null && r.getCollateralCode() != null && !r.getCollateralCode().isBlank()) {
                 String colCode = r.getCollateralCode().trim();
                 String dedupeKey = (colCode + ":" + accNum).toUpperCase();
 
@@ -1247,7 +1267,13 @@ public class RealCbsAdapter implements CbsAdapter {
                     link.setAccountNumber(accNum);
                     link.setLinkedReferenceNo(colCode);
                     link.setBranchCode(r.getBranchCode());
-                    link.setLinkageType(r.getLinkageType());
+                    link.setLinkageType(r.getLinkageType() != null ? CbsMapper.resolveLinkageType(r.getLinkageType()) : "Primary");
+                    link.setLinkageCurrency(r.getCollateralCurrency() != null && !r.getCollateralCurrency().isBlank() ? r.getCollateralCurrency() : "ETB");
+                    if (r.getCollateralCategory() != null) {
+                        link.setCollateralCategory(CbsMapper.resolveCollateralCategory(r.getCollateralCategory().toPlainString()));
+                    }
+                    link.setLinkedPercentNumber(r.getAllocationPercent() != null ? r.getAllocationPercent().doubleValue() : 100.0);
+                    link.setUtilOrder(r.getUtilOrder() != null ? r.getUtilOrder().intValue() : 1);
                     link.setLinkedAmount(linkedAmt);
                     link.setLimitAmount(limitAmt);
                     uniqueLinks.put(dedupeKey, link);

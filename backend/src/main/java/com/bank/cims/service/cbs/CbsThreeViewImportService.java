@@ -9,6 +9,7 @@ import com.bank.cims.dto.cbs.CbsThreeViewPreviewDto;
 import com.bank.cims.model.*;
 import com.bank.cims.repository.*;
 import com.bank.cims.service.CollateralDataQualityService;
+import com.bank.cims.service.DashboardService;
 import com.bank.cims.service.ExposureCalculationService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
@@ -57,6 +58,9 @@ public class CbsThreeViewImportService {
 
     @Autowired
     private BranchRepository branchRepository;
+
+    @Autowired(required = false)
+    private DashboardService dashboardService;
 
     @Autowired
     private BusinessSegmentRepository businessSegmentRepository;
@@ -679,11 +683,14 @@ public class CbsThreeViewImportService {
 
                 // Process Embedded Linkages for all rows in this collateral group
                 for (CbsCollateralViewRow linkRow : groupRows) {
-                    if (linkRow.getAccountNumber() == null || linkRow.getAccountNumber().isBlank()) {
+                    String rawLinkRef = (linkRow.getAccountNumber() != null && !linkRow.getAccountNumber().isBlank())
+                            ? linkRow.getAccountNumber().trim()
+                            : (linkRow.getFacilityId() != null ? "FAC-" + linkRow.getFacilityId().toPlainString() : null);
+                    if (rawLinkRef == null) {
                         continue;
                     }
                     linkRows++;
-                    String linkAcc = linkRow.getAccountNumber().trim().toUpperCase();
+                    String linkAcc = rawLinkRef.toUpperCase();
                     LoanAccount matchedFacility = loanByRef.get(linkAcc);
 
                     if (matchedFacility != null) {
@@ -700,7 +707,7 @@ public class CbsThreeViewImportService {
                             link.setFacilityId(matchedFacility.getLineCode() != null ? matchedFacility.getLineCode() : matchedFacility.getId());
                             link.setLinkedReferenceNo(col.getCode());
                             link.setBranchCode(linkRow.getBranchCode() != null ? linkRow.getBranchCode() : col.getBranch());
-                            link.setLinkageType(linkRow.getLinkageType() != null ? linkRow.getLinkageType() : "Primary");
+                            link.setLinkageType(linkRow.getLinkageType() != null ? CbsMapper.resolveLinkageType(linkRow.getLinkageType()) : "Primary");
 
                             double amt = linkRow.getLinkedAmount() != null ? linkRow.getLinkedAmount().doubleValue() :
                                     (linkRow.getLimitAmount() != null ? linkRow.getLimitAmount().doubleValue() : col.getValuationAmount());
@@ -781,6 +788,9 @@ public class CbsThreeViewImportService {
                 ? "COMPLETED" : "COMPLETED_WITH_WARNINGS";
         batch.setStatus(batchStatus);
         batchRepository.save(batch);
+        if (dashboardService != null) {
+            dashboardService.invalidateCache();
+        }
 
         // Populate Result DTO
         result.setEndTime(endTime);

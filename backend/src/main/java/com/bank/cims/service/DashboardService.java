@@ -721,7 +721,9 @@ public class DashboardService {
         });
 
         ds.collaterals = allCollaterals.stream().filter(c -> {
-            String cBt = c.getBankingType();
+            String cBt = (c.getBankingType() != null && !c.getBankingType().isBlank())
+                    ? c.getBankingType().trim()
+                    : com.bank.cims.service.cbs.CbsMapper.resolveBankingTypeFromCif(c.getCustomerId());
             if (scope.effectiveBankingType != null && !scope.effectiveBankingType.equalsIgnoreCase("ALL")) {
                 if (!scope.effectiveBankingType.equalsIgnoreCase(cBt)) return false;
             } else if (scope.allowedBankingTypes != null && !scope.allowedBankingTypes.isEmpty()) {
@@ -731,7 +733,9 @@ public class DashboardService {
             if (scope.effectiveSegment != null && !scope.effectiveSegment.equalsIgnoreCase("ALL")) {
                 if (c.getOwningSegment() == null || c.getOwningSegment().isBlank() || !isSegmentMatch(c.getOwningSegment(), scope.effectiveSegment)) return false;
             } else if (!scope.allowedSegments.isEmpty()) {
-                if (c.getOwningSegment() == null || c.getOwningSegment().isBlank() || scope.allowedSegments.stream().noneMatch(s -> isSegmentMatch(s, c.getOwningSegment()))) return false;
+                String seg = c.getOwningSegment();
+                boolean crossSegmentAllowed = seg != null && "Cross-Segment".equalsIgnoreCase(seg.trim()) && scope.allowedSegments.size() > 1;
+                if (!crossSegmentAllowed && (seg == null || seg.isBlank() || scope.allowedSegments.stream().noneMatch(s -> isSegmentMatch(s, seg)))) return false;
             }
 
             if (scope.effectiveDistrict != null && !scope.effectiveDistrict.equalsIgnoreCase("ALL")) {
@@ -828,7 +832,9 @@ public class DashboardService {
 
         Set<String> linkedFacilityIds = ds.links.stream().map(l -> l.getFacilityId() != null ? l.getFacilityId() : l.getLoanAccountId()).filter(Objects::nonNull).collect(Collectors.toSet());
         ds.facilities = allFacilities.stream().filter(f -> {
-            String fBt = f.getBankingType();
+            String fBt = (f.getBankingType() != null && !f.getBankingType().isBlank())
+                    ? f.getBankingType().trim()
+                    : com.bank.cims.service.cbs.CbsMapper.resolveBankingTypeFromCif(f.getCustomerId());
             if (scope.effectiveBankingType != null && !scope.effectiveBankingType.equalsIgnoreCase("ALL")) {
                 if (!scope.effectiveBankingType.equalsIgnoreCase(fBt)) return false;
             } else if (scope.allowedBankingTypes != null && !scope.allowedBankingTypes.isEmpty()) {
@@ -879,7 +885,9 @@ public class DashboardService {
         }).collect(Collectors.toList());
 
         ds.customers = allCustomers.stream().filter(c -> {
-            String custBt = c.getBankingType();
+            String custBt = (c.getBankingType() != null && !c.getBankingType().isBlank())
+                    ? c.getBankingType().trim()
+                    : com.bank.cims.service.cbs.CbsMapper.resolveBankingTypeFromCif(c.getCif());
             if (scope.effectiveBankingType != null && !scope.effectiveBankingType.equalsIgnoreCase("ALL")) {
                 if (!scope.effectiveBankingType.equalsIgnoreCase(custBt)) return false;
             } else if (scope.allowedBankingTypes != null && !scope.allowedBankingTypes.isEmpty()) {
@@ -3100,9 +3108,24 @@ public class DashboardService {
         List<Map<String, Object>> cards = new ArrayList<>();
         LocalDate today = ds.currentDate != null ? ds.currentDate : getCurrentSystemDate();
         for (String bt : List.of("CONVENTIONAL", "IFB")) {
-            List<Collateral> btColls = ds.collaterals.stream().filter(c -> bt.equalsIgnoreCase(c.getBankingType())).toList();
-            List<LoanAccount> btFacs = ds.facilities.stream().filter(f -> bt.equalsIgnoreCase(f.getBankingType())).toList();
-            List<Customer> btCusts = ds.customers.stream().filter(c -> bt.equalsIgnoreCase(c.getBankingType())).toList();
+            List<Collateral> btColls = ds.collaterals.stream().filter(c -> {
+                String cBt = (c.getBankingType() != null && !c.getBankingType().isBlank())
+                        ? c.getBankingType().trim()
+                        : com.bank.cims.service.cbs.CbsMapper.resolveBankingTypeFromCif(c.getCustomerId());
+                return bt.equalsIgnoreCase(cBt);
+            }).toList();
+            List<LoanAccount> btFacs = ds.facilities.stream().filter(f -> {
+                String fBt = (f.getBankingType() != null && !f.getBankingType().isBlank())
+                        ? f.getBankingType().trim()
+                        : com.bank.cims.service.cbs.CbsMapper.resolveBankingTypeFromCif(f.getCustomerId());
+                return bt.equalsIgnoreCase(fBt);
+            }).toList();
+            List<Customer> btCusts = ds.customers.stream().filter(c -> {
+                String custBt = (c.getBankingType() != null && !c.getBankingType().isBlank())
+                        ? c.getBankingType().trim()
+                        : com.bank.cims.service.cbs.CbsMapper.resolveBankingTypeFromCif(c.getCif());
+                return bt.equalsIgnoreCase(custBt);
+            }).toList();
 
             Set<String> btColIds = new HashSet<>();
             for (Collateral c : btColls) {
@@ -3151,14 +3174,7 @@ public class DashboardService {
                 BigDecimal sAct = BigDecimal.ZERO;
                 long sIns = 0, sUnd = 0, sUni = 0;
                 for (Collateral c : sColls) {
-                    EffectiveInsuranceService.CollateralProtectionResult eval = effectiveInsuranceService.evaluateCollateral(
-                            c,
-                            ds.linksByCollateralId.getOrDefault(c.getId(), Collections.emptyList()),
-                            ds.linksByCollateralId.getOrDefault(c.getId(), Collections.emptyList()).stream().map(l -> ds.facilityById.get(l.getFacilityId() != null ? l.getFacilityId() : l.getLoanAccountId())).filter(Objects::nonNull).toList(),
-                            ds.policiesByCollateralId.getOrDefault(c.getId(), Collections.emptyList()),
-                            ds.currentDate,
-                            ds.linksByFacilityId
-                    );
+                    EffectiveInsuranceService.CollateralProtectionResult eval = getOrEvaluateCollateral(ds, c);
                     sReq = sReq.add(BigDecimal.valueOf(eval.insuranceRequired));
                     sAct = sAct.add(BigDecimal.valueOf(eval.effectiveInsurance));
                     if ("Adequate".equalsIgnoreCase(eval.adequacyStatus)) sIns++;
