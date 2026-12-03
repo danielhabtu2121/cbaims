@@ -42,6 +42,7 @@ public interface CollateralRepository extends JpaRepository<Collateral, String> 
     List<Collateral> findByOriginTypeAndDataQualityStatus(String originType, String dataQualityStatus);
 
     @Query("SELECT c FROM Collateral c WHERE (:segment IS NULL OR :segment = '' OR UPPER(c.owningSegment) = UPPER(:segment)) " +
+           "AND (:bankingType IS NULL OR :bankingType = '' OR UPPER(COALESCE(c.bankingType, 'CONVENTIONAL')) = UPPER(:bankingType)) " +
            "AND (:origin IS NULL OR :origin = '' OR UPPER(c.originType) = UPPER(:origin)) " +
            "AND (:applyBranchFilter = false OR (c.branch IS NOT NULL AND UPPER(TRIM(c.branch)) IN :branches)) " +
            "AND (:query IS NULL OR :query = '' OR LOWER(c.code) LIKE LOWER(CONCAT('%', :query, '%')) " +
@@ -50,6 +51,7 @@ public interface CollateralRepository extends JpaRepository<Collateral, String> 
     org.springframework.data.domain.Page<Collateral> findPaged(
             @Param("query") String query,
             @Param("segment") String segment,
+            @Param("bankingType") String bankingType,
             @Param("origin") String origin,
             @Param("applyBranchFilter") boolean applyBranchFilter,
             @Param("branches") Collection<String> branches,

@@ -31,6 +31,7 @@ public interface LoanAccountRepository extends JpaRepository<LoanAccount, String
     List<LoanAccount> findTopByOutstandingBalance(Pageable pageable);
 
     @Query("SELECT l FROM LoanAccount l WHERE (:segment IS NULL OR :segment = '' OR UPPER(l.segment) = UPPER(:segment)) " +
+           "AND (:bankingType IS NULL OR :bankingType = '' OR UPPER(COALESCE(l.bankingType, 'CONVENTIONAL')) = UPPER(:bankingType)) " +
            "AND (:applyBranchFilter = false OR (l.branch IS NOT NULL AND UPPER(TRIM(l.branch)) IN :branches)) " +
            "AND (:query IS NULL OR :query = '' OR LOWER(l.loanReference) LIKE LOWER(CONCAT('%', :query, '%')) " +
            "OR (l.lineCode IS NOT NULL AND LOWER(l.lineCode) LIKE LOWER(CONCAT('%', :query, '%'))) " +
@@ -39,6 +40,7 @@ public interface LoanAccountRepository extends JpaRepository<LoanAccount, String
     org.springframework.data.domain.Page<LoanAccount> findPaged(
             @Param("query") String query,
             @Param("segment") String segment,
+            @Param("bankingType") String bankingType,
             @Param("applyBranchFilter") boolean applyBranchFilter,
             @Param("branches") Collection<String> branches,
             Pageable pageable);

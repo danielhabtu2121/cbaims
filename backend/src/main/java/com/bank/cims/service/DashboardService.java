@@ -527,6 +527,14 @@ public class DashboardService {
 
     private void applyUserBankingTypeScope(ResolvedScope scope, User user, String normalizedReqBankingType) {
         String userBt = user.getBankingType() != null ? user.getBankingType().trim().toUpperCase() : "ALL";
+        if (!"CONVENTIONAL".equals(userBt) && !"IFB".equals(userBt) && user.getBranch() != null && !user.getBranch().isBlank()) {
+            boolean isIfbBranch = user.getBranch().toUpperCase(Locale.ROOT).contains("IFB")
+                    || branchRepository.findByNameIgnoreCase(user.getBranch()).stream()
+                            .anyMatch(b -> "IFB_DEDICATED".equalsIgnoreCase(b.getBankingMode()));
+            if (isIfbBranch) {
+                userBt = "IFB";
+            }
+        }
         if ("CONVENTIONAL".equals(userBt) || "IFB".equals(userBt)) {
             scope.allowedBankingTypes = List.of(userBt);
             scope.lockedBankingType = true;

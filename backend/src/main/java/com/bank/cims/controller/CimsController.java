@@ -78,21 +78,24 @@ public class CimsController {
     @Autowired(required = false)
     private com.bank.cims.service.DashboardService dashboardService;
 
-    private record PagedScope(String segment, boolean applyBranchFilter, List<String> branches) {}
+    private record PagedScope(String segment, String bankingType, boolean applyBranchFilter, List<String> branches) {}
 
     private PagedScope resolvePagedScope(jakarta.servlet.http.HttpServletRequest request, String requestedSegment) {
         String seg = (requestedSegment != null && !"ALL".equalsIgnoreCase(requestedSegment.trim()) && !requestedSegment.isBlank())
                 ? requestedSegment.trim() : null;
         if (request == null || dashboardService == null) {
-            return new PagedScope(seg, false, List.of("__NONE__"));
+            return new PagedScope(seg, null, false, List.of("__NONE__"));
         }
         User authUser = (User) request.getAttribute("authenticatedUser");
         String userId = authUser != null ? authUser.getId() : request.getHeader("X-User-Id");
         if (userId == null || userId.isBlank()) {
-            return new PagedScope(seg, false, List.of("__NONE__"));
+            return new PagedScope(seg, null, false, List.of("__NONE__"));
         }
         try {
             com.bank.cims.service.DashboardService.ResolvedScope scope = dashboardService.resolveUserScope(userId, seg, null, null);
+            String effBt = (scope.effectiveBankingType != null && !scope.effectiveBankingType.isBlank() && !"ALL".equalsIgnoreCase(scope.effectiveBankingType))
+                    ? scope.effectiveBankingType.trim().toUpperCase()
+                    : null;
             String effSeg = scope.effectiveSegment;
             // Lock non-privileged segment/officer users to their assigned segment if they have one
             String roleUpper = scope.role != null ? scope.role.toUpperCase() : "";
@@ -106,8 +109,11 @@ public class CimsController {
             }
             if (authorizationScopeService != null) {
                 com.bank.cims.service.AuthorizationScopeService.Scope authScope = authorizationScopeService.resolve(userId);
+                if (effBt == null && authScope.getBankingType() != null) {
+                    effBt = authScope.getBankingType();
+                }
                 if (authScope.isBankWide()) {
-                    return new PagedScope(effSeg, false, List.of("__NONE__"));
+                    return new PagedScope(effSeg, effBt, false, List.of("__NONE__"));
                 }
                 if (authScope.getAllowedBranches() != null && !authScope.getAllowedBranches().isEmpty()) {
                     List<String> upperBranches = authScope.getAllowedBranches().stream()
@@ -116,15 +122,15 @@ public class CimsController {
                             .distinct()
                             .toList();
                     if (!upperBranches.isEmpty()) {
-                        return new PagedScope(effSeg, true, upperBranches);
+                        return new PagedScope(effSeg, effBt, true, upperBranches);
                     }
                 }
             }
             if (scope.isBankWide()) {
-                return new PagedScope(effSeg, false, List.of("__NONE__"));
+                return new PagedScope(effSeg, effBt, false, List.of("__NONE__"));
             }
             if (scope.effectiveBranch != null && !scope.effectiveBranch.isBlank()) {
-                return new PagedScope(effSeg, true, List.of(scope.effectiveBranch.trim().toUpperCase()));
+                return new PagedScope(effSeg, effBt, true, List.of(scope.effectiveBranch.trim().toUpperCase()));
             }
             if (scope.allowedBranches != null && !scope.allowedBranches.isEmpty()) {
                 List<String> upperBranches = scope.allowedBranches.stream()
@@ -132,10 +138,10 @@ public class CimsController {
                         .map(b -> b.trim().toUpperCase())
                         .toList();
                 if (!upperBranches.isEmpty()) {
-                    return new PagedScope(effSeg, true, upperBranches);
+                    return new PagedScope(effSeg, effBt, true, upperBranches);
                 }
             }
-            return new PagedScope(effSeg, false, List.of("__NONE__"));
+            return new PagedScope(effSeg, effBt, false, List.of("__NONE__"));
         } catch (IllegalArgumentException ex) {
             throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.FORBIDDEN, ex.getMessage());
         }
@@ -157,7 +163,7 @@ public class CimsController {
         String q = (search != null && !search.isBlank()) ? search.trim() : null;
         int safeSize = Math.min(Math.max(size, 1), 200);
         Page<Customer> result = customerRepository.findPaged(
-                q, pScope.segment(), pScope.applyBranchFilter(), pScope.branches(),
+                q, pScope.segment(), pScope.bankingType(), pScope.applyBranchFilter(), pScope.branches(),
                 PageRequest.of(Math.max(page, 0), safeSize));
         List<Customer> items = result.getContent();
         if (!items.isEmpty()) {
@@ -203,7 +209,7 @@ public class CimsController {
         String q = (search != null && !search.isBlank()) ? search.trim() : null;
         int safeSize = Math.min(Math.max(size, 1), 200);
         Page<LoanAccount> result = loanAccountRepository.findPaged(
-                q, pScope.segment(), pScope.applyBranchFilter(), pScope.branches(),
+                q, pScope.segment(), pScope.bankingType(), pScope.applyBranchFilter(), pScope.branches(),
                 PageRequest.of(Math.max(page, 0), safeSize));
         List<LoanAccount> items = result.getContent();
         if (!items.isEmpty()) {
@@ -247,7 +253,7 @@ public class CimsController {
         String q = (search != null && !search.isBlank()) ? search.trim() : null;
         int safeSize = Math.min(Math.max(size, 1), 200);
         return ResponseEntity.ok(collateralRepository.findPaged(
-                q, pScope.segment(), orig, pScope.applyBranchFilter(), pScope.branches(),
+                q, pScope.segment(), pScope.bankingType(), orig, pScope.applyBranchFilter(), pScope.branches(),
                 PageRequest.of(Math.max(page, 0), safeSize)));
     }
 

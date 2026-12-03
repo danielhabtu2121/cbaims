@@ -55,6 +55,7 @@ public class AuthorizationScopeService {
         private String branch;
         private String segment;
         private String district;
+        private String bankingType;
         private boolean bankWide;
         private boolean readOnly;
         private boolean restricted;
@@ -69,6 +70,7 @@ public class AuthorizationScopeService {
         public String getBranch() { return branch; }
         public String getSegment() { return segment; }
         public String getDistrict() { return district; }
+        public String getBankingType() { return bankingType; }
         public boolean isBankWide() { return bankWide; }
         public boolean isReadOnly() { return readOnly; }
         public boolean isRestricted() { return restricted; }
@@ -106,8 +108,18 @@ public class AuthorizationScopeService {
             return false;
         }
 
+        public boolean bankingTypeAllowed(String entityBankingType, String cifOrCustomerId) {
+            if (bankingType == null || bankingType.isBlank()) return true;
+            String effective = (entityBankingType != null && !entityBankingType.isBlank())
+                    ? entityBankingType.trim()
+                    : com.bank.cims.service.cbs.CbsMapper.resolveBankingTypeFromCif(cifOrCustomerId);
+            return bankingType.equalsIgnoreCase(effective);
+        }
+
         public boolean allowsCustomer(Customer c) {
-            if (c == null || bankWide) return true;
+            if (c == null) return true;
+            if (!bankingTypeAllowed(c.getBankingType(), c.getCif())) return false;
+            if (bankWide) return true;
             if (!segmentAllowed(c.getSegment())) return false;
             if (!allowedBranches.isEmpty() && !branchAllowed(c.getBranch())) return false;
             if (!allowedDistricts.isEmpty() && !districtAllowed(c.getDistrict())) return false;
@@ -115,7 +127,9 @@ public class AuthorizationScopeService {
         }
 
         public boolean allowsCollateral(Collateral c, Set<String> visibleCustomerIds) {
-            if (c == null || bankWide) return true;
+            if (c == null) return true;
+            if (!bankingTypeAllowed(c.getBankingType(), c.getCustomerId())) return false;
+            if (bankWide) return true;
             if (c.getCustomerId() != null && visibleCustomerIds != null
                     && visibleCustomerIds.contains(c.getCustomerId())) return true;
             if (!segmentAllowed(c.getOwningSegment())) return false;
@@ -125,7 +139,9 @@ public class AuthorizationScopeService {
         }
 
         public boolean allowsFacility(LoanAccount f, Set<String> visibleCustomerIds) {
-            if (f == null || bankWide) return true;
+            if (f == null) return true;
+            if (!bankingTypeAllowed(f.getBankingType(), f.getCustomerId())) return false;
+            if (bankWide) return true;
             if (f.getCustomerId() != null && visibleCustomerIds != null
                     && visibleCustomerIds.contains(f.getCustomerId())) return true;
             if (!segmentAllowed(f.getSegment())) return false;
@@ -190,6 +206,19 @@ public class AuthorizationScopeService {
         scope.branch = user.getBranch();
         scope.segment = user.getSegment();
         scope.district = user.getDistrict();
+        String userBt = user.getBankingType() != null ? user.getBankingType().trim().toUpperCase(Locale.ROOT) : "ALL";
+        if ("CONVENTIONAL".equals(userBt) || "IFB".equals(userBt)) {
+            scope.bankingType = userBt;
+        } else if (!isBlank(user.getBranch())) {
+            resolveBranch(user.getBranch()).ifPresent(b -> {
+                if ("IFB_DEDICATED".equalsIgnoreCase(b.getBankingMode())) {
+                    scope.bankingType = "IFB";
+                }
+            });
+            if (scope.bankingType == null && user.getBranch().toUpperCase(Locale.ROOT).contains("IFB")) {
+                scope.bankingType = "IFB";
+            }
+        }
         scope.readOnly = READ_ONLY_BANK_WIDE_ROLES.contains(role)
                 || role.contains("AUDIT") || role.contains("RDONLY") || role.contains("TEST_RISK_VIEW")
                 || role.contains("TEST_COMPLIANCE_VIEW");

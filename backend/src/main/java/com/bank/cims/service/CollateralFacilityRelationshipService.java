@@ -440,8 +440,9 @@ public class CollateralFacilityRelationshipService {
             candidateSourceFacilities = loanAccountRepository.findByCustomerIdIn(targetCustIds);
         } else {
             String segFilter = (effScope != null && !effScope.isBankWide()) ? effScope.effectiveSegment : null;
+            String btFilter = (effScope != null) ? effScope.effectiveBankingType : null;
             candidateSourceFacilities = loanAccountRepository.findPaged(
-                    null, segFilter, false, List.of("__NONE__"), org.springframework.data.domain.PageRequest.of(0, 200)
+                    null, segFilter, btFilter, false, List.of("__NONE__"), org.springframework.data.domain.PageRequest.of(0, 200)
             ).getContent();
         }
 
@@ -653,8 +654,9 @@ public class CollateralFacilityRelationshipService {
         }
         if (candidateColMap.size() < 100) {
             String segFilter = (effScope != null && !effScope.isBankWide()) ? effScope.effectiveSegment : null;
+            String btFilter = (effScope != null) ? effScope.effectiveBankingType : null;
             for (Collateral c : collateralRepository.findPaged(
-                    null, segFilter, null, false, List.of("__NONE__"), org.springframework.data.domain.PageRequest.of(0, 100)
+                    null, segFilter, btFilter, null, false, List.of("__NONE__"), org.springframework.data.domain.PageRequest.of(0, 100)
             ).getContent()) {
                 candidateColMap.putIfAbsent(c.getId(), c);
             }
