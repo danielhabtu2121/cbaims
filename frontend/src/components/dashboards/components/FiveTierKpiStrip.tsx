@@ -1,4 +1,4 @@
-import { formatEtb } from '../../../utils/format';
+import { formatEtb, formatCompactEtb } from '../../../utils/format';
 import React from 'react';
 
 import {
@@ -35,7 +35,7 @@ export const FiveTierKpiStrip: React.FC<FiveTierKpiStripProps> = ({
   onActionDrillDown,
   className = '',
 }) => {
-  const formatCurrency = (val?: number) => formatEtb(val);
+  const formatCurrency = (val?: number) => formatCompactEtb(val);
 
   const coveragePct = Number((summary.insuranceComplianceRate ?? summary.insuranceCoveragePct ?? 0).toFixed(1));
   const concentrationPct = Number((summary.insurerConcentrationMaxPct ?? 0).toFixed(1));
@@ -136,7 +136,7 @@ export const FiveTierKpiStrip: React.FC<FiveTierKpiStripProps> = ({
                 </button>
               )}
             </div>
-            <div className="text-xl font-extrabold text-[#1F4E7A] mt-1">
+            <div className="text-xl font-extrabold text-[#1F4E7A] mt-1 tabular-nums truncate" title={formatEtb(summary.totalOutstandingExposure)}>
               {formatCurrency(summary.totalOutstandingExposure)}
             </div>
             <div className="text-[11px] text-slate-500 mt-0.5">
@@ -147,13 +147,13 @@ export const FiveTierKpiStrip: React.FC<FiveTierKpiStripProps> = ({
 
         {/* Secondary Metrics (§9: Collateral Market Value, Net Security Value, Collateral-to-Loan Ratio) */}
         <div className="mt-2.5 pt-2.5 border-t border-slate-200/60 grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
-          <div className="flex items-center justify-between bg-white/70 px-3 py-1.5 rounded-lg border border-slate-200/60">
-            <span className="text-slate-500 font-medium">Collateral Market Value:</span>
-            <strong className="text-slate-800 font-bold">{formatCurrency(summary.totalCollateralMarketValue)}</strong>
+          <div className="flex items-center justify-between gap-2 bg-white/70 px-3 py-1.5 rounded-lg border border-slate-200/60 min-w-0">
+            <span className="text-slate-500 font-medium shrink-0">Collateral Market Value:</span>
+            <strong className="text-slate-800 font-bold tabular-nums truncate" title={formatEtb(summary.totalCollateralMarketValue)}>{formatCurrency(summary.totalCollateralMarketValue)}</strong>
           </div>
-          <div className="flex items-center justify-between bg-white/70 px-3 py-1.5 rounded-lg border border-slate-200/60">
-            <span className="text-slate-500 font-medium">Net Security Value (NSV):</span>
-            <strong className="text-slate-800 font-bold">{formatCurrency(summary.totalNetSecurityValue)}</strong>
+          <div className="flex items-center justify-between gap-2 bg-white/70 px-3 py-1.5 rounded-lg border border-slate-200/60 min-w-0">
+            <span className="text-slate-500 font-medium shrink-0">Net Security Value (NSV):</span>
+            <strong className="text-slate-800 font-bold tabular-nums truncate" title={formatEtb(summary.totalNetSecurityValue)}>{formatCurrency(summary.totalNetSecurityValue)}</strong>
           </div>
           <div className="flex items-center justify-between bg-white/70 px-3 py-1.5 rounded-lg border border-slate-200/60">
             <span className="text-slate-500 font-medium">Collateral-to-Loan Ratio:</span>
