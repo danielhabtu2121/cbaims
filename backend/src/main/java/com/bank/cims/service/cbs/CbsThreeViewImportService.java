@@ -525,17 +525,27 @@ public class CbsThreeViewImportService {
                     continue;
                 }
 
-                // Idempotency: Retain enriched local master
-                if (existing != null && "CBS_IMPORTED".equalsIgnoreCase(existing.getOriginType())) {
-                    snap.setFacilityId(existing.getId());
-                    facilitySnapshotRepository.save(snap);
-                    continue;
-                }
-
                 // Customer Resolution
                 Customer matchedCust = null;
                 if (frow.getCustomerId() != null) {
                     matchedCust = customersByCif.get(frow.getCustomerId().trim().toUpperCase());
+                }
+
+                // Idempotency: Update CBS-owned financial/status fields while retaining local enrichment
+                if (existing != null && "CBS_IMPORTED".equalsIgnoreCase(existing.getOriginType())) {
+                    LoanAccount updatedFac = cbsMapper.mapFacilityViewRow(frow, existing, matchedCust, sourceSystem);
+                    updatedFac.setImportBatchId(batchId);
+                    updatedFac.setImportDate(startTime);
+                    resolveFacilityOrg(updatedFac, frow, branchMap, segmentMap, districtByBranch, activeCros, customCodeMap, batchId);
+                    facilitiesToSave.add(updatedFac);
+                    loanByRef.put(accKey, updatedFac);
+                    snap.setFacilityId(updatedFac.getId());
+                    facilitySnapshotRepository.save(snap);
+                    if (facilitiesToSave.size() >= effectiveChunkSize) {
+                        loanAccountRepository.saveAll(facilitiesToSave);
+                        facilitiesToSave.clear();
+                    }
+                    continue;
                 }
 
                 LoanAccount fac = cbsMapper.mapFacilityViewRow(frow, null, matchedCust, sourceSystem);
@@ -635,8 +645,22 @@ public class CbsThreeViewImportService {
                 Collateral col;
                 boolean isNew = false;
                 if (existing != null && "CBS_IMPORTED".equalsIgnoreCase(existing.getOriginType())) {
-                    // Retain existing enriched collateral master
+                    // Retain existing local enrichment while syncing CBS valuation/customer/bankingType
                     col = existing;
+                    if (masterRow.getCollateralValue() != null) {
+                        col.setValuationAmount(masterRow.getCollateralValue().doubleValue());
+                    }
+                    if (col.getCustomerId() == null || col.getCustomerId().isBlank()) {
+                        Customer matchedCust = masterRow.getCollateralOwnerCif() != null
+                                ? customersByCif.get(masterRow.getCollateralOwnerCif().trim().toUpperCase())
+                                : null;
+                        if (matchedCust != null) {
+                            col.setCustomerId(matchedCust.getId());
+                            col.setBankingType(matchedCust.getBankingType());
+                        }
+                    }
+                    col.setCbsSyncedAt(startTime);
+                    collateralsToSave.add(col);
                 } else {
                     isNew = true;
                     // Customer Resolution

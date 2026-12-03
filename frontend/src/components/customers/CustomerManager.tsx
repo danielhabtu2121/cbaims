@@ -80,14 +80,25 @@ export const CustomerManager: React.FC<CustomerManagerProps> = ({
   }, [custPage, custPageSize, custSearch, selectedSegment, customers]);
 
   useEffect(() => {
-    if (initialCustomerId && customers.length > 0) {
-      const found = customers.find(
-        (c) => c.id === initialCustomerId || c.cif === initialCustomerId
-      );
-      if (found) {
-        load360Data(found);
-      }
+    if (!initialCustomerId) return;
+    const target = initialCustomerId.trim().toLowerCase();
+    const pool = [...pagedCustomers, ...customers];
+    const found = pool.find(
+      (c) => c.id?.toLowerCase() === target || c.cif?.toLowerCase() === target
+    );
+    if (found) {
+      load360Data(found);
+      return;
     }
+    let active = true;
+    cimsApi.getPagedCustomers(0, 10, initialCustomerId, '').then((res) => {
+      if (!active || !res?.content?.length) return;
+      const remoteMatch = res.content.find(
+        (c: Customer) => c.id?.toLowerCase() === target || c.cif?.toLowerCase() === target
+      ) || res.content[0];
+      if (remoteMatch) load360Data(remoteMatch);
+    }).catch(() => {});
+    return () => { active = false; };
   }, [initialCustomerId, customers]);
 
   const [newCust, setNewCust] = useState<Partial<Customer>>({

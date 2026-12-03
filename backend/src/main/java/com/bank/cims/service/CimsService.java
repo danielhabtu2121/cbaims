@@ -605,10 +605,7 @@ public class CimsService {
         Set<String> policyNumbers = policies.stream().map(InsurancePolicy::getPolicyNumber).filter(Objects::nonNull)
                 .collect(java.util.stream.Collectors.toSet());
 
-        List<WorkflowTask> tasks = workflowTaskRepository.findAll().stream()
-                .filter(t -> isWorkflowTaskVisible(t, currentUser, customerIds, collateralIds, collateralCodes,
-                        policyIds, policyNumbers, facilityIds, linkIds, exceptionIds))
-                .toList();
+        List<WorkflowTask> tasks = getWorkflowTasksForActor(currentUser, null);
         Set<String> taskIds = tasks.stream().map(WorkflowTask::getId).filter(Objects::nonNull)
                 .collect(java.util.stream.Collectors.toSet());
 
@@ -695,7 +692,7 @@ public class CimsService {
                 return true;
             }
         }
-        if (t.getEntityId() == null) return true;
+        if (t.getEntityId() == null || t.getEntityType() == null) return false;
         String entityId = t.getEntityId();
         if (customerIds.contains(entityId) || collateralIds.contains(entityId) || collateralCodes.contains(entityId)
                 || policyIds.contains(entityId) || policyNumbers.contains(entityId)
@@ -703,7 +700,7 @@ public class CimsService {
                 || exceptionIds.contains(entityId)) {
             return true;
         }
-        return t.getEntityType() == null;
+        return false;
     }
 
     /**
@@ -745,7 +742,9 @@ public class CimsService {
                 .collect(java.util.stream.Collectors.toSet());
 
         List<InsurancePolicy> policies = insurancePolicyRepository.findAll().stream()
-                .filter(p -> p.getCollateralId() == null || collateralIds.contains(p.getCollateralId()))
+                .filter(p -> !scope.isRestricted()
+                        || (p.getCollateralId() != null && collateralIds.contains(p.getCollateralId()))
+                        || (p.getCustomerId() != null && customerIds.contains(p.getCustomerId())))
                 .toList();
         Set<String> policyIds = policies.stream().map(InsurancePolicy::getId).filter(Objects::nonNull)
                 .collect(java.util.stream.Collectors.toSet());
@@ -772,11 +771,11 @@ public class CimsService {
                 continue;
             }
 
-            if (effectiveRole != null && !effectiveRole.isBlank()) {
+            if (effectiveRole != null && !effectiveRole.isBlank() && !roleHierarchyService.isNeverApprovesRole(effectiveRole)) {
                 boolean roleMatch = effectiveRole.equalsIgnoreCase(t.getCandidateRole())
                         || roleHierarchyService.isAuthorizedToActOn(effectiveRole, t.getCandidateRole());
-                if (roleMatch && isWorkflowTaskVisible(t, actor, customerIds, collateralIds, collateralCodes,
-                        policyIds, policyNumbers, facilityIds, linkIds, exceptionIds)) {
+                if (roleMatch && (!scope.isRestricted() || isWorkflowTaskVisible(t, actor, customerIds, collateralIds, collateralCodes,
+                        policyIds, policyNumbers, facilityIds, linkIds, exceptionIds))) {
                     if ("Level 2 Review".equalsIgnoreCase(t.getCurrentStep())) {
                         List<ApprovalHistory> histories = approvalHistoryRepository.findByWorkflowTaskIdOrderByDecidedAtDesc(t.getId());
                         boolean alreadyApprovedLevel1 = histories.stream().anyMatch(h ->

@@ -19,6 +19,12 @@ public class WorkflowAuthorizationService {
     @Autowired private WorkflowTaskRepository workflowTaskRepository;
     @Autowired private RoleHierarchyService roleHierarchyService;
     @Autowired private com.bank.cims.repository.ApprovalHistoryRepository approvalHistoryRepository;
+    @Autowired private AuthorizationScopeService authorizationScopeService;
+    @Autowired private com.bank.cims.repository.CustomerRepository customerRepository;
+    @Autowired private com.bank.cims.repository.CollateralRepository collateralRepository;
+    @Autowired private com.bank.cims.repository.LoanAccountRepository loanAccountRepository;
+    @Autowired private com.bank.cims.repository.InsurancePolicyRepository insurancePolicyRepository;
+    @Autowired private com.bank.cims.repository.CimsExceptionRepository cimsExceptionRepository;
 
     /**
      * Verifies that {@code userId} is entitled to approve, reject, or return the given
@@ -68,9 +74,50 @@ public class WorkflowAuthorizationService {
                 throw new IllegalStateException("User does not have approval permission for the Approvals module (permission inactive or approval not granted).");
             }
         }
-        // No hardcoded approver allow-list: when no explicit module permission row exists,
-        // authority is decided solely by the configured workflow hierarchy check above.
+        // Organizational scope enforcement: checker cannot approve submissions outside their branch/district/segment
+        AuthorizationScopeService.Scope scope = authorizationScopeService.resolve(user);
+        if (scope.isRestricted() && task.getEntityId() != null) {
+            if (!isTaskWithinScope(task, scope)) {
+                throw new IllegalStateException("Access Denied: Workflow task " + taskId + " belongs to an entity outside your assigned branch/district/segment scope.");
+            }
+        }
         return user;
+    }
+
+    private boolean isTaskWithinScope(WorkflowTask task, AuthorizationScopeService.Scope scope) {
+        String eid = task.getEntityId();
+        String etype = task.getEntityType() != null ? task.getEntityType().trim().toLowerCase() : "";
+        if (etype.contains("customer")) {
+            return customerRepository.findById(eid).or(() -> customerRepository.findFirstByCifIgnoreCase(eid))
+                    .map(scope::allowsCustomer).orElse(false);
+        }
+        if (etype.contains("collateral")) {
+            return collateralRepository.findById(eid).or(() -> collateralRepository.findByCode(eid))
+                    .map(c -> scope.branchAllowed(c.getBranch()) && scope.segmentAllowed(c.getOwningSegment()))
+                    .orElse(false);
+        }
+        if (etype.contains("facility") || etype.contains("loan")) {
+            return loanAccountRepository.findById(eid).or(() -> loanAccountRepository.findByLoanReference(eid))
+                    .map(f -> scope.branchAllowed(f.getBranch()) && scope.segmentAllowed(f.getSegment()))
+                    .orElse(false);
+        }
+        if (etype.contains("policy")) {
+            return insurancePolicyRepository.findById(eid).or(() -> insurancePolicyRepository.findByPolicyNumber(eid))
+                    .map(p -> {
+                        if (p.getCollateralId() != null) {
+                            return collateralRepository.findById(p.getCollateralId())
+                                    .map(c -> scope.branchAllowed(c.getBranch()) && scope.segmentAllowed(c.getOwningSegment()))
+                                    .orElse(false);
+                        }
+                        return false;
+                    }).orElse(false);
+        }
+        if (etype.contains("exception")) {
+            return cimsExceptionRepository.findById(eid)
+                    .map(e -> scope.allowsException(e, java.util.Set.of(), java.util.Set.of()))
+                    .orElse(false);
+        }
+        return true;
     }
 
     private boolean isSamePerson(String makerId, User checker) {

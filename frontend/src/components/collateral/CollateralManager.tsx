@@ -284,21 +284,34 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
   };
 
   useEffect(() => {
-    if (initialCollateralId && collaterals.length > 0) {
-      const found = collaterals.find(
-        (c) => c.id === initialCollateralId || c.code === initialCollateralId
-      );
-      if (found) {
-        setSelectedCol(found);
-        setShowDetailModal(true);
-        loadExposureSummary(found.id);
-        loadCollateral360(found.id);
-        loadM3SecuredFacilities(found.id);
-        loadAdequacyAssessment(found.id);
-        loadPreReleaseImpact(found.id);
-        loadActiveReleaseRequest(found.id);
-      }
+    if (!initialCollateralId) return;
+    const openCol = (found: Collateral) => {
+      setSelectedCol(found);
+      setShowDetailModal(true);
+      loadExposureSummary(found.id);
+      loadCollateral360(found.id);
+      loadM3SecuredFacilities(found.id);
+      loadAdequacyAssessment(found.id);
+      loadPreReleaseImpact(found.id);
+      loadActiveReleaseRequest(found.id);
+    };
+    const target = initialCollateralId.trim().toLowerCase();
+    const found = collaterals.find(
+      (c) => c.id?.toLowerCase() === target || c.code?.toLowerCase() === target
+    );
+    if (found) {
+      openCol(found);
+      return;
     }
+    let active = true;
+    cimsApi.getPagedCollaterals(0, 10, initialCollateralId, '').then((res) => {
+      if (!active || !res?.content?.length) return;
+      const remoteMatch = res.content.find(
+        (c: Collateral) => c.id?.toLowerCase() === target || c.code?.toLowerCase() === target
+      ) || res.content[0];
+      if (remoteMatch) openCol(remoteMatch);
+    }).catch(() => {});
+    return () => { active = false; };
   }, [initialCollateralId, collaterals]);
 
   // Action Modals

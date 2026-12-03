@@ -109,18 +109,35 @@ export const FacilityManager: React.FC<FacilityManagerProps> = ({
   }, [selectedFacility]);
 
   useEffect(() => {
-    if (initialFacilityId && facilities.length > 0) {
-      const found = facilities.find(
-        (f) =>
-          f.id === initialFacilityId ||
-          f.lineCode === initialFacilityId ||
-          f.loanReference === initialFacilityId
-      );
-      if (found) {
-        setSelectedFacility(found);
+    if (!initialFacilityId) return;
+    const target = initialFacilityId.trim().toLowerCase();
+    const pool = [...pagedFacilities, ...facilities];
+    const found = pool.find(
+      (f) =>
+        f.id?.toLowerCase() === target ||
+        f.lineCode?.toLowerCase() === target ||
+        f.loanReference?.toLowerCase() === target
+    );
+    if (found) {
+      setSelectedFacility(found);
+      setShowDetailModal(true);
+      return;
+    }
+    let active = true;
+    cimsApi.getPagedFacilities(0, 10, initialFacilityId, '').then((res) => {
+      if (!active || !res?.content?.length) return;
+      const remoteMatch = res.content.find(
+        (f: LoanAccount) =>
+          f.id?.toLowerCase() === target ||
+          f.lineCode?.toLowerCase() === target ||
+          f.loanReference?.toLowerCase() === target
+      ) || res.content[0];
+      if (remoteMatch) {
+        setSelectedFacility(remoteMatch);
         setShowDetailModal(true);
       }
-    }
+    }).catch(() => {});
+    return () => { active = false; };
   }, [initialFacilityId, facilities]);
 
   const facilityColumns: ColumnDef<LoanAccount>[] = [
