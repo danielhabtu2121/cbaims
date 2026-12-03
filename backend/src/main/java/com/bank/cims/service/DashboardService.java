@@ -108,11 +108,13 @@ public class DashboardService {
     private final java.util.concurrent.ConcurrentHashMap<String, CachedValue<DashboardSummaryDto>> summaryCache = new java.util.concurrent.ConcurrentHashMap<>();
     private final java.util.concurrent.ConcurrentHashMap<String, CachedValue<DashboardChartDataDto>> chartsCache = new java.util.concurrent.ConcurrentHashMap<>();
     private final java.util.concurrent.ConcurrentHashMap<String, CachedValue<Map<String, Object>>> hierarchyCache = new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.concurrent.ConcurrentHashMap<String, CachedValue<ScopedDataset>> datasetCache = new java.util.concurrent.ConcurrentHashMap<>();
 
     public void invalidateCache() {
         summaryCache.clear();
         chartsCache.clear();
         hierarchyCache.clear();
+        datasetCache.clear();
     }
 
     private String currentRequestedBankingType() {
@@ -627,6 +629,20 @@ public class DashboardService {
      * Enforces strict task scoping (no leak of unauthorized workflow tasks).
      */
     public ScopedDataset loadScopedDataset(ResolvedScope scope, String categoryFilter, String statusFilter, String expiryFilter) {
+        String dsKey = String.join("|",
+                scope.effectiveBankingType != null ? scope.effectiveBankingType : "ALL",
+                scope.allowedBankingTypes != null ? String.join(",", scope.allowedBankingTypes) : "",
+                scope.effectiveSegment != null ? scope.effectiveSegment : "ALL",
+                scope.effectiveDistrict != null ? scope.effectiveDistrict : "ALL",
+                scope.effectiveBranch != null ? scope.effectiveBranch : "ALL",
+                scope.portfolioOwner != null ? scope.portfolioOwner : "",
+                categoryFilter != null ? categoryFilter : "ALL",
+                statusFilter != null ? statusFilter : "ALL",
+                expiryFilter != null ? expiryFilter : "ALL");
+        CachedValue<ScopedDataset> cachedDs = datasetCache.get(dsKey);
+        if (cachedDs != null && cachedDs.isValid()) {
+            return cachedDs.value;
+        }
         ScopedDataset ds = new ScopedDataset();
         ds.currentDate = getCurrentSystemDate();
 
@@ -945,6 +961,9 @@ public class DashboardService {
             return scope.isBankWide();
         }).collect(Collectors.toList());
 
+        if (dsKey != null) {
+            datasetCache.put(dsKey, new CachedValue<>(ds, DASHBOARD_CACHE_TTL_MS));
+        }
         return ds;
     }
 
@@ -1430,16 +1449,7 @@ public class DashboardService {
             long segReqCount = 0;
             long segAdequateCount = 0;
             for (Collateral c : segCols) {
-                List<LoanCollateralLink> links = ds.linksByCollateralId.getOrDefault(c.getId(), Collections.emptyList());
-                List<LoanAccount> linkedFacs = links.stream().map(l -> ds.facilityById.get(l.getFacilityId() != null ? l.getFacilityId() : l.getLoanAccountId())).filter(Objects::nonNull).toList();
-                EffectiveInsuranceService.CollateralProtectionResult eval = effectiveInsuranceService.evaluateCollateral(
-                        c,
-                        links,
-                        linkedFacs,
-                        ds.policiesByCollateralId.getOrDefault(c.getId(), Collections.emptyList()),
-                        ds.currentDate,
-                        ds.linksByFacilityId
-                );
+                EffectiveInsuranceService.CollateralProtectionResult eval = getOrEvaluateCollateral(c, ds);
                 segAct += eval.effectiveInsurance;
                 segReq += eval.insuranceRequired;
                 segAllocExp += eval.totalAllocatedSecuredExposure;
@@ -1478,16 +1488,7 @@ public class DashboardService {
         long uninsured = 0;
         double uninsuredVal = 0.0;
         for (Collateral c : ds.collaterals) {
-            List<LoanCollateralLink> links = ds.linksByCollateralId.getOrDefault(c.getId(), Collections.emptyList());
-            List<LoanAccount> linkedFacs = links.stream().map(l -> ds.facilityById.get(l.getFacilityId() != null ? l.getFacilityId() : l.getLoanAccountId())).filter(Objects::nonNull).toList();
-            EffectiveInsuranceService.CollateralProtectionResult eval = effectiveInsuranceService.evaluateCollateral(
-                    c,
-                    links,
-                    linkedFacs,
-                    ds.policiesByCollateralId.getOrDefault(c.getId(), Collections.emptyList()),
-                    ds.currentDate,
-                    ds.linksByFacilityId
-            );
+            EffectiveInsuranceService.CollateralProtectionResult eval = getOrEvaluateCollateral(c, ds);
             if ("Uninsured".equalsIgnoreCase(eval.adequacyStatus)) {
                 uninsured++;
                 uninsuredVal += eval.marketValue;
@@ -1518,16 +1519,7 @@ public class DashboardService {
             catVal.put(cat, catVal.getOrDefault(cat, 0.0) + c.getValuationAmount());
             catCount.put(cat, catCount.getOrDefault(cat, 0) + 1);
 
-            List<LoanCollateralLink> links = ds.linksByCollateralId.getOrDefault(c.getId(), Collections.emptyList());
-            List<LoanAccount> linkedFacs = links.stream().map(l -> ds.facilityById.get(l.getFacilityId() != null ? l.getFacilityId() : l.getLoanAccountId())).filter(Objects::nonNull).toList();
-            EffectiveInsuranceService.CollateralProtectionResult eval = effectiveInsuranceService.evaluateCollateral(
-                    c,
-                    links,
-                    linkedFacs,
-                    ds.policiesByCollateralId.getOrDefault(c.getId(), Collections.emptyList()),
-                    ds.currentDate,
-                    ds.linksByFacilityId
-            );
+            EffectiveInsuranceService.CollateralProtectionResult eval = getOrEvaluateCollateral(c, ds);
             catExp.put(cat, catExp.getOrDefault(cat, 0.0) + eval.totalAllocatedSecuredExposure);
             catReq.put(cat, catReq.getOrDefault(cat, 0.0) + eval.insuranceRequired);
             catAct.put(cat, catAct.getOrDefault(cat, 0.0) + eval.effectiveInsurance);
@@ -1562,16 +1554,7 @@ public class DashboardService {
             typeCount.put(tp, typeCount.getOrDefault(tp, 0) + 1);
             typeVal.put(tp, typeVal.getOrDefault(tp, 0.0) + c.getValuationAmount());
 
-            List<LoanCollateralLink> links = ds.linksByCollateralId.getOrDefault(c.getId(), Collections.emptyList());
-            List<LoanAccount> linkedFacs = links.stream().map(l -> ds.facilityById.get(l.getFacilityId() != null ? l.getFacilityId() : l.getLoanAccountId())).filter(Objects::nonNull).toList();
-            EffectiveInsuranceService.CollateralProtectionResult eval = effectiveInsuranceService.evaluateCollateral(
-                    c,
-                    links,
-                    linkedFacs,
-                    ds.policiesByCollateralId.getOrDefault(c.getId(), Collections.emptyList()),
-                    ds.currentDate,
-                    ds.linksByFacilityId
-            );
+            EffectiveInsuranceService.CollateralProtectionResult eval = getOrEvaluateCollateral(c, ds);
             typeExp.put(tp, typeExp.getOrDefault(tp, 0.0) + eval.totalAllocatedSecuredExposure);
             typeReq.put(tp, typeReq.getOrDefault(tp, 0.0) + eval.insuranceRequired);
             typeAct.put(tp, typeAct.getOrDefault(tp, 0.0) + eval.effectiveInsurance);
@@ -2487,14 +2470,7 @@ public class DashboardService {
                         .filter(Objects::nonNull).toList();
                 List<InsurancePolicy> pols = ds.policiesByCollateralId.getOrDefault(c.getId(), Collections.emptyList());
 
-                EffectiveInsuranceService.CollateralProtectionResult eval = effectiveInsuranceService.evaluateCollateral(
-                        c,
-                        ds.linksByCollateralId.getOrDefault(c.getId(), Collections.emptyList()),
-                        linkedFacs,
-                        pols,
-                        now,
-                        ds.linksByFacilityId
-                );
+                EffectiveInsuranceService.CollateralProtectionResult eval = getOrEvaluateCollateral(c, ds);
 
                 if ("Uninsured".equalsIgnoreCase(eval.adequacyStatus) && eval.isMandatory) {
                     Map<String, Object> item = new LinkedHashMap<>();
@@ -3296,14 +3272,7 @@ public class DashboardService {
             long uninsuredCount = 0;
 
             for (Collateral c : segColls) {
-                EffectiveInsuranceService.CollateralProtectionResult eval = effectiveInsuranceService.evaluateCollateral(
-                        c,
-                        ds.linksByCollateralId.getOrDefault(c.getId(), Collections.emptyList()),
-                        ds.linksByCollateralId.getOrDefault(c.getId(), Collections.emptyList()).stream().map(l -> ds.facilityById.get(l.getFacilityId() != null ? l.getFacilityId() : l.getLoanAccountId())).filter(Objects::nonNull).toList(),
-                        ds.policiesByCollateralId.getOrDefault(c.getId(), Collections.emptyList()),
-                        ds.currentDate,
-                        ds.linksByFacilityId
-                );
+                EffectiveInsuranceService.CollateralProtectionResult eval = getOrEvaluateCollateral(c, ds);
                 segReq = segReq.add(BigDecimal.valueOf(eval.insuranceRequired));
                 segAct = segAct.add(BigDecimal.valueOf(eval.effectiveInsurance));
                 if ("Adequate".equalsIgnoreCase(eval.adequacyStatus)) insuredCount++;
@@ -3431,14 +3400,7 @@ public class DashboardService {
             BigDecimal distAct = BigDecimal.ZERO;
 
             for (Collateral c : distColls) {
-                EffectiveInsuranceService.CollateralProtectionResult eval = effectiveInsuranceService.evaluateCollateral(
-                        c,
-                        ds.linksByCollateralId.getOrDefault(c.getId(), Collections.emptyList()),
-                        ds.linksByCollateralId.getOrDefault(c.getId(), Collections.emptyList()).stream().map(l -> ds.facilityById.get(l.getFacilityId() != null ? l.getFacilityId() : l.getLoanAccountId())).filter(Objects::nonNull).toList(),
-                        ds.policiesByCollateralId.getOrDefault(c.getId(), Collections.emptyList()),
-                        ds.currentDate,
-                        ds.linksByFacilityId
-                );
+                EffectiveInsuranceService.CollateralProtectionResult eval = getOrEvaluateCollateral(c, ds);
                 distReq = distReq.add(BigDecimal.valueOf(eval.insuranceRequired));
                 distAct = distAct.add(BigDecimal.valueOf(eval.effectiveInsurance));
             }
@@ -3576,14 +3538,7 @@ public class DashboardService {
             BigDecimal brAct = BigDecimal.ZERO;
 
             for (Collateral c : brColls) {
-                EffectiveInsuranceService.CollateralProtectionResult eval = effectiveInsuranceService.evaluateCollateral(
-                        c,
-                        ds.linksByCollateralId.getOrDefault(c.getId(), Collections.emptyList()),
-                        ds.linksByCollateralId.getOrDefault(c.getId(), Collections.emptyList()).stream().map(l -> ds.facilityById.get(l.getFacilityId() != null ? l.getFacilityId() : l.getLoanAccountId())).filter(Objects::nonNull).toList(),
-                        ds.policiesByCollateralId.getOrDefault(c.getId(), Collections.emptyList()),
-                        ds.currentDate,
-                        ds.linksByFacilityId
-                );
+                EffectiveInsuranceService.CollateralProtectionResult eval = getOrEvaluateCollateral(c, ds);
                 brReq = brReq.add(BigDecimal.valueOf(eval.insuranceRequired));
                 brAct = brAct.add(BigDecimal.valueOf(eval.effectiveInsurance));
             }

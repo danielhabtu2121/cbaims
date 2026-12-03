@@ -265,7 +265,7 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
     );
   };
 
-  const renderBankingTypeCards = (bankingTypes: any[], context: 'BANK' | 'DISTRICT') => {
+  const renderBankingTypeCards = (bankingTypes: any[], context: 'BANK' | 'DISTRICT' | 'BRANCH') => {
     if (!bankingTypes || bankingTypes.length === 0) return null;
     const activeCard = bankingTypes.find((b: any) => b.bankingType === expandedBankingType);
     return (
@@ -273,7 +273,7 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
         <div className="flex items-center justify-between flex-wrap gap-2">
           <div>
             <h3 className="text-base font-bold text-[#101828]">
-              Banking Classification ({context === 'BANK' ? 'Bank-Wide' : 'District'})
+              Banking Classification ({context === 'BANK' ? 'Bank-Wide' : context === 'DISTRICT' ? 'District' : 'Branch'})
             </h3>
             <p className="text-xs text-[#5B6472]">
               Select Conventional or IFB to inspect its Corporate, MSME, and Retail portfolios
@@ -2150,7 +2150,10 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
               {/* Branch KPIs */}
               <div className="p-5 bg-white border border-[#E2E8F0] rounded-xl shadow-xs flex items-center justify-between flex-wrap gap-4">
                 <div>
-                  <div className="text-xs font-semibold text-[#5B6472] uppercase">Branch / Corporate Center (All Segments)</div>
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-semibold text-[#5B6472] uppercase">Branch / Corporate Center (All Segments)</span>
+                    {renderBranchModeBadge(data.branchBankingMode)}
+                  </div>
                   <h2 className="text-2xl font-black text-[#101828]">{data.branchName}</h2>
                   <div className="text-xs text-[#5B6472] mt-0.5">District: {data.districtName}</div>
                 </div>
@@ -2172,6 +2175,9 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
                   onActionDrillDown={handleActionDrillDown}
                 />
               )}
+
+              {/* Branch Conventional vs IFB Classification Cards */}
+              {renderBankingTypeCards(data.bankingTypes, 'BRANCH')}
 
               {/* Branch Longitudinal Portfolio Analytics & Velocity Suite */}
               <EnterprisePortfolioAnalytics
