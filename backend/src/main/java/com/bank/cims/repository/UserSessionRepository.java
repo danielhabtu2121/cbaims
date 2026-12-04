@@ -12,5 +12,6 @@ public interface UserSessionRepository extends JpaRepository<UserSession, String
     List<UserSession> findByUserIdAndRevokedFalse(String userId);
     List<UserSession> findByUserIdOrderByCreatedAtDesc(String userId);
     List<UserSession> findByRevokedFalseAndExpiresAtBefore(LocalDateTime now);
+    List<UserSession> findByRevokedFalseAndExpiresAtAfter(LocalDateTime now);
 }
 

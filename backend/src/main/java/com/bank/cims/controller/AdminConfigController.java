@@ -1159,4 +1159,93 @@ public class AdminConfigController {
         }
         return ResponseEntity.ok(status);
     }
+
+    @Autowired(required = false)
+    private com.bank.cims.repository.UserSessionRepository userSessionRepository;
+
+    @GetMapping("/security/api-hardening-status")
+    public ResponseEntity<Map<String, Object>> getApiHardeningStatus() {
+        Map<String, Object> status = new LinkedHashMap<>();
+        status.put("serverTimestamp", java.time.ZonedDateTime.now().toString());
+        status.put("apiVersion", Map.of(
+                "application", "CBAIMS2 API",
+                "springBootVersion", org.springframework.boot.SpringBootVersion.getVersion(),
+                "javaVersion", System.getProperty("java.version"),
+                "os", System.getProperty("os.name") + " " + System.getProperty("os.arch")
+        ));
+        status.put("authentication", Map.of(
+                "mechanism", "HMAC-SHA256 Signed Bearer JWT + Server-Side Revocable Session (cims_user_sessions)",
+                "passwordHashing", "BCrypt (salted one-way hash)",
+                "mfaAndOtpSupport", "Supported via SMS/OTP & Admin Security Policy",
+                "lockoutPolicy", authService != null ? authService.getPasswordPolicy() : Map.of()
+        ));
+        status.put("authorization", Map.of(
+                "rbac", "Enforced via SecurityConfig, AdminAuthorizationInterceptor, AuthorizationScopeService, RoleHierarchyService, and WorkflowAuthorizationService",
+                "leastPrivilege", "Role-based screen permissions + branch/district/segment/bankingType isolation"
+        ));
+        status.put("dataProtection", Map.of(
+                "passwordStorage", "BCrypt salted hash (@JsonProperty WRITE_ONLY on User.password)",
+                "sessionTokenStorage", "SHA-256 hashed in cims_user_sessions",
+                "panAndCardData", "None stored (No PAN/card data)"
+        ));
+        status.put("tlsAndCommunication", Map.of(
+                "corsPolicy", "Strict origin allowlist (no wildcard origins with credentials)",
+                "hsts", "max-age=31536000; includeSubDomains",
+                "tlsProtocol", "TLS 1.2+ enforced at reverse proxy/gateway; TLS 1.0/1.1 disabled"
+        ));
+        status.put("inputValidationAndOutputEncoding", Map.of(
+                "jsonParsing", "Jackson strict deserialization + Bean Validation",
+                "sqlInjectionProtection", "Parameterized JPA/Hibernate & PreparedStatement queries",
+                "xssProtection", "Content-Security-Policy + X-Content-Type-Options: nosniff + React auto-escaping"
+        ));
+        status.put("tokenSecurity", Map.of(
+                "signingAlgorithm", "HmacSHA256",
+                "idleSessionTimeoutMinutes", authService != null ? authService.getPasswordPolicy().getOrDefault("sessionTimeoutMinutes", 15) : 15,
+                "revocationSupported", true,
+                "revocationMechanism", "Immediate revocation on logout, session timeout, or admin password reset"
+        ));
+        status.put("rateLimitingAndThrottling", Map.of(
+                "filter", "ApiRateLimitFilter (sliding 60s window)",
+                "authBruteForceLimitPerMinute", com.bank.cims.config.ApiRateLimitFilter.AUTH_LIMIT_PER_MINUTE,
+                "globalApiLimitPerMinute", com.bank.cims.config.ApiRateLimitFilter.GLOBAL_LIMIT_PER_MINUTE,
+                "headersExposed", List.of("X-RateLimit-Limit", "X-RateLimit-Remaining", "Retry-After")
+        ));
+        status.put("keyAndSecretManagement", Map.of(
+                "secretInjection", "Externalized environment variables (SPRING_DATASOURCE_PASSWORD, CIMS_CBS_ORACLE_PASSWORD, CIMS_JWT_SECRET)",
+                "hardcodedSecretsDisabled", true
+        ));
+        status.put("httpSecurityHeaders", List.of(
+                "Strict-Transport-Security: max-age=31536000; includeSubDomains",
+                "X-Content-Type-Options: nosniff",
+                "X-Frame-Options: DENY",
+                "Referrer-Policy: strict-origin-when-cross-origin",
+                "Content-Security-Policy: default-src 'self'; frame-ancestors 'none'; object-src 'none'"
+        ));
+        status.put("auditAndSiemMonitoring", Map.of(
+                "auditTables", List.of("cims_audit_logs", "cims_approval_history", "cbs_sim.sync_logs"),
+                "centralLogForwarding", "Container stdout/stderr + QRadar SIEM target (172.25.44.10)"
+        ));
+
+        if (userSessionRepository != null) {
+            List<Map<String, Object>> activeConns = userSessionRepository
+                    .findByRevokedFalseAndExpiresAtAfter(java.time.LocalDateTime.now())
+                    .stream()
+                    .limit(25)
+                    .map(s -> {
+                        Map<String, Object> m = new LinkedHashMap<>();
+                        m.put("sessionId", s.getId());
+                        m.put("userId", s.getUserId());
+                        m.put("username", s.getUsername());
+                        m.put("role", s.getRole());
+                        m.put("clientIp", s.getClientIp());
+                        m.put("createdAt", s.getCreatedAt() != null ? s.getCreatedAt().toString() : null);
+                        m.put("lastActivityAt", s.getLastActivityAt() != null ? s.getLastActivityAt().toString() : null);
+                        m.put("expiresAt", s.getExpiresAt() != null ? s.getExpiresAt().toString() : null);
+                        return m;
+                    })
+                    .toList();
+            status.put("activeApiConnections", activeConns);
+        }
+        return ResponseEntity.ok(status);
+    }
 }
