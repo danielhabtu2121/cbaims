@@ -1104,10 +1104,26 @@ public class AdminConfigController {
     @GetMapping("/security/hardening-status")
     public ResponseEntity<Map<String, Object>> getSecurityHardeningStatus() {
         Map<String, Object> status = new LinkedHashMap<>();
+        status.put("serverTimestamp", java.time.ZonedDateTime.now().toString());
         status.put("applicationName", "CBAIMS2 (Collateral & Insurance Management System)");
         status.put("cardStore", "No (CBAIMS2 does not store payment card or PAN data)");
-        status.put("passwordStorageEncryption", "BCrypt (salted one-way hash)");
+        status.put("encryption", Map.of(
+                "dataAtRestEncryption", "Application-level BCrypt (passwords) & SHA-256 (session tokens); no PAN/cardholder data stored",
+                "passwordTransmissionEncryption", "HTTPS/TLS + PostgreSQL SCRAM-SHA-256",
+                "passwordStorageEncryption", "BCrypt (salted one-way hash)",
+                "panMaskedOrEncrypted", "N/A - No PAN / card data stored in CBAIMS2",
+                "kekDekStorage", "N/A - No PAN encryption keys required"
+        ));
         status.put("passwordPolicy", authService != null ? authService.getPasswordPolicy() : Map.of());
+        status.put("auditPolicy", Map.of(
+                "storage", "Centralized PostgreSQL audit tables (cims_audit_logs, cims_approval_history, cims_cbs_sync_logs) + container stdout/stderr logs",
+                "logTypes", List.of("Transaction Logs (cims_audit_logs)", "History Logs (cims_approval_history)", "CBS Sync Logs (cims_cbs_sync_logs)", "Error & Debug Logs (Spring Boot / PostgreSQL)")
+        ));
+        status.put("retentionPolicy", Map.of(
+                "mechanism", "Automated daily purge via DataRetentionService (@Scheduled cron 0 0 2 * * *)",
+                "sessionRetentionDays", 90,
+                "snapshotRetentionDays", 365
+        ));
 
         List<User> users = userRepository.findAll();
         long activeUsers = users.stream().filter(User::isActive).count();
@@ -1124,12 +1140,19 @@ public class AdminConfigController {
         if (dataSource != null) {
             try (java.sql.Connection conn = dataSource.getConnection()) {
                 java.sql.DatabaseMetaData meta = conn.getMetaData();
-                status.put("database", Map.of(
-                        "vendor", meta.getDatabaseProductName(),
-                        "version", meta.getDatabaseProductVersion(),
-                        "url", meta.getURL(),
-                        "user", meta.getUserName()
-                ));
+                Map<String, Object> dbInfo = new LinkedHashMap<>();
+                dbInfo.put("vendor", meta.getDatabaseProductName());
+                dbInfo.put("version", meta.getDatabaseProductVersion());
+                dbInfo.put("url", meta.getURL());
+                dbInfo.put("user", meta.getUserName());
+                try (java.sql.Statement st = conn.createStatement()) {
+                    for (String setting : List.of("password_encryption", "ssl", "log_destination", "logging_collector", "log_statement", "log_connections", "log_disconnections")) {
+                        try (java.sql.ResultSet rs = st.executeQuery("SHOW " + setting)) {
+                            if (rs.next()) dbInfo.put(setting, rs.getString(1));
+                        } catch (Exception ignored) {}
+                    }
+                }
+                status.put("database", dbInfo);
             } catch (Exception ex) {
                 status.put("databaseError", ex.getMessage());
             }
