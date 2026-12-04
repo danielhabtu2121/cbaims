@@ -92,9 +92,45 @@ interface AdminPortalProps {
 
 const ALL_ROLES = [
   'EXEC', 'SYSADMIN', 'SRMGMT', 'HODEPT', 'DISTDIR', 'BRMGR',
-  'SRM', 'BRM', 'CRO', 'BRO', 'MGRCOLLDOC', 'COLLDOCOFF',
+  'RM', 'RO', 'MGRCOLLDOC', 'COLLDOCOFF',
   'COMPLIANCE', 'RISK', 'AUDITOR', 'RDONLY'
 ];
+
+const ROLE_LABELS: Record<string, string> = {
+  EXEC: 'EXEC — Executive Management (Head Office)',
+  SYSADMIN: 'SYSADMIN — System Administrator',
+  SRMGMT: 'SRMGMT — Senior Management (District Level)',
+  HODEPT: 'HODEPT — Head Office Department',
+  DISTDIR: 'DISTDIR — District Director (District Level)',
+  BRMGR: 'BRMGR — Branch Manager (Branch Level)',
+  RM: 'RM — Relationship Manager (Checker)',
+  RO: 'RO — Relationship Officer (Maker)',
+  MGRCOLLDOC: 'MGRCOLLDOC — Collateral Documentation Manager',
+  COLLDOCOFF: 'COLLDOCOFF — Collateral Documentation Officer',
+  COMPLIANCE: 'COMPLIANCE — Compliance Officer',
+  RISK: 'RISK — Risk Officer',
+  AUDITOR: 'AUDITOR — Internal Auditor',
+  RDONLY: 'RDONLY — Read-Only Inspector',
+};
+
+const EXCEPTION_TYPE_OPTIONS = [
+  'Missing Mandatory Document',
+  'Missing Insurance',
+  'Expired Policy',
+  'Underinsured Collateral',
+  'Renewal Delay',
+  'Stale Valuation',
+  'Policy Inconsistency',
+  'Document Nearing Expiry',
+  'All',
+];
+
+const inferOrgLevelFromRole = (role: string): 'BRANCH' | 'DISTRICT' | 'HEAD_OFFICE' => {
+  const r = (role || '').toUpperCase();
+  if (['DISTDIR', 'SRMGMT'].includes(r)) return 'DISTRICT';
+  if (['EXEC', 'HODEPT', 'RISK', 'COMPLIANCE'].includes(r)) return 'HEAD_OFFICE';
+  return 'BRANCH';
+};
 
 export const AdminPortal: React.FC<AdminPortalProps> = ({
   segments = [],
@@ -271,6 +307,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   const [usageMap, setUsageMap] = useState<Record<string, string>>({});
   const [dependencyHealth, setDependencyHealth] = useState<any>(null);
   const [districts, setDistricts] = useState<any[]>([]);
+  const [orgDistricts, setOrgDistricts] = useState<any[]>([]);
   const [runningEscalations, setRunningEscalations] = useState(false);
   const [scanningExceptions, setScanningExceptions] = useState(false);
   const [modalError, setModalError] = useState<string | null>(null);
@@ -281,18 +318,20 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   const loadRuntimeData = React.useCallback(async () => {
     setRuntimeLoading(true);
     try {
-      const [runtime, templateRows, usage, dependencies, districtRows] = await Promise.all([
+      const [runtime, templateRows, usage, dependencies, districtRows, orgDistrictRows] = await Promise.all([
         cimsApi.getAdminRuntimeConfiguration(),
         cimsApi.getNotificationTemplates(),
         cimsApi.getConfigurationUsage(),
         cimsApi.getDependencyHealth(),
         cimsApi.getDistricts().catch(() => []),
+        cimsApi.getOrgDistricts().catch(() => []),
       ]);
       setRuntimeData(runtime);
       setTemplates(templateRows || []);
       setUsageMap(usage || {});
       setDependencyHealth(dependencies || null);
       if (districtRows && districtRows.length > 0) setDistricts(districtRows);
+      if (orgDistrictRows && orgDistrictRows.length > 0) setOrgDistricts(orgDistrictRows);
     } catch (error: any) {
       showToast(error?.message || 'Unable to load runtime configuration.');
     } finally {
@@ -435,9 +474,9 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
             roleCode: role as any,
             screenName: screen,
             canView: role === 'SYSADMIN' || (screen !== 'Administration' && screen !== 'CBS Simulator'),
-            canCreate: role === 'SYSADMIN' || ['CRO', 'BRO', 'SRM', 'BRM', 'MGRCOLLDOC', 'COLLDOCOFF'].includes(role),
-            canEdit: role === 'SYSADMIN' || ['CRO', 'BRO', 'SRM', 'BRM', 'BRMGR', 'HODEPT', 'DISTDIR', 'MGRCOLLDOC', 'COLLDOCOFF'].includes(role),
-            canApprove: ['BRMGR', 'EXEC', 'SRMGMT', 'HODEPT', 'DISTDIR', 'MGRCOLLDOC'].includes(role),
+            canCreate: role === 'SYSADMIN' || ['RO', 'MGRCOLLDOC', 'COLLDOCOFF'].includes(role),
+            canEdit: role === 'SYSADMIN' || ['RO', 'RM', 'BRMGR', 'HODEPT', 'DISTDIR', 'SRMGMT', 'MGRCOLLDOC', 'COLLDOCOFF'].includes(role),
+            canApprove: ['RM', 'BRMGR', 'EXEC', 'SRMGMT', 'HODEPT', 'DISTDIR', 'RISK', 'MGRCOLLDOC'].includes(role),
             canDelete: role === 'SYSADMIN' || ['BRMGR', 'MGRCOLLDOC'].includes(role),
           });
         }
@@ -2067,9 +2106,9 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                   onChange={(e) => setSelectedRoleFilter(e.target.value)}
                   className="input-field text-xs py-1 px-2 font-semibold text-[#00205B]"
                 >
-                  <option value="ALL">All Roles (16)</option>
+                  <option value="ALL">All Roles ({ALL_ROLES.length})</option>
                   {ALL_ROLES.map((r) => (
-                    <option key={r} value={r}>{r}</option>
+                    <option key={r} value={r}>{ROLE_LABELS[r] || r}</option>
                   ))}
                 </select>
               </div>
@@ -2161,16 +2200,23 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
       )}
 
       {/* --- Tab 4: Branch Hierarchy --- */}
-      {activeTab === 'branches' && (
+      {activeTab === 'branches' && (() => {
+        const operationalBranches = branches.filter((b) => (b.type || '').toLowerCase() !== 'districtoffice');
+        const districtNameFor = (b: Branch) => {
+          const ref = b.canonicalDistrictId || b.parentDistrictId || 'Head Office';
+          const matched = orgDistricts.find((d: any) => d.id === ref || d.code === ref || d.name === ref);
+          return matched ? matched.name : ref;
+        };
+        return (
         <div className="space-y-4">
           <div className="flex justify-between items-center bg-white p-4 rounded-lg border border-[#E2E8F0]">
             <div>
-              <h3 className="text-sm font-bold text-[#101828]">Branch Network & District Hierarchy</h3>
-              <p className="text-xs text-[#5B6472]">Head Office, District Directorates, and Operating Branches</p>
+              <h3 className="text-sm font-bold text-[#101828]">Operating Branch Directory & District Assignment</h3>
+              <p className="text-xs text-[#5B6472]">Customer-serving branches mapped cleanly to their parent District Office ({orgDistricts.length || 14} canonical districts)</p>
             </div>
             <button
               onClick={() => {
-                setEditingBranch({ code: '', name: '', type: 'Branch', parentDistrictId: 'Head Office', active: true });
+                setEditingBranch({ code: '', name: '', type: 'Branch', parentDistrictId: orgDistricts[0]?.id || 'Head Office', canonicalDistrictId: orgDistricts[0]?.id, active: true });
                 setShowBranchModal(true);
               }}
               className="btn-primary py-1.5 px-3 text-xs"
@@ -2193,12 +2239,12 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E2E8F0]">
-                {branches.map((b) => (
+                {operationalBranches.map((b) => (
                   <tr key={b.id} className="hover:bg-[#EFF5FB]">
                     <td className="p-3 font-semibold text-[#00205B]">{b.code}</td>
                     <td className="p-3">{b.name}</td>
                     <td className="p-3 font-medium text-[#00205B]">{b.type}</td>
-                    <td className="p-3">{b.parentDistrictId || 'Head Office'}</td>
+                    <td className="p-3">{districtNameFor(b)}</td>
                     <td className="p-3"><StatusChip label={b.active !== false ? 'Active' : 'Inactive'} /></td>
                     <td className="p-3 text-right space-x-3">
                       <button
@@ -2226,34 +2272,43 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
             </table>
           </div>
         </div>
-      )}
+        );
+      })()}
 
-      {/* --- Tab 5: Approval Workflows --- */}
+      {/* --- Tab 5: Approval Workflows (Single Source of Truth) --- */}
       {activeTab === 'approval-configs' && (
         <div className="space-y-4">
           <div className="flex justify-between items-center bg-white p-4 rounded-lg border border-[#E2E8F0]">
             <div>
-              <h3 className="text-sm font-bold text-[#101828]">Approval Hierarchy Mapping (§14.4)</h3>
-              <p className="text-xs text-[#5B6472]">Dual control levels (1 or 2 stages), candidate roles, bulk approval rules, and SLA hours</p>
+              <h3 className="text-sm font-bold text-[#101828]">Configurable Multi-Stage Approval Workflows</h3>
+              <p className="text-xs text-[#5B6472]">Single source of truth for Normal Maker–Checker and per-Exception-Type approval chains (dynamically add, remove, and reorder stages)</p>
             </div>
             <button
               onClick={() => {
                 setModalError(null);
                 setEditingApproval({
+                  workflowName: '',
+                  workflowKind: 'NORMAL',
                   transactionType: '',
+                  requestTypeScope: 'ALL',
+                  segmentScope: 'ALL',
+                  makerRole: 'RO',
                   approvalLevels: 1,
-                  level1Role: 'BRMGR',
+                  level1Role: 'RM',
                   level2Role: '',
                   bulkApproveAllowed: false,
                   slaHours: 24,
                   active: true,
+                  stages: [
+                    { stageOrder: 1, stageName: 'Relationship Manager Checker Review', approverRole: 'RM', orgLevel: 'BRANCH', active: true },
+                  ],
                 });
                 setShowApprovalModal(true);
               }}
               className="btn-primary py-1.5 px-3 text-xs"
             >
               <Plus className="w-3.5 h-3.5" />
-              + Add Workflow Configuration
+              + Add Approval Workflow
             </button>
           </div>
 
@@ -2261,54 +2316,97 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
             <table className="w-full text-left text-xs">
               <thead className="bg-[#EFF5FB] border-b border-[#E2E8F0] text-[#5B6472] font-semibold">
                 <tr>
-                  <th className="p-3">Transaction Type</th>
-                  <th className="p-3">Hierarchy / Scope</th>
+                  <th className="p-3">Workflow Name & Scope</th>
+                  <th className="p-3">Kind</th>
                   <th className="p-3">Maker Role</th>
-                  <th className="p-3">Approval Levels</th>
-                  <th className="p-3">Level 1 Checker</th>
-                  <th className="p-3">Level 2 Escalation</th>
+                  <th className="p-3">Configured Approval Stages Chain</th>
                   <th className="p-3 text-center">Bulk</th>
-                  <th className="p-3 text-right">SLA Hours</th>
+                  <th className="p-3 text-right">SLA</th>
                   <th className="p-3">Status</th>
-                  <th className="p-3 text-right">Action</th>
+                  <th className="p-3 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E2E8F0]">
-                {approvalConfigs.map((cfg) => (
-                  <tr key={cfg.id} className="hover:bg-[#EFF5FB]">
-                    <td className="p-3 font-semibold text-[#00205B]">
-                      <div>{cfg.transactionType}</div>
-                      {cfg.exceptionType && cfg.exceptionType !== 'All' && (
-                        <div className="text-[10px] text-amber-700 font-medium">{cfg.exceptionType}</div>
-                      )}
-                    </td>
-                    <td className="p-3">
-                      <span className="font-semibold text-[#00205B]">{cfg.hierarchyLevel || 'Branch'}</span>
-                      {(cfg.branchCode || cfg.districtName || cfg.hoDepartment) && (
-                        <div className="text-[10px] text-[#5B6472]">{cfg.branchCode || cfg.districtName || cfg.hoDepartment}</div>
-                      )}
-                    </td>
-                    <td className="p-3 font-mono">{cfg.makerRole || 'Any'}</td>
-                    <td className="p-3">{cfg.approvalLevels} Stage(s)</td>
-                    <td className="p-3 font-bold text-[#00205B]">{cfg.level1Role}</td>
-                    <td className="p-3">{cfg.level2Role || '—'}</td>
-                    <td className="p-3 text-center">{cfg.bulkApproveAllowed ? 'Yes' : 'No'}</td>
-                    <td className="p-3 text-right tabular-nums font-semibold">{cfg.slaHours} hrs</td>
-                    <td className="p-3"><StatusChip label={cfg.active ? 'Active' : 'Disabled'} /></td>
-                    <td className="p-3 text-right">
-                      <button
-                        onClick={() => {
-                          setModalError(null);
-                          setEditingApproval(cfg);
-                          setShowApprovalModal(true);
-                        }}
-                        className="text-[#00205B] hover:underline font-semibold"
-                      >
-                        Edit SLA / Roles
-                      </button>
-                    </td>
-                  </tr>
-                ))}
+                {[...approvalConfigs]
+                  .sort((a, b) => Number(b.active) - Number(a.active))
+                  .map((cfg) => {
+                    const orderedStages = (cfg.stages && cfg.stages.length > 0
+                      ? [...cfg.stages].filter(s => s.active !== false).sort((a, b) => a.stageOrder - b.stageOrder)
+                      : [
+                          { stageOrder: 1, stageName: 'Stage 1', approverRole: cfg.level1Role, orgLevel: inferOrgLevelFromRole(cfg.level1Role), active: true },
+                          ...(cfg.approvalLevels >= 2 && cfg.level2Role
+                            ? [{ stageOrder: 2, stageName: 'Stage 2', approverRole: cfg.level2Role, orgLevel: inferOrgLevelFromRole(cfg.level2Role), active: true }]
+                            : []),
+                        ]);
+                    const isExc = cfg.workflowKind === 'EXCEPTION' || Boolean(cfg.exceptionType);
+                    return (
+                      <tr key={cfg.id} className={`hover:bg-[#EFF5FB] ${!cfg.active ? 'opacity-55 bg-slate-50/70' : ''}`}>
+                        <td className="p-3">
+                          <div className="font-bold text-[#00205B]">{cfg.workflowName || cfg.transactionType}</div>
+                          <div className="text-[10px] text-[#5B6472] font-mono">{cfg.transactionType}</div>
+                          {cfg.exceptionType && (
+                            <div className="text-[10px] text-amber-700 font-semibold mt-0.5">Exception: {cfg.exceptionType}</div>
+                          )}
+                          {cfg.segmentScope && cfg.segmentScope !== 'ALL' && (
+                            <div className="text-[10px] text-blue-700">Segment: {cfg.segmentScope}</div>
+                          )}
+                        </td>
+                        <td className="p-3">
+                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${isExc ? 'bg-amber-50 text-amber-800 border-amber-200' : 'bg-blue-50 text-blue-800 border-blue-200'}`}>
+                            {isExc ? 'EXCEPTION' : 'NORMAL'}
+                          </span>
+                        </td>
+                        <td className="p-3 font-mono font-semibold text-slate-700">{cfg.makerRole || 'RO'}</td>
+                        <td className="p-3">
+                          <div className="flex flex-wrap items-center gap-1">
+                            {orderedStages.map((st, idx) => (
+                              <React.Fragment key={st.id || idx}>
+                                <span className="px-2 py-0.5 rounded bg-slate-100 border border-slate-300 text-[10px] font-bold text-[#00205B]">
+                                  {idx + 1}. {st.approverRole} <span className="text-slate-500 font-normal">({st.orgLevel})</span>
+                                </span>
+                                {idx < orderedStages.length - 1 && <span className="text-slate-400">→</span>}
+                              </React.Fragment>
+                            ))}
+                            <span className="text-slate-400">→</span>
+                            <span className="px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-[10px] font-bold text-emerald-800">
+                              {isExc ? 'Resume Normal' : 'Approved'}
+                            </span>
+                          </div>
+                        </td>
+                        <td className="p-3 text-center">{cfg.bulkApproveAllowed ? 'Yes' : 'No'}</td>
+                        <td className="p-3 text-right tabular-nums font-semibold">{cfg.slaHours}h</td>
+                        <td className="p-3"><StatusChip label={cfg.active ? 'Active' : 'Disabled'} /></td>
+                        <td className="p-3 text-right space-x-2 whitespace-nowrap">
+                          <button
+                            onClick={() => {
+                              setModalError(null);
+                              setEditingApproval({
+                                ...cfg,
+                                workflowName: cfg.workflowName || cfg.transactionType,
+                                workflowKind: isExc ? 'EXCEPTION' : 'NORMAL',
+                                stages: orderedStages,
+                              });
+                              setShowApprovalModal(true);
+                            }}
+                            className="text-[#00205B] hover:underline font-semibold"
+                          >
+                            Edit Stages
+                          </button>
+                          {cfg.active && (
+                            <button
+                              onClick={async () => {
+                                await onSaveApprovalConfig({ ...cfg, active: false, stages: orderedStages });
+                                showToast(`Workflow '${cfg.workflowName || cfg.transactionType}' deactivated.`);
+                              }}
+                              className="text-rose-700 hover:underline font-semibold"
+                            >
+                              Disable
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
               </tbody>
             </table>
           </div>
@@ -3012,12 +3110,12 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
               <div>
                 <label className="font-semibold text-[#5B6472] block mb-1">Role Persona *</label>
                 <select
-                  value={editingUser.role || 'CRO'}
-                  onChange={(e) => setEditingUser({ ...editingUser, role: e.target.value })}
+                  value={editingUser.role || 'RO'}
+                  onChange={(e) => setEditingUser({ ...editingUser, role: e.target.value as any })}
                   className="input-field w-full font-bold text-[#00205B]"
                 >
                   {ALL_ROLES.map((r) => (
-                    <option key={r} value={r}>{r}</option>
+                    <option key={r} value={r}>{ROLE_LABELS[r] || r}</option>
                   ))}
                 </select>
               </div>
@@ -3041,18 +3139,39 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                   className="input-field w-full"
                 />
               </div>
-              <div>
-                <label className="font-semibold text-[#5B6472] block mb-1">Domicile Operating Branch</label>
-                <select
-                  value={editingUser.branch || (branches[0]?.name || 'Main Branch')}
-                  onChange={(e) => setEditingUser({ ...editingUser, branch: e.target.value })}
-                  className="input-field w-full"
-                >
-                  {branches.map((b) => (
-                    <option key={b.id} value={b.name}>{b.name}</option>
-                  ))}
-                </select>
-              </div>
+              {['DISTDIR', 'SRMGMT'].includes((editingUser.role || '').toUpperCase()) ? (
+                <div>
+                  <label className="font-semibold text-[#5B6472] block mb-1">Assigned District Office *</label>
+                  <select
+                    value={editingUser.district || orgDistricts[0]?.id || ''}
+                    onChange={(e) => {
+                      const d = orgDistricts.find((x: any) => x.id === e.target.value || x.name === e.target.value);
+                      setEditingUser({ ...editingUser, district: d?.name || e.target.value, districtId: d?.id || e.target.value, branch: 'Head Office' } as any);
+                    }}
+                    className="input-field w-full font-semibold text-[#00205B]"
+                  >
+                    <option value="">-- Select Assigned District --</option>
+                    {orgDistricts.map((d: any) => (
+                      <option key={d.id} value={d.id}>{d.name} ({d.code})</option>
+                    ))}
+                  </select>
+                </div>
+              ) : (
+                <div>
+                  <label className="font-semibold text-[#5B6472] block mb-1">Domicile Operating Branch</label>
+                  <select
+                    value={editingUser.branch || (branches.filter(b => (b.type || '').toLowerCase() !== 'districtoffice')[0]?.name || 'Head Office')}
+                    onChange={(e) => setEditingUser({ ...editingUser, branch: e.target.value })}
+                    className="input-field w-full"
+                  >
+                    {branches
+                      .filter((b) => (b.type || '').toLowerCase() !== 'districtoffice')
+                      .map((b) => (
+                        <option key={b.id} value={b.name}>{b.name}</option>
+                      ))}
+                  </select>
+                </div>
+              )}
               <div>
                 <label className="font-semibold text-[#5B6472] block mb-1">Primary Business Segment</label>
                 <select
@@ -3375,21 +3494,16 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 />
               </div>
               <div>
-                <label className="font-semibold text-[#5B6472] block mb-1">Parent District Directorate</label>
+                <label className="font-semibold text-[#5B6472] block mb-1">Parent District Office</label>
                 <select
-                  value={editingBranch.parentDistrictId || (districts[0]?.districtName || 'Head Office')}
-                  onChange={(e) => setEditingBranch({ ...editingBranch, parentDistrictId: e.target.value })}
+                  value={editingBranch.canonicalDistrictId || editingBranch.parentDistrictId || 'Head Office'}
+                  onChange={(e) => setEditingBranch({ ...editingBranch, parentDistrictId: e.target.value, canonicalDistrictId: e.target.value })}
                   className="input-field w-full"
                 >
                   <option value="Head Office">Head Office Directorate</option>
-                  {Array.from(new Set(districts.map((d: any) => d.districtName))).map((dName) => {
-                    const match = districts.find((d: any) => d.districtName === dName);
-                    return (
-                      <option key={dName} value={dName}>
-                        {dName} {match?.areaOffice ? `(${match.areaOffice})` : ''}
-                      </option>
-                    );
-                  })}
+                  {orgDistricts.map((d: any) => (
+                    <option key={d.id} value={d.id}>{d.name} ({d.code})</option>
+                  ))}
                 </select>
               </div>
               <div>
@@ -3405,13 +3519,12 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
               <div>
                 <label className="font-semibold text-[#5B6472] block mb-1">Branch Tier / Type</label>
                 <select
-                  value={editingBranch.type || 'Branch'}
+                  value={editingBranch.type === 'DistrictOffice' ? 'Branch' : (editingBranch.type || 'Branch')}
                   onChange={(e) => setEditingBranch({ ...editingBranch, type: e.target.value as any })}
                   className="input-field w-full"
                 >
                   <option value="Branch">Standard Operating Branch</option>
                   <option value="CorporateCenter">Corporate Banking Center</option>
-                  <option value="DistrictOffice">District Office Directorate</option>
                   <option value="HeadOffice">Head Office Executive Division</option>
                 </select>
               </div>
@@ -3475,12 +3588,28 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
         </div>
       )}
 
-      {/* Approval Config Modal */}
-      {showApprovalModal && editingApproval && (
+      {/* Approval Config Modal (Dynamic N-Stage Normal & Exception Builder) */}
+      {showApprovalModal && editingApproval && (() => {
+        const currentStages = (editingApproval.stages && editingApproval.stages.length > 0)
+          ? editingApproval.stages
+          : [{ stageOrder: 1, stageName: 'Stage 1 Checker Review', approverRole: editingApproval.level1Role || 'RM', orgLevel: inferOrgLevelFromRole(editingApproval.level1Role || 'RM'), active: true }];
+        const checkerRoles = ALL_ROLES.filter(r => !['SYSADMIN', 'RDONLY', 'AUDITOR', 'RO'].includes(r));
+        const isExceptionKind = editingApproval.workflowKind === 'EXCEPTION';
+        const updateStages = (nextStages: any[]) => {
+          const reordered = nextStages.map((s, idx) => ({ ...s, stageOrder: idx + 1 }));
+          setEditingApproval({
+            ...editingApproval,
+            stages: reordered,
+            approvalLevels: reordered.filter(s => s.active !== false).length,
+            level1Role: reordered[0]?.approverRole || 'RM',
+            level2Role: reordered[1]?.approverRole || '',
+          });
+        };
+        return (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-lg p-6 max-w-xl w-full shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
+          <div className="bg-white rounded-lg p-6 max-w-2xl w-full shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
             <h3 className="text-base font-bold text-[#00205B]">
-              {editingApproval.id ? `Configure Workflow: ${editingApproval.transactionType}` : 'Add New Approval Workflow Configuration'}
+              {editingApproval.id ? `Edit Approval Workflow: ${editingApproval.workflowName || editingApproval.transactionType}` : 'Create Multi-Stage Approval Workflow'}
             </h3>
             {modalError && (
               <div className="p-2.5 bg-red-50 border border-red-200 text-red-700 text-xs rounded flex items-start gap-1.5">
@@ -3488,150 +3617,110 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 <span>{modalError}</span>
               </div>
             )}
-            <div className="space-y-3 text-xs">
+            <div className="grid grid-cols-2 gap-3 text-xs">
               <div>
-                <label className="font-semibold text-[#5B6472] block mb-1">Transaction / Action Type *</label>
+                <label className="font-semibold text-[#5B6472] block mb-1">Workflow Kind *</label>
                 <select
-                  value={editingApproval.transactionType || 'Register Collateral'}
-                  onChange={(e) => setEditingApproval({ ...editingApproval, transactionType: e.target.value })}
+                  value={editingApproval.workflowKind || 'NORMAL'}
+                  onChange={(e) => {
+                    const kind = e.target.value;
+                    setEditingApproval({
+                      ...editingApproval,
+                      workflowKind: kind,
+                      exceptionType: kind === 'EXCEPTION' ? (editingApproval.exceptionType || 'Missing Mandatory Document') : undefined,
+                      stages: kind === 'EXCEPTION' && currentStages.length === 1 && currentStages[0].approverRole === 'RM'
+                        ? [
+                            { stageOrder: 1, stageName: 'Branch Manager Exception Review', approverRole: 'BRMGR', orgLevel: 'BRANCH', active: true },
+                            { stageOrder: 2, stageName: 'Risk Exception Approval', approverRole: 'RISK', orgLevel: 'HEAD_OFFICE', active: true },
+                          ]
+                        : currentStages,
+                    });
+                  }}
                   className="input-field w-full font-bold text-[#00205B]"
                   disabled={Boolean(editingApproval.id)}
                 >
-                  <option value="Register Collateral">Register Collateral</option>
-                  <option value="Release Collateral">Release Collateral</option>
-                  <option value="Register Policy">Register Policy</option>
-                  <option value="Policy Endorsement">Policy Endorsement</option>
-                  <option value="Policy Cancellation / Closure">Policy Cancellation / Closure</option>
-                  <option value="Valuation Update">Valuation Update</option>
-                  <option value="Exception Resolution">Exception Resolution</option>
+                  <option value="NORMAL">Normal Approval Workflow</option>
+                  <option value="EXCEPTION">Exception Approval Workflow</option>
                 </select>
-                <p className="text-[10px] text-[#5B6472] mt-0.5">Matched dynamically against task actions (Document verification uses document status)</p>
               </div>
-              {editingApproval.transactionType === 'Exception Resolution' && (
+              <div>
+                <label className="font-semibold text-[#5B6472] block mb-1">Workflow Name *</label>
+                <input
+                  type="text"
+                  value={editingApproval.workflowName || ''}
+                  onChange={(e) => setEditingApproval({
+                    ...editingApproval,
+                    workflowName: e.target.value,
+                    transactionType: editingApproval.id ? editingApproval.transactionType : e.target.value.trim().toUpperCase().replace(/[^A-Z0-9]+/g, '_'),
+                  })}
+                  placeholder="e.g. Normal Maker–Checker Approval"
+                  className="input-field w-full font-semibold"
+                />
+              </div>
+
+              {isExceptionKind ? (
                 <div>
-                  <label className="font-semibold text-[#5B6472] block mb-1">Exception Type (Action Scope)</label>
+                  <label className="font-semibold text-[#5B6472] block mb-1">Exception Type *</label>
                   <select
-                    value={editingApproval.exceptionType || 'All'}
-                    onChange={(e) => setEditingApproval({ ...editingApproval, exceptionType: e.target.value })}
+                    value={editingApproval.exceptionType || 'Missing Mandatory Document'}
+                    onChange={(e) => setEditingApproval({
+                      ...editingApproval,
+                      exceptionType: e.target.value,
+                      requestTypeScope: e.target.value,
+                    })}
+                    className="input-field w-full font-semibold text-amber-900"
+                  >
+                    {EXCEPTION_TYPE_OPTIONS.map((t) => (
+                      <option key={t} value={t}>{t}</option>
+                    ))}
+                  </select>
+                </div>
+              ) : (
+                <div>
+                  <label className="font-semibold text-[#5B6472] block mb-1">Request Type Scope</label>
+                  <select
+                    value={editingApproval.requestTypeScope || 'ALL'}
+                    onChange={(e) => setEditingApproval({ ...editingApproval, requestTypeScope: e.target.value })}
                     className="input-field w-full font-medium"
                   >
-                    <option value="All">All Exception Types</option>
-                    <option value="Overdue Valuation">Overdue Valuation</option>
-                    <option value="Expired Insurance Policy">Expired Insurance Policy</option>
-                    <option value="Missing Mandatory Document">Missing Mandatory Document</option>
-                    <option value="Insufficient Insurance Coverage">Insufficient Insurance Coverage</option>
-                    <option value="Under-Valued Collateral">Under-Valued Collateral</option>
+                    <option value="ALL">All Standard Transactions</option>
+                    <option value="COLLATERAL_REGISTRATION">Collateral Registration</option>
+                    <option value="POLICY_REGISTRATION">Policy Registration / Endorsement</option>
+                    <option value="COLLATERAL_RELEASE">Collateral Release</option>
+                    <option value="LINK_CREATION">Collateral–Facility Linkage</option>
+                    <option value="CUSTOMER_REGISTRATION">Customer Registration / Maintenance</option>
                   </select>
                 </div>
               )}
+
               <div>
-                <label className="font-semibold text-[#5B6472] block mb-1">Applicable Hierarchy Level</label>
+                <label className="font-semibold text-[#5B6472] block mb-1">Segment Scope</label>
                 <select
-                  value={editingApproval.hierarchyLevel || 'Branch'}
-                  onChange={(e) => setEditingApproval({ ...editingApproval, hierarchyLevel: e.target.value })}
-                  className="input-field w-full font-semibold"
+                  value={editingApproval.segmentScope || 'ALL'}
+                  onChange={(e) => setEditingApproval({ ...editingApproval, segmentScope: e.target.value })}
+                  className="input-field w-full"
                 >
-                  <option value="Global">Global (All Organizational Units)</option>
-                  <option value="Branch">Branch Level</option>
-                  <option value="District">District Directorate Level</option>
-                  <option value="HeadOffice">Head Office Executive Level</option>
+                  <option value="ALL">All Business Segments</option>
+                  {segments.map((s) => (
+                    <option key={s.id} value={s.name}>{s.name}</option>
+                  ))}
                 </select>
               </div>
-              {editingApproval.hierarchyLevel === 'Branch' && (
-                <div>
-                  <label className="font-semibold text-[#5B6472] block mb-1">Specific Branch Scope</label>
-                  <select
-                    value={editingApproval.branchCode || ''}
-                    onChange={(e) => setEditingApproval({ ...editingApproval, branchCode: e.target.value })}
-                    className="input-field w-full"
-                  >
-                    <option value="">All Branches</option>
-                    {branches.map(b => (
-                      <option key={b.code} value={b.code}>{b.code} - {b.name}</option>
-                    ))}
-                  </select>
-                </div>
-              )}
-              {editingApproval.hierarchyLevel === 'District' && (
-                <div>
-                  <label className="font-semibold text-[#5B6472] block mb-1">Specific District Scope</label>
-                  <select
-                    value={editingApproval.districtName || ''}
-                    onChange={(e) => setEditingApproval({ ...editingApproval, districtName: e.target.value })}
-                    className="input-field w-full"
-                  >
-                    <option value="">All Districts</option>
-                    {Array.from(new Set(districts.map((d: any) => d.districtName))).map((dName) => (
-                      <option key={dName} value={dName}>{dName}</option>
-                    ))}
-                  </select>
-                </div>
-              )}
-              {editingApproval.hierarchyLevel === 'HeadOffice' && (
-                <div>
-                  <label className="font-semibold text-[#5B6472] block mb-1">Head Office Department</label>
-                  <select
-                    value={editingApproval.hoDepartment || 'Credit Administration'}
-                    onChange={(e) => setEditingApproval({ ...editingApproval, hoDepartment: e.target.value })}
-                    className="input-field w-full"
-                  >
-                    <option value="Credit Administration">Credit Administration Department</option>
-                    <option value="Risk Management">Risk Management Directorate</option>
-                    <option value="Legal & Recovery">Legal & Recovery Directorate</option>
-                    <option value="Operations">Operations Division</option>
-                  </select>
-                </div>
-              )}
+
               <div>
-                <label className="font-semibold text-[#5B6472] block mb-1">Maker Initiator Role</label>
+                <label className="font-semibold text-[#5B6472] block mb-1">Initiator / Maker Role</label>
                 <select
-                  value={editingApproval.makerRole || 'Any'}
+                  value={editingApproval.makerRole || 'RO'}
                   onChange={(e) => setEditingApproval({ ...editingApproval, makerRole: e.target.value })}
                   className="input-field w-full font-medium"
                 >
-                  <option value="Any">Any Maker Role</option>
-                  {ALL_ROLES.filter(r => !['SYSADMIN', 'AUDITOR', 'RDONLY'].includes(r)).map((r) => (
+                  <option value="RO">RO (Relationship Officer - Maker)</option>
+                  {ALL_ROLES.filter(r => !['SYSADMIN', 'AUDITOR', 'RDONLY', 'RO'].includes(r)).map((r) => (
                     <option key={r} value={r}>{r}</option>
                   ))}
                 </select>
               </div>
-              <div>
-                <label className="font-semibold text-[#5B6472] block mb-1">Dual-Control Stages</label>
-                <select
-                  value={editingApproval.approvalLevels || 1}
-                  onChange={(e) => setEditingApproval({ ...editingApproval, approvalLevels: Number(e.target.value) })}
-                  className="input-field w-full"
-                >
-                  <option value={1}>1 Stage (Level 1 Primary Checker)</option>
-                  <option value={2}>2 Stages (Level 1 Checker + Level 2 Directorate Escalation)</option>
-                </select>
-              </div>
-              <div>
-                <label className="font-semibold text-[#5B6472] block mb-1">Level 1 Candidate Checker Role *</label>
-                <select
-                  value={editingApproval.level1Role || 'BRMGR'}
-                  onChange={(e) => setEditingApproval({ ...editingApproval, level1Role: e.target.value })}
-                  className="input-field w-full font-bold text-[#00205B]"
-                >
-                  {ALL_ROLES.filter(r => r !== 'SYSADMIN' && r !== 'RDONLY' && r !== 'AUDITOR').map((r) => (
-                    <option key={r} value={r}>{r}</option>
-                  ))}
-                </select>
-              </div>
-              {Number(editingApproval.approvalLevels) === 2 && (
-                <div>
-                  <label className="font-semibold text-[#5B6472] block mb-1">Level 2 Escalation Checker Role *</label>
-                  <select
-                    value={editingApproval.level2Role || 'HODEPT'}
-                    onChange={(e) => setEditingApproval({ ...editingApproval, level2Role: e.target.value })}
-                    className="input-field w-full font-bold text-amber-900"
-                  >
-                    {ALL_ROLES.filter(r => ['HODEPT', 'DISTDIR', 'SRMGMT', 'EXEC', 'RISK', 'COMPLIANCE'].includes(r)).map((r) => (
-                      <option key={r} value={r}>{r}</option>
-                    ))}
-                  </select>
-                </div>
-              )}
+
               <div>
                 <label className="font-semibold text-[#5B6472] block mb-1">SLA Target Resolution (Hours) *</label>
                 <input
@@ -3643,52 +3732,165 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                   className="input-field w-full"
                 />
               </div>
-              <div className="flex items-center gap-2 pt-1">
+            </div>
+
+            {/* Dynamic Ordered N-Stage Checker Builder */}
+            <div className="border border-[#E2E8F0] rounded-lg p-3 bg-slate-50/70 space-y-2.5 text-xs">
+              <div className="flex justify-between items-center">
+                <div>
+                  <h4 className="font-bold text-[#00205B]">Ordered Checker Approval Stages ({currentStages.length})</h4>
+                  <p className="text-[10px] text-[#5B6472]">Items progress strictly in stage order. District roles strictly route within the branch's District Office.</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => updateStages([
+                    ...currentStages,
+                    { stageOrder: currentStages.length + 1, stageName: `Stage ${currentStages.length + 1} Approval`, approverRole: 'BRMGR', orgLevel: 'BRANCH', active: true },
+                  ])}
+                  className="btn-secondary py-1 px-2.5 text-xs font-semibold text-[#00205B]"
+                >
+                  + Add Stage
+                </button>
+              </div>
+
+              <div className="space-y-2">
+                {currentStages.map((stage, idx) => (
+                  <div key={idx} className="grid grid-cols-12 gap-2 items-center bg-white p-2 rounded border border-[#E2E8F0]">
+                    <div className="col-span-1 font-mono font-bold text-[#00205B] text-center">#{idx + 1}</div>
+                    <div className="col-span-4">
+                      <input
+                        type="text"
+                        value={stage.stageName}
+                        onChange={(e) => {
+                          const next = [...currentStages];
+                          next[idx] = { ...stage, stageName: e.target.value };
+                          updateStages(next);
+                        }}
+                        placeholder="Stage Name"
+                        className="input-field w-full text-xs"
+                      />
+                    </div>
+                    <div className="col-span-3">
+                      <select
+                        value={stage.approverRole}
+                        onChange={(e) => {
+                          const nextRole = e.target.value;
+                          const next = [...currentStages];
+                          next[idx] = { ...stage, approverRole: nextRole, orgLevel: inferOrgLevelFromRole(nextRole) };
+                          updateStages(next);
+                        }}
+                        className="input-field w-full text-xs font-bold text-[#00205B]"
+                      >
+                        {checkerRoles.map((r) => (
+                          <option key={r} value={r}>{r}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="col-span-2">
+                      <select
+                        value={stage.orgLevel}
+                        onChange={(e) => {
+                          const next = [...currentStages];
+                          next[idx] = { ...stage, orgLevel: e.target.value };
+                          updateStages(next);
+                        }}
+                        className="input-field w-full text-[11px]"
+                      >
+                        <option value="BRANCH">BRANCH</option>
+                        <option value="DISTRICT">DISTRICT</option>
+                        <option value="HEAD_OFFICE">HEAD_OFFICE</option>
+                      </select>
+                    </div>
+                    <div className="col-span-2 flex items-center justify-end gap-1">
+                      <button
+                        type="button"
+                        disabled={idx === 0}
+                        onClick={() => {
+                          const next = [...currentStages];
+                          [next[idx - 1], next[idx]] = [next[idx], next[idx - 1]];
+                          updateStages(next);
+                        }}
+                        className="px-1.5 py-0.5 rounded border border-slate-200 hover:bg-slate-100 disabled:opacity-30"
+                        title="Move Up"
+                      >↑</button>
+                      <button
+                        type="button"
+                        disabled={idx === currentStages.length - 1}
+                        onClick={() => {
+                          const next = [...currentStages];
+                          [next[idx + 1], next[idx]] = [next[idx], next[idx + 1]];
+                          updateStages(next);
+                        }}
+                        className="px-1.5 py-0.5 rounded border border-slate-200 hover:bg-slate-100 disabled:opacity-30"
+                        title="Move Down"
+                      >↓</button>
+                      <button
+                        type="button"
+                        disabled={currentStages.length <= 1}
+                        onClick={() => updateStages(currentStages.filter((_, i) => i !== idx))}
+                        className="px-1.5 py-0.5 rounded border border-rose-200 text-rose-700 hover:bg-rose-50 disabled:opacity-30"
+                        title="Remove Stage"
+                      >✕</button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex items-center gap-6 text-xs pt-1">
+              <label className="flex items-center gap-2 font-semibold text-[#101828] cursor-pointer">
                 <input
                   type="checkbox"
-                  id="bulkApprove"
                   checked={editingApproval.bulkApproveAllowed || false}
                   onChange={(e) => setEditingApproval({ ...editingApproval, bulkApproveAllowed: e.target.checked })}
                   className="w-4 h-4 text-[#00205B] rounded border-[#E2E8F0]"
                 />
-                <label htmlFor="bulkApprove" className="font-semibold text-[#101828]">Allow 1-Click Dual-Control Bulk Approval</label>
-              </div>
-              <div className="flex items-center gap-2">
+                Allow Bulk Approval
+              </label>
+              <label className="flex items-center gap-2 font-semibold text-[#101828] cursor-pointer">
                 <input
                   type="checkbox"
-                  id="activeConfig"
                   checked={editingApproval.active !== false}
                   onChange={(e) => setEditingApproval({ ...editingApproval, active: e.target.checked })}
                   className="w-4 h-4 text-[#00205B] rounded border-[#E2E8F0]"
                 />
-                <label htmlFor="activeConfig" className="font-semibold text-[#101828]">Active Workflow Routing Rule</label>
-              </div>
+                Active Workflow Rule
+              </label>
             </div>
+
             <div className="flex justify-end gap-3 pt-3 border-t border-[#E2E8F0]">
               <button onClick={() => setShowApprovalModal(false)} className="btn-secondary text-xs" disabled={modalSaving}>
                 Cancel
               </button>
               <button
                 onClick={() => {
-                  if (!editingApproval.transactionType || !editingApproval.transactionType.trim()) {
-                    setModalError('Transaction type is mandatory.');
+                  const wfName = (editingApproval.workflowName || editingApproval.transactionType || '').trim();
+                  if (!wfName) {
+                    setModalError('Workflow name / transaction type is mandatory.');
                     return;
                   }
                   if (!editingApproval.slaHours || editingApproval.slaHours <= 0) {
                     setModalError('Approval SLA hours must be greater than zero.');
                     return;
                   }
-                  executeModalSave(() => onSaveApprovalConfig(editingApproval), 'Approval workflow configuration updated!', () => setShowApprovalModal(false));
+                  const payload = {
+                    ...editingApproval,
+                    workflowName: wfName,
+                    transactionType: editingApproval.transactionType || wfName.toUpperCase().replace(/[^A-Z0-9]+/g, '_'),
+                    stages: currentStages,
+                  };
+                  executeModalSave(() => onSaveApprovalConfig(payload), 'Approval workflow configuration saved!', () => setShowApprovalModal(false));
                 }}
                 disabled={modalSaving}
                 className="btn-primary text-xs"
               >
-                {modalSaving ? 'Saving...' : 'Save Configuration'}
+                {modalSaving ? 'Saving...' : 'Save Workflow'}
               </button>
             </div>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* Reminder Modal */}
       {showReminderModal && editingReminder && (

@@ -75,34 +75,48 @@ public class TokenService {
             synchronized (TokenService.class) {
                 if (developmentSigningKey == null) {
                     String configuredPath = System.getenv("CIMS_JWT_SECRET_FILE");
-                    Path keyPath = configuredPath == null || configuredPath.isBlank()
+                    Path primaryPath = configuredPath == null || configuredPath.isBlank()
                             ? Path.of(System.getProperty("user.home"), ".cims", "jwt-signing-key")
                             : Path.of(configuredPath);
                     try {
-                        Path parent = keyPath.getParent();
-                        if (parent != null) Files.createDirectories(parent);
-                        if (Files.exists(keyPath)) {
-                            developmentSigningKey = readDevelopmentKey(keyPath);
-                        } else {
-                            byte[] generatedKey = new byte[32];
-                            new SecureRandom().nextBytes(generatedKey);
-                            String encodedKey = Base64.getEncoder().encodeToString(generatedKey);
-                            try {
-                                Files.writeString(keyPath, encodedKey, StandardCharsets.US_ASCII,
-                                        StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
-                                developmentSigningKey = generatedKey;
-                            } catch (FileAlreadyExistsException concurrentCreation) {
-                                developmentSigningKey = readDevelopmentKey(keyPath);
-                            }
-                        }
+                        developmentSigningKey = loadOrCreateKeyAt(primaryPath);
                         log.info("Using persistent local JWT signing key.");
-                    } catch (IOException | IllegalArgumentException e) {
-                        throw new IllegalStateException("Unable to load or create the local JWT signing key file.", e);
+                    } catch (IOException | IllegalArgumentException | SecurityException primaryFailure) {
+                        if (configuredPath != null && !configuredPath.isBlank()) {
+                            throw new IllegalStateException("Unable to load or create the local JWT signing key file.", primaryFailure);
+                        }
+                        Path workspaceFallback = Path.of("target", ".cims", "jwt-signing-key");
+                        try {
+                            developmentSigningKey = loadOrCreateKeyAt(workspaceFallback);
+                            log.info("Using workspace fallback local JWT signing key at {}.", workspaceFallback);
+                        } catch (IOException | IllegalArgumentException | SecurityException fallbackFailure) {
+                            IllegalStateException ex = new IllegalStateException("Unable to load or create the local JWT signing key file.", fallbackFailure);
+                            ex.addSuppressed(primaryFailure);
+                            throw ex;
+                        }
                     }
                 }
             }
         }
         return developmentSigningKey;
+    }
+
+    private byte[] loadOrCreateKeyAt(Path keyPath) throws IOException {
+        Path parent = keyPath.getParent();
+        if (parent != null) Files.createDirectories(parent);
+        if (Files.exists(keyPath)) {
+            return readDevelopmentKey(keyPath);
+        }
+        byte[] generatedKey = new byte[32];
+        new SecureRandom().nextBytes(generatedKey);
+        String encodedKey = Base64.getEncoder().encodeToString(generatedKey);
+        try {
+            Files.writeString(keyPath, encodedKey, StandardCharsets.US_ASCII,
+                    StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
+            return generatedKey;
+        } catch (FileAlreadyExistsException concurrentCreation) {
+            return readDevelopmentKey(keyPath);
+        }
     }
 
     private byte[] readDevelopmentKey(Path keyPath) throws IOException {

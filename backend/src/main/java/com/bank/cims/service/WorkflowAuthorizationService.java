@@ -1,16 +1,11 @@
 package com.bank.cims.service;
 
-import com.bank.cims.model.RolePermission;
-import com.bank.cims.model.User;
-import com.bank.cims.model.WorkflowTask;
-import com.bank.cims.repository.RolePermissionRepository;
-import com.bank.cims.repository.UserRepository;
-import com.bank.cims.repository.WorkflowTaskRepository;
+import com.bank.cims.model.*;
+import com.bank.cims.repository.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
-import java.util.List;
-import java.util.Optional;
+import java.util.*;
 
 @Service
 public class WorkflowAuthorizationService {
@@ -18,12 +13,30 @@ public class WorkflowAuthorizationService {
     @Autowired private RolePermissionRepository rolePermissionRepository;
     @Autowired private WorkflowTaskRepository workflowTaskRepository;
     @Autowired private RoleHierarchyService roleHierarchyService;
-    @Autowired private com.bank.cims.repository.ApprovalHistoryRepository approvalHistoryRepository;
+    @Autowired private ApprovalHistoryRepository approvalHistoryRepository;
+    @Autowired(required = false) private AuthorizationScopeService authorizationScopeService;
+    @Autowired(required = false) private BranchRepository branchRepository;
+    @Autowired(required = false) private OrganizationalUnitRepository organizationalUnitRepository;
+    @Autowired(required = false) private UserOrgAssignmentRepository userOrgAssignmentRepository;
+    @Autowired(required = false) private CollateralRepository collateralRepository;
+    @Autowired(required = false) private InsurancePolicyRepository insurancePolicyRepository;
+    @Autowired(required = false) private CustomerRepository customerRepository;
+    @Autowired(required = false) private LoanCollateralLinkRepository loanCollateralLinkRepository;
+    @Autowired(required = false) private CimsExceptionRepository cimsExceptionRepository;
+    @Autowired(required = false)
+    @org.springframework.context.annotation.Lazy
+    private WorkflowExecutionService workflowExecutionService;
 
     /**
      * Verifies that {@code userId} is entitled to approve, reject, or return the given
-     * workflow task and returns the resolved User record. Every rule here is enforced
-     * exactly once - see RoleHierarchyService for why that matters.
+     * workflow task, enforcing:
+     *  1. Active user and Pending workflow status
+     *  2. Maker-Checker separation (including parent task maker for exception tasks)
+     *  3. Multi-stage prior-approver Four-Eyes separation
+     *  4. Non-approving role restrictions (RO, SYSADMIN, AUDITOR, RDONLY)
+     *  5. Stage candidate role authorization
+     *  6. Branch / District / Head Office organizational scope
+     *  7. Role permission on Approvals / Exceptions module
      */
     public User assertCanApprove(String userId, String taskId) {
         User user = findUser(userId);
@@ -32,48 +45,351 @@ public class WorkflowAuthorizationService {
         }
         WorkflowTask task = workflowTaskRepository.findById(taskId)
                 .orElseThrow(() -> new IllegalStateException("Workflow task not found: " + taskId));
+        if ("Pending Exception".equalsIgnoreCase(task.getStatus())) {
+            throw new IllegalStateException("Workflow task is paused awaiting approval of linked exception(s).");
+        }
         if (!"Pending".equalsIgnoreCase(task.getStatus())) {
             throw new IllegalStateException("Workflow task is no longer pending.");
         }
 
-        // Four-Eyes Principle: a user can never authorize their own submission, no matter
-        // their seniority. Checked here (in addition to CimsService) so every workflow
-        // action - including any future direct callers - is protected consistently.
-        if (isSamePerson(task.getMakerId(), user)) {
-            throw new IllegalStateException("Dual-Control Violation: Maker (" + task.getMakerId() + ") cannot authorize their own submission. Segregation of duties (Four-Eyes Principle) strictly requires an independent Checker.");
+        // Reconcile the task's active stage with live Admin Approval Workflow settings
+        // in case first/second approvers or stage roles were updated after submission.
+        if (workflowExecutionService != null) {
+            task = workflowExecutionService.syncTaskStageFromLiveConfig(task);
         }
 
-        // Multi-Level Four-Eyes Principle: Level 1 approver cannot also approve Level 2
-        if ("Level 2 Review".equalsIgnoreCase(task.getCurrentStep()) && approvalHistoryRepository != null) {
-            boolean alreadyApprovedLevel1 = approvalHistoryRepository.findByWorkflowTaskIdOrderByDecidedAtDesc(taskId).stream()
-                    .anyMatch(h -> "Approved".equalsIgnoreCase(h.getDecision()) && isSamePerson(h.getActorId(), user));
-            if (alreadyApprovedLevel1) {
-                throw new IllegalStateException("Dual-Control Violation: You have already authorized Level 1 for this transaction. Secondary Level 2 authorization must be completed by an independent " + task.getCandidateRole() + " reviewer.");
+        // Four-Eyes Principle: Maker can never authorize their own submission
+        if (isSamePerson(task.getMakerId(), user)) {
+            throw new IllegalStateException("Dual-Control Violation: Maker (" + task.getMakerId()
+                    + ") cannot authorize their own submission. Segregation of duties (Four-Eyes Principle) strictly requires an independent Checker.");
+        }
+
+        // If this is an Exception workflow linked to a paused parent normal task,
+        // the original Maker of the parent submission cannot self-approve the exception either.
+        if (task.getParentTaskId() != null && !task.getParentTaskId().isBlank()) {
+            WorkflowTask parent = workflowTaskRepository.findById(task.getParentTaskId()).orElse(null);
+            if (parent != null && isSamePerson(parent.getMakerId(), user)) {
+                throw new IllegalStateException("Dual-Control Violation: Original Maker (" + parent.getMakerId()
+                        + ") cannot approve an exception on their own submission.");
             }
         }
 
-        // Check NEVER_APPROVES restriction first
+        // Multi-Stage Four-Eyes Principle: an approver who already approved an earlier stage
+        // in the current active cycle cannot approve a subsequent stage on the same task.
+        if (task.getCurrentStageOrder() > 1 && approvalHistoryRepository != null) {
+            List<ApprovalHistory> histories = approvalHistoryRepository.findByWorkflowTaskIdOrderByDecidedAtDesc(taskId);
+            for (ApprovalHistory h : histories) {
+                if ("Resubmitted".equalsIgnoreCase(h.getDecision())) break;
+                if ("Approved".equalsIgnoreCase(h.getDecision()) && isSamePerson(h.getActorId(), user)) {
+                    throw new IllegalStateException("Dual-Control Violation: You have already approved an earlier stage for this transaction. Stage "
+                            + task.getCurrentStageOrder() + " must be completed by an independent " + task.getCandidateRole() + " approver.");
+                }
+            }
+        }
+
+        // Non-approving role check (RO, SYSADMIN, AUDITOR, RDONLY, etc.)
         if (roleHierarchyService.isNeverApprovesRole(user.getRole())) {
-            throw new IllegalStateException("Role " + user.getRole() + " is a non-approving governance/read-only role and is strictly prohibited from approving transactions.");
+            throw new IllegalStateException("Role " + RoleHierarchyService.canonicalRole(user.getRole())
+                    + " is not authorized to perform transactional approvals.");
         }
 
+        // Strict stage candidate role match (canonicalized)
         if (task.getCandidateRole() != null && !roleHierarchyService.isAuthorizedToActOn(user.getRole(), task.getCandidateRole())) {
-            throw new IllegalStateException("User role " + user.getRole() + " is not authorized for candidate role " + task.getCandidateRole() + ".");
+            throw new IllegalStateException("User role " + RoleHierarchyService.canonicalRole(user.getRole())
+                    + " is not authorized for workflow stage role " + task.getCandidateRole() + ".");
         }
 
-        List<RolePermission> permissions = rolePermissionRepository.findByRoleCodeIgnoreCaseAndScreenNameIgnoreCase(user.getRole(), "Approvals");
+        // Enforce Branch / District / Head Office organizational scope
+        assertOrganizationalScope(user, task);
+
+        // Module approval permission check (supports consolidated canonical role and legacy role codes)
+        String canonicalRole = RoleHierarchyService.canonicalRole(user.getRole());
+        List<RolePermission> permissions = rolePermissionRepository.findByRoleCodeIgnoreCaseAndScreenNameIgnoreCase(canonicalRole, "Approvals");
+        if (permissions.isEmpty() && user.getRole() != null && !user.getRole().equalsIgnoreCase(canonicalRole)) {
+            permissions = rolePermissionRepository.findByRoleCodeIgnoreCaseAndScreenNameIgnoreCase(user.getRole(), "Approvals");
+        }
         if (!permissions.isEmpty()) {
             List<RolePermission> activePerms = permissions.stream().filter(RolePermission::isActive).toList();
-            if (activePerms.isEmpty() || !activePerms.get(0).isCanApprove()) {
+            if (activePerms.isEmpty() || activePerms.stream().noneMatch(RolePermission::isCanApprove)) {
                 throw new IllegalStateException("User does not have approval permission for the Approvals module (permission inactive or approval not granted).");
             }
         }
-        // No hardcoded approver allow-list: when no explicit module permission row exists,
-        // authority is decided solely by the configured workflow hierarchy check above.
         return user;
     }
 
-    private boolean isSamePerson(String makerId, User checker) {
+    public void assertOrganizationalScope(User actor, WorkflowTask task) {
+        if (actor == null || task == null) return;
+        String stageRole = task.getCandidateRole() != null ? task.getCandidateRole() : actor.getRole();
+        String orgLevel = RoleHierarchyService.orgLevelForRole(stageRole);
+
+        if ("DISTRICT".equals(orgLevel)) {
+            String taskDistrict = resolveTaskDistrict(task);
+            if (taskDistrict == null || taskDistrict.isBlank()) {
+                throw new IllegalStateException("Organizational Scope Error: Originating district cannot be resolved for workflow task " + task.getId() + ".");
+            }
+            Set<String> userDistrictTokens = resolveUserDistrictTokens(actor);
+            if (userDistrictTokens.isEmpty()) {
+                throw new IllegalStateException("Organizational Scope Violation: District officer '" + actor.getUsername() + "' has no assigned district.");
+            }
+            Set<String> taskDistrictTokens = expandDistrictTokens(taskDistrict);
+            boolean matched = taskDistrictTokens.stream().anyMatch(userDistrictTokens::contains);
+            if (!matched) {
+                throw new IllegalStateException("Organizational Scope Violation: Officer '" + actor.getUsername()
+                        + "' is not assigned to originating district '" + taskDistrict + "' and cannot act on cross-district tasks.");
+            }
+            return;
+        }
+
+        if ("BRANCH".equals(orgLevel)) {
+            String taskBranch = resolveTaskBranch(task);
+            if (taskBranch == null || taskBranch.isBlank() || isHeadOfficeLabel(taskBranch)) {
+                return;
+            }
+            String actorBranch = actor.getBranch();
+            // Do not allow a DistrictOffice placeholder to act as a branch checker
+            if (isDistrictOfficeBranch(actorBranch)) {
+                throw new IllegalStateException("Organizational Scope Violation: Account '" + actor.getUsername()
+                        + "' is assigned to a District Office rather than an operating branch.");
+            }
+            Set<String> userBranchTokens = resolveUserBranchTokens(actor);
+            Set<String> taskBranchTokens = expandBranchTokens(taskBranch);
+            // Only enforce cross-branch denial when user has an explicit operating branch (not legacy empty-H2 Head Office fallback)
+            if (!userBranchTokens.isEmpty() && !isHeadOfficeLabel(actorBranch)) {
+                boolean branchMatched = taskBranchTokens.stream().anyMatch(userBranchTokens::contains);
+                if (!branchMatched) {
+                    throw new IllegalStateException("Organizational Scope Violation: Officer '" + actor.getUsername()
+                            + "' (branch '" + actorBranch + "') cannot authorize a workflow item belonging to branch '" + taskBranch + "'.");
+                }
+            }
+            return;
+        }
+
+        // HEAD_OFFICE level (HODEPT, EXEC, RISK): if HODEPT is segment-locked, respect segment
+        if ("HODEPT".equalsIgnoreCase(RoleHierarchyService.canonicalRole(actor.getRole()))
+                && task.getOriginSegment() != null && !task.getOriginSegment().isBlank()
+                && authorizationScopeService != null) {
+            AuthorizationScopeService.Scope scope = authorizationScopeService.resolve(actor);
+            if (!scope.isBankWide() && !scope.getAllowedSegments().isEmpty()
+                    && !scope.segmentAllowed(task.getOriginSegment())) {
+                throw new IllegalStateException("Organizational Scope Violation: Head Office user '" + actor.getUsername()
+                        + "' is not authorized for segment '" + task.getOriginSegment() + "'.");
+            }
+        }
+    }
+
+    public String resolveTaskBranch(WorkflowTask task) {
+        if (task.getOriginBranch() != null && !task.getOriginBranch().isBlank()) {
+            return task.getOriginBranch().trim();
+        }
+        return resolveEntityBranch(task.getEntityType(), task.getEntityId());
+    }
+
+    public String resolveTaskDistrict(WorkflowTask task) {
+        if (task.getOriginDistrict() != null && !task.getOriginDistrict().isBlank()) {
+            return task.getOriginDistrict().trim();
+        }
+        String branchRef = resolveTaskBranch(task);
+        if (branchRef != null && !branchRef.isBlank()) {
+            String fromBranch = resolveDistrictFromBranch(branchRef);
+            if (fromBranch != null && !fromBranch.isBlank()) return fromBranch;
+        }
+        if ("CimsException".equalsIgnoreCase(task.getEntityType()) || "Exception".equalsIgnoreCase(task.getEntityType())) {
+            if (cimsExceptionRepository != null) {
+                CimsException exc = cimsExceptionRepository.findById(task.getEntityId()).orElse(null);
+                if (exc != null && exc.getDistrict() != null && !exc.getDistrict().isBlank()) {
+                    return exc.getDistrict().trim();
+                }
+            }
+        }
+        if (task.getMakerId() != null && !task.getMakerId().isBlank()) {
+            User maker = findUser(task.getMakerId());
+            if (maker != null) {
+                if (maker.getDistrictId() != null && !maker.getDistrictId().isBlank()) return maker.getDistrictId();
+                if (maker.getDistrict() != null && !maker.getDistrict().isBlank()) return maker.getDistrict();
+                if (maker.getBranch() != null && !maker.getBranch().isBlank()) {
+                    return resolveDistrictFromBranch(maker.getBranch());
+                }
+            }
+        }
+        return null;
+    }
+
+    private String resolveEntityBranch(String entityType, String entityId) {
+        if (entityType == null || entityId == null) return null;
+        if ("Collateral".equalsIgnoreCase(entityType) && collateralRepository != null) {
+            return collateralRepository.findById(entityId).or(() -> collateralRepository.findByCode(entityId))
+                    .map(Collateral::getBranch).orElse(null);
+        }
+        if (("Insurance Policy".equalsIgnoreCase(entityType) || "Policy".equalsIgnoreCase(entityType) || "Insurance".equalsIgnoreCase(entityType))
+                && insurancePolicyRepository != null && collateralRepository != null) {
+            return insurancePolicyRepository.findById(entityId).or(() -> insurancePolicyRepository.findByPolicyNumber(entityId))
+                    .flatMap(p -> p.getCollateralId() != null
+                            ? collateralRepository.findById(p.getCollateralId()).map(Collateral::getBranch)
+                            : Optional.empty())
+                    .orElse(null);
+        }
+        if ("Customer".equalsIgnoreCase(entityType) && customerRepository != null) {
+            return customerRepository.findById(entityId).or(() -> customerRepository.findFirstByCifIgnoreCase(entityId))
+                    .map(Customer::getBranch).orElse(null);
+        }
+        if (("LoanCollateralLink".equalsIgnoreCase(entityType) || entityType.toLowerCase(Locale.ROOT).contains("link"))
+                && loanCollateralLinkRepository != null && collateralRepository != null) {
+            return loanCollateralLinkRepository.findById(entityId)
+                    .flatMap(l -> collateralRepository.findById(l.getCollateralId()).map(Collateral::getBranch))
+                    .orElse(null);
+        }
+        if (("CimsException".equalsIgnoreCase(entityType) || "Exception".equalsIgnoreCase(entityType))
+                && cimsExceptionRepository != null) {
+            CimsException exc = cimsExceptionRepository.findById(entityId).orElse(null);
+            if (exc != null) {
+                if (exc.getBranch() != null && !exc.getBranch().isBlank()) return exc.getBranch();
+                if (exc.getCollateralId() != null && collateralRepository != null) {
+                    String colBr = collateralRepository.findById(exc.getCollateralId()).map(Collateral::getBranch).orElse(null);
+                    if (colBr != null) return colBr;
+                }
+                return resolveEntityBranch(exc.getEntityType(), exc.getEntityId());
+            }
+        }
+        return null;
+    }
+
+    public String resolveDistrictFromBranch(String branchRef) {
+        if (branchRef == null || branchRef.isBlank() || branchRepository == null) return null;
+        Branch b = findBranchByRef(branchRef);
+        if (b == null) return null;
+        String distId = (b.getCanonicalDistrictId() != null && !b.getCanonicalDistrictId().isBlank())
+                ? b.getCanonicalDistrictId() : b.getParentDistrictId();
+        if (distId == null || distId.isBlank()) return null;
+        if (organizationalUnitRepository != null) {
+            OrganizationalUnit ou = organizationalUnitRepository.findById(distId).orElse(null);
+            if (ou != null) return ou.getId();
+        }
+        Branch legacyDist = branchRepository.findById(distId).orElse(null);
+        return legacyDist != null ? legacyDist.getName() : distId;
+    }
+
+    public Set<String> resolveUserDistrictTokens(User user) {
+        Set<String> tokens = new LinkedHashSet<>();
+        if (user == null) return tokens;
+        if (user.getDistrictId() != null && !user.getDistrictId().isBlank()) {
+            tokens.addAll(expandDistrictTokens(user.getDistrictId()));
+        }
+        if (user.getDistrict() != null && !user.getDistrict().isBlank()) {
+            tokens.addAll(expandDistrictTokens(user.getDistrict()));
+        }
+        if (userOrgAssignmentRepository != null && user.getId() != null) {
+            for (UserOrgAssignment uoa : userOrgAssignmentRepository.findByUserIdAndActiveTrue(user.getId())) {
+                if (uoa.getUnitId() != null && !uoa.getUnitId().isBlank()) {
+                    tokens.addAll(expandDistrictTokens(uoa.getUnitId()));
+                }
+            }
+        }
+        if (tokens.isEmpty() && user.getBranch() != null && !user.getBranch().isBlank()) {
+            String fromBr = resolveDistrictFromBranch(user.getBranch());
+            if (fromBr != null) tokens.addAll(expandDistrictTokens(fromBr));
+            if (isDistrictOfficeBranch(user.getBranch())) {
+                tokens.addAll(expandDistrictTokens(user.getBranch()));
+            }
+        }
+        return tokens;
+    }
+
+    public Set<String> expandDistrictTokens(String districtRef) {
+        Set<String> tokens = new LinkedHashSet<>();
+        if (districtRef == null || districtRef.isBlank()) return tokens;
+        String clean = districtRef.trim();
+        tokens.add(normDist(clean));
+        tokens.add(clean.toLowerCase(Locale.ROOT));
+        if (organizationalUnitRepository != null) {
+            for (OrganizationalUnit ou : organizationalUnitRepository.findByUnitType("DISTRICT")) {
+                if (clean.equalsIgnoreCase(ou.getId()) || clean.equalsIgnoreCase(ou.getCode())
+                        || clean.equalsIgnoreCase(ou.getName())
+                        || normDist(clean).equals(normDist(ou.getName()))) {
+                    if (ou.getId() != null) tokens.add(ou.getId().toLowerCase(Locale.ROOT));
+                    if (ou.getCode() != null) {
+                        tokens.add(ou.getCode().toLowerCase(Locale.ROOT));
+                        tokens.add(normDist(ou.getCode()));
+                    }
+                    if (ou.getName() != null) {
+                        tokens.add(ou.getName().toLowerCase(Locale.ROOT));
+                        tokens.add(normDist(ou.getName()));
+                    }
+                }
+            }
+        }
+        if (branchRepository != null) {
+            Branch legacy = findBranchByRef(clean);
+            if (legacy != null && "DistrictOffice".equalsIgnoreCase(legacy.getType())) {
+                if (legacy.getId() != null) tokens.add(legacy.getId().toLowerCase(Locale.ROOT));
+                if (legacy.getCanonicalDistrictId() != null) tokens.add(legacy.getCanonicalDistrictId().toLowerCase(Locale.ROOT));
+                if (legacy.getName() != null) tokens.add(normDist(legacy.getName()));
+            }
+        }
+        return tokens;
+    }
+
+    private Set<String> resolveUserBranchTokens(User user) {
+        Set<String> tokens = new LinkedHashSet<>();
+        if (user == null) return tokens;
+        if (user.getBranch() != null && !user.getBranch().isBlank()) {
+            tokens.addAll(expandBranchTokens(user.getBranch()));
+        }
+        if (userOrgAssignmentRepository != null && user.getId() != null) {
+            for (UserOrgAssignment uoa : userOrgAssignmentRepository.findByUserIdAndActiveTrue(user.getId())) {
+                if (uoa.getBranchId() != null && !uoa.getBranchId().isBlank()) {
+                    tokens.addAll(expandBranchTokens(uoa.getBranchId()));
+                }
+            }
+        }
+        return tokens;
+    }
+
+    public Set<String> expandBranchTokens(String branchRef) {
+        Set<String> tokens = new LinkedHashSet<>();
+        if (branchRef == null || branchRef.isBlank()) return tokens;
+        String clean = branchRef.trim().toLowerCase(Locale.ROOT);
+        tokens.add(clean);
+        Branch b = findBranchByRef(branchRef);
+        if (b != null) {
+            if (b.getId() != null) tokens.add(b.getId().trim().toLowerCase(Locale.ROOT));
+            if (b.getCode() != null) tokens.add(b.getCode().trim().toLowerCase(Locale.ROOT));
+            if (b.getName() != null) tokens.add(b.getName().trim().toLowerCase(Locale.ROOT));
+            if (b.getCbsBranchCode() != null) tokens.add(b.getCbsBranchCode().trim().toLowerCase(Locale.ROOT));
+        }
+        return tokens;
+    }
+
+    private Branch findBranchByRef(String ref) {
+        if (ref == null || ref.isBlank() || branchRepository == null) return null;
+        String r = ref.trim();
+        return branchRepository.findById(r)
+                .or(() -> branchRepository.findFirstByCodeIgnoreCase(r))
+                .or(() -> branchRepository.findFirstByNameIgnoreCase(r))
+                .orElse(null);
+    }
+
+    private boolean isDistrictOfficeBranch(String branchRef) {
+        if (branchRef == null || branchRef.isBlank() || branchRepository == null) return false;
+        Branch b = findBranchByRef(branchRef);
+        return b != null && "DistrictOffice".equalsIgnoreCase(b.getType());
+    }
+
+    private boolean isHeadOfficeLabel(String value) {
+        if (value == null || value.isBlank()) return false;
+        String v = value.trim().toLowerCase(Locale.ROOT);
+        return v.equals("head office") || v.equals("ho") || v.equals("brn-ho") || v.contains("head office");
+    }
+
+    private static String normDist(String s) {
+        if (s == null) return "";
+        return s.toLowerCase(Locale.ROOT)
+                .replace("district", "")
+                .replaceAll("[–-]+", " ")
+                .replaceAll("\\s+", " ")
+                .trim();
+    }
+
+    public boolean isSamePerson(String makerId, User checker) {
         if (makerId == null || checker == null) return false;
         String maker = normalizeIdentity(makerId);
         String checkerUsername = normalizeIdentity(checker.getUsername());
@@ -82,7 +398,7 @@ public class WorkflowAuthorizationService {
     }
 
     /** Normalizes ids such as usr-cro and usernames such as cro_user to the same person key. */
-    private String normalizeIdentity(String value) {
+    public String normalizeIdentity(String value) {
         if (value == null || value.isBlank()) return "";
         return value.trim().toLowerCase()
                 .replace("_user", "")
@@ -95,7 +411,7 @@ public class WorkflowAuthorizationService {
         String v = value.trim();
         Optional<User> id = userRepository.findById(v);
         if (id.isPresent()) return id.get();
-        Optional<User> username = userRepository.findByUsername(v);
+        Optional<User> username = userRepository.findByUsernameIgnoreCase(v);
         if (username.isPresent()) return username.get();
 
         for (User u : userRepository.findAll()) {
@@ -107,10 +423,9 @@ public class WorkflowAuthorizationService {
             String base = v.substring(0, v.length() - 5);
             for (User u : userRepository.findAll()) {
                 if (u.getUsername() != null && (u.getUsername().equalsIgnoreCase(base) || u.getUsername().equalsIgnoreCase(base + "_user"))) return u;
-                if (u.getRole() != null && u.getRole().equalsIgnoreCase(base)) return u;
+                if (u.getRole() != null && RoleHierarchyService.canonicalRole(u.getRole()).equalsIgnoreCase(RoleHierarchyService.canonicalRole(base))) return u;
             }
         }
-
         return null;
     }
 }

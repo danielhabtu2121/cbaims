@@ -57,7 +57,7 @@ export const CbsSyncedCollateralView: React.FC<CbsSyncedCollateralViewProps> = (
   const [summary, setSummary] = useState<CbsDataQualitySummaryDto | null>(null);
   const [loadingSummary, setLoadingSummary] = useState(false);
 
-  const isCroOrMaker = currentUser.role?.includes('CRO') || currentUser.role?.includes('Maker') || currentUser.role?.includes('Admin');
+  const isCroOrMaker = ['RO', 'CRO', 'BRO', 'Maker', 'Admin'].some(r => currentUser.role?.includes(r));
 
   const loadSummary = async () => {
     setLoadingSummary(true);

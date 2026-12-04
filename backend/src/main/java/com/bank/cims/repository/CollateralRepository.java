@@ -41,9 +41,22 @@ public interface CollateralRepository extends JpaRepository<Collateral, String> 
     List<Collateral> findByOriginType(String originType);
     List<Collateral> findByOriginTypeAndDataQualityStatus(String originType, String dataQualityStatus);
 
+    default org.springframework.data.domain.Page<Collateral> findPaged(
+            String query,
+            String segment,
+            String origin,
+            boolean applyBranchFilter,
+            Collection<String> branches,
+            Pageable pageable) {
+        return findPaged(query, segment, origin, applyBranchFilter, branches, false, false, pageable);
+    }
+
     @Query("SELECT c FROM Collateral c WHERE (:segment IS NULL OR :segment = '' OR UPPER(c.owningSegment) = UPPER(:segment)) " +
            "AND (:origin IS NULL OR :origin = '' OR UPPER(c.originType) = UPPER(:origin)) " +
            "AND (:applyBranchFilter = false OR (c.branch IS NOT NULL AND UPPER(TRIM(c.branch)) IN :branches)) " +
+           "AND (:excludeDrafts = false OR LOWER(TRIM(COALESCE(c.status, ''))) <> 'draft') " +
+           "AND (:approvedOnly = false OR (UPPER(TRIM(COALESCE(c.authStat, ''))) = 'A' " +
+           "AND LOWER(TRIM(COALESCE(c.status, ''))) NOT IN ('draft', 'pending approval', 'pending exception approval', 'rejected', 'returned', 'cancelled'))) " +
            "AND (:query IS NULL OR :query = '' OR LOWER(c.code) LIKE LOWER(CONCAT('%', :query, '%')) " +
            "OR (c.description IS NOT NULL AND LOWER(c.description) LIKE LOWER(CONCAT('%', :query, '%'))) " +
            "OR (c.customerId IS NOT NULL AND LOWER(c.customerId) LIKE LOWER(CONCAT('%', :query, '%'))))")
@@ -53,5 +66,7 @@ public interface CollateralRepository extends JpaRepository<Collateral, String> 
             @Param("origin") String origin,
             @Param("applyBranchFilter") boolean applyBranchFilter,
             @Param("branches") Collection<String> branches,
+            @Param("approvedOnly") boolean approvedOnly,
+            @Param("excludeDrafts") boolean excludeDrafts,
             Pageable pageable);
 }

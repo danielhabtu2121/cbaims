@@ -30,6 +30,7 @@ import {
   ExternalLink,
   X,
   FileSpreadsheet,
+  Edit,
 } from 'lucide-react';
 import {
   WorkflowTask,
@@ -52,6 +53,9 @@ import { cimsApi } from '../../api/cimsApi';
 
 interface MakerCheckerInboxProps {
   tasks: WorkflowTask[];
+  mySubmissionTasks?: WorkflowTask[];
+  draftCollaterals?: Collateral[];
+  draftPolicies?: InsurancePolicy[];
   delegations: Delegation[];
   allUsers: UserSession[];
   currentUser: UserSession;
@@ -71,6 +75,8 @@ interface MakerCheckerInboxProps {
   onBulkApprove: (taskIds: string[], comments: string) => Promise<void>;
   onCreateDelegation: (delegation: Partial<Delegation>) => Promise<void>;
   onRevokeDelegation: (id: string) => Promise<void>;
+  onEditCollateralDraft?: (collateral: Collateral) => void;
+  onEditPolicyDraft?: (policy: InsurancePolicy) => void;
   onReload?: () => Promise<void>;
 }
 
@@ -86,6 +92,9 @@ interface UnderstandableValidation {
 
 export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
   tasks,
+  mySubmissionTasks = [],
+  draftCollaterals = [],
+  draftPolicies = [],
   delegations,
   allUsers,
   currentUser,
@@ -105,10 +114,13 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
   onBulkApprove,
   onCreateDelegation,
   onRevokeDelegation,
+  onEditCollateralDraft,
+  onEditPolicyDraft,
   onReload,
 }) => {
   // Navigation Tabs
-  const [activeTab, setActiveTab] = useState<'pending' | 'my-submissions' | 'delegations'>('pending');
+  const [activeTab, setActiveTab] = useState<'pending' | 'my-submissions' | 'delegations' | 'drafts'>('pending');
+  const [submissionStatusFilter, setSubmissionStatusFilter] = useState<string>('ALL');
 
   // Selected Task & Detail View
   const [selectedTask, setSelectedTask] = useState<WorkflowTask | null>(null);
@@ -288,12 +300,14 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
       (c) =>
         c.id === task.entityId ||
         c.id === payload.collateralId ||
+        (payload.collateralCode && c.code === payload.collateralCode) ||
         c.id === payload.id ||
         c.code === task.entityId ||
         c.registrationNumber === task.entityId ||
-        (activeLink && c.id === activeLink.collateralId) ||
-        (exception && (exception.entityType === 'Collateral' || (exception as any).entityType === 'Collateral Asset') &&
-          (c.id === exception.entityId || c.code === exception.entityId))
+        (activeLink && (c.id === activeLink.collateralId || c.code === activeLink.collateralId)) ||
+        (exception && (exception.collateralId === c.id || exception.collateralId === c.code ||
+          ((exception.entityType === 'Collateral' || (exception as any).entityType === 'Collateral Asset') &&
+            (c.id === exception.entityId || c.code === exception.entityId))))
     );
 
     // Match Policy
@@ -739,10 +753,96 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
     });
   }, [tasks, statusFilter, priorityFilter, typeFilter, branchFilter, slaFilter, searchQuery, currentUser]);
 
-  // Submissions by Current User (Maker view)
+  // Submissions & Involved Approvals (persistent tracking across every stage & final outcome for both Maker and Checkers)
+  const isCurrentUserActor = (actorId?: string | null): boolean => {
+    if (!actorId || !currentUser) return false;
+    const norm = (v: string) => v.trim().toLowerCase().replace(/_user$/, '').replace(/^usr[-_ ]?/, '').replace(/-/g, '');
+    const target = norm(actorId);
+    const u1 = currentUser.username ? norm(currentUser.username) : '';
+    const u2 = currentUser.userId ? norm(currentUser.userId) : '';
+    return Boolean(target && ((u1 && target === u1) || (u2 && target === u2)));
+  };
+
   const mySubmissions = useMemo(() => {
-    return tasks.filter((t) => isMakerSelfTask(t));
-  }, [tasks, currentUser]);
+    const merged = new Map<string, WorkflowTask>();
+    [...tasks, ...mySubmissionTasks].forEach((t) => {
+      if (t?.id && String(t.status || '').trim().toLowerCase() !== 'draft') {
+        merged.set(t.id, t);
+      }
+    });
+    const list = Array.from(merged.values()).filter((t) => {
+      if (String(t.status || '').trim().toLowerCase() === 'draft') return false;
+      if (isMakerSelfTask(t)) return true;
+      if (isCurrentUserActor(t.candidateUserId)) return true;
+      if ((t.actorIds || []).some((id) => isCurrentUserActor(id))) return true;
+      if ((t.approvalHistory || []).some((h) => isCurrentUserActor(h.actorId))) return true;
+      // Active pending tasks currently routed to this checker remain tracked alongside completed ones
+      const actorRole = String(currentUser.role || '').trim().toUpperCase();
+      const candRole = String(t.candidateRole || '').trim().toUpperCase();
+      if ((t.status === 'Pending' || t.status === 'Pending Exception') && actorRole && candRole === actorRole) {
+        return true;
+      }
+      return mySubmissionTasks.some((m) => m.id === t.id);
+    });
+    return list
+      .filter((t) => submissionStatusFilter === 'ALL' || String(t.status || '').toLowerCase() === submissionStatusFilter.toLowerCase())
+      .sort((a, b) => String(b.submittedAt || '').localeCompare(String(a.submittedAt || '')));
+  }, [tasks, mySubmissionTasks, currentUser, submissionStatusFilter]);
+
+  // Saved Collateral & Insurance Drafts (persisted in DB without triggering approval workflow)
+  const myDrafts = useMemo(() => {
+    const colMap = new Map<string, Collateral>();
+    [...collaterals, ...draftCollaterals].forEach((c) => {
+      if (c?.id && String(c.status || '').trim().toLowerCase() === 'draft') {
+        colMap.set(c.id, c);
+      }
+    });
+    const polMap = new Map<string, InsurancePolicy>();
+    [...policies, ...draftPolicies].forEach((p) => {
+      if (p?.id && String(p.status || '').trim().toLowerCase() === 'draft') {
+        polMap.set(p.id, p);
+      }
+    });
+
+    const colItems = Array.from(colMap.values())
+      .filter((c) => !c.makerId || isCurrentUserActor(c.makerId) || draftCollaterals.some((d) => d.id === c.id))
+      .map((c) => ({
+        kind: 'collateral' as const,
+        id: c.id,
+        reference: c.code || c.id,
+        typeLabel: 'Collateral',
+        summary: c.description || `${c.category || 'Collateral'}${c.type ? ` - ${c.type}` : ''}`,
+        customerId: c.customerId || '',
+        amount: Number(c.valuationAmount || 0),
+        branch: c.branch || '',
+        segment: c.owningSegment || '',
+        lastSaved: c.makerDtStamp || '',
+        raw: c,
+      }));
+
+    const polItems = Array.from(polMap.values())
+      .filter((p) => !p.makerId || isCurrentUserActor(p.makerId) || draftPolicies.some((d) => d.id === p.id))
+      .map((p) => {
+        const linkedCol = collaterals.find((c) => c.id === p.collateralId || c.code === p.collateralId);
+        return {
+          kind: 'policy' as const,
+          id: p.id,
+          reference: p.policyNumber || p.id,
+          typeLabel: 'Insurance Policy',
+          summary: `${p.coverageType || 'Insurance Policy'}${p.insurerName ? ` (${p.insurerName})` : ''}`,
+          customerId: p.customerId || linkedCol?.customerId || '',
+          amount: Number(p.insuredAmount || 0),
+          branch: linkedCol?.branch || '',
+          segment: linkedCol?.owningSegment || '',
+          lastSaved: p.makerDtStamp || '',
+          raw: p,
+        };
+      });
+
+    return [...colItems, ...polItems].sort((a, b) =>
+      String(b.lastSaved || '').localeCompare(String(a.lastSaved || ''))
+    );
+  }, [collaterals, policies, draftCollaterals, draftPolicies, currentUser]);
 
 
 
@@ -756,6 +856,24 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
     if (!selectedTask) return null;
     return resolveTaskContext(selectedTask);
   }, [selectedTask, collaterals, customers, facilities, policies, documents, links, branches, allUsers, exceptions]);
+
+  const canonicalRoleClient = (rawRole?: string | null): string => {
+    const r = String(rawRole || '').trim().toUpperCase().replace(/_USER$/, '');
+    if (['CRO', 'BRO', 'RO', 'MAKER', 'LOAN_OFFICER'].includes(r)) return 'RO';
+    if (['SRM', 'BRM', 'RM', 'CRM'].includes(r)) return 'RM';
+    if (['BRANCH_MANAGER', 'BRANCH_MGR', 'BRMGR'].includes(r)) return 'BRMGR';
+    if (['SENIOR_MANAGEMENT', 'SR_MGMT', 'SRMGMT'].includes(r)) return 'SRMGMT';
+    if (['DISTRICT_DIRECTOR', 'DIST_DIR', 'DISTDIR'].includes(r)) return 'DISTDIR';
+    if (['HO_SEGMENT', 'HO_SEGMENT_USER', 'HO_USER', 'HODEPT_USER', 'SEGMENT_USER', 'HODEPT'].includes(r)) return 'HODEPT';
+    if (['EXECUTIVE', 'EXEC_MGMT', 'MANAGEMENT', 'EXEC'].includes(r)) return 'EXEC';
+    return r;
+  };
+
+  const isSelectedTaskWrongStageRole = Boolean(
+    selectedTask &&
+    selectedTask.candidateRole &&
+    canonicalRoleClient(currentUser?.role) !== canonicalRoleClient(selectedTask.candidateRole)
+  );
 
   // Validations for Selected Task
   const selectedValidations = useMemo(() => {
@@ -944,36 +1062,43 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
         <div className="flex gap-2">
           <button
             onClick={() => setActiveTab('pending')}
-            className={`pb-3 px-4 text-xs font-bold border-b-2 flex items-center gap-2 transition-colors ${
-              activeTab === 'pending'
-                ? 'border-[#D48806] text-[#00205B] font-bold'
-                : 'border-transparent text-slate-500 hover:text-slate-800'
-            }`}
+            className={`pb-3 px-4 text-xs font-bold border-b-2 flex items-center gap-2 transition-colors ${activeTab === 'pending'
+              ? 'border-[#D48806] text-[#00205B] font-bold'
+              : 'border-transparent text-slate-500 hover:text-slate-800'
+              }`}
           >
             <Clock className="w-4 h-4" />
             Approval Work Queue ({filteredTasks.length})
           </button>
           <button
             onClick={() => setActiveTab('my-submissions')}
-            className={`pb-3 px-4 text-xs font-bold border-b-2 flex items-center gap-2 transition-colors ${
-              activeTab === 'my-submissions'
-                ? 'border-[#D48806] text-[#00205B] font-bold'
-                : 'border-transparent text-slate-500 hover:text-slate-800'
-            }`}
+            className={`pb-3 px-4 text-xs font-bold border-b-2 flex items-center gap-2 transition-colors ${activeTab === 'my-submissions'
+              ? 'border-[#D48806] text-[#00205B] font-bold'
+              : 'border-transparent text-slate-500 hover:text-slate-800'
+              }`}
           >
             <FileText className="w-4 h-4" />
             My Submissions ({mySubmissions.length})
           </button>
           <button
             onClick={() => setActiveTab('delegations')}
-            className={`pb-3 px-4 text-xs font-bold border-b-2 flex items-center gap-2 transition-colors ${
-              activeTab === 'delegations'
-                ? 'border-[#D48806] text-[#00205B] font-bold'
-                : 'border-transparent text-slate-500 hover:text-slate-800'
-            }`}
+            className={`pb-3 px-4 text-xs font-bold border-b-2 flex items-center gap-2 transition-colors ${activeTab === 'delegations'
+              ? 'border-[#D48806] text-[#00205B] font-bold'
+              : 'border-transparent text-slate-500 hover:text-slate-800'
+              }`}
           >
             <UserCheck className="w-4 h-4" />
             Delegated Powers ({delegations.length})
+          </button>
+          <button
+            onClick={() => setActiveTab('drafts')}
+            className={`pb-3 px-4 text-xs font-bold border-b-2 flex items-center gap-2 transition-colors ${activeTab === 'drafts'
+              ? 'border-[#D48806] text-[#00205B] font-bold'
+              : 'border-transparent text-slate-500 hover:text-slate-800'
+              }`}
+          >
+            <Edit className="w-4 h-4" />
+            Drafts ({myDrafts.length})
           </button>
         </div>
 
@@ -1143,6 +1268,7 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
                     <th className="p-3">Waiting Time</th>
                     <th className="p-3">Risk / Validation</th>
                     <th className="p-3">Status</th>
+
                     <th className="p-3 text-right whitespace-nowrap min-w-[140px]">Actions</th>
                   </tr>
                 </thead>
@@ -1177,9 +1303,8 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
                             setPersistedOutcome(null);
                             setShowDetailScreen(true);
                           }}
-                          className={`hover:bg-blue-50/40 cursor-pointer transition ${
-                            isSelected ? 'bg-blue-50/60' : ''
-                          }`}
+                          className={`hover:bg-blue-50/40 cursor-pointer transition ${isSelected ? 'bg-blue-50/60' : ''
+                            }`}
                         >
                           <td className="p-3 text-center" onClick={(e) => e.stopPropagation()}>
                             <input
@@ -1205,6 +1330,14 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
                               {formatActionType(t.actionType)}
                             </span>
                             <div className="text-[10px] text-slate-500">{t.entityType}</div>
+                            <div className="text-[10px] font-semibold text-[#00205B] mt-0.5">
+                              {t.currentStep || `Stage ${t.currentStageOrder || 1} of ${t.totalStages || 1}`}
+                            </div>
+                            {t.candidateRole && (
+                              <div className="text-[10px] text-slate-500">
+                                Stage Role: <span className="font-mono font-bold text-[#00205B]">{t.candidateRole}</span>
+                              </div>
+                            )}
                           </td>
                           <td className="p-3">
                             <div className="font-semibold text-[#00205B]">
@@ -1244,7 +1377,10 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
                           </td>
                           <td className="p-3">
                             <div className="font-medium text-slate-800">{ctx.makerUser?.name || t.makerId}</div>
-                            <div className="text-[10px] text-slate-500">{ctx.branchName}</div>
+                            <div className="text-[10px] text-slate-500">
+                              {t.originBranch || ctx.branchName}
+                              {t.originDistrict ? ` • ${t.originDistrict}` : ''}
+                            </div>
                           </td>
                           <td className="p-3 text-slate-600">
                             {t.submittedAt?.replace('T', ' ').substring(0, 16)}
@@ -1307,12 +1443,27 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
       {/* My Submissions Tab */}
       {activeTab === 'my-submissions' && (
         <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-4 space-y-4">
-          <div className="flex justify-between items-center">
+          <div className="flex flex-wrap justify-between items-center gap-3">
             <div>
-              <h2 className="text-sm font-bold text-[#00205B]">My Submitted Transactions</h2>
+              <h2 className="text-sm font-bold text-[#00205B]">My Submissions &amp; Reviewed Requests</h2>
               <p className="text-xs text-slate-500">
-                Track dual-control review progress, checker feedback notes, and resubmit returned requests.
+                Persistent tracking for Makers and involved Checkers across pending, in-review, approved, rejected, and returned stages.
               </p>
+            </div>
+            <div className="flex items-center gap-2 text-xs">
+              <span className="text-slate-500 font-semibold">Status:</span>
+              <select
+                value={submissionStatusFilter}
+                onChange={(e) => setSubmissionStatusFilter(e.target.value)}
+                className="px-2.5 py-1 border border-slate-300 rounded-md bg-white text-slate-700 font-medium"
+              >
+                <option value="ALL">All Statuses</option>
+                <option value="Pending">Pending</option>
+                <option value="Pending Exception">Pending Exception</option>
+                <option value="Approved">Approved</option>
+                <option value="Rejected">Rejected</option>
+                <option value="Returned">Returned</option>
+              </select>
             </div>
           </div>
           <div className="overflow-x-auto">
@@ -1322,8 +1473,14 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
                   <th className="p-3">Task ID</th>
                   <th className="p-3">Request Type</th>
                   <th className="p-3">Entity</th>
-                  <th className="p-3">Candidate Role</th>
+                  <th className="p-3">Customer Name / CIF</th>
+                  <th className="p-3">Property Type</th>
+                  <th className="p-3">Collateral Description</th>
+                  <th className="p-3">My Role</th>
+                  <th className="p-3">Current Stage &amp; Routing Destination</th>
+                  <th className="p-3">Origin Branch / District</th>
                   <th className="p-3">Status</th>
+                  <th className="p-3">Latest Feedback</th>
                   <th className="p-3">Submitted At</th>
                   <th className="p-3 text-right">Action</th>
                 </tr>
@@ -1331,40 +1488,120 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
               <tbody className="divide-y divide-slate-200">
                 {mySubmissions.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="p-6 text-center text-slate-400">
-                      No transactions submitted by your user account.
+                    <td colSpan={13} className="p-6 text-center text-slate-400">
+                      No submissions found for this filter.
                     </td>
                   </tr>
                 ) : (
-                  mySubmissions.map((t) => (
-                    <tr key={t.id} className="hover:bg-slate-50">
-                      <td className="p-3 font-mono font-bold text-[#00205B]">{t.id}</td>
-                      <td className="p-3 font-semibold">{formatActionType(t.actionType)}</td>
-                      <td className="p-3 font-mono text-slate-600">
-                        {t.entityType}: {t.entityId}
-                      </td>
-                      <td className="p-3 text-slate-700">{t.candidateRole}</td>
-                      <td className="p-3">
-                        <StatusChip label={t.status} />
-                      </td>
-                      <td className="p-3 text-slate-500">
-                        {t.submittedAt?.replace('T', ' ').substring(0, 16)}
-                      </td>
-                      <td className="p-3 text-right">
-                        {t.status === 'Returned' && (
+                  mySubmissions.map((t) => {
+                    const submittedByMe = isMakerSelfTask(t);
+                    const ctx = resolveTaskContext(t);
+                    const customerName = ctx.customer?.name || ctx.payload?.customerName || '—';
+                    const customerCif = ctx.customer?.cif || ctx.customer?.id || ctx.payload?.customerId || ctx.collateral?.customerId || '';
+                    const propertyType = ctx.collateral?.type
+                      || ctx.collateral?.category
+                      || ctx.payload?.collateralType
+                      || ctx.payload?.collateralCategory
+                      || (ctx.policy ? ctx.policy.coverageType : '');
+                    const collateralDescription = ctx.collateral?.description
+                      || ctx.payload?.collateralDescription
+                      || ctx.payload?.description
+                      || ctx.exception?.description
+                      || '';
+                    return (
+                      <tr
+                        key={t.id}
+                        onClick={() => {
+                          setSelectedTask(t);
+                          setCheckerRemarks('');
+                          setDecisionError(null);
+                          setPersistedOutcome(null);
+                          setShowDetailScreen(true);
+                        }}
+                        className="hover:bg-slate-50 cursor-pointer"
+                      >
+                        <td className="p-3 font-mono font-bold text-[#00205B]">{t.id}</td>
+                        <td className="p-3 font-semibold">{formatActionType(t.actionType)}</td>
+                        <td className="p-3 font-mono text-slate-600">
+                          <div>{t.entityType}: {ctx.collateral?.code || ctx.policy?.policyNumber || t.entityId}</div>
+                        </td>
+                        <td className="p-3">
+                          <div className="font-semibold text-[#00205B]">{customerName}</div>
+                          {customerCif && <div className="text-[10px] text-slate-500 font-mono">CIF: {customerCif}</div>}
+                        </td>
+                        <td className="p-3 text-slate-700">
+                          <div className="font-medium">{propertyType || '—'}</div>
+                          {ctx.collateral?.category && ctx.collateral?.type && (
+                            <div className="text-[10px] text-slate-500">{ctx.collateral.category}</div>
+                          )}
+                        </td>
+                        <td className="p-3 text-slate-600 max-w-[220px] truncate" title={collateralDescription || ''}>
+                          {collateralDescription || '—'}
+                        </td>
+                        <td className="p-3">
+                          <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${submittedByMe ? 'bg-blue-100 text-blue-800' : 'bg-purple-100 text-purple-800'}`}>
+                            {submittedByMe ? 'Maker (Submitter)' : 'Checker (Reviewer)'}
+                          </span>
+                        </td>
+                        <td className="p-3">
+                          <div className="font-bold text-[#00205B]">{t.currentStep || `Stage ${t.currentStageOrder || 1} of ${t.totalStages || 1}`}</div>
+                          <div className="text-[10px] text-slate-600">
+                            Role: <span className="font-mono font-semibold">{t.candidateRole}</span>
+                            {t.assignedApproverName ? ` (${t.assignedApproverName})` : ''}
+                          </div>
+                        </td>
+                        <td className="p-3 text-slate-600">
+                          <div>{t.originBranch || '—'}</div>
+                          {t.originDistrict && <div className="text-[10px] text-slate-500">{t.originDistrict}</div>}
+                        </td>
+                        <td className="p-3">
+                          <StatusChip
+                            label={t.status}
+                            variant={
+                              t.status === 'Approved'
+                                ? 'success'
+                                : t.status === 'Rejected'
+                                  ? 'danger'
+                                  : t.status === 'Returned'
+                                    ? 'neutral'
+                                    : 'warning'
+                            }
+                          />
+                        </td>
+                        <td className="p-3 text-slate-500 max-w-[220px] truncate" title={t.remarks || ''}>
+                          {t.remarks || '—'}
+                        </td>
+                        <td className="p-3 text-slate-500">
+                          {t.submittedAt?.replace('T', ' ').substring(0, 16)}
+                        </td>
+                        <td className="p-3 text-right space-x-2 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
                           <button
-                            onClick={async () => {
-                              await onResubmitTask(t.id);
-                              if (onReload) await onReload();
+                            onClick={() => {
+                              setSelectedTask(t);
+                              setCheckerRemarks('');
+                              setDecisionError(null);
+                              setPersistedOutcome(null);
+                              setShowDetailScreen(true);
                             }}
-                            className="btn-primary py-1 px-3 text-xs bg-amber-600 hover:bg-amber-700"
+                            className="text-[#00205B] hover:underline font-semibold"
                           >
-                            Resubmit to Checker
+                            View History
                           </button>
-                        )}
-                      </td>
-                    </tr>
-                  ))
+                          {t.status === 'Returned' && submittedByMe && (
+                            <button
+                              onClick={async () => {
+                                await onResubmitTask(t.id);
+                                if (onReload) await onReload();
+                              }}
+                              className="btn-primary py-1 px-3 text-xs bg-amber-600 hover:bg-amber-700"
+                            >
+                              Resubmit to Checker
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })
                 )}
               </tbody>
             </table>
@@ -1399,6 +1636,7 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
                   <th className="p-3">Start Date</th>
                   <th className="p-3">End Date</th>
                   <th className="p-3">Status</th>
+
                   <th className="p-3">Reason</th>
                   <th className="p-3 text-right">Action</th>
                 </tr>
@@ -1426,6 +1664,95 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
                     </td>
                   </tr>
                 ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* Saved Drafts Tab (Always visible; displays "No drafts" when empty) */}
+      {activeTab === 'drafts' && (
+        <div className="cims-card bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+          <div className="p-4 border-b border-slate-200 flex items-center justify-between">
+            <div>
+              <h2 className="text-sm font-bold text-[#00205B]">Saved Registration Drafts</h2>
+              <p className="text-xs text-slate-500">
+                Saved Collateral and Insurance Policy registrations stored in the database before submission to Approval Workflow
+              </p>
+            </div>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-[#EFF5FB] text-[#00205B] font-bold border-b border-slate-200">
+                <tr>
+                  <th className="p-3">Reference</th>
+                  <th className="p-3">Type</th>
+                  <th className="p-3">Description / Coverage</th>
+                  <th className="p-3">Customer / CIF</th>
+                  <th className="p-3">Amount (ETB)</th>
+                  <th className="p-3">Branch / Segment</th>
+                  <th className="p-3">Last Saved</th>
+                  <th className="p-3">Status</th>
+                  <th className="p-3 text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200">
+                {myDrafts.length === 0 ? (
+                  <tr>
+                    <td colSpan={9} className="p-8 text-center text-slate-500 font-medium">
+                      No drafts
+                    </td>
+                  </tr>
+                ) : (
+                  myDrafts.map((item) => {
+                    const cust = (customers || []).find((c) => c.id === item.customerId || c.cif === item.customerId);
+                    return (
+                      <tr key={`${item.kind}-${item.id}`} className="hover:bg-slate-50">
+                        <td className="p-3 font-mono font-bold text-[#00205B]">{item.reference}</td>
+                        <td className="p-3">
+                          <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${item.kind === 'collateral' ? 'bg-blue-100 text-blue-800' : 'bg-emerald-100 text-emerald-800'}`}>
+                            {item.typeLabel}
+                          </span>
+                        </td>
+                        <td className="p-3 font-medium text-slate-800 max-w-[240px] truncate" title={item.summary}>
+                          {item.summary}
+                        </td>
+                        <td className="p-3 text-slate-600">
+                          {cust ? `${cust.name} (${cust.cif})` : (item.customerId || '—')}
+                        </td>
+                        <td className="p-3 tabular-nums font-semibold text-slate-800">
+                          {formatEtbNumber(item.amount)}
+                        </td>
+                        <td className="p-3 text-slate-600">
+                          <div>{item.branch || '—'}</div>
+                          {item.segment && <div className="text-[10px] text-slate-500">{item.segment}</div>}
+                        </td>
+                        <td className="p-3 text-slate-500">
+                          {item.lastSaved ? item.lastSaved.replace('T', ' ').substring(0, 16) : '—'}
+                        </td>
+                        <td className="p-3">
+                          <StatusChip label="Draft" variant="neutral" />
+                        </td>
+                        <td className="p-3 text-right">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (item.kind === 'collateral' && onEditCollateralDraft) {
+                                onEditCollateralDraft(item.raw as Collateral);
+                              } else if (item.kind === 'policy' && onEditPolicyDraft) {
+                                onEditPolicyDraft(item.raw as InsurancePolicy);
+                              }
+                            }}
+                            className="inline-flex items-center gap-1 px-3 py-1 bg-[#00205B] text-white rounded font-semibold hover:bg-[#0E284E] text-xs cursor-pointer"
+                          >
+                            <Edit className="w-3.5 h-3.5" />
+                            Edit
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
               </tbody>
             </table>
           </div>
@@ -1511,11 +1838,10 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
               {/* Persisted Outcome Alert */}
               {persistedOutcome && (
                 <div
-                  className={`p-4 rounded-xl border flex items-center gap-3 ${
-                    persistedOutcome.type === 'success'
-                      ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
-                      : 'bg-rose-50 border-rose-300 text-rose-900'
-                  }`}
+                  className={`p-4 rounded-xl border flex items-center gap-3 ${persistedOutcome.type === 'success'
+                    ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
+                    : 'bg-rose-50 border-rose-300 text-rose-900'
+                    }`}
                 >
                   {persistedOutcome.type === 'success' ? (
                     <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
@@ -1645,13 +1971,12 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
                       <span>Collateral Security</span>
                     </div>
                     {selectedContext.collateral && (
-                      <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
-                        selectedContext.collateral.ownerType === 'Third-party-owned'
-                          ? 'bg-amber-100 text-amber-800'
-                          : selectedContext.collateral.ownerType === 'Jointly-owned'
+                      <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${selectedContext.collateral.ownerType === 'Third-party-owned'
+                        ? 'bg-amber-100 text-amber-800'
+                        : selectedContext.collateral.ownerType === 'Jointly-owned'
                           ? 'bg-purple-100 text-purple-800'
                           : 'bg-blue-100 text-blue-800'
-                      }`}>
+                        }`}>
                         {selectedContext.collateral.ownerType || 'Borrower-owned'}
                       </span>
                     )}
@@ -1676,7 +2001,7 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
                           ETB {formatEtbNumber(Number(selectedContext.collateral.valuationAmount || (selectedContext.collateral as any).marketValue || 0))}
                         </span>
                         <span className="text-slate-500 text-[11px] block">
-                          Net Security Value: <strong className="text-emerald-700">ETB {formatEtbNumber(Number(selectedContext.collateral.nsv || (selectedContext.collateral.valuationAmount ? selectedContext.collateral.valuationAmount * (1 - (selectedContext.collateral.haircut || 0)/100) : 0)))}</strong> (Haircut: {selectedContext.collateral.haircut || 0}%)
+                          Net Security Value: <strong className="text-emerald-700">ETB {formatEtbNumber(Number(selectedContext.collateral.nsv || (selectedContext.collateral.valuationAmount ? selectedContext.collateral.valuationAmount * (1 - (selectedContext.collateral.haircut || 0) / 100) : 0)))}</strong> (Haircut: {selectedContext.collateral.haircut || 0}%)
                         </span>
                       </div>
                       <div>
@@ -1747,7 +2072,7 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
                             </td>
                             <td className="p-2.5 text-slate-700">
                               {Number(selectedContext.payload?.newSumInsured || selectedContext.payload?.sumInsured || selectedContext.policy?.insuredAmount || 0) >=
-                              Number(selectedContext.payload?.previousSumInsured || selectedContext.previousPolicy?.insuredAmount || selectedContext.policy?.insuredAmount || 0)
+                                Number(selectedContext.payload?.previousSumInsured || selectedContext.previousPolicy?.insuredAmount || selectedContext.policy?.insuredAmount || 0)
                                 ? 'Maintained / Enhanced'
                                 : 'Reduced Coverage'}
                             </td>
@@ -1781,95 +2106,95 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
                 {/* Case B: Policy Amendment (Before vs After Diff) */}
                 {(selectedTask.actionType?.includes('AMEND') || selectedTask.actionType?.includes('DIFF')) &&
                   !selectedTask.actionType?.includes('COLLATERAL') && (
-                  <div className="space-y-3">
-                    <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-900 flex items-center justify-between">
-                      <div className="flex items-center gap-2">
-                        <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0" />
-                        <span>
-                          <strong>Policy Amendment Diff:</strong> Maker submitted modifications for policy {selectedContext.policy?.policyNumber || selectedTask.entityId}.
+                    <div className="space-y-3">
+                      <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-900 flex items-center justify-between">
+                        <div className="flex items-center gap-2">
+                          <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0" />
+                          <span>
+                            <strong>Policy Amendment Diff:</strong> Maker submitted modifications for policy {selectedContext.policy?.policyNumber || selectedTask.entityId}.
+                          </span>
+                        </div>
+                        <span className="font-bold bg-amber-200 text-amber-900 px-2 py-0.5 rounded text-[10px]">
+                          Version v{(selectedContext.policy?.version || 2) - 1} &rarr; v{selectedContext.policy?.version || 2}
                         </span>
                       </div>
-                      <span className="font-bold bg-amber-200 text-amber-900 px-2 py-0.5 rounded text-[10px]">
-                        Version v{(selectedContext.policy?.version || 2) - 1} &rarr; v{selectedContext.policy?.version || 2}
-                      </span>
-                    </div>
 
-                    <div className="overflow-x-auto">
-                      <table className="w-full text-left text-xs border border-slate-200 rounded-lg overflow-hidden">
-                        <thead className="bg-[#EFF5FB] text-[#00205B] font-bold">
-                          <tr>
-                            <th className="p-2.5">Policy Attribute</th>
-                            <th className="p-2.5">Preceding Baseline (Authorized)</th>
-                            <th className="p-2.5">Proposed Amendment</th>
-                            <th className="p-2.5">Variance Status</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-200">
-                          <tr>
-                            <td className="p-2.5 font-semibold text-slate-600">Sum Insured</td>
-                            <td className="p-2.5 font-mono text-slate-700">
-                              ETB {formatEtbNumber(Number(selectedContext.payload?.oldSumInsured || selectedContext.policy?.insuredAmount || 0))}
-                            </td>
-                            <td className="p-2.5 font-mono font-bold text-emerald-700">
-                              ETB {formatEtbNumber(Number(selectedContext.payload?.newSumInsured || selectedContext.payload?.sumInsured || selectedContext.policy?.insuredAmount || 0))}
-                            </td>
-                            <td className="p-2.5 text-slate-700 font-semibold">
-                              {Number(selectedContext.payload?.newSumInsured || selectedContext.policy?.insuredAmount || 0) !== Number(selectedContext.payload?.oldSumInsured || selectedContext.policy?.insuredAmount || 0) ? 'Modified' : 'Unchanged'}
-                            </td>
-                          </tr>
-                          <tr>
-                            <td className="p-2.5 font-semibold text-slate-600">Underwriting Insurer</td>
-                            <td className="p-2.5 text-slate-700">
-                              {selectedContext.payload?.oldInsurer || selectedContext.policy?.insurerName || 'N/A'}
-                            </td>
-                            <td className="p-2.5 font-bold text-[#00205B]">
-                              {selectedContext.payload?.newInsurer || selectedContext.policy?.insurerName || 'N/A'}
-                            </td>
-                            <td className="p-2.5 text-slate-700">
-                              {selectedContext.payload?.newInsurer && selectedContext.payload?.oldInsurer && selectedContext.payload?.newInsurer !== selectedContext.payload?.oldInsurer ? 'Insurer Changed' : 'Unchanged'}
-                            </td>
-                          </tr>
-                          <tr>
-                            <td className="p-2.5 font-semibold text-slate-600">Coverage Type</td>
-                            <td className="p-2.5 text-slate-700">
-                              {selectedContext.payload?.oldCoverageType || selectedContext.policy?.coverageType || 'N/A'}
-                            </td>
-                            <td className="p-2.5 font-bold text-[#00205B]">
-                              {selectedContext.payload?.newCoverageType || selectedContext.policy?.coverageType || 'N/A'}
-                            </td>
-                            <td className="p-2.5 text-slate-700">
-                              {selectedContext.payload?.newCoverageType && selectedContext.payload?.oldCoverageType && selectedContext.payload?.newCoverageType !== selectedContext.payload?.oldCoverageType ? 'Scope Amended' : 'Unchanged'}
-                            </td>
-                          </tr>
-                          <tr>
-                            <td className="p-2.5 font-semibold text-slate-600">Annual Premium</td>
-                            <td className="p-2.5 font-mono text-slate-700">
-                              ETB {formatEtbNumber(Number(selectedContext.payload?.oldPremium || selectedContext.policy?.premium || 0))}
-                            </td>
-                            <td className="p-2.5 font-mono font-bold text-emerald-700">
-                              ETB {formatEtbNumber(Number(selectedContext.payload?.newPremium || selectedContext.payload?.premium || 0))}
-                            </td>
-                            <td className="p-2.5 text-slate-700">
-                              {Number(selectedContext.payload?.newPremium || selectedContext.payload?.premium || 0) !== Number(selectedContext.payload?.oldPremium || selectedContext.policy?.premium || 0) ? 'Premium Adjusted' : 'Unchanged'}
-                            </td>
-                          </tr>
-                          <tr>
-                            <td className="p-2.5 font-semibold text-slate-600">Policy Expiration</td>
-                            <td className="p-2.5 font-mono text-slate-700">
-                              {selectedContext.payload?.oldExpiry || selectedContext.policy?.expiryDate || 'N/A'}
-                            </td>
-                            <td className="p-2.5 font-mono font-bold text-emerald-700">
-                              {selectedContext.payload?.newExpiry || selectedContext.policy?.expiryDate || 'N/A'}
-                            </td>
-                            <td className="p-2.5 text-slate-700">
-                              {selectedContext.payload?.newExpiry && selectedContext.payload?.oldExpiry && selectedContext.payload?.newExpiry !== selectedContext.payload?.oldExpiry ? 'Horizon Adjusted' : 'Unchanged'}
-                            </td>
-                          </tr>
-                        </tbody>
-                      </table>
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-left text-xs border border-slate-200 rounded-lg overflow-hidden">
+                          <thead className="bg-[#EFF5FB] text-[#00205B] font-bold">
+                            <tr>
+                              <th className="p-2.5">Policy Attribute</th>
+                              <th className="p-2.5">Preceding Baseline (Authorized)</th>
+                              <th className="p-2.5">Proposed Amendment</th>
+                              <th className="p-2.5">Variance Status</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-200">
+                            <tr>
+                              <td className="p-2.5 font-semibold text-slate-600">Sum Insured</td>
+                              <td className="p-2.5 font-mono text-slate-700">
+                                ETB {formatEtbNumber(Number(selectedContext.payload?.oldSumInsured || selectedContext.policy?.insuredAmount || 0))}
+                              </td>
+                              <td className="p-2.5 font-mono font-bold text-emerald-700">
+                                ETB {formatEtbNumber(Number(selectedContext.payload?.newSumInsured || selectedContext.payload?.sumInsured || selectedContext.policy?.insuredAmount || 0))}
+                              </td>
+                              <td className="p-2.5 text-slate-700 font-semibold">
+                                {Number(selectedContext.payload?.newSumInsured || selectedContext.policy?.insuredAmount || 0) !== Number(selectedContext.payload?.oldSumInsured || selectedContext.policy?.insuredAmount || 0) ? 'Modified' : 'Unchanged'}
+                              </td>
+                            </tr>
+                            <tr>
+                              <td className="p-2.5 font-semibold text-slate-600">Underwriting Insurer</td>
+                              <td className="p-2.5 text-slate-700">
+                                {selectedContext.payload?.oldInsurer || selectedContext.policy?.insurerName || 'N/A'}
+                              </td>
+                              <td className="p-2.5 font-bold text-[#00205B]">
+                                {selectedContext.payload?.newInsurer || selectedContext.policy?.insurerName || 'N/A'}
+                              </td>
+                              <td className="p-2.5 text-slate-700">
+                                {selectedContext.payload?.newInsurer && selectedContext.payload?.oldInsurer && selectedContext.payload?.newInsurer !== selectedContext.payload?.oldInsurer ? 'Insurer Changed' : 'Unchanged'}
+                              </td>
+                            </tr>
+                            <tr>
+                              <td className="p-2.5 font-semibold text-slate-600">Coverage Type</td>
+                              <td className="p-2.5 text-slate-700">
+                                {selectedContext.payload?.oldCoverageType || selectedContext.policy?.coverageType || 'N/A'}
+                              </td>
+                              <td className="p-2.5 font-bold text-[#00205B]">
+                                {selectedContext.payload?.newCoverageType || selectedContext.policy?.coverageType || 'N/A'}
+                              </td>
+                              <td className="p-2.5 text-slate-700">
+                                {selectedContext.payload?.newCoverageType && selectedContext.payload?.oldCoverageType && selectedContext.payload?.newCoverageType !== selectedContext.payload?.oldCoverageType ? 'Scope Amended' : 'Unchanged'}
+                              </td>
+                            </tr>
+                            <tr>
+                              <td className="p-2.5 font-semibold text-slate-600">Annual Premium</td>
+                              <td className="p-2.5 font-mono text-slate-700">
+                                ETB {formatEtbNumber(Number(selectedContext.payload?.oldPremium || selectedContext.policy?.premium || 0))}
+                              </td>
+                              <td className="p-2.5 font-mono font-bold text-emerald-700">
+                                ETB {formatEtbNumber(Number(selectedContext.payload?.newPremium || selectedContext.payload?.premium || 0))}
+                              </td>
+                              <td className="p-2.5 text-slate-700">
+                                {Number(selectedContext.payload?.newPremium || selectedContext.payload?.premium || 0) !== Number(selectedContext.payload?.oldPremium || selectedContext.policy?.premium || 0) ? 'Premium Adjusted' : 'Unchanged'}
+                              </td>
+                            </tr>
+                            <tr>
+                              <td className="p-2.5 font-semibold text-slate-600">Policy Expiration</td>
+                              <td className="p-2.5 font-mono text-slate-700">
+                                {selectedContext.payload?.oldExpiry || selectedContext.policy?.expiryDate || 'N/A'}
+                              </td>
+                              <td className="p-2.5 font-mono font-bold text-emerald-700">
+                                {selectedContext.payload?.newExpiry || selectedContext.policy?.expiryDate || 'N/A'}
+                              </td>
+                              <td className="p-2.5 text-slate-700">
+                                {selectedContext.payload?.newExpiry && selectedContext.payload?.oldExpiry && selectedContext.payload?.newExpiry !== selectedContext.payload?.oldExpiry ? 'Horizon Adjusted' : 'Unchanged'}
+                              </td>
+                            </tr>
+                          </tbody>
+                        </table>
+                      </div>
                     </div>
-                  </div>
-                )}
+                  )}
 
                 {/* Case C: Exception Override Request */}
                 {selectedTask.actionType === 'APPROVE_EXCEPTION' && (
@@ -1914,73 +2239,73 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
                   selectedTask.entityType?.includes('Link') ||
                   selectedTask.actionType?.includes('ALLOCATION') ||
                   Boolean(selectedContext.activeLink)) && (
-                  <div className="space-y-4">
-                    <div className="p-3 bg-blue-50 border border-blue-200 rounded-lg text-xs text-blue-900 flex items-center gap-2">
-                      <Layers className="w-4 h-4 text-blue-700 shrink-0" />
-                      <span>
-                        <strong>Facility Collateral Allocation Proposal:</strong> Review proposed security pledge against collateral capacity and borrower line.
-                      </span>
-                    </div>
+                    <div className="space-y-4">
+                      <div className="p-3 bg-blue-50 border border-blue-200 rounded-lg text-xs text-blue-900 flex items-center gap-2">
+                        <Layers className="w-4 h-4 text-blue-700 shrink-0" />
+                        <span>
+                          <strong>Facility Collateral Allocation Proposal:</strong> Review proposed security pledge against collateral capacity and borrower line.
+                        </span>
+                      </div>
 
-                    <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
-                      <div className="p-3 bg-slate-50 rounded-lg border border-slate-200">
-                        <div className="text-slate-500">Proposed Allocation</div>
-                        <div className="font-bold text-[#00205B] mt-1 text-sm">
-                          ETB {formatEtbNumber(Number(selectedContext.activeLink?.allocatedAmount || selectedContext.payload?.allocatedAmount || selectedContext.payload?.amount || 0))}
+                      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
+                        <div className="p-3 bg-slate-50 rounded-lg border border-slate-200">
+                          <div className="text-slate-500">Proposed Allocation</div>
+                          <div className="font-bold text-[#00205B] mt-1 text-sm">
+                            ETB {formatEtbNumber(Number(selectedContext.activeLink?.allocatedAmount || selectedContext.payload?.allocatedAmount || selectedContext.payload?.amount || 0))}
+                          </div>
+                        </div>
+                        <div className="p-3 bg-slate-50 rounded-lg border border-slate-200">
+                          <div className="text-slate-500">Linkage Type</div>
+                          <div className="font-bold text-slate-800 mt-1">
+                            {selectedContext.activeLink?.linkageType || selectedContext.payload?.linkageType || 'Primary'}
+                          </div>
+                        </div>
+                        <div className="p-3 bg-slate-50 rounded-lg border border-slate-200">
+                          <div className="text-slate-500">Collateral Net Security Value</div>
+                          <div className="font-bold text-slate-800 mt-1">
+                            ETB {formatEtbNumber(Number(selectedContext.collateral?.nsv || (selectedContext.collateral?.valuationAmount ? selectedContext.collateral.valuationAmount * (1 - (selectedContext.collateral.haircut || 0) / 100) : 0)))}
+                          </div>
+                        </div>
+                        <div className="p-3 bg-slate-50 rounded-lg border border-slate-200">
+                          <div className="text-slate-500">Target Credit Facility</div>
+                          <div className="font-mono font-bold text-slate-800 mt-1">
+                            {selectedContext.taskFacilities[0]?.loanReference || selectedContext.taskFacilities[0]?.lineCode || selectedContext.payload?.facilityId || 'Facility'}
+                          </div>
                         </div>
                       </div>
-                      <div className="p-3 bg-slate-50 rounded-lg border border-slate-200">
-                        <div className="text-slate-500">Linkage Type</div>
-                        <div className="font-bold text-slate-800 mt-1">
-                          {selectedContext.activeLink?.linkageType || selectedContext.payload?.linkageType || 'Primary'}
-                        </div>
-                      </div>
-                      <div className="p-3 bg-slate-50 rounded-lg border border-slate-200">
-                        <div className="text-slate-500">Collateral Net Security Value</div>
-                        <div className="font-bold text-slate-800 mt-1">
-                          ETB {formatEtbNumber(Number(selectedContext.collateral?.nsv || (selectedContext.collateral?.valuationAmount ? selectedContext.collateral.valuationAmount * (1 - (selectedContext.collateral.haircut || 0)/100) : 0)))}
-                        </div>
-                      </div>
-                      <div className="p-3 bg-slate-50 rounded-lg border border-slate-200">
-                        <div className="text-slate-500">Target Credit Facility</div>
-                        <div className="font-mono font-bold text-slate-800 mt-1">
-                          {selectedContext.taskFacilities[0]?.loanReference || selectedContext.taskFacilities[0]?.lineCode || selectedContext.payload?.facilityId || 'Facility'}
-                        </div>
-                      </div>
-                    </div>
 
-                    {/* Third-Party Collateral Pledge Context */}
-                    {(selectedContext.collateral?.ownerType === 'Third-party-owned' ||
-                      (selectedContext.collateral?.customerId && selectedContext.taskFacilities[0]?.customerId && selectedContext.collateral.customerId !== selectedContext.taskFacilities[0].customerId)) && (
-                      <div className="p-3.5 bg-amber-50/70 border border-amber-300 rounded-xl space-y-2 text-xs">
-                        <div className="flex items-center gap-2 font-bold text-amber-900">
-                          <ShieldAlert className="w-4 h-4 text-amber-700" />
-                          <span>Third-Party Collateral Pledge Underwriting Context</span>
-                        </div>
-                        <div className="grid grid-cols-1 md:grid-cols-3 gap-2 bg-white/90 p-2.5 rounded-lg border border-amber-200">
-                          <div>
-                            <span className="text-slate-500 text-[11px] block">Legal Owner (Pledgor)</span>
-                            <span className="font-bold text-slate-900">
-                              {selectedContext.collateral?.owners?.[0]?.name || (selectedContext.collateral as any)?.legalOwnerNames || 'Third-Party Pledgor'}
-                            </span>
+                      {/* Third-Party Collateral Pledge Context */}
+                      {(selectedContext.collateral?.ownerType === 'Third-party-owned' ||
+                        (selectedContext.collateral?.customerId && selectedContext.taskFacilities[0]?.customerId && selectedContext.collateral.customerId !== selectedContext.taskFacilities[0].customerId)) && (
+                          <div className="p-3.5 bg-amber-50/70 border border-amber-300 rounded-xl space-y-2 text-xs">
+                            <div className="flex items-center gap-2 font-bold text-amber-900">
+                              <ShieldAlert className="w-4 h-4 text-amber-700" />
+                              <span>Third-Party Collateral Pledge Underwriting Context</span>
+                            </div>
+                            <div className="grid grid-cols-1 md:grid-cols-3 gap-2 bg-white/90 p-2.5 rounded-lg border border-amber-200">
+                              <div>
+                                <span className="text-slate-500 text-[11px] block">Legal Owner (Pledgor)</span>
+                                <span className="font-bold text-slate-900">
+                                  {selectedContext.collateral?.owners?.[0]?.name || (selectedContext.collateral as any)?.legalOwnerNames || 'Third-Party Pledgor'}
+                                </span>
+                              </div>
+                              <div>
+                                <span className="text-slate-500 text-[11px] block">Borrower Legal Entity</span>
+                                <span className="font-bold text-slate-900">
+                                  {selectedContext.customer?.name || selectedContext.payload?.borrowerName || 'Borrower'}
+                                </span>
+                              </div>
+                              <div>
+                                <span className="text-slate-500 text-[11px] block">Relationship to Borrower</span>
+                                <span className="font-semibold text-emerald-800">
+                                  {selectedContext.collateral?.owners?.[0]?.relationshipToBorrower || selectedContext.payload?.relationshipToBorrower || 'Verified Guarantor'}
+                                </span>
+                              </div>
+                            </div>
                           </div>
-                          <div>
-                            <span className="text-slate-500 text-[11px] block">Borrower Legal Entity</span>
-                            <span className="font-bold text-slate-900">
-                              {selectedContext.customer?.name || selectedContext.payload?.borrowerName || 'Borrower'}
-                            </span>
-                          </div>
-                          <div>
-                            <span className="text-slate-500 text-[11px] block">Relationship to Borrower</span>
-                            <span className="font-semibold text-emerald-800">
-                              {selectedContext.collateral?.owners?.[0]?.relationshipToBorrower || selectedContext.payload?.relationshipToBorrower || 'Verified Guarantor'}
-                            </span>
-                          </div>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                )}
+                        )}
+                    </div>
+                  )}
 
                 {/* Case E: Collateral Release */}
                 {selectedTask.actionType?.includes('RELEASE') && (
@@ -2006,79 +2331,77 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
                   (selectedTask.entityType === 'Collateral' &&
                     !selectedTask.actionType?.includes('RELEASE') &&
                     !selectedTask.actionType?.includes('LINK'))) && (
-                  <div className="space-y-4">
-                    <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
-                      <div className="p-3 bg-slate-50 rounded-lg border border-slate-200">
-                        <div className="text-slate-500">Asset Category & Type</div>
-                        <div className="font-bold text-slate-800 mt-1">
-                          {selectedContext.collateral?.category || 'Collateral'} - {selectedContext.collateral?.type || 'Asset'}
+                    <div className="space-y-4">
+                      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
+                        <div className="p-3 bg-slate-50 rounded-lg border border-slate-200">
+                          <div className="text-slate-500">Asset Category & Type</div>
+                          <div className="font-bold text-slate-800 mt-1">
+                            {selectedContext.collateral?.category || 'Collateral'} - {selectedContext.collateral?.type || 'Asset'}
+                          </div>
+                        </div>
+                        <div className="p-3 bg-slate-50 rounded-lg border border-slate-200">
+                          <div className="text-slate-500">Market Valuation</div>
+                          <div className="font-bold text-[#00205B] mt-1 text-sm">
+                            ETB {formatEtbNumber(Number(selectedContext.collateral?.valuationAmount || 0))}
+                          </div>
+                        </div>
+                        <div className="p-3 bg-slate-50 rounded-lg border border-slate-200">
+                          <div className="text-slate-500">Haircut %</div>
+                          <div className="font-bold text-slate-800 mt-1">
+                            {Number(selectedContext.collateral?.haircut || 0)}%
+                          </div>
+                        </div>
+                        <div className="p-3 bg-slate-50 rounded-lg border border-slate-200">
+                          <div className="text-slate-500">Net Security Value (NSV)</div>
+                          <div className="font-bold text-emerald-700 mt-1 text-sm">
+                            ETB {formatEtbNumber(Number(selectedContext.collateral?.nsv || (selectedContext.collateral?.valuationAmount ? selectedContext.collateral.valuationAmount * (1 - (selectedContext.collateral.haircut || 0) / 100) : 0)))}
+                          </div>
                         </div>
                       </div>
-                      <div className="p-3 bg-slate-50 rounded-lg border border-slate-200">
-                        <div className="text-slate-500">Market Valuation</div>
-                        <div className="font-bold text-[#00205B] mt-1 text-sm">
-                          ETB {formatEtbNumber(Number(selectedContext.collateral?.valuationAmount || 0))}
-                        </div>
-                      </div>
-                      <div className="p-3 bg-slate-50 rounded-lg border border-slate-200">
-                        <div className="text-slate-500">Haircut %</div>
-                        <div className="font-bold text-slate-800 mt-1">
-                          {Number(selectedContext.collateral?.haircut || 0)}%
-                        </div>
-                      </div>
-                      <div className="p-3 bg-slate-50 rounded-lg border border-slate-200">
-                        <div className="text-slate-500">Net Security Value (NSV)</div>
-                        <div className="font-bold text-emerald-700 mt-1 text-sm">
-                          ETB {formatEtbNumber(Number(selectedContext.collateral?.nsv || (selectedContext.collateral?.valuationAmount ? selectedContext.collateral.valuationAmount * (1 - (selectedContext.collateral.haircut || 0)/100) : 0)))}
-                        </div>
-                      </div>
-                    </div>
 
-                    {/* Legal Ownership Structure */}
-                    <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-2 text-xs">
-                      <div className="flex items-center justify-between pb-1 border-b border-slate-200">
-                        <span className="font-bold text-[#00205B]">Legal Ownership Structure</span>
-                        <span className="px-2 py-0.5 rounded font-semibold text-[10px] bg-blue-100 text-blue-800">
-                          {selectedContext.collateral?.ownerType || 'Borrower-owned'}
-                        </span>
+                      {/* Legal Ownership Structure */}
+                      <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-2 text-xs">
+                        <div className="flex items-center justify-between pb-1 border-b border-slate-200">
+                          <span className="font-bold text-[#00205B]">Legal Ownership Structure</span>
+                          <span className="px-2 py-0.5 rounded font-semibold text-[10px] bg-blue-100 text-blue-800">
+                            {selectedContext.collateral?.ownerType || 'Borrower-owned'}
+                          </span>
+                        </div>
+                        {selectedContext.collateral?.owners && selectedContext.collateral.owners.length > 0 ? (
+                          <div className="space-y-1.5">
+                            {selectedContext.collateral.owners.map((owner, idx) => (
+                              <div key={idx} className="flex items-center justify-between p-2 bg-white rounded-lg border border-slate-100">
+                                <div>
+                                  <span className="font-bold text-slate-800">{owner.name}</span>
+                                  <span className="text-slate-500 ml-2">({owner.relationshipToBorrower || 'Primary Owner'})</span>
+                                </div>
+                                <div className="flex items-center gap-3">
+                                  <span className="font-mono font-semibold text-slate-700">{owner.ownershipPercentage || 100}%</span>
+                                  <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${owner.verificationStatus === 'Verified' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
+                                    {owner.verificationStatus || 'Pending'}
+                                  </span>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        ) : (
+                          <div className="text-slate-600">
+                            Owner: <strong>{selectedContext.customer?.name || 'Borrower'}</strong> (100% Sole Ownership)
+                          </div>
+                        )}
                       </div>
-                      {selectedContext.collateral?.owners && selectedContext.collateral.owners.length > 0 ? (
-                        <div className="space-y-1.5">
-                          {selectedContext.collateral.owners.map((owner, idx) => (
-                            <div key={idx} className="flex items-center justify-between p-2 bg-white rounded-lg border border-slate-100">
-                              <div>
-                                <span className="font-bold text-slate-800">{owner.name}</span>
-                                <span className="text-slate-500 ml-2">({owner.relationshipToBorrower || 'Primary Owner'})</span>
-                              </div>
-                              <div className="flex items-center gap-3">
-                                <span className="font-mono font-semibold text-slate-700">{owner.ownershipPercentage || 100}%</span>
-                                <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${owner.verificationStatus === 'Verified' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
-                                  {owner.verificationStatus || 'Pending'}
-                                </span>
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      ) : (
-                        <div className="text-slate-600">
-                          Owner: <strong>{selectedContext.customer?.name || 'Borrower'}</strong> (100% Sole Ownership)
-                        </div>
-                      )}
                     </div>
-                  </div>
-                )}
+                  )}
 
                 {/* Case G: Policy Closure / Cancellation / Reopen */}
                 {(selectedTask.actionType?.includes('CLOSE') || selectedTask.actionType?.includes('CANCEL') || selectedTask.actionType?.includes('REOPEN')) && (
                   <div className="space-y-3">
-                    <div className={`p-3.5 border rounded-xl space-y-2 text-xs ${
-                      selectedTask.actionType?.includes('REOPEN')
-                        ? 'bg-emerald-50 border-emerald-300'
-                        : 'bg-rose-50 border-rose-300'
-                    }`}>
-                      <div className={`flex items-center gap-2 font-bold ${
-                        selectedTask.actionType?.includes('REOPEN') ? 'text-emerald-900' : 'text-rose-900'
+                    <div className={`p-3.5 border rounded-xl space-y-2 text-xs ${selectedTask.actionType?.includes('REOPEN')
+                      ? 'bg-emerald-50 border-emerald-300'
+                      : 'bg-rose-50 border-rose-300'
                       }`}>
+                      <div className={`flex items-center gap-2 font-bold ${selectedTask.actionType?.includes('REOPEN') ? 'text-emerald-900' : 'text-rose-900'
+                        }`}>
                         {selectedTask.actionType?.includes('REOPEN') ? (
                           <CheckCircle className="w-4 h-4 text-emerald-700" />
                         ) : (
@@ -2088,16 +2411,15 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
                           {selectedTask.actionType?.includes('CANCEL')
                             ? 'Policy Cancellation Request'
                             : selectedTask.actionType?.includes('REOPEN')
-                            ? 'Policy Reopening Request'
-                            : 'Policy Closure Request'}
+                              ? 'Policy Reopening Request'
+                              : 'Policy Closure Request'}
                         </span>
                       </div>
                       <div className="text-slate-800">
                         Policy: <strong className="text-[#00205B]">{selectedContext.policy?.policyNumber || selectedTask.entityId}</strong> ({selectedContext.policy?.coverageType}) | Insurer: {selectedContext.policy?.insurerName}
                       </div>
-                      <div className={`text-slate-700 italic bg-white p-2.5 rounded-lg border ${
-                        selectedTask.actionType?.includes('REOPEN') ? 'border-emerald-200' : 'border-rose-200'
-                      }`}>
+                      <div className={`text-slate-700 italic bg-white p-2.5 rounded-lg border ${selectedTask.actionType?.includes('REOPEN') ? 'border-emerald-200' : 'border-rose-200'
+                        }`}>
                         Maker Rationale: "{selectedContext.payload?.reason || selectedContext.policy?.reopeningReason || selectedContext.policy?.closureReason || selectedContext.policy?.cancellationReason || selectedTask.remarks || 'No reason provided'}"
                       </div>
                     </div>
@@ -2265,13 +2587,12 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
                     return (
                       <div
                         key={i}
-                        className={`p-4 rounded-xl border transition ${
-                          isFailed
-                            ? 'bg-rose-50/60 border-rose-300'
-                            : isWarn
+                        className={`p-4 rounded-xl border transition ${isFailed
+                          ? 'bg-rose-50/60 border-rose-300'
+                          : isWarn
                             ? 'bg-amber-50/60 border-amber-300'
                             : 'bg-emerald-50/40 border-emerald-200'
-                        }`}
+                          }`}
                       >
                         <div className="flex items-start justify-between gap-3">
                           <div className="flex items-center gap-2">
@@ -2326,9 +2647,8 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
                               3. What must happen next?
                             </span>
                             <span
-                              className={`font-medium ${
-                                isFailed ? 'text-rose-700' : isWarn ? 'text-amber-800' : 'text-emerald-700'
-                              }`}
+                              className={`font-medium ${isFailed ? 'text-rose-700' : isWarn ? 'text-amber-800' : 'text-emerald-700'
+                                }`}
                             >
                               {v.nextStep}
                             </span>
@@ -2373,9 +2693,8 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
                               <span>Type: {doc.type}</span>
                               {doc.expiryDate && <span>Expires: {doc.expiryDate}</span>}
                               <span
-                                className={`font-semibold ${
-                                  doc.verificationStatus === 'Verified' ? 'text-emerald-700' : 'text-amber-700'
-                                }`}
+                                className={`font-semibold ${doc.verificationStatus === 'Verified' ? 'text-emerald-700' : 'text-amber-700'
+                                  }`}
                               >
                                 {doc.verificationStatus || 'Pending Verification'}
                               </span>
@@ -2418,13 +2737,12 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
                       >
                         <div className="flex items-start gap-2.5">
                           <div
-                            className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 mt-0.5 ${
-                              hist.decision === 'Approved'
-                                ? 'bg-emerald-100 text-emerald-700'
-                                : hist.decision === 'Returned'
+                            className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 mt-0.5 ${hist.decision === 'Approved'
+                              ? 'bg-emerald-100 text-emerald-700'
+                              : hist.decision === 'Returned'
                                 ? 'bg-amber-100 text-amber-700'
                                 : 'bg-rose-100 text-rose-700'
-                            }`}
+                              }`}
                           >
                             {hist.decision === 'Approved' ? (
                               <CheckCircle className="w-3.5 h-3.5" />
@@ -2472,19 +2790,18 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
                     isSelectedTaskMakerSelf
                       ? 'Self-authorization disabled for maker under Four-Eyes Principle.'
                       : selectedTask.status !== 'Pending'
-                      ? 'Task has already concluded its workflow lifecycle.'
-                      : 'Enter checker approval audit notes, return correction feedback, or rejection rationale...'
+                        ? 'Task has already concluded its workflow lifecycle.'
+                        : 'Enter checker approval audit notes, return correction feedback, or rejection rationale...'
                   }
                   value={checkerRemarks}
                   onChange={(e) => {
                     setCheckerRemarks(e.target.value);
                     if (e.target.value.trim()) setDecisionError(null);
                   }}
-                  className={`w-full p-3 border rounded-xl text-xs focus:outline-none focus:ring-1 focus:ring-[#D48806] focus:border-[#D48806] ${
-                    isSelectedTaskMakerSelf || selectedTask.status !== 'Pending'
-                      ? 'bg-slate-100 cursor-not-allowed border-slate-200'
-                      : 'border-slate-300'
-                  }`}
+                  className={`w-full p-3 border rounded-xl text-xs focus:outline-none focus:ring-1 focus:ring-[#D48806] focus:border-[#D48806] ${isSelectedTaskMakerSelf || selectedTask.status !== 'Pending'
+                    ? 'bg-slate-100 cursor-not-allowed border-slate-200'
+                    : 'border-slate-300'
+                    }`}
                 />
               </div>
             </div>
@@ -2506,13 +2823,12 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
               {selectedTask.status !== 'Pending' ? (
                 <div className="flex items-center gap-2">
                   <span
-                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 ${
-                      selectedTask.status === 'Approved'
-                        ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
-                        : selectedTask.status === 'Rejected'
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 ${selectedTask.status === 'Approved'
+                      ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                      : selectedTask.status === 'Rejected'
                         ? 'bg-rose-100 text-rose-800 border border-rose-300'
                         : 'bg-amber-100 text-amber-800 border border-amber-300'
-                    }`}
+                      }`}
                   >
                     <CheckCircle className="w-4 h-4" />
                     Transaction {selectedTask.status}
@@ -2536,6 +2852,7 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
                     onClick={() => handleInitiateDecision('Reject')}
                     disabled={
                       isSelectedTaskMakerSelf ||
+                      isSelectedTaskWrongStageRole ||
                       selectedTask.status !== 'Pending' ||
                       actionLoading ||
                       currentUser.canApprove === false
@@ -2544,7 +2861,9 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
                     title={
                       isSelectedTaskMakerSelf
                         ? 'Maker cannot reject their own submission.'
-                        : 'Reject this request'
+                        : isSelectedTaskWrongStageRole
+                          ? `Current stage requires ${selectedTask.candidateRole} role.`
+                          : 'Reject this request'
                     }
                   >
                     <XCircle className="w-4 h-4 inline mr-1" />
@@ -2556,12 +2875,17 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
                     onClick={() => handleInitiateDecision('Return')}
                     disabled={
                       isSelectedTaskMakerSelf ||
+                      isSelectedTaskWrongStageRole ||
                       selectedTask.status !== 'Pending' ||
                       actionLoading ||
                       currentUser.canApprove === false
                     }
                     className="btn-secondary py-2 px-4 text-xs bg-amber-50 border border-amber-300 text-amber-900 hover:bg-amber-100 rounded-lg font-semibold disabled:opacity-40"
-                    title="Return to Maker for specific correction"
+                    title={
+                      isSelectedTaskWrongStageRole
+                        ? `Current stage requires ${selectedTask.candidateRole} role.`
+                        : 'Return to Maker for specific correction'
+                    }
                   >
                     <RotateCcw className="w-4 h-4 inline mr-1 text-amber-700" />
                     Return for Correction
@@ -2572,6 +2896,7 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
                     onClick={() => handleInitiateDecision('Approve')}
                     disabled={
                       isSelectedTaskMakerSelf ||
+                      isSelectedTaskWrongStageRole ||
                       selectedTask.status !== 'Pending' ||
                       actionLoading ||
                       currentUser.canApprove === false
@@ -2580,15 +2905,19 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
                     title={
                       isSelectedTaskMakerSelf
                         ? 'Self-approval prohibited (Four-Eyes Principle)'
-                        : 'Authorize and seal transaction'
+                        : isSelectedTaskWrongStageRole
+                          ? `Awaiting Stage ${selectedTask.currentStageOrder || 1} Approver (${selectedTask.candidateRole})`
+                          : 'Authorize and seal transaction'
                     }
                   >
                     <CheckCircle className="w-4 h-4 inline mr-1.5" />
                     {isSelectedTaskMakerSelf
                       ? 'Self-Approval Prohibited'
-                      : currentUser.canApprove === false
-                      ? 'Authorization Restricted'
-                      : 'Approve & Advance'}
+                      : isSelectedTaskWrongStageRole
+                        ? `Awaiting ${selectedTask.candidateRole} (Stage ${selectedTask.currentStageOrder || 1})`
+                        : currentUser.canApprove === false
+                          ? 'Authorization Restricted'
+                          : 'Approve & Advance'}
                   </button>
                 </div>
               )}
@@ -2603,13 +2932,12 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
           <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-md w-full overflow-hidden text-xs p-5 space-y-4 animate-in fade-in zoom-in duration-100">
             <div className="flex items-center gap-3 pb-3 border-b border-slate-100">
               <div
-                className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
-                  confirmationAction === 'Approve'
-                    ? 'bg-emerald-100 text-emerald-700'
-                    : confirmationAction === 'Return'
+                className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${confirmationAction === 'Approve'
+                  ? 'bg-emerald-100 text-emerald-700'
+                  : confirmationAction === 'Return'
                     ? 'bg-amber-100 text-amber-700'
                     : 'bg-rose-100 text-rose-700'
-                }`}
+                  }`}
               >
                 {confirmationAction === 'Approve' ? (
                   <CheckCircle className="w-5 h-5" />
@@ -2663,13 +2991,12 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
                 type="button"
                 onClick={handleConfirmDecision}
                 disabled={actionLoading}
-                className={`btn-primary py-1.5 px-4 text-xs font-semibold text-white rounded-lg ${
-                  confirmationAction === 'Approve'
-                    ? 'bg-emerald-700 hover:bg-emerald-800'
-                    : confirmationAction === 'Return'
+                className={`btn-primary py-1.5 px-4 text-xs font-semibold text-white rounded-lg ${confirmationAction === 'Approve'
+                  ? 'bg-emerald-700 hover:bg-emerald-800'
+                  : confirmationAction === 'Return'
                     ? 'bg-amber-600 hover:bg-amber-700'
                     : 'bg-rose-700 hover:bg-rose-800'
-                }`}
+                  }`}
               >
                 {actionLoading ? 'Persisting Decision...' : `Confirm ${confirmationAction}`}
               </button>

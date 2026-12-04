@@ -87,16 +87,16 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
   const initialSetup = useMemo(() => {
     const role = currentUser.role;
     const defaultSegment = propSelectedSegment || currentUser.segment || (segments[0]?.name || '');
-    const defaultDistrict = currentUser.branch || (branches[0]?.parentDistrictId || '');
+    const defaultDistrict = currentUser.district || currentUser.branch || (branches[0]?.parentDistrictId || '');
     const defaultBranch = currentUser.branch || (branches[0]?.name || '');
 
     if (role === 'HODEPT') {
       return { level: 'SEGMENT' as DrillLevel, segment: defaultSegment };
     }
-    if (role === 'DISTDIR') {
+    if (role === 'DISTDIR' || role === 'SRMGMT') {
       return { level: 'DISTRICT' as DrillLevel, district: defaultDistrict, segment: defaultSegment };
     }
-    if (role === 'BRMGR' || ['RM', 'SRM', 'BRM', 'RO', 'CRO', 'BRO'].includes(role)) {
+    if (role === 'BRMGR' || ['RM', 'RO', 'SRM', 'BRM', 'CRO', 'BRO'].includes(role)) {
       return { level: 'BRANCH' as DrillLevel, branch: defaultBranch, segment: 'ALL' };
     }
     return { level: 'BANK' as DrillLevel, segment: 'ALL' };
@@ -272,7 +272,7 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
     const crumbs = [];
 
     // Bank Crumb (if user has bank-wide view)
-    const isBankRole = ['EXEC', 'SRMGMT', 'SYSADMIN', 'AUDITOR', 'COMPLIANCE', 'RISK', 'MGRCOLLDOC'].includes(currentUser.role);
+    const isBankRole = ['EXEC', 'SYSADMIN', 'AUDITOR', 'COMPLIANCE', 'RISK', 'MGRCOLLDOC'].includes(currentUser.role);
     if (isBankRole || currentLevel === 'BANK') {
       crumbs.push({ label: 'Bank Overview', level: 'BANK' as DrillLevel });
     }

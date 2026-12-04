@@ -285,15 +285,14 @@ public class PortfolioRoutingService {
     }
 
     public boolean isMakerRole(String role) {
-        if (role == null) return false;
-        String r = role.trim().toUpperCase();
-        return r.equals("CRO") || r.equals("BRO") || r.equals("RO") || r.equals("COLLDOCOFF");
+        String c = RoleHierarchyService.canonicalRole(role);
+        return c.equals("RO") || c.equals("COLLDOCOFF");
     }
 
     public boolean isCheckerRole(String role) {
-        if (role == null) return false;
-        String r = role.trim().toUpperCase();
-        return r.equals("BRMGR") || r.equals("CRM") || r.equals("SRM") || r.equals("BRM") || r.equals("MGRCOLLDOC") || r.equals("DISTDIR") || r.equals("HODEPT") || r.equals("SRMGMT") || r.equals("EXEC");
+        String c = RoleHierarchyService.canonicalRole(role);
+        return c.equals("RM") || c.equals("BRMGR") || c.equals("MGRCOLLDOC")
+                || c.equals("DISTDIR") || c.equals("SRMGMT") || c.equals("HODEPT") || c.equals("EXEC");
     }
 
     private void recordUnassigned(String entityType, String entityId, String sourceBranchCode, String sourceSegment, String reason) {

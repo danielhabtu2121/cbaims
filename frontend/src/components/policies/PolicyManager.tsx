@@ -1,11 +1,13 @@
 import { AmountInput } from '../common/AmountInput';
 import { formatEtbNumber } from '../../utils/format.ts';
-import React, { useState, useEffect, useRef } from 'react';
+import { isApprovedRecord, isNonDraftRecord } from '../../utils/recordStatus.ts';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import {
   FileCheck,
   Plus,
   Eye,
   Edit,
+  Save,
   RotateCw,
   AlertTriangle,
   FilePlus,
@@ -58,10 +60,16 @@ import { StatusChip } from '../layout/StatusChip';
 import { CircularProgress } from '../layout/CircularProgress';
 import { cimsApi } from '../../api/cimsApi';
 import { DocumentPreviewModal } from '../documents/DocumentPreviewModal';
-import { canMutate } from '../../auth/session';
+import {
+  DocumentAttachmentPreviewModal,
+  PendingDocumentAttachment,
+  SUPPORTED_ATTACHMENT_EXTENSIONS,
+} from '../documents/DocumentAttachmentPreviewModal';
+import { canMutate, isReadOnlyUser } from '../../auth/session';
 
 interface WizardDocItem {
   id: string;
+  persistedDocId?: string;
   name: string;
   type: string;
   expiryDate: string;
@@ -80,6 +88,7 @@ interface DocumentAttachmentZoneProps {
   defaultDocType: string;
   documents: WizardDocItem[];
   onChange: (docs: WizardDocItem[]) => void;
+  onPreviewDocument?: (doc: WizardDocItem) => void;
   required?: boolean;
   maxFiles?: number;
 }
@@ -90,6 +99,7 @@ const DocumentAttachmentZone: React.FC<DocumentAttachmentZoneProps> = ({
   defaultDocType,
   documents,
   onChange,
+  onPreviewDocument,
   required = false,
   maxFiles = 3,
 }) => {
@@ -219,6 +229,16 @@ const DocumentAttachmentZone: React.FC<DocumentAttachmentZoneProps> = ({
                 </div>
 
                 <div className="flex items-center gap-1">
+                  {onPreviewDocument && (
+                    <button
+                      type="button"
+                      onClick={() => onPreviewDocument(doc)}
+                      className="p-1 text-slate-500 hover:text-[#00205B] transition-colors rounded"
+                      title="Preview file"
+                    >
+                      <Eye className="w-3.5 h-3.5" />
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => removeDoc(doc.id)}
@@ -248,8 +268,11 @@ interface PolicyManagerProps {
   taxonomies?: CollateralTaxonomy[];
   currentUser: UserSession;
   initialPolicyId?: string | null;
+  initialDraftPolicy?: InsurancePolicy | null;
+  onClearDraftPolicy?: () => void;
+  onDraftSaved?: () => Promise<void> | void;
   onNavigate?: (page: string, params?: Record<string, any>) => void;
-  onCreatePolicyDraft: (policy: Partial<InsurancePolicy>, documents?: any[]) => Promise<void>;
+  onCreatePolicyDraft: (policy: Partial<InsurancePolicy>, documents?: any[], isDraft?: boolean) => Promise<void>;
   onSubmitPolicy: (policyId: string) => Promise<void>;
   onAmendPolicy: (policyId: string, policy: Partial<InsurancePolicy>, reason: string, documents?: any[]) => Promise<void>;
   onRenewPolicy: (policyId: string, newAmount: number, newPremium: number, newExpiryDate: string, documents?: any[]) => Promise<void>;
@@ -272,6 +295,9 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
   taxonomies = [],
   currentUser,
   initialPolicyId,
+  initialDraftPolicy = null,
+  onClearDraftPolicy,
+  onDraftSaved,
   onNavigate,
   onCreatePolicyDraft,
   onSubmitPolicy,
@@ -372,6 +398,35 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
   const [wizardCompliance, setWizardCompliance] = useState<InsuranceComplianceDto | null>(null);
   const [loadingCompliance, setLoadingCompliance] = useState(false);
   const [wizardSubmitting, setWizardSubmitting] = useState(false);
+  const [savingDraft, setSavingDraft] = useState(false);
+  const [editingDraftPolicyId, setEditingDraftPolicyId] = useState<string>('');
+  const [eligibleCollateralsFromApi, setEligibleCollateralsFromApi] = useState<Collateral[] | null>(null);
+  const [pendingSlotUpload, setPendingSlotUpload] = useState<{
+    slotIndex: number;
+    addNewSlot?: boolean;
+    fileName: string;
+    fileSize: number;
+    fileContent: string;
+    mimeType: string;
+    requirementName?: string;
+  } | null>(null);
+  const [previewPolicyDoc, setPreviewPolicyDoc] = useState<PendingDocumentAttachment | null>(null);
+  const [policyDocUploadError, setPolicyDocUploadError] = useState('');
+
+  useEffect(() => {
+    if (!showWizardModal && !showAllocationsModal) return;
+    let active = true;
+    cimsApi.getApprovedCollateralsForInsurance()
+      .then((list) => {
+        if (active && Array.isArray(list)) {
+          setEligibleCollateralsFromApi(list.filter((c) => isApprovedRecord(c) && c.status !== 'Released'));
+        }
+      })
+      .catch(() => {
+        if (active) setEligibleCollateralsFromApi(null);
+      });
+    return () => { active = false; };
+  }, [showWizardModal, showAllocationsModal]);
 
   const defaultCurrency = systemParameters.find((p) => p.paramKey === 'default_currency')?.paramValue || 'ETB';
 
@@ -386,7 +441,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
     premium: 0,
     effectiveDate: defaultEffectiveDate,
     expiryDate: defaultExpiryDate,
-    status: 'Pending Approval',
+    status: 'Draft',
     loanAccountId: '',
   });
 
@@ -454,8 +509,20 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
   const [batchDragOver, setBatchDragOver] = useState<boolean>(false);
   const [uninsuredFilterOnly, setUninsuredFilterOnly] = useState<boolean>(false);
 
-  const isMaker = canMutate(currentUser, 'canCreate');
+  const isOriginalDraftPolicyCreator = Boolean(
+    initialDraftPolicy && (
+      !initialDraftPolicy.makerId ||
+      String(initialDraftPolicy.makerId).trim().toLowerCase() === String(currentUser?.username || '').trim().toLowerCase() ||
+      String(initialDraftPolicy.makerId).trim().toLowerCase() === String((currentUser as any)?.id || '').trim().toLowerCase()
+    )
+  );
+  const isMaker = !isReadOnlyUser(currentUser) && (isOriginalDraftPolicyCreator || canMutate(currentUser, 'canCreate'));
   const coverageThreshold = Number(systemParameters.find((p) => p.paramKey === 'min_coverage_adequacy_pct')?.paramValue ?? 100);
+  const nonDraftPolicies = useMemo(() => policies.filter((p) => isNonDraftRecord(p)), [policies]);
+  const approvedEligibleCollaterals = useMemo(() => {
+    const base = eligibleCollateralsFromApi !== null ? eligibleCollateralsFromApi : collaterals;
+    return base.filter((c) => isApprovedRecord(c) && c.status !== 'Released');
+  }, [eligibleCollateralsFromApi, collaterals]);
 
   const selectedCustomer = customers.find(
     (cu) => (cu.id && cu.id === wizardCustomerId) || (cu.cif && cu.cif === wizardCustomerId)
@@ -480,8 +547,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
     )
     : selectedCustomer;
 
-  const availableCollaterals = collaterals.filter((c) => {
-    if (c.status === 'Released' || c.status === 'Draft') return false;
+  const availableCollaterals = approvedEligibleCollaterals.filter((c) => {
     if (uninsuredFilterOnly) {
       const insStat = (c.insuranceStatus || '').toLowerCase();
       if (insStat && insStat !== 'uninsured' && insStat !== 'expired' && insStat !== 'gap') return false;
@@ -510,11 +576,9 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
   });
 
   const filteredCollaterals = wizardCustomerId
-    ? collaterals.filter(
+    ? approvedEligibleCollaterals.filter(
       (c) =>
-        (c.customerId === wizardCustomerId || (selectedCustomer && (c.customerId === selectedCustomer.cif || c.customerId === selectedCustomer.id))) &&
-        c.status !== 'Released' &&
-        c.status !== 'Draft'
+        c.customerId === wizardCustomerId || (selectedCustomer && (c.customerId === selectedCustomer.cif || c.customerId === selectedCustomer.id))
     )
     : availableCollaterals;
 
@@ -653,6 +717,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
     if (!polNumber) return false;
     return policies.some(
       (p) =>
+        p.id !== editingDraftPolicyId &&
         p.policyNumber &&
         p.policyNumber.trim().toLowerCase() === polNumber.trim().toLowerCase() &&
         p.status !== 'Cancelled' &&
@@ -875,10 +940,11 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
       };
 
       const res = await cimsApi.submitPolicyExceptionRequest(reqPayload, currentUser?.username || 'CRO_USER');
+      setWizardPolicy((prev) => ({ ...prev, status: 'Pending Exception Approval' }));
       alert(`✓ Exception Created Successfully!\n\nException ID: ${res.exceptionId}\nStatus: Pending Exception Approval\n\nPolicy ${draftPol.policyNumber} has been saved and routed to the configured approver. Upon exception approval, the transaction will automatically resume into the standard workflow without re-keying.`);
 
       setShowExceptionModal(false);
-      setShowWizardModal(false);
+      closeWizardModal();
       if (onReload) {
         await onReload();
       }
@@ -889,7 +955,137 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
     }
   };
 
+  const closeWizardModal = () => {
+    setShowWizardModal(false);
+    setEditingDraftPolicyId('');
+    setPendingSlotUpload(null);
+    setPreviewPolicyDoc(null);
+    setPolicyDocUploadError('');
+    if (onClearDraftPolicy) onClearDraftPolicy();
+  };
+
+  useEffect(() => {
+    if (!initialDraftPolicy) return;
+    let draftMeta: Record<string, any> = {};
+    if (initialDraftPolicy.draftPayloadJson) {
+      try {
+        draftMeta = JSON.parse(initialDraftPolicy.draftPayloadJson) || {};
+      } catch {
+        draftMeta = {};
+      }
+    }
+
+    const colId = draftMeta.wizardColId || initialDraftPolicy.collateralId || '';
+    const linkedCol = collaterals.find((c) => c.id === colId || c.code === colId);
+    const allocMap: Record<string, number> = {};
+    if (draftMeta.wizardCollateralAllocations && typeof draftMeta.wizardCollateralAllocations === 'object') {
+      Object.assign(allocMap, draftMeta.wizardCollateralAllocations);
+    } else if (Array.isArray(initialDraftPolicy.collateralAllocations) && initialDraftPolicy.collateralAllocations.length > 0) {
+      initialDraftPolicy.collateralAllocations.forEach((a) => {
+        if (a.collateralId) allocMap[a.collateralId] = Number(a.allocatedInsuredAmount || 0);
+      });
+    } else if (colId) {
+      allocMap[colId] = Number(initialDraftPolicy.insuredAmount || 0);
+    }
+
+    const storedPolNum = initialDraftPolicy.policyNumber || '';
+    const displayPolNum = storedPolNum.startsWith('DRAFT-POL-') ? '' : storedPolNum;
+
+    setEditingDraftPolicyId(initialDraftPolicy.id);
+    setWizardStep((Number(draftMeta.wizardStep) as any) || 1);
+    setWizardCustomerId(draftMeta.wizardCustomerId || initialDraftPolicy.customerId || linkedCol?.customerId || '');
+    setCustomerSearchQuery('');
+    setCollateralSearchQuery('');
+    setWizardColId(colId);
+    setWizardCollateralAllocations(allocMap);
+    setWizardExposure(null);
+    setWizardAdequacy(null);
+    setWizardCompliance(null);
+    setPreValidationResult(null);
+    setShowExceptionModal(false);
+    setPendingSlotUpload(null);
+    setPreviewPolicyDoc(null);
+    setPolicyDocUploadError('');
+
+    setWizardPolicy({
+      id: initialDraftPolicy.id,
+      policyNumber: draftMeta.policyNumber ?? displayPolNum,
+      insurerId: initialDraftPolicy.insurerId || draftMeta.insurerId || activeApprovedInsurers[0]?.id || '',
+      insurerName: initialDraftPolicy.insurerName || draftMeta.insurerName || activeApprovedInsurers[0]?.name || '',
+      coverageType: initialDraftPolicy.coverageType || draftMeta.coverageType || 'Fire & Allied Perils',
+      insuredAmount: Number(initialDraftPolicy.insuredAmount ?? draftMeta.insuredAmount ?? 0),
+      premium: Number(initialDraftPolicy.premium ?? draftMeta.premium ?? 0),
+      effectiveDate: initialDraftPolicy.effectiveDate || draftMeta.effectiveDate || defaultEffectiveDate,
+      expiryDate: initialDraftPolicy.expiryDate || draftMeta.expiryDate || defaultExpiryDate,
+      status: 'Draft',
+      loanAccountId: initialDraftPolicy.loanAccountId || draftMeta.loanAccountId || '',
+    });
+
+    const persistedDocs = (documents || []).filter((d) => d.entityId === initialDraftPolicy.id);
+    const baseSlots: WizardDocItem[] = [
+      {
+        id: `doc-pol-${Date.now()}-1`,
+        name: '',
+        type: 'Insurance Policy Schedule',
+        expiryDate: initialDraftPolicy.expiryDate || defaultExpiryDate,
+        remarks: 'Official policy certificate with Bank Loss Payee clause',
+        fileName: '',
+        fileSize: '',
+        fileSizeNum: 0,
+        contentType: 'application/pdf',
+        fileContent: '',
+        isMandatory: true,
+      },
+      {
+        id: `doc-pol-${Date.now()}-2`,
+        name: '',
+        type: 'Premium Payment Receipt',
+        expiryDate: '',
+        remarks: 'Annual premium payment settlement confirmation receipt',
+        fileName: '',
+        fileSize: '',
+        fileSizeNum: 0,
+        contentType: 'application/pdf',
+        fileContent: '',
+        isMandatory: true,
+      },
+    ];
+    persistedDocs.forEach((pDoc) => {
+      const slotIdx = baseSlots.findIndex(
+        (s) => !s.fileName && s.type.toLowerCase() === String(pDoc.type || '').toLowerCase()
+      );
+      const mapped: WizardDocItem = {
+        id: pDoc.id,
+        persistedDocId: pDoc.id,
+        name: pDoc.name || pDoc.fileName || pDoc.type,
+        type: pDoc.type || 'Other Policy Document',
+        expiryDate: pDoc.expiryDate || '',
+        remarks: pDoc.remarks || '',
+        fileName: pDoc.fileName || '',
+        fileSize: pDoc.fileSize ? `${(Number(pDoc.fileSize) / 1024).toFixed(1)} KB` : 'Stored in DMS',
+        fileSizeNum: Number(pDoc.fileSize || 0),
+        contentType: pDoc.contentType || 'application/pdf',
+        fileContent: '',
+        isMandatory: slotIdx >= 0,
+      };
+      if (slotIdx >= 0) {
+        baseSlots[slotIdx] = mapped;
+      } else {
+        baseSlots.push(mapped);
+      }
+    });
+    setWizardDocuments(baseSlots);
+    setShowWizardModal(true);
+    if (colId) {
+      loadWizardExposure(colId);
+    }
+  }, [initialDraftPolicy]);
+
   const handleStartWizard = () => {
+    setEditingDraftPolicyId('');
+    setPendingSlotUpload(null);
+    setPreviewPolicyDoc(null);
+    setPolicyDocUploadError('');
     setWizardStep(1);
     setWizardCustomerId('');
     setCustomerSearchQuery('');
@@ -911,7 +1107,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
       premium: 0,
       effectiveDate: defaultEffectiveDate,
       expiryDate: defaultExpiryDate,
-      status: 'Pending Approval',
+      status: 'Draft',
       loanAccountId: '',
     });
     setAcknowledgedUnderinsurance(false);
@@ -948,29 +1144,101 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
     setShowWizardModal(true);
   };
 
-  const handleFileForSlot = (file: File, slotIndex: number) => {
+  const validateAndReadSlotFile = (file: File, targetSlotIndex: number, addNewSlot = false) => {
+    setPolicyDocUploadError('');
+    const ext = String(file.name || '').split('.').pop()?.toLowerCase() || '';
+    const accepted = [...SUPPORTED_ATTACHMENT_EXTENSIONS, 'doc', 'docx'];
+    if (!accepted.includes(ext)) {
+      setPolicyDocUploadError(`Unsupported format "${file.name}". Supported formats: PDF, PNG, JPG, JPEG, TIFF, DOC, DOCX.`);
+      return;
+    }
+
     const reader = new FileReader();
     reader.onload = () => {
-      setWizardDocuments((prev) => {
-        const updated = [...prev];
-        if (!updated[slotIndex]) return prev;
-        updated[slotIndex] = {
-          ...updated[slotIndex],
-          fileName: file.name,
-          fileSize: (file.size / (1024 * 1024)).toFixed(2) + ' MB',
-          fileSizeNum: file.size,
-          contentType: file.type || 'application/pdf',
-          fileContent: reader.result as string,
-          name: updated[slotIndex].name || file.name.replace(/\.[^/.]+$/, ''),
-        };
-        return updated;
+      const content = String(reader.result || '');
+      const duplicate = wizardDocuments.some((doc, idx) =>
+        (!addNewSlot && idx === targetSlotIndex)
+          ? false
+          : (String(doc.fileName || '').toLowerCase() === file.name.toLowerCase() && Number(doc.fileSizeNum || 0) === file.size)
+          || (!!doc.fileContent && doc.fileContent === content)
+      );
+      if (duplicate) {
+        setPolicyDocUploadError(`"${file.name}" is already attached to this policy registration.`);
+        return;
+      }
+      const reqName = !addNewSlot && wizardDocuments[targetSlotIndex]
+        ? (wizardDocuments[targetSlotIndex].name || wizardDocuments[targetSlotIndex].type)
+        : 'Additional Policy Document';
+      setPendingSlotUpload({
+        slotIndex: targetSlotIndex,
+        addNewSlot,
+        fileName: file.name,
+        fileSize: file.size,
+        fileContent: content,
+        mimeType: file.type || 'application/octet-stream',
+        requirementName: reqName,
       });
     };
+    reader.onerror = () => setPolicyDocUploadError('The selected file could not be read. Please try again.');
     reader.readAsDataURL(file);
   };
 
+  const confirmPendingSlotUpload = () => {
+    if (!pendingSlotUpload) return;
+    const { slotIndex, addNewSlot, fileName, fileSize, fileContent, mimeType } = pendingSlotUpload;
+    setWizardDocuments((prev) => {
+      const updated = [...prev];
+      if (!addNewSlot && updated[slotIndex]) {
+        updated[slotIndex] = {
+          ...updated[slotIndex],
+          persistedDocId: undefined,
+          fileName,
+          fileSize: `${(fileSize / (1024 * 1024)).toFixed(2)} MB`,
+          fileSizeNum: fileSize,
+          contentType: mimeType || 'application/pdf',
+          fileContent,
+          name: updated[slotIndex].name || fileName.replace(/\.[^/.]+$/, ''),
+        };
+        return updated;
+      }
+      return [
+        ...updated,
+        {
+          id: `doc-pol-extra-${Date.now()}`,
+          name: fileName.replace(/\.[^/.]+$/, ''),
+          type: 'Endorsement Certificate',
+          expiryDate: wizardPolicy.expiryDate || defaultExpiryDate,
+          remarks: 'Additional policy document',
+          fileName,
+          fileSize: `${(fileSize / (1024 * 1024)).toFixed(2)} MB`,
+          fileSizeNum: fileSize,
+          contentType: mimeType || 'application/pdf',
+          fileContent,
+          isMandatory: false,
+        },
+      ];
+    });
+    setPendingSlotUpload(null);
+    setPolicyDocUploadError('');
+  };
+
+  const handleFileForSlot = (file: File, slotIndex: number) => {
+    validateAndReadSlotFile(file, slotIndex, false);
+  };
+
   const handleBatchDropFiles = (files: FileList | File[]) => {
-    Array.from(files).forEach((file, index) => {
+    const fileArr = Array.from(files);
+    if (fileArr.length === 1) {
+      const emptyIdx = wizardDocuments.findIndex((d) => !d.fileName);
+      if (emptyIdx >= 0) {
+        validateAndReadSlotFile(fileArr[0], emptyIdx, false);
+      } else {
+        validateAndReadSlotFile(fileArr[0], wizardDocuments.length, true);
+      }
+      return;
+    }
+
+    fileArr.forEach((file, index) => {
       const reader = new FileReader();
       reader.onload = () => {
         setWizardDocuments((prev) => {
@@ -978,6 +1246,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
           if (index < updated.length) {
             updated[index] = {
               ...updated[index],
+              persistedDocId: undefined,
               fileName: file.name,
               fileSize: (file.size / (1024 * 1024)).toFixed(2) + ' MB',
               fileSizeNum: file.size,
@@ -1010,7 +1279,9 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
     });
   };
 
-  const missingPolicyDocs = wizardDocuments.filter((d) => d.isMandatory && (!d.fileContent || !d.fileName));
+  const missingPolicyDocs = wizardDocuments.filter(
+    (d) => d.isMandatory && (!d.fileName || (!d.fileContent && !d.persistedDocId))
+  );
 
   const getStep1Errors = (): string[] => {
     const errors: string[] = [];
@@ -1106,6 +1377,82 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
     return errors;
   };
 
+  const buildPolicyWizardDocsPayload = () =>
+    (wizardDocuments || [])
+      .filter((d) => (d.fileContent || d.persistedDocId) && d.fileName)
+      .map((d) => ({
+        id: d.persistedDocId || undefined,
+        name: d.name || d.fileName || d.type,
+        type: d.type,
+        expiryDate: d.expiryDate,
+        remarks: d.remarks,
+        fileName: d.fileName,
+        fileSize: d.fileSizeNum && d.fileSizeNum > 0 ? d.fileSizeNum : 102400,
+        contentType: d.contentType || 'application/pdf',
+        fileContent: d.fileContent,
+        isMandatory: d.isMandatory,
+      }));
+
+  const handleSavePolicyDraft = async () => {
+    if (wizardPolicy.status === 'Pending Exception Approval' || wizardPolicy.status === 'Pending Approval') {
+      alert('Policies already submitted for approval or exception cannot be saved as drafts.');
+      return;
+    }
+    setSavingDraft(true);
+    try {
+      const selectedCol = collaterals.find((c) => c.id === wizardColId || c.code === wizardColId);
+      if (selectedCol && !isApprovedRecord(selectedCol)) {
+        alert('Only fully approved collaterals can be linked to an insurance policy.');
+        setSavingDraft(false);
+        return;
+      }
+      const selectedIds = Object.keys(wizardCollateralAllocations).filter((cid) => Number(wizardCollateralAllocations[cid] || 0) >= 0);
+      const effectiveIds = selectedIds.length > 0 ? selectedIds : (selectedCol ? [selectedCol.id] : []);
+      const insAmtNum = Number(wizardPolicy.insuredAmount || 0);
+      const allocationsPayload = effectiveIds.map((cid) => ({
+        collateralId: cid,
+        allocatedInsuredAmount: Number(wizardCollateralAllocations[cid] || (effectiveIds.length === 1 ? insAmtNum : 0)),
+      }));
+
+      const draftPayloadJson = JSON.stringify({
+        wizardStep,
+        wizardCustomerId,
+        wizardColId,
+        wizardCollateralAllocations,
+        policyNumber: wizardPolicy.policyNumber || '',
+        insurerId: wizardPolicy.insurerId || '',
+        insurerName: wizardPolicy.insurerName || '',
+        coverageType: wizardPolicy.coverageType || '',
+        insuredAmount: insAmtNum,
+        premium: Number(wizardPolicy.premium || 0),
+        effectiveDate: wizardPolicy.effectiveDate || defaultEffectiveDate,
+        expiryDate: wizardPolicy.expiryDate || defaultExpiryDate,
+        loanAccountId: wizardPolicy.loanAccountId || '',
+      });
+
+      const policyData: Partial<InsurancePolicy> = {
+        ...wizardPolicy,
+        id: editingDraftPolicyId || wizardPolicy.id || undefined,
+        coverageType: wizardPolicy.coverageType || (selectedCol ? getStandardCoverageForCategory(selectedCol.category) : '') || 'Fire & Allied Perils',
+        collateralId: selectedCol?.id || wizardColId || undefined,
+        collateralAllocations: allocationsPayload,
+        customerId: selectedCol?.customerId || wizardCustomerId || undefined,
+        status: 'Draft',
+        draftPayloadJson,
+      };
+
+      const docsToSave = buildPolicyWizardDocsPayload();
+      await onCreatePolicyDraft(policyData, docsToSave, true);
+      if (onDraftSaved) await onDraftSaved();
+      alert('Insurance Policy Draft saved successfully. You can reopen and submit it from Workflow Approval > Drafts.');
+      closeWizardModal();
+    } catch (err: any) {
+      alert(`Draft save failed: ${err.message || err}`);
+    } finally {
+      setSavingDraft(false);
+    }
+  };
+
   const handleFinishWizard = async () => {
     if (!wizardColId) {
       alert('Please select a pledged collateral asset in Step 1.');
@@ -1142,8 +1489,8 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
     setWizardSubmitting(true);
     try {
       const selectedCol = collaterals.find((c) => c.id === wizardColId || c.code === wizardColId);
-      if (!selectedCol) {
-        alert('Selected collateral asset was not found.');
+      if (!selectedCol || !isApprovedRecord(selectedCol)) {
+        alert('Selected collateral asset is not found or has not completed final approval.');
         return;
       }
       const selectedIds = Object.keys(wizardCollateralAllocations);
@@ -1169,28 +1516,21 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
       const coverage = wizardPolicy.coverageType || getStandardCoverageForCategory(selectedCol.category) || 'Fire & Allied Perils';
       const policyData: Partial<InsurancePolicy> = {
         ...wizardPolicy,
+        id: editingDraftPolicyId || wizardPolicy.id || undefined,
         coverageType: coverage,
         collateralId: selectedCol.id,
         collateralAllocations: allocationsPayload,
         customerId: selectedCol.customerId,
         status: 'Pending Approval',
+        draftPayloadJson: undefined,
       };
 
-      const docsToSave = (wizardDocuments || []).map((d) => ({
-        name: d.name || d.fileName || d.type,
-        type: d.type,
-        expiryDate: d.expiryDate,
-        remarks: d.remarks,
-        fileName: d.fileName,
-        fileSize: d.fileSizeNum && d.fileSizeNum > 0 ? d.fileSizeNum : 102400,
-        contentType: d.contentType || 'application/pdf',
-        fileContent: d.fileContent,
-        isMandatory: d.isMandatory,
-      }));
+      const docsToSave = buildPolicyWizardDocsPayload();
 
-      await onCreatePolicyDraft(policyData, docsToSave);
-      alert(`Insurance policy ${policyData.policyNumber} submitted for Checker approval with ${wizardDocuments.length} DMS documents attached.`);
-      setShowWizardModal(false);
+      await onCreatePolicyDraft(policyData, docsToSave, false);
+      setWizardPolicy((prev) => ({ ...prev, status: 'Pending Approval' }));
+      alert(`Insurance policy ${policyData.policyNumber} submitted for Checker approval with ${docsToSave.length} DMS documents attached.`);
+      closeWizardModal();
     } catch (err: any) {
       alert(`Policy submission failed: ${err.message || err}`);
     } finally {
@@ -1304,7 +1644,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
           variant={
             p.status === 'Active'
               ? 'success'
-              : p.status === 'Pending Approval' || p.status === 'Pending Renewal'
+              : p.status === 'Pending Approval' || p.status === 'Pending Renewal' || p.status === 'Pending Exception Approval'
                 ? 'warning'
                 : p.status === 'Draft' || p.status === 'Returned'
                   ? 'neutral'
@@ -1318,7 +1658,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
       accessorKey: 'authStat',
       cell: (p) => (
         <StatusChip
-          label={p.authStat === 'A' ? 'Active / Authorized' : p.authStat === 'R' ? 'Rejected' : 'Pending Approval'}
+          label={p.authStat === 'A' ? 'Authorized (A)' : p.authStat === 'R' ? 'Rejected (R)' : 'Pending Auth (U)'}
           variant={p.authStat === 'A' ? 'success' : p.authStat === 'R' ? 'danger' : 'warning'}
         />
       ),
@@ -1357,7 +1697,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
       <DataGrid
         title="Insurance Policies Master"
         subtitle="Collateral-Pledged Insurance Coverage Lifecycle, Adequacy Guarantees, Renewals, and Endorsements"
-        data={policies}
+        data={nonDraftPolicies}
         columns={policyColumns}
         keyExtractor={(p) => p.id}
         onRowClick={(p) => {
@@ -1475,12 +1815,12 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                           onClick={() => {
                             const existing = (selectedPolicy.collateralAllocations && selectedPolicy.collateralAllocations.length > 0)
                               ? selectedPolicy.collateralAllocations.map((a) => ({
-                                  collateralId: a.collateralId,
-                                  allocatedInsuredAmount: Number(a.allocatedInsuredAmount) || 0,
-                                }))
+                                collateralId: a.collateralId,
+                                allocatedInsuredAmount: Number(a.allocatedInsuredAmount) || 0,
+                              }))
                               : selectedPolicy.collateralId
-                              ? [{ collateralId: selectedPolicy.collateralId, allocatedInsuredAmount: Number(selectedPolicy.insuredAmount) || 0 }]
-                              : [];
+                                ? [{ collateralId: selectedPolicy.collateralId, allocatedInsuredAmount: Number(selectedPolicy.insuredAmount) || 0 }]
+                                : [];
                             setAllocModalItems(existing);
                             setAllocAddCollateralId('');
                             setAllocAddAmount(0);
@@ -2155,7 +2495,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                   Step {wizardStep} of 6: Collateral-Centric Insurance &amp; Four-Eyes Governance
                 </p>
               </div>
-              <button onClick={() => setShowWizardModal(false)} className="text-slate-300 hover:text-white text-lg">
+              <button onClick={closeWizardModal} className="text-slate-300 hover:text-white text-lg">
                 ✕
               </button>
             </div>
@@ -2226,7 +2566,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                           onChange={(e) => {
                             setWizardCustomerId(e.target.value);
                             setWizardColId('');
-    setWizardCollateralAllocations({});
+                            setWizardCollateralAllocations({});
                             setWizardExposure(null);
                           }}
                           className="w-full p-2 border border-slate-200 rounded-lg text-xs bg-slate-50 focus:bg-white focus:border-[#D48806] focus:ring-1 focus:ring-[#D48806] outline-none transition-colors"
@@ -2250,7 +2590,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                           className={`px-2.5 py-1 rounded font-medium transition-colors cursor-pointer ${!uninsuredFilterOnly ? 'bg-[#00205B] text-white font-bold shadow-2xs' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
                             }`}
                         >
-                          All Eligible ({collaterals.filter(c => c.status !== 'Released' && c.status !== 'Draft').length})
+                          All Eligible ({approvedEligibleCollaterals.length})
                         </button>
                         <button
                           type="button"
@@ -2258,7 +2598,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                           className={`px-2.5 py-1 rounded font-medium transition-colors cursor-pointer ${uninsuredFilterOnly ? 'bg-amber-700 text-white font-bold shadow-2xs' : 'bg-amber-50 text-amber-900 border border-amber-200 hover:bg-amber-100'
                             }`}
                         >
-                          Needs Insurance ({collaterals.filter(c => c.status !== 'Released' && c.status !== 'Draft' && (!c.insuranceStatus || c.insuranceStatus === 'Uninsured' || c.insuranceStatus === 'Expired')).length})
+                          Needs Insurance ({approvedEligibleCollaterals.filter(c => !c.insuranceStatus || c.insuranceStatus === 'Uninsured' || c.insuranceStatus === 'Expired').length})
                         </button>
                       </div>
                       <span className="text-[#5B6472]">
@@ -2940,20 +3280,28 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                           id="batch-policy-file-input"
                           type="file"
                           multiple
-                          accept=".pdf,.doc,.docx,.jpg,.jpeg,.png"
+                          accept=".pdf,.doc,.docx,.jpg,.jpeg,.png,.tiff"
                           className="hidden"
                           onChange={(e) => {
                             if (e.target.files && e.target.files.length > 0) {
                               handleBatchDropFiles(e.target.files);
+                              e.target.value = '';
                             }
                           }}
                         />
                       </div>
                     </div>
 
+                    {policyDocUploadError && (
+                      <div className="p-2.5 bg-red-50 border border-red-200 rounded text-red-800 text-[11px] flex items-center justify-between">
+                        <span>{policyDocUploadError}</span>
+                        <button type="button" onClick={() => setPolicyDocUploadError('')} className="font-bold">✕</button>
+                      </div>
+                    )}
+
                     <div className="space-y-2">
                       {wizardDocuments.map((doc, idx) => {
-                        const hasFile = Boolean(doc.fileContent && doc.fileName);
+                        const hasFile = Boolean((doc.fileContent || doc.persistedDocId) && doc.fileName);
                         const isSlotDragging = draggingSlotId === doc.id;
                         const isPdf = doc.fileName?.toLowerCase().endsWith('.pdf');
                         const isImg = doc.fileName?.match(/\.(jpg|jpeg|png)$/i);
@@ -3069,10 +3417,11 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                                   type="file"
                                   id={`file-pol-wizard-${doc.id}`}
                                   className="hidden"
-                                  accept=".pdf,.doc,.docx,.jpg,.jpeg,.png"
+                                  accept=".pdf,.doc,.docx,.jpg,.jpeg,.png,.tiff"
                                   onChange={(e) => {
                                     if (e.target.files && e.target.files[0]) {
                                       handleFileForSlot(e.target.files[0], idx);
+                                      e.target.value = '';
                                     }
                                   }}
                                 />
@@ -3098,6 +3447,24 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                                       <CheckCircle className="w-3.5 h-3.5 text-emerald-600" />
                                       {doc.fileName} ({doc.fileSize})
                                     </span>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setPreviewPolicyDoc({
+                                          fileName: doc.fileName || doc.name || doc.type,
+                                          fileSize: doc.fileSizeNum || 0,
+                                          fileContent: doc.fileContent || '',
+                                          mimeType: doc.contentType || 'application/octet-stream',
+                                          requirementName: doc.name || doc.type,
+                                          documentId: doc.persistedDocId,
+                                        })
+                                      }
+                                      className="inline-flex items-center gap-1 px-2 py-0.5 border border-blue-300 text-[#00205B] rounded text-[11px] font-semibold hover:bg-blue-50"
+                                      title="Preview attached file"
+                                    >
+                                      <Eye className="w-3 h-3" />
+                                      Preview
+                                    </button>
                                     <span className="text-[10px] text-[#5B6472] bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200 font-semibold">
                                       Pending DMS Verification
                                     </span>
@@ -3105,6 +3472,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                                       type="button"
                                       onClick={() => {
                                         const updated = [...wizardDocuments];
+                                        updated[idx].persistedDocId = undefined;
                                         updated[idx].fileName = '';
                                         updated[idx].fileContent = '';
                                         updated[idx].fileSize = '';
@@ -3328,7 +3696,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                 type="button"
                 onClick={() => {
                   if (wizardStep > 1) setWizardStep((wizardStep - 1) as any);
-                  else setShowWizardModal(false);
+                  else closeWizardModal();
                 }}
                 className="btn-secondary"
               >
@@ -3336,6 +3704,17 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
               </button>
 
               <div className="flex gap-2">
+                {isMaker && !exceptionSubmitting && wizardPolicy.status !== 'Pending Exception Approval' && wizardPolicy.status !== 'Pending Approval' && (
+                  <button
+                    type="button"
+                    disabled={savingDraft || wizardSubmitting}
+                    onClick={handleSavePolicyDraft}
+                    className="px-3.5 py-1.5 bg-white border border-slate-300 rounded text-slate-700 hover:bg-slate-50 font-semibold flex items-center gap-1.5 shadow-xs text-xs disabled:opacity-60"
+                  >
+                    <Save className="w-3.5 h-3.5 text-slate-500" />
+                    {savingDraft ? 'Saving Draft…' : 'Save Draft'}
+                  </button>
+                )}
                 {wizardStep < 6 ? (
                   <button
                     type="button"
@@ -4544,6 +4923,19 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
         </div>
       )}
 
+      {/* Insurance Registration Pre-Attach / Attached Document Preview Modal */}
+      <DocumentAttachmentPreviewModal
+        attachment={pendingSlotUpload || previewPolicyDoc}
+        onCancel={() => {
+          setPendingSlotUpload(null);
+          setPreviewPolicyDoc(null);
+          setPolicyDocUploadError('');
+        }}
+        onConfirm={pendingSlotUpload ? confirmPendingSlotUpload : undefined}
+        confirmDisabled={!isMaker}
+        error={pendingSlotUpload ? policyDocUploadError : ''}
+      />
+
       {/* Embedded Document Preview Modal */}
       {showDocPreviewModal && docPreviewTarget && (
         <DocumentPreviewModal
@@ -4580,7 +4972,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
         const primaryCol = collaterals.find((c) => c.id === primaryColId || c.code === primaryColId);
         const policyBranch = (primaryCol?.branch || '').trim();
         const selectedIds = new Set(allocModalItems.map((a) => a.collateralId));
-        const availableSameBranchCols = collaterals.filter((c) => {
+        const availableSameBranchCols = approvedEligibleCollaterals.filter((c) => {
           if (selectedIds.has(c.id)) return false;
           if (!policyBranch) return true;
           return (c.branch || '').trim().toLowerCase() === policyBranch.toLowerCase();

@@ -118,301 +118,48 @@ public class FirstDegreeSecondDegreeService {
         String rank = col.getCollateralRank() != null ? col.getCollateralRank().trim() : "1st";
         boolean isSecondDegree = "2nd".equalsIgnoreCase(rank);
 
-        // If 1st degree, standard check
+        // If 1st degree, collateral is taken first by Dashen Bank
         if (!isSecondDegree) {
+            col.setFirstDegreeInternal(true);
             result.addCheck(new ValidationCheckItemDto(
-                    "VAL-RANK-1ST", "First-Degree Charge Priority", "Mortgage Priority", true, false,
-                    "Collateral holds primary first-degree mortgage priority.", null, "None"
+                    "VAL-RANK-1ST", "First-Degree Security", "Security Rank", true, false,
+                    "Collateral is taken first by Dashen Bank (1st-Degree Charge).", null, "None"
             ));
             return result;
         }
 
-        // =========================================================================
-        // RULE 1: Cannot be created without a first-degree record and supporting evidence
-        // =========================================================================
-        if (col.isFirstDegreeInternal()) {
-            // Internal 1st-degree: links to an existing CBAIMS record directly
-            String firstColId = col.getFirstDegreeCollateralId();
-            if (firstColId == null || firstColId.trim().isBlank()) {
-                result.addCheck(new ValidationCheckItemDto(
-                        "VAL-2ND-INTERNAL-LINK", "Internal First-Degree Linkage Required", "Mortgage Priority", false, false,
-                        "An internal second-degree collateral record must link directly to an existing active CBAIMS first-degree collateral record.",
-                        "firstDegreeCollateralId", "HARD_STOP"
-                ));
-            } else {
-                Collateral firstCol = collateralRepository.findById(firstColId.trim())
-                        .or(() -> collateralRepository.findByCode(firstColId.trim())).orElse(null);
+        // Secondary always means external (another bank holds 1st degree, Dashen Bank is 2nd degree)
+        col.setFirstDegreeInternal(false);
 
-                if (firstCol == null) {
-                    result.addCheck(new ValidationCheckItemDto(
-                            "VAL-2ND-INTERNAL-EXISTS", "First-Degree Collateral Record Existence", "Mortgage Priority", false, false,
-                            "The referenced first-degree collateral record ('" + firstColId + "') was not found in CBAIMS.",
-                            "firstDegreeCollateralId", "HARD_STOP"
-                    ));
-                } else if (firstCol.getId().equalsIgnoreCase(col.getId()) || (firstCol.getCode() != null && firstCol.getCode().equalsIgnoreCase(col.getCode()))) {
-                    result.addCheck(new ValidationCheckItemDto(
-                            "VAL-2ND-SELF-REF", "Self-Reference Disallowed", "Mortgage Priority", false, false,
-                            "A collateral record cannot link to itself as its own first-degree charge.",
-                            "firstDegreeCollateralId", "HARD_STOP"
-                    ));
-                } else if ("2nd".equalsIgnoreCase(firstCol.getCollateralRank())) {
-                    result.addCheck(new ValidationCheckItemDto(
-                            "VAL-2ND-PARENT-RANK", "First-Degree Collateral Priority Verification", "Mortgage Priority", false, false,
-                            "The linked parent collateral '" + firstCol.getCode() + "' is already a second-degree charge. Chaining beyond second degree is disallowed.",
-                            "firstDegreeCollateralId", "HARD_STOP"
-                    ));
-                } else if (!"Active".equalsIgnoreCase(firstCol.getStatus()) && !"Approved".equalsIgnoreCase(firstCol.getStatus())) {
-                    result.addCheck(new ValidationCheckItemDto(
-                            "VAL-2ND-PARENT-STATUS", "First-Degree Collateral Status Verification", "Mortgage Priority", false, false,
-                            "The referenced first-degree collateral '" + firstCol.getCode() + "' is in '" + firstCol.getStatus() + "' status. Primary charge must be Approved/Active before referencing for a second-degree mortgage.",
-                            "firstDegreeCollateralId", "HARD_STOP"
-                    ));
-                } else {
-                    // Internal first-degree: automatically retrieve first-degree loan balance from CBS
-                    List<LoanCollateralLink> links = loanCollateralLinkRepository.findByCollateralId(firstCol.getId());
-                    double cbsBal = 0.0;
-                    String facRef = col.getFirstDegreeFacilityRef();
-                    Set<String> processedFacIds = new HashSet<>();
-                    for (LoanCollateralLink l : links) {
-                        if ("Active".equalsIgnoreCase(l.getStatus()) || "Active".equalsIgnoreCase(l.getRelationshipStatus())) {
-                            String facId = l.getLoanAccountId() != null ? l.getLoanAccountId() : l.getFacilityId();
-                            if (facId != null && processedFacIds.add(facId)) {
-                                LoanAccount fac = loanAccountRepository.findById(facId).or(() -> loanAccountRepository.findByLoanReference(facId)).orElse(null);
-                                if (fac != null) {
-                                    cbsBal += fac.getOutstandingBalance();
-                                    if (facRef == null || facRef.isBlank()) {
-                                        facRef = fac.getLoanReference();
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    if (col.getFirstDegreeOutstandingBalance() <= 0.0 && cbsBal > 0.0) {
-                        col.setFirstDegreeOutstandingBalance(cbsBal);
-                    }
-                    if ((col.getFirstDegreeFacilityRef() == null || col.getFirstDegreeFacilityRef().isBlank()) && facRef != null) {
-                        col.setFirstDegreeFacilityRef(facRef);
-                    }
-                    if (col.getFirstDegreeHolderName() == null || col.getFirstDegreeHolderName().isBlank()) {
-                        col.setFirstDegreeHolderName("Dashen Bank S.C.");
-                    }
-                    if (col.getFirstDegreeBalanceAsOfDate() == null || col.getFirstDegreeBalanceAsOfDate().isBlank()) {
-                        col.setFirstDegreeBalanceAsOfDate(LocalDate.now().toString());
-                    }
-
-                    if (cbsBal == 0.0 && col.getFirstDegreeOutstandingBalance() <= 0.0) {
-                        result.addCheck(new ValidationCheckItemDto(
-                                "VAL-2ND-INTERNAL-NO-BALANCE", "Internal First-Degree CBS Facility Balance Notice", "Mortgage Priority", true, false,
-                                "Internal first-degree collateral has no active credit facility debt linked in CBS (outstanding balance is ETB 0.00).",
-                                null, "None"
-                        ));
-                    }
-
-                    result.addCheck(new ValidationCheckItemDto(
-                            "VAL-2ND-INTERNAL-LINK", "Internal First-Degree Linkage Validated", "Mortgage Priority", true, false,
-                            "Linked to valid active internal first-degree collateral " + firstCol.getCode() + " (" + firstCol.getDescription() + "). First-degree CBS balance: ETB " + String.format(Locale.ROOT, "%,.2f", col.getFirstDegreeOutstandingBalance()),
-                            null, "None"
-                    ));
-                }
-            }
-        } else {
-            // External 1st-degree: captured as a separate registration step, supported by confirmation letter and registration extract
-            if (col.getFirstDegreeHolderName() == null || col.getFirstDegreeHolderName().trim().isBlank()) {
-                result.addCheck(new ValidationCheckItemDto(
-                        "VAL-2ND-EXT-HOLDER", "First-Degree Holder Name Required", "External Charge", false, false,
-                        "First-degree holder's financial institution name must be specified for external charges.",
-                        "firstDegreeHolderName", "HARD_STOP"
-                ));
-            }
-
-            if (col.getFirstDegreeFacilityRef() == null || col.getFirstDegreeFacilityRef().trim().isBlank()) {
-                result.addCheck(new ValidationCheckItemDto(
-                        "VAL-2ND-EXT-FAC-REF", "First-Degree Facility Reference Required", "External Charge", false, false,
-                        "First-degree credit facility reference is mandatory for external charges.",
-                        "firstDegreeFacilityRef", "HARD_STOP"
-                ));
-            }
-
-            if (col.getFirstDegreeOutstandingBalance() <= 0.0) {
-                result.addCheck(new ValidationCheckItemDto(
-                        "VAL-2ND-EXT-BAL", "First-Degree Outstanding Balance Required", "External Charge", false, false,
-                        "First-degree outstanding balance must be greater than zero.",
-                        "firstDegreeOutstandingBalance", "HARD_STOP"
-                ));
-            }
-
-            if (col.getFirstDegreeBalanceAsOfDate() == null || col.getFirstDegreeBalanceAsOfDate().trim().isBlank()) {
-                result.addCheck(new ValidationCheckItemDto(
-                        "VAL-2ND-EXT-ASOF", "First-Degree Balance 'As Of' Date Required", "External Charge", false, false,
-                        "First-degree outstanding balance 'as of' date must be provided and kept current.",
-                        "firstDegreeBalanceAsOfDate", "HARD_STOP"
-                ));
-            } else {
-                // Check for stale external balance (> 90 days)
-                try {
-                    LocalDate asOf = LocalDate.parse(col.getFirstDegreeBalanceAsOfDate().trim().substring(0, 10));
-                    long daysStale = java.time.temporal.ChronoUnit.DAYS.between(asOf, LocalDate.now());
-                    if (daysStale > 90) {
-                        result.addCheck(new ValidationCheckItemDto(
-                                "VAL-2ND-EXT-STALE-BAL", "External First-Degree Balance Stale Warning", "External Charge", false, true,
-                                String.format(Locale.ROOT, "External first-degree balance is stale (%d days since 'as of' date %s, exceeding 90-day threshold). Outstanding balance confirmation must be refreshed.",
-                                        daysStale, col.getFirstDegreeBalanceAsOfDate()),
-                                "firstDegreeBalanceAsOfDate", "WARNING"
-                        ));
-                    }
-                } catch (Exception ignored) {}
-            }
-
-            if (col.getRegisteredMortgageAmount() <= 0.0) {
-                result.addCheck(new ValidationCheckItemDto(
-                        "VAL-2ND-EXT-MORT-AMT", "Registered Mortgage Amount Required", "External Charge", false, false,
-                        "Registered mortgage amount must be specified.",
-                        "registeredMortgageAmount", "HARD_STOP"
-                ));
-            }
-
-            if (col.getMortgageRegistrationNumber() == null || col.getMortgageRegistrationNumber().trim().isBlank()) {
-                result.addCheck(new ValidationCheckItemDto(
-                        "VAL-2ND-EXT-REG-NO", "Mortgage Registration Number Required", "External Charge", false, false,
-                        "Cadastral/Mortgage registration number is mandatory.",
-                        "mortgageRegistrationNumber", "HARD_STOP"
-                ));
-            }
-
-            // Supporting Evidence Verification in DMS (Confirmation Letter + Registration Extract)
-            List<OwnershipDocument> docsToCheck = new ArrayList<>();
-            if (attachedDocs != null && !attachedDocs.isEmpty()) {
-                docsToCheck.addAll(attachedDocs);
-            }
-            if (col.getId() != null) {
-                docsToCheck.addAll(ownershipDocumentRepository.findByCollateralId(col.getId()));
-            }
-
-            // Helper lambda: verify document is active and unexpired
-            java.util.function.Predicate<OwnershipDocument> isDocActiveAndUnexpired = d -> {
-                if (d == null) return false;
-                String stat = d.getStatus();
-                if ("Archived".equalsIgnoreCase(stat) || "Superseded".equalsIgnoreCase(stat) || "Deleted".equalsIgnoreCase(stat) || "Inactive".equalsIgnoreCase(stat)) {
-                    return false;
-                }
-                if (d.getExpiryDate() != null && !d.getExpiryDate().isBlank()) {
-                    try {
-                        LocalDate exp = LocalDate.parse(d.getExpiryDate().trim().substring(0, 10));
-                        if (exp.isBefore(LocalDate.now())) {
-                            return false;
-                        }
-                    } catch (Exception ignored) {}
-                }
-                return true;
-            };
-
-            boolean hasConfirmationLetter = docsToCheck.stream()
-                    .filter(isDocActiveAndUnexpired)
-                    .anyMatch(d ->
-                            (d.getId() != null && d.getId().equalsIgnoreCase(col.getFirstDegreeConfirmationDocId())) ||
-                            (d.getType() != null && d.getType().toLowerCase().contains("confirmation")) ||
-                            (d.getName() != null && d.getName().toLowerCase().contains("confirmation"))
-                    );
-
-            boolean hasRegistrationExtract = docsToCheck.stream()
-                    .filter(isDocActiveAndUnexpired)
-                    .anyMatch(d ->
-                            (d.getId() != null && d.getId().equalsIgnoreCase(col.getFirstDegreeExtractDocId())) ||
-                            (d.getType() != null && (d.getType().toLowerCase().contains("extract") || d.getType().toLowerCase().contains("registration"))) ||
-                            (d.getName() != null && (d.getName().toLowerCase().contains("extract") || d.getName().toLowerCase().contains("registration")))
-                    );
-
-            if (!hasConfirmationLetter) {
-                // Check if an expired or superseded document was matched
-                boolean hadExpired = docsToCheck.stream().anyMatch(d ->
-                        ((d.getId() != null && d.getId().equalsIgnoreCase(col.getFirstDegreeConfirmationDocId())) ||
-                         (d.getType() != null && d.getType().toLowerCase().contains("confirmation")) ||
-                         (d.getName() != null && d.getName().toLowerCase().contains("confirmation"))) &&
-                        !isDocActiveAndUnexpired.test(d)
-                );
-                String msg = hadExpired
-                        ? "Attached confirmation letter has expired or been superseded in DMS. A current, valid confirmation letter is required."
-                        : "External second-degree record requires supporting evidence: The other institution's formal Confirmation Letter / Consent must be uploaded to DMS.";
-
-                result.addCheck(new ValidationCheckItemDto(
-                        "VAL-2ND-EVIDENCE-CONF", "Other Institution Confirmation Letter Required", "Supporting Evidence", false, false,
-                        msg, "firstDegreeConfirmationDocId", "HARD_STOP"
-                ));
-            } else {
-                result.addCheck(new ValidationCheckItemDto(
-                        "VAL-2ND-EVIDENCE-CONF", "Confirmation Letter Verified", "Supporting Evidence", true, false,
-                        "Other financial institution confirmation letter is on file in DMS.", null, "None"
-                ));
-            }
-
-            if (!hasRegistrationExtract) {
-                boolean hadExpired = docsToCheck.stream().anyMatch(d ->
-                        ((d.getId() != null && d.getId().equalsIgnoreCase(col.getFirstDegreeExtractDocId())) ||
-                         (d.getType() != null && (d.getType().toLowerCase().contains("extract") || d.getType().toLowerCase().contains("registration"))) ||
-                         (d.getName() != null && (d.getName().toLowerCase().contains("extract") || d.getName().toLowerCase().contains("registration")))) &&
-                        !isDocActiveAndUnexpired.test(d)
-                );
-                String msg = hadExpired
-                        ? "Attached cadastral registration extract has expired or been archived in DMS. A certified active extract certificate is required."
-                        : "External second-degree record requires supporting evidence: Official Registration Extract certificate from the cadastre/land registry must be uploaded to DMS.";
-
-                result.addCheck(new ValidationCheckItemDto(
-                        "VAL-2ND-EVIDENCE-EXTRACT", "Cadastral Registration Extract Required", "Supporting Evidence", false, false,
-                        msg, "firstDegreeExtractDocId", "HARD_STOP"
-                ));
-            } else {
-                result.addCheck(new ValidationCheckItemDto(
-                        "VAL-2ND-EVIDENCE-EXTRACT", "Registration Extract Verified", "Supporting Evidence", true, false,
-                        "Cadastral registration extract certificate is on file in DMS.", null, "None"
-                ));
-            }
+        boolean hasMandatoryHolder = col.getFirstDegreeHolderName() != null && !col.getFirstDegreeHolderName().trim().isBlank();
+        if (!hasMandatoryHolder) {
+            result.addCheck(new ValidationCheckItemDto(
+                    "VAL-2ND-EXT-HOLDER", "1st-Degree Holding Bank Required", "Security Rank", false, false,
+                    "1st-degree holding bank / financial institution name is mandatory for second-degree collateral.",
+                    "firstDegreeHolderName", "HARD_STOP"
+            ));
         }
 
-        // =========================================================================
-        // RULE 2: Rank must be unique per collateral
-        // =========================================================================
-        List<Collateral> allCollaterals = collateralRepository.findAll();
-        for (Collateral existing : allCollaterals) {
-            if (existing.getId().equalsIgnoreCase(col.getId())) continue;
-
-            // Check if matching internal first-degree collateral already has a 2nd-degree charge
-            if (col.isFirstDegreeInternal() && col.getFirstDegreeCollateralId() != null) {
-                if (existing.getFirstDegreeCollateralId() != null &&
-                    existing.getFirstDegreeCollateralId().equalsIgnoreCase(col.getFirstDegreeCollateralId()) &&
-                    "2nd".equalsIgnoreCase(existing.getCollateralRank()) &&
-                    !"Ended".equalsIgnoreCase(existing.getStatus()) && !"Released".equalsIgnoreCase(existing.getStatus())) {
-                    result.addCheck(new ValidationCheckItemDto(
-                            "VAL-RANK-UNIQUENESS-INTERNAL", "Unique Rank Per Collateral Asset Violation", "Mortgage Priority", false, false,
-                            String.format("Internal first-degree collateral '%s' already has an active second-degree charge registered (%s). Rank must be unique per collateral asset.",
-                                    col.getFirstDegreeCollateralId(), existing.getCode()),
-                            "collateralRank", "HARD_STOP"
-                    ));
-                    break;
-                }
-            }
-
-            // Check if matching title deed or registration number already has the same rank
-            boolean titleMatches = col.getTitleDeedNumber() != null && !col.getTitleDeedNumber().isBlank() &&
-                    col.getTitleDeedNumber().trim().equalsIgnoreCase(existing.getTitleDeedNumber() != null ? existing.getTitleDeedNumber().trim() : "");
-            boolean regMatches = col.getRegistrationNumber() != null && !col.getRegistrationNumber().isBlank() &&
-                    col.getRegistrationNumber().trim().equalsIgnoreCase(existing.getRegistrationNumber() != null ? existing.getRegistrationNumber().trim() : "");
-
-            if ((titleMatches || regMatches) && !"Ended".equalsIgnoreCase(existing.getStatus()) && !"Released".equalsIgnoreCase(existing.getStatus())) {
-                String existingRank = existing.getCollateralRank() != null ? existing.getCollateralRank() : "1st";
-                if (rank.equalsIgnoreCase(existingRank)) {
-                    result.addCheck(new ValidationCheckItemDto(
-                            "VAL-RANK-UNIQUENESS-ASSET", "Rank Must Be Unique Per Collateral Asset", "Mortgage Priority", false, false,
-                            String.format("Collateral %s with same Title Deed / Registration Number is already registered with rank '%s'. An asset cannot hold duplicate charges of identical rank.",
-                                    existing.getCode(), rank),
-                            "collateralRank", "HARD_STOP"
-                    ));
-                    break;
-                }
-            }
+        boolean hasMandatoryBalance = col.getFirstDegreeOutstandingBalance() > 0.0;
+        if (!hasMandatoryBalance) {
+            result.addCheck(new ValidationCheckItemDto(
+                    "VAL-2ND-EXT-BAL", "1st-Degree Outstanding Balance Required", "Security Rank", false, false,
+                    "1st-degree outstanding balance must be greater than zero for second-degree collateral.",
+                    "firstDegreeOutstandingBalance", "HARD_STOP"
+            ));
         }
 
-        // Finding 38: Unified definition of combined exposure across validation & summary reporting
-        // Uses total outstanding exposure across active linked facilities, matching ExposureCalculationService
+        if (hasMandatoryHolder && hasMandatoryBalance) {
+            result.addCheck(new ValidationCheckItemDto(
+                    "VAL-RANK-2ND", "Second-Degree Security (External 1st Degree)", "Security Rank", true, false,
+                    String.format(Locale.ROOT,
+                            "Second-degree security recorded behind %s (1st-degree balance: ETB %,.2f).",
+                            col.getFirstDegreeHolderName().trim(), col.getFirstDegreeOutstandingBalance()),
+                    null, "None"
+            ));
+        }
+
+        // Combined exposure metrics (informational only; never blocks submission)
         double secondDegreeExposure = 0.0;
         if (exposureCalculationService != null && col.getId() != null) {
             try {
@@ -454,60 +201,11 @@ public class FirstDegreeSecondDegreeService {
         result.setBankAssessedValuation(bankAssessedValuation);
 
         if (combinedExposure > bankAssessedValuation) {
-            double excess = combinedExposure - bankAssessedValuation;
             result.setExposureExceeded(true);
-            result.setExcessExposure(excess);
-            result.addCheck(new ValidationCheckItemDto(
-                    "VAL-2ND-EXPOSURE-CAP", "Combined Exposure vs Bank-Assessed Valuation", "Exposure Check", false, true,
-                    String.format(Locale.ROOT,
-                            "WARNING: Combined exposure of ETB %,.2f (1st-Degree: ETB %,.2f + 2nd-Degree: ETB %,.2f) exceeds Bank-assessed valuation of ETB %,.2f by ETB %,.2f. Excess exposure warning raised.",
-                            combinedExposure, firstDegreeBal, secondDegreeExposure, bankAssessedValuation, excess),
-                    "combinedExposure", "WARNING"
-            ));
-        } else {
-            result.addCheck(new ValidationCheckItemDto(
-                    "VAL-2ND-EXPOSURE-CAP", "Combined Exposure Within Valuation", "Exposure Check", true, false,
-                    String.format(Locale.ROOT, "Combined exposure ETB %,.2f is within Bank-assessed valuation of ETB %,.2f.",
-                            combinedExposure, bankAssessedValuation),
-                    null, "None"
-            ));
+            result.setExcessExposure(combinedExposure - bankAssessedValuation);
         }
-
-        // =========================================================================
-        // RULE 4: Insured amount is tested against the combined exposure
-        // =========================================================================
-        double insuredAmt = col.getInsuredAmount();
-        if (insuredAmt < combinedExposure) {
+        if (col.getInsuredAmount() < combinedExposure) {
             result.setInsuranceDeficiency(true);
-            result.addCheck(new ValidationCheckItemDto(
-                    "VAL-2ND-INSURANCE-COMBINED", "Insurance Coverage vs Combined Exposure", "Insurance Check", false, true,
-                    String.format(Locale.ROOT,
-                            "INSURANCE DEFICIENCY: Current active insured amount of ETB %,.2f is less than the combined exposure of ETB %,.2f (Deficit: ETB %,.2f). Insured amount must cover combined exposure.",
-                            insuredAmt, combinedExposure, combinedExposure - insuredAmt),
-                    "insuredAmount", "WARNING"
-            ));
-        } else {
-            result.addCheck(new ValidationCheckItemDto(
-                    "VAL-2ND-INSURANCE-COMBINED", "Insurance Covers Combined Exposure", "Insurance Check", true, false,
-                    String.format(Locale.ROOT, "Active insurance of ETB %,.2f adequately covers combined exposure of ETB %,.2f.",
-                            insuredAmt, combinedExposure),
-                    null, "None"
-            ));
-        }
-
-        // Bank noted as second mortgagee endorsement
-        if (!col.isBankNotedAsSecondMortgagee()) {
-            result.addCheck(new ValidationCheckItemDto(
-                    "VAL-2ND-MORTGAGEE-ENDORSED", "Bank Second Mortgagee Endorsement Notice", "Insurance Check", false, false,
-                    "The Bank is NOT currently noted as second mortgagee on the first-degree insurance policy. Loss payee clause endorsement must be registered with the underwriter.",
-                    "bankNotedAsSecondMortgagee", "WARNING"
-            ));
-        } else {
-            result.addCheck(new ValidationCheckItemDto(
-                    "VAL-2ND-MORTGAGEE-ENDORSED", "Bank Second Mortgagee Endorsed", "Insurance Check", true, false,
-                    "The Bank is officially endorsed as second mortgagee and loss payee on the insurance policy.",
-                    null, "None"
-            ));
         }
 
         return result;
@@ -526,256 +224,64 @@ public class FirstDegreeSecondDegreeService {
         boolean isSecondDegree = "2nd".equalsIgnoreCase(rank);
 
         if (!isSecondDegree) {
+            req.setFirstDegreeInternal(true);
             result.addCheck(new ValidationCheckItemDto(
-                    "VAL-RANK-1ST", "First-Degree Charge Priority", "Mortgage Priority", true, false,
-                    "Relationship holds primary first-degree mortgage priority.", null, "None"
+                    "VAL-RANK-1ST", "First-Degree Security", "Security Rank", true, false,
+                    "Relationship holds first-degree security (taken first by Dashen Bank).", null, "None"
             ));
             return result;
         }
 
-        // =========================================================================
-        // RULE 1: Cannot be created without a first-degree record and supporting evidence
-        // =========================================================================
-        boolean isInternal = req.isFirstDegreeInternal();
-        if (isInternal) {
-            String firstColId = req.getFirstDegreeCollateralId() != null && !req.getFirstDegreeCollateralId().isBlank()
-                    ? req.getFirstDegreeCollateralId().trim()
-                    : col.getFirstDegreeCollateralId();
-            if (firstColId == null || firstColId.isBlank()) {
-                result.addCheck(new ValidationCheckItemDto(
-                        "VAL-2ND-INTERNAL-LINK", "Internal First-Degree Linkage Required", "Mortgage Priority", false, false,
-                        "An internal second-degree relationship must specify an existing active CBAIMS first-degree collateral record.",
-                        "firstDegreeCollateralId", "HARD_STOP"
-                ));
-            } else {
-                Collateral firstCol = collateralRepository.findById(firstColId)
-                        .or(() -> collateralRepository.findByCode(firstColId)).orElse(null);
+        // Secondary always means external (another bank holds 1st degree, Dashen Bank is 2nd degree)
+        req.setFirstDegreeInternal(false);
 
-                if (firstCol == null) {
-                    result.addCheck(new ValidationCheckItemDto(
-                            "VAL-2ND-INTERNAL-EXISTS", "First-Degree Collateral Record Existence", "Mortgage Priority", false, false,
-                            "The referenced first-degree collateral record ('" + firstColId + "') was not found in CBAIMS.",
-                            "firstDegreeCollateralId", "HARD_STOP"
-                    ));
-                } else if (firstCol.getId().equalsIgnoreCase(col.getId()) || (firstCol.getCode() != null && firstCol.getCode().equalsIgnoreCase(col.getCode()))) {
-                    result.addCheck(new ValidationCheckItemDto(
-                            "VAL-2ND-SELF-REF", "Self-Reference Disallowed", "Mortgage Priority", false, false,
-                            "A relationship cannot link to the same collateral asset as its own first-degree charge.",
-                            "firstDegreeCollateralId", "HARD_STOP"
-                    ));
-                } else if ("2nd".equalsIgnoreCase(firstCol.getCollateralRank())) {
-                    result.addCheck(new ValidationCheckItemDto(
-                            "VAL-2ND-PARENT-RANK", "First-Degree Collateral Priority Verification", "Mortgage Priority", false, false,
-                            "The linked parent collateral '" + firstCol.getCode() + "' is already a second-degree charge. Chaining beyond second degree is disallowed.",
-                            "firstDegreeCollateralId", "HARD_STOP"
-                    ));
-                } else if (!"Active".equalsIgnoreCase(firstCol.getStatus()) && !"Approved".equalsIgnoreCase(firstCol.getStatus())) {
-                    result.addCheck(new ValidationCheckItemDto(
-                            "VAL-2ND-PARENT-STATUS", "First-Degree Collateral Status Verification", "Mortgage Priority", false, false,
-                            "The referenced first-degree collateral '" + firstCol.getCode() + "' is in '" + firstCol.getStatus() + "' status. Primary charge must be Approved/Active before referencing for a second-degree mortgage.",
-                            "firstDegreeCollateralId", "HARD_STOP"
-                    ));
-                } else {
-                    List<LoanCollateralLink> pLinks = loanCollateralLinkRepository.findByCollateralId(firstCol.getId());
-                    double cbsBal = 0.0;
-                    String facRef = req.getFirstDegreeFacilityRef() != null ? req.getFirstDegreeFacilityRef() : col.getFirstDegreeFacilityRef();
-                    Set<String> processedFacIds = new HashSet<>();
-                    for (LoanCollateralLink l : pLinks) {
-                        if (l.isEffectiveActive()) {
-                            String fId = l.getLoanAccountId() != null ? l.getLoanAccountId() : l.getFacilityId();
-                            if (fId != null && processedFacIds.add(fId)) {
-                                LoanAccount fac = loanAccountRepository.findById(fId)
-                                        .or(() -> loanAccountRepository.findByLoanReference(fId)).orElse(null);
-                                if (fac != null) {
-                                    cbsBal += fac.getOutstandingBalance();
-                                    if (facRef == null || facRef.isBlank()) {
-                                        facRef = fac.getLoanReference();
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    if (req.getFirstDegreeOutstandingBalance() <= 0.0 && cbsBal > 0.0) {
-                        req.setFirstDegreeOutstandingBalance(cbsBal);
-                    }
-                    if ((req.getFirstDegreeFacilityRef() == null || req.getFirstDegreeFacilityRef().isBlank()) && facRef != null) {
-                        req.setFirstDegreeFacilityRef(facRef);
-                    }
-
-                    result.addCheck(new ValidationCheckItemDto(
-                            "VAL-2ND-INTERNAL-LINK", "Internal First-Degree Linkage Validated", "Mortgage Priority", true, false,
-                            "Linked to valid active internal first-degree collateral " + firstCol.getCode() + " (" + firstCol.getDescription() + "). First-degree CBS balance: ETB " + String.format(Locale.ROOT, "%,.2f", req.getFirstDegreeOutstandingBalance() > 0 ? req.getFirstDegreeOutstandingBalance() : cbsBal),
-                            null, "None"
-                    ));
-                }
-            }
-        } else {
-            // External 1st-degree
-            String holder = req.getFirstDegreeHolderName() != null ? req.getFirstDegreeHolderName().trim() : col.getFirstDegreeHolderName();
-            if (holder == null || holder.isBlank()) {
-                result.addCheck(new ValidationCheckItemDto(
-                        "VAL-2ND-EXT-HOLDER", "First-Degree Holder Name Required", "External Charge", false, false,
-                        "First-degree holder's financial institution name must be specified for external charges.",
-                        "firstDegreeHolderName", "HARD_STOP"
-                ));
-            }
-            String facRef = req.getFirstDegreeFacilityRef() != null ? req.getFirstDegreeFacilityRef().trim() : col.getFirstDegreeFacilityRef();
-            if (facRef == null || facRef.isBlank()) {
-                result.addCheck(new ValidationCheckItemDto(
-                        "VAL-2ND-EXT-FAC-REF", "First-Degree Facility Reference Required", "External Charge", false, false,
-                        "First-degree credit facility reference is mandatory for external charges.",
-                        "firstDegreeFacilityRef", "HARD_STOP"
-                ));
-            }
-            double extBal = req.getFirstDegreeOutstandingBalance() > 0 ? req.getFirstDegreeOutstandingBalance() : col.getFirstDegreeOutstandingBalance();
-            if (extBal <= 0.0) {
-                result.addCheck(new ValidationCheckItemDto(
-                        "VAL-2ND-EXT-BAL", "First-Degree Outstanding Balance Required", "External Charge", false, false,
-                        "First-degree outstanding balance must be greater than zero.",
-                        "firstDegreeOutstandingBalance", "HARD_STOP"
-                ));
-            }
-            String asOfDate = req.getFirstDegreeBalanceAsOfDate() != null ? req.getFirstDegreeBalanceAsOfDate().trim() : col.getFirstDegreeBalanceAsOfDate();
-            if (asOfDate == null || asOfDate.isBlank()) {
-                result.addCheck(new ValidationCheckItemDto(
-                        "VAL-2ND-EXT-ASOF", "First-Degree Balance 'As Of' Date Required", "External Charge", false, false,
-                        "First-degree outstanding balance 'as of' date must be provided and kept current.",
-                        "firstDegreeBalanceAsOfDate", "HARD_STOP"
-                ));
-            } else {
-                try {
-                    LocalDate asOf = LocalDate.parse(asOfDate.substring(0, 10));
-                    long daysStale = java.time.temporal.ChronoUnit.DAYS.between(asOf, LocalDate.now());
-                    if (daysStale > 90) {
-                        result.addCheck(new ValidationCheckItemDto(
-                                "VAL-2ND-EXT-STALE-BAL", "External First-Degree Balance Stale Warning", "External Charge", false, true,
-                                String.format(Locale.ROOT, "External first-degree balance is stale (%d days since 'as of' date %s, exceeding 90-day threshold). Outstanding balance confirmation must be refreshed.",
-                                        daysStale, asOfDate),
-                                "firstDegreeBalanceAsOfDate", "WARNING"
-                        ));
-                    }
-                } catch (Exception ignored) {}
-            }
-
-            // Evidence in DMS
-            List<OwnershipDocument> docsToCheck = new ArrayList<>();
-            if (col.getId() != null) {
-                docsToCheck.addAll(ownershipDocumentRepository.findByCollateralId(col.getId()));
-            }
-
-            boolean hasConfLetter = docsToCheck.stream().anyMatch(d -> {
-                if (d == null || "Archived".equalsIgnoreCase(d.getStatus())) return false;
-                String dt = (d.getType() != null ? d.getType().toLowerCase() : "") + " " + (d.getName() != null ? d.getName().toLowerCase() : "");
-                boolean isConf = dt.contains("confirmation") || dt.contains("consent") || (d.getId() != null && d.getId().equalsIgnoreCase(req.getFirstDegreeConfirmationDocId()));
-                boolean hasContent = (d.getFileContent() != null && !d.getFileContent().isBlank()) || (d.getDmsRef() != null && !d.getDmsRef().isBlank());
-                return isConf && hasContent;
-            });
-
-            boolean hasExtract = docsToCheck.stream().anyMatch(d -> {
-                if (d == null || "Archived".equalsIgnoreCase(d.getStatus())) return false;
-                String dt = (d.getType() != null ? d.getType().toLowerCase() : "") + " " + (d.getName() != null ? d.getName().toLowerCase() : "");
-                boolean isExt = dt.contains("extract") || dt.contains("registration") || dt.contains("cadastral") || (d.getId() != null && d.getId().equalsIgnoreCase(req.getFirstDegreeExtractDocId()));
-                boolean hasContent = (d.getFileContent() != null && !d.getFileContent().isBlank()) || (d.getDmsRef() != null && !d.getDmsRef().isBlank());
-                return isExt && hasContent;
-            });
-
-            if (!hasConfLetter) {
-                result.addCheck(new ValidationCheckItemDto(
-                        "VAL-2ND-EVIDENCE-CONF", "Other Institution Confirmation Letter Required", "Supporting Evidence", false, false,
-                        "External second-degree relationship requires supporting evidence: The other institution's formal Confirmation Letter / Consent must be uploaded to DMS.",
-                        "firstDegreeConfirmationDocId", "HARD_STOP"
-                ));
-            } else {
-                result.addCheck(new ValidationCheckItemDto(
-                        "VAL-2ND-EVIDENCE-CONF", "Confirmation Letter Verified", "Supporting Evidence", true, false,
-                        "Other financial institution confirmation letter is on file in DMS.", null, "None"
-                ));
-            }
-
-            if (!hasExtract) {
-                result.addCheck(new ValidationCheckItemDto(
-                        "VAL-2ND-EVIDENCE-EXTRACT", "Cadastral Registration Extract Required", "Supporting Evidence", false, false,
-                        "External second-degree relationship requires supporting evidence: Official Registration Extract certificate from the cadastre/land registry must be uploaded to DMS.",
-                        "firstDegreeExtractDocId", "HARD_STOP"
-                ));
-            } else {
-                result.addCheck(new ValidationCheckItemDto(
-                        "VAL-2ND-EVIDENCE-EXTRACT", "Cadastral Registration Extract Verified", "Supporting Evidence", true, false,
-                        "Cadastral registration extract certificate is on file in DMS.", null, "None"
-                ));
-            }
+        String holder = req.getFirstDegreeHolderName() != null ? req.getFirstDegreeHolderName().trim() : col.getFirstDegreeHolderName();
+        boolean hasMandatoryHolder = holder != null && !holder.isBlank();
+        if (!hasMandatoryHolder) {
+            result.addCheck(new ValidationCheckItemDto(
+                    "VAL-2ND-EXT-HOLDER", "1st-Degree Holding Bank Required", "Security Rank", false, false,
+                    "1st-degree holding bank / financial institution name is mandatory for second-degree relationships.",
+                    "firstDegreeHolderName", "HARD_STOP"
+            ));
         }
 
-        // =========================================================================
-        // Combined exposure assessment (Rule 3 & 4)
-        // =========================================================================
-        double firstDegreeBal = req.getFirstDegreeOutstandingBalance() > 0 ? req.getFirstDegreeOutstandingBalance() : col.getFirstDegreeOutstandingBalance();
+        double extBal = req.getFirstDegreeOutstandingBalance() > 0 ? req.getFirstDegreeOutstandingBalance() : col.getFirstDegreeOutstandingBalance();
+        boolean hasMandatoryBalance = extBal > 0.0;
+        if (!hasMandatoryBalance) {
+            result.addCheck(new ValidationCheckItemDto(
+                    "VAL-2ND-EXT-BAL", "1st-Degree Outstanding Balance Required", "Security Rank", false, false,
+                    "1st-degree outstanding balance must be greater than zero for second-degree relationships.",
+                    "firstDegreeOutstandingBalance", "HARD_STOP"
+            ));
+        }
+
+        if (hasMandatoryHolder && hasMandatoryBalance) {
+            result.addCheck(new ValidationCheckItemDto(
+                    "VAL-RANK-2ND", "Second-Degree Security (External 1st Degree)", "Security Rank", true, false,
+                    String.format(Locale.ROOT, "Second-degree relationship recorded behind %s (1st-degree balance: ETB %,.2f).",
+                            holder, extBal),
+                    null, "None"
+            ));
+        }
+
         double existingSecondDegreeAllocations = loanCollateralLinkRepository.findByCollateralId(col.getId()).stream()
                 .filter(l -> l.isEffectiveActive())
                 .filter(l -> "2nd".equalsIgnoreCase(l.getCollateralRank()))
                 .filter(l -> req.getId() == null || !req.getId().equalsIgnoreCase(l.getId()))
                 .mapToDouble(LoanCollateralLink::getAllocatedAmount).sum();
         double totalSecondDegreeExposure = existingSecondDegreeAllocations + req.getAllocatedAmount();
-        double combinedExposure = firstDegreeBal + totalSecondDegreeExposure;
+        double combinedExposure = extBal + totalSecondDegreeExposure;
         double bankAssessedValuation = col.getValuationAmount();
 
         result.setCombinedExposure(combinedExposure);
         result.setBankAssessedValuation(bankAssessedValuation);
 
         if (combinedExposure > bankAssessedValuation) {
-            double excess = combinedExposure - bankAssessedValuation;
             result.setExposureExceeded(true);
-            result.setExcessExposure(excess);
-            result.addCheck(new ValidationCheckItemDto(
-                    "VAL-2ND-EXPOSURE-CAP", "Combined Exposure vs Bank-Assessed Valuation", "Exposure Check", false, true,
-                    String.format(Locale.ROOT,
-                            "WARNING: Combined exposure of ETB %,.2f (1st-Degree: ETB %,.2f + 2nd-Degree: ETB %,.2f) exceeds Bank-assessed valuation of ETB %,.2f by ETB %,.2f. Excess exposure warning raised.",
-                            combinedExposure, firstDegreeBal, totalSecondDegreeExposure, bankAssessedValuation, excess),
-                    "combinedExposure", "WARNING"
-            ));
-        } else {
-            result.addCheck(new ValidationCheckItemDto(
-                    "VAL-2ND-EXPOSURE-CAP", "Combined Exposure Within Valuation", "Exposure Check", true, false,
-                    String.format(Locale.ROOT, "Combined exposure ETB %,.2f is within Bank-assessed valuation of ETB %,.2f.",
-                            combinedExposure, bankAssessedValuation),
-                    null, "None"
-            ));
+            result.setExcessExposure(combinedExposure - bankAssessedValuation);
         }
-
-        // Insurance Coverage vs Combined Exposure
-        double insuredAmt = col.getInsuredAmount();
-        if (insuredAmt < combinedExposure) {
+        if (col.getInsuredAmount() < combinedExposure) {
             result.setInsuranceDeficiency(true);
-            result.addCheck(new ValidationCheckItemDto(
-                    "VAL-2ND-INSURANCE-COMBINED", "Insurance Coverage vs Combined Exposure", "Insurance Check", false, true,
-                    String.format(Locale.ROOT,
-                            "INSURANCE DEFICIENCY: Current active insured amount of ETB %,.2f is less than the combined exposure of ETB %,.2f (Deficit: ETB %,.2f). Insured amount must cover combined exposure.",
-                            insuredAmt, combinedExposure, combinedExposure - insuredAmt),
-                    "insuredAmount", "WARNING"
-            ));
-        } else {
-            result.addCheck(new ValidationCheckItemDto(
-                    "VAL-2ND-INSURANCE-COMBINED", "Insurance Covers Combined Exposure", "Insurance Check", true, false,
-                    String.format(Locale.ROOT, "Active insurance of ETB %,.2f adequately covers combined exposure of ETB %,.2f.",
-                            insuredAmt, combinedExposure),
-                    null, "None"
-            ));
-        }
-
-        // Bank noted as second mortgagee endorsement
-        boolean noted = req.isBankNotedAsSecondMortgagee() || col.isBankNotedAsSecondMortgagee();
-        if (!noted) {
-            result.addCheck(new ValidationCheckItemDto(
-                    "VAL-2ND-MORTGAGEE-ENDORSED", "Bank Second Mortgagee Endorsement Notice", "Insurance Check", false, false,
-                    "The Bank is NOT currently noted as second mortgagee on the first-degree insurance policy. Loss payee clause endorsement must be registered with the underwriter.",
-                    "bankNotedAsSecondMortgagee", "WARNING"
-            ));
-        } else {
-            result.addCheck(new ValidationCheckItemDto(
-                    "VAL-2ND-MORTGAGEE-ENDORSED", "Bank Second Mortgagee Endorsed", "Insurance Check", true, false,
-                    "The Bank is officially endorsed as second mortgagee and loss payee on the insurance policy.",
-                    null, "None"
-            ));
         }
 
         return result;

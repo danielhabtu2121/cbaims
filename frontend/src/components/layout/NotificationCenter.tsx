@@ -1,5 +1,5 @@
 import React from 'react';
-import { X, Mail, MessageSquare, AlertCircle, CheckCircle, RotateCw } from 'lucide-react';
+import { X, Bell, RotateCw } from 'lucide-react';
 import { NotificationItem } from '../../types';
 import { StatusChip } from './StatusChip';
 
@@ -54,7 +54,7 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
           <div>
             <h3 style={{ fontSize: '15px', fontWeight: 700, margin: 0 }}>Notification Center</h3>
             <p style={{ fontSize: '11px', color: '#B9D3EB', margin: '2px 0 0 0' }}>
-              Real-time SMS & Email Outbound Alerts ({notifications.length})
+              Formal System Notices &amp; Action Alerts ({notifications.length})
             </p>
           </div>
           <button
@@ -75,7 +75,7 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
         <div style={{ flex: 1, overflowY: 'auto', padding: '16px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
           {notifications.length === 0 ? (
             <div style={{ textAlign: 'center', padding: '40px 20px', color: '#5B6B82', fontSize: '13px' }}>
-              No notifications in dispatch queue.
+              No system notifications available.
             </div>
           ) : (
             notifications.map((n) => (
@@ -90,18 +90,16 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
               >
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '6px' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    {n.channel === 'SMS' ? (
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '11px', fontWeight: 700, color: '#2C6295' }}>
-                        <MessageSquare style={{ width: '13px', height: '13px' }} /> SMS
-                      </span>
-                    ) : (
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '11px', fontWeight: 700, color: '#2E6FB8' }}>
-                        <Mail style={{ width: '13px', height: '13px' }} /> Email
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '11px', fontWeight: 700, color: '#00205B' }}>
+                      <Bell style={{ width: '13px', height: '13px' }} /> {n.entityType || 'System Notice'}
+                    </span>
+                    {n.entityId && (
+                      <span style={{ fontSize: '10px', color: '#5B6B82', fontFamily: 'monospace' }}>
+                        [{n.entityId}]
                       </span>
                     )}
-                    <span style={{ fontSize: '11px', color: '#5B6B82' }}>→ {n.recipient}</span>
                   </div>
-                  <StatusChip label={n.status} size="sm" />
+                  <StatusChip label={n.status === 'Sent' ? 'Active' : n.status} size="sm" />
                 </div>
 
                 {n.subject && (
@@ -110,9 +108,15 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
                   </div>
                 )}
 
-                <div style={{ fontSize: '12px', color: '#5B6B82', whiteSpace: 'pre-wrap', lineHeight: 1.4 }}>
+                <div style={{ fontSize: '12px', color: '#334155', whiteSpace: 'pre-wrap', lineHeight: 1.45 }}>
                   {n.messageBody}
                 </div>
+
+                {n.recipientName && (
+                  <div style={{ fontSize: '11px', color: '#475569', marginTop: '6px', fontWeight: 600 }}>
+                    Action / Attention: {n.recipientName}
+                  </div>
+                )}
 
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: '8px', fontSize: '10px', color: '#94A3B8' }}>
                   <span>{n.sentAt?.replace('T', ' ').substring(0, 19)}</span>
@@ -131,7 +135,7 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
                         cursor: 'pointer',
                       }}
                     >
-                      <RotateCw style={{ width: '12px', height: '12px' }} /> Resend
+                      <RotateCw style={{ width: '12px', height: '12px' }} /> Retry Notice
                     </button>
                   )}
                 </div>

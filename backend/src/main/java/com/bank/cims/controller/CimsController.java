@@ -84,6 +84,9 @@ public class CimsController {
             return new PagedScope(seg, false, List.of("__NONE__"));
         }
         User authUser = (User) request.getAttribute("authenticatedUser");
+        if (authUser == null && authorizationScopeService != null) {
+            authUser = authorizationScopeService.currentUser();
+        }
         String userId = authUser != null ? authUser.getId() : request.getHeader("X-User-Id");
         if (userId == null || userId.isBlank()) {
             return new PagedScope(seg, false, List.of("__NONE__"));
@@ -213,7 +216,7 @@ public class CimsController {
         String q = (search != null && !search.isBlank()) ? search.trim() : null;
         int safeSize = Math.min(Math.max(size, 1), 200);
         return ResponseEntity.ok(collateralRepository.findPaged(
-                q, pScope.segment(), orig, pScope.applyBranchFilter(), pScope.branches(),
+                q, pScope.segment(), orig, pScope.applyBranchFilter(), pScope.branches(), false, true,
                 PageRequest.of(Math.max(page, 0), safeSize)));
     }
 
@@ -491,22 +494,53 @@ public class CimsController {
 
     // --- Collateral Master & 360 Endpoints ---
     @GetMapping({"/collateral", "/collaterals"})
-    public ResponseEntity<List<Collateral>> getAllCollateral(@RequestParam(required = false) String origin) {
+    public ResponseEntity<List<Collateral>> getAllCollateral(
+            @RequestParam(required = false) String origin,
+            @RequestParam(required = false, defaultValue = "false") boolean approvedOnly) {
         com.bank.cims.service.AuthorizationScopeService.Scope scope = authorizationScopeService.currentScope();
         List<Collateral> source = (origin != null && !origin.isBlank() && !"ALL".equalsIgnoreCase(origin))
                 ? collateralRepository.findByOriginType(origin.toUpperCase())
                 : collateralRepository.findAll();
+        java.util.stream.Stream<Collateral> stream = source.stream()
+                .filter(c -> c != null && !"Draft".equalsIgnoreCase(c.getStatus() != null ? c.getStatus().trim() : ""));
+        if (approvedOnly) {
+            stream = stream.filter(CimsService::isApprovedCollateralRecord);
+        }
         if (scope == null || scope.isBankWide()) {
-            return ResponseEntity.ok(source);
+            return ResponseEntity.ok(stream.toList());
         }
         Set<String> customerIds = customerRepository.findAll().stream()
                 .filter(scope::allowsCustomer)
                 .flatMap(c -> java.util.stream.Stream.of(c.getId(), c.getCif()))
                 .filter(Objects::nonNull)
                 .collect(java.util.stream.Collectors.toSet());
-        return ResponseEntity.ok(source.stream()
+        return ResponseEntity.ok(stream
                 .filter(c -> scope.allowsCollateral(c, customerIds))
                 .toList());
+    }
+
+    @GetMapping({"/collaterals/approved", "/insurance/eligible-collaterals"})
+    public ResponseEntity<List<Collateral>> getApprovedCollateralsForInsurance() {
+        return ResponseEntity.ok(
+                getAllCollateral(null, true).getBody().stream()
+                        .filter(c -> !"Released".equalsIgnoreCase(c.getStatus()))
+                        .toList()
+        );
+    }
+
+    @GetMapping("/policies")
+    public ResponseEntity<List<InsurancePolicy>> getNonDraftPolicies() {
+        return ResponseEntity.ok(cimsService.getNonDraftPoliciesForCurrentUser());
+    }
+
+    @GetMapping("/policies/approved")
+    public ResponseEntity<List<InsurancePolicy>> getApprovedPolicies() {
+        return ResponseEntity.ok(cimsService.getApprovedPoliciesForCurrentUser());
+    }
+
+    @GetMapping("/workflow/drafts")
+    public ResponseEntity<Map<String, Object>> getUserDrafts() {
+        return ResponseEntity.ok(cimsService.getDraftsForCurrentUser());
     }
 
     @GetMapping("/collateral/{id}")
@@ -879,6 +913,12 @@ public class CimsController {
             mapper.configure(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
             InsurancePolicy policy;
             List<Map<String, Object>> documents = null;
+            boolean isDraft = false;
+            if (payload.containsKey("isDraft")) {
+                isDraft = Boolean.parseBoolean(String.valueOf(payload.get("isDraft")));
+            } else if (payload.containsKey("draft")) {
+                isDraft = Boolean.parseBoolean(String.valueOf(payload.get("draft")));
+            }
 
             if (payload.containsKey("policy")) {
                 policy = mapper.convertValue(payload.get("policy"), InsurancePolicy.class);
@@ -891,7 +931,10 @@ public class CimsController {
                     documents = (List<Map<String, Object>>) payload.get("documents");
                 }
             }
-            return ResponseEntity.ok(cimsService.registerInsurancePolicy(policy, documents, userId));
+            if (!isDraft && policy != null && "Draft".equalsIgnoreCase(policy.getStatus())) {
+                isDraft = true;
+            }
+            return ResponseEntity.ok(cimsService.registerInsurancePolicy(policy, documents, isDraft, userId));
         } catch (IllegalArgumentException e) {
             return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage()));
         } catch (Exception e) {

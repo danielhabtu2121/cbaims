@@ -90,6 +90,9 @@ public class CimsService {
     @Autowired
     private DistrictHierarchyRepository districtHierarchyRepository;
 
+    @Autowired(required = false)
+    private OrganizationalUnitRepository organizationalUnitRepository;
+
     @Autowired
     private AuditLogRepository auditLogRepository;
 
@@ -210,6 +213,96 @@ public class CimsService {
     @Autowired
     private ExposureCalculationService exposureCalculationService;
 
+    private static final Set<String> NON_APPROVED_RECORD_STATUSES = Set.of(
+            "draft", "pending approval", "pending exception approval", "rejected", "returned", "cancelled"
+    );
+
+    public static boolean isApprovedCollateralRecord(Collateral col) {
+        if (col == null) return false;
+        String auth = col.getAuthStat() != null ? col.getAuthStat().trim() : "";
+        if (!"A".equalsIgnoreCase(auth)) return false;
+        String st = col.getStatus() != null ? col.getStatus().trim().toLowerCase(Locale.ROOT) : "";
+        return !NON_APPROVED_RECORD_STATUSES.contains(st);
+    }
+
+    public static boolean isApprovedPolicyRecord(InsurancePolicy pol) {
+        if (pol == null) return false;
+        String auth = pol.getAuthStat() != null ? pol.getAuthStat().trim() : "";
+        if (!"A".equalsIgnoreCase(auth)) return false;
+        String st = pol.getStatus() != null ? pol.getStatus().trim().toLowerCase(Locale.ROOT) : "";
+        return !NON_APPROVED_RECORD_STATUSES.contains(st);
+    }
+
+    public List<InsurancePolicy> getNonDraftPoliciesForCurrentUser() {
+        return getPoliciesForCurrentUser(false);
+    }
+
+    public List<InsurancePolicy> getApprovedPoliciesForCurrentUser() {
+        return getPoliciesForCurrentUser(true);
+    }
+
+    private List<InsurancePolicy> getPoliciesForCurrentUser(boolean approvedOnly) {
+        User actor = resolveCurrentUser();
+        if (actor == null) return List.of();
+        AuthorizationScopeService.Scope scope = authorizationScopeService.resolve(actor);
+        java.util.function.Predicate<InsurancePolicy> statusFilter = approvedOnly
+                ? CimsService::isApprovedPolicyRecord
+                : p -> p != null && !"Draft".equalsIgnoreCase(p.getStatus() != null ? p.getStatus().trim() : "");
+        if (scope.isBankWide()) {
+            List<InsurancePolicy> allPolicies = insurancePolicyRepository.findAll().stream()
+                    .filter(statusFilter)
+                    .toList();
+            if (policyCollateralAllocationService != null) {
+                policyCollateralAllocationService.populateAllocations(allPolicies);
+            }
+            return allPolicies;
+        }
+        Set<String> customerIds = customerRepository.findAll().stream()
+                .filter(scope::allowsCustomer)
+                .flatMap(c -> java.util.stream.Stream.of(c.getId(), c.getCif()))
+                .filter(Objects::nonNull)
+                .collect(java.util.stream.Collectors.toSet());
+        Set<String> collateralIds = collateralRepository.findAll().stream()
+                .filter(c -> scope.allowsCollateral(c, customerIds))
+                .flatMap(c -> java.util.stream.Stream.of(c.getId(), c.getCode()))
+                .filter(Objects::nonNull)
+                .collect(java.util.stream.Collectors.toSet());
+        List<InsurancePolicy> scopedPolicies = insurancePolicyRepository.findAll().stream()
+                .filter(statusFilter)
+                .filter(p -> (p.getCollateralId() != null && collateralIds.contains(p.getCollateralId()))
+                        || (p.getCustomerId() != null && customerIds.contains(p.getCustomerId())))
+                .toList();
+        if (policyCollateralAllocationService != null) {
+            policyCollateralAllocationService.populateAllocations(scopedPolicies);
+        }
+        return scopedPolicies;
+    }
+
+    public Map<String, Object> getDraftsForCurrentUser() {
+        User actor = resolveCurrentUser();
+        if (actor == null) return Map.of("collaterals", List.of(), "policies", List.of());
+        String actorNorm = normalizeActorIdentity(actor.getUsername());
+        String actorIdNorm = normalizeActorIdentity(actor.getId());
+        List<Collateral> colDrafts = collateralRepository.findAll().stream()
+                .filter(c -> "Draft".equalsIgnoreCase(c.getStatus()))
+                .filter(c -> {
+                    String m = normalizeActorIdentity(c.getMakerId());
+                    return !m.isEmpty() && (m.equals(actorNorm) || m.equals(actorIdNorm));
+                })
+                .toList();
+        List<InsurancePolicy> polDrafts = insurancePolicyRepository.findAll().stream()
+                .filter(p -> "Draft".equalsIgnoreCase(p.getStatus()))
+                .filter(p -> {
+                    String m = normalizeActorIdentity(p.getMakerId());
+                    return !m.isEmpty() && (m.equals(actorNorm) || m.equals(actorIdNorm));
+                })
+                .toList();
+        if (policyCollateralAllocationService != null && !polDrafts.isEmpty()) {
+            policyCollateralAllocationService.populateAllocations(polDrafts);
+        }
+        return Map.of("collaterals", colDrafts, "policies", polDrafts);
+    }
+
     @Autowired
     private CbsGateway cbsGateway;
 
@@ -248,7 +341,7 @@ public class CimsService {
 
     private static final String[] ALL_APP_ROLES = {
         "SYSADMIN", "EXEC", "SRMGMT", "HODEPT", "DISTDIR", "BRMGR",
-        "SRM", "BRM", "CRO", "BRO", "MGRCOLLDOC", "COLLDOCOFF",
+        "RM", "RO", "MGRCOLLDOC", "COLLDOCOFF",
         "COMPLIANCE", "RISK", "AUDITOR", "RDONLY"
     };
 
@@ -279,44 +372,44 @@ public class CimsService {
     }
 
     private boolean isDefaultCreateAllowed(String role, String screen) {
-        if ("SYSADMIN".equals(role)) return true;
-        if (Arrays.asList("CRO", "BRO", "SRM", "BRM").contains(role)) {
-            return Arrays.asList("Customers", "Collateral", "Insurance", "Documents").contains(screen);
+        String r = RoleHierarchyService.canonicalRole(role);
+        if ("SYSADMIN".equals(r)) return true;
+        if ("RO".equals(r) || "RM".equals(r)) {
+            return Arrays.asList("Customers", "Facilities", "Collateral", "Insurance", "Documents").contains(screen);
         }
-        if (Arrays.asList("MGRCOLLDOC", "COLLDOCOFF").contains(role)) {
+        if (Arrays.asList("MGRCOLLDOC", "COLLDOCOFF").contains(r)) {
             return Arrays.asList("Collateral", "Insurance", "Documents").contains(screen);
         }
-        if ("COMPLIANCE".equals(role)) return "Exceptions".equals(screen);
-        if ("BRMGR".equals(role)) return "Documents".equals(screen);
+        if ("COMPLIANCE".equals(r)) return "Exceptions".equals(screen);
+        if ("BRMGR".equals(r)) return "Documents".equals(screen);
         return false;
     }
 
     private boolean isDefaultEditAllowed(String role, String screen) {
-        if ("SYSADMIN".equals(role)) return true;
-        if (Arrays.asList("CRO", "BRO", "SRM", "BRM").contains(role)) {
+        String r = RoleHierarchyService.canonicalRole(role);
+        if ("SYSADMIN".equals(r)) return true;
+        if (Arrays.asList("RO", "RM", "BRMGR", "HODEPT", "DISTDIR", "SRMGMT").contains(r)) {
             return Arrays.asList("Customers", "Collateral", "Insurance", "Exceptions", "Documents").contains(screen);
         }
-        if (Arrays.asList("BRMGR", "HODEPT", "DISTDIR").contains(role)) {
-            return Arrays.asList("Customers", "Collateral", "Insurance", "Exceptions", "Documents").contains(screen);
-        }
-        if (Arrays.asList("MGRCOLLDOC", "COLLDOCOFF").contains(role)) {
+        if (Arrays.asList("MGRCOLLDOC", "COLLDOCOFF").contains(r)) {
             return Arrays.asList("Collateral", "Insurance", "Exceptions", "Documents").contains(screen);
         }
-        if (Arrays.asList("COMPLIANCE", "RISK").contains(role)) {
+        if (Arrays.asList("COMPLIANCE", "RISK").contains(r)) {
             return "Exceptions".equals(screen);
         }
         return false;
     }
 
     private boolean isDefaultApproveAllowed(String role, String screen) {
-        if ("SYSADMIN".equals(role)) return false;
-        if (Arrays.asList("BRMGR", "EXEC", "SRMGMT", "HODEPT", "DISTDIR").contains(role)) {
-            return Arrays.asList("Approvals", "Exceptions", "Customers", "Collateral", "Insurance").contains(screen);
+        String r = RoleHierarchyService.canonicalRole(role);
+        if ("SYSADMIN".equals(r) || "RO".equals(r)) return false;
+        if (Arrays.asList("RM", "BRMGR", "EXEC", "SRMGMT", "HODEPT", "DISTDIR").contains(r)) {
+            return Arrays.asList("Approvals", "Exceptions", "Customers", "Collateral", "Insurance", "Documents").contains(screen);
         }
-        if ("MGRCOLLDOC".equals(role)) {
+        if ("MGRCOLLDOC".equals(r)) {
             return Arrays.asList("Approvals", "Collateral", "Insurance", "Documents").contains(screen);
         }
-        if (Arrays.asList("COMPLIANCE", "RISK").contains(role)) {
+        if (Arrays.asList("COMPLIANCE", "RISK").contains(r)) {
             return Arrays.asList("Approvals", "Exceptions").contains(screen);
         }
         return false;
@@ -354,8 +447,8 @@ public class CimsService {
         if (!user.isActive()) {
             user.setActive(true);
         }
-        String role = user.getRole() != null ? user.getRole().trim().toUpperCase(Locale.ROOT) : "BRMGR";
-        if (role.endsWith("_USER")) role = role.substring(0, role.length() - 5);
+        String rawRole = user.getRole() != null ? user.getRole().trim().toUpperCase(Locale.ROOT) : "BRMGR";
+        String role = RoleHierarchyService.canonicalRole(rawRole);
 
         if ("SYSADMIN".equals(role)) {
             if ("APPROVE".equalsIgnoreCase(action)) {
@@ -365,6 +458,9 @@ public class CimsService {
         }
 
         List<RolePermission> perms = rolePermissionRepository.findByRoleCodeIgnoreCaseAndScreenNameIgnoreCase(role, screenName);
+        if (perms.isEmpty() && !rawRole.equalsIgnoreCase(role)) {
+            perms = rolePermissionRepository.findByRoleCodeIgnoreCaseAndScreenNameIgnoreCase(rawRole, screenName);
+        }
         if (perms.isEmpty()) {
             if ("Collaterals".equalsIgnoreCase(screenName)) perms = rolePermissionRepository.findByRoleCodeIgnoreCaseAndScreenNameIgnoreCase(role, "Collateral");
             else if ("Policies".equalsIgnoreCase(screenName) || "Insurance Policies".equalsIgnoreCase(screenName)) perms = rolePermissionRepository.findByRoleCodeIgnoreCaseAndScreenNameIgnoreCase(role, "Insurance");
@@ -493,7 +589,12 @@ public class CimsService {
         state.put("auditLogs", auditLogRepository.findTop500ByOrderByTimestampDesc());
         state.put("exceptions", cimsExceptionRepository.findAll());
         state.put("segments", businessSegmentRepository.findAll());
-        state.put("branches", branchRepository.findAll());
+        state.put("branches", branchRepository.findAll().stream()
+                .filter(b -> !"DistrictOffice".equalsIgnoreCase(b.getType()))
+                .toList());
+        state.put("districts", organizationalUnitRepository != null
+                ? organizationalUnitRepository.findByUnitTypeAndActiveTrue("DISTRICT")
+                : List.of());
         state.put("users", userRepository.findAll().stream().map(this::safeUserView).toList());
         state.put("rolePermissions", rolePermissionRepository.findAll());
         state.put("workflowTasks", workflowTaskRepository.findAll());
@@ -599,7 +700,7 @@ public class CimsService {
                 .collect(java.util.stream.Collectors.toSet());
 
         List<WorkflowTask> tasks = workflowTaskRepository.findAll().stream()
-                .filter(t -> isWorkflowTaskVisible(t, customerIds, collateralIds, policyIds, facilityIds, exceptionIds))
+                .filter(t -> isWorkflowTaskVisible(t, currentUser, customerIds, collateralIds, policyIds, facilityIds, exceptionIds))
                 .toList();
         Set<String> taskIds = tasks.stream().map(WorkflowTask::getId).filter(Objects::nonNull)
                 .collect(java.util.stream.Collectors.toSet());
@@ -631,8 +732,12 @@ public class CimsService {
                 .filter(s -> scope.isBankWide() || scope.segmentAllowed(s.getName()) || scope.segmentAllowed(s.getCode()))
                 .toList());
         state.put("branches", branchRepository.findAll().stream()
+                .filter(b -> !"DistrictOffice".equalsIgnoreCase(b.getType()))
                 .filter(b -> scope.isBankWide() || scope.branchAllowed(b.getName(), b.getCode(), b.getId(), b.getCbsBranchCode()))
                 .toList());
+        state.put("districts", organizationalUnitRepository != null
+                ? organizationalUnitRepository.findByUnitTypeAndActiveTrue("DISTRICT")
+                : List.of());
         state.put("users", "SYSADMIN".equals(scope.getRole())
                 ? userRepository.findAll().stream().map(this::safeUserView).toList()
                 : List.of(safeUserView(currentUser)));
@@ -675,9 +780,26 @@ public class CimsService {
         return state;
     }
 
-    private boolean isWorkflowTaskVisible(WorkflowTask t, Set<String> customerIds, Set<String> collateralIds,
+    private boolean isWorkflowTaskVisible(WorkflowTask t, User actor, Set<String> customerIds, Set<String> collateralIds,
                                           Set<String> policyIds, Set<String> facilityIds, Set<String> exceptionIds) {
-        if (t == null || t.getEntityId() == null) return true;
+        if (t == null) return false;
+        if (actor != null) {
+            String actorNorm = normalizeActorIdentity(actor.getUsername());
+            String actorIdNorm = normalizeActorIdentity(actor.getId());
+            String makerNorm = normalizeActorIdentity(t.getMakerId());
+            if (!makerNorm.isEmpty() && (makerNorm.equals(actorNorm) || makerNorm.equals(actorIdNorm))) {
+                return true;
+            }
+            if (t.getId() != null) {
+                boolean actedPreviously = approvalHistoryRepository.findByWorkflowTaskIdOrderByDecidedAtDesc(t.getId()).stream()
+                        .anyMatch(h -> {
+                            String hNorm = normalizeActorIdentity(h.getActorId());
+                            return !hNorm.isEmpty() && (hNorm.equals(actorNorm) || hNorm.equals(actorIdNorm));
+                        });
+                if (actedPreviously) return true;
+            }
+        }
+        if (t.getEntityId() == null) return true;
         String entityId = t.getEntityId();
         if (customerIds.contains(entityId) || collateralIds.contains(entityId)
                 || policyIds.contains(entityId) || facilityIds.contains(entityId)
@@ -952,119 +1074,22 @@ public class CimsService {
 
     // --- Maker-Checker Dual Control & Workflow ---
     public WorkflowTask submitToWorkflow(String processKey, String entityType, String entityId, String actionType, String diffJson, String remarks, String makerId, String candidateRole) {
-        // The maker is the authenticated database user if present, or the caller-supplied makerId
-        // when running within test or internal orchestration contexts.
-        User actor = authorizationScopeService != null ? authorizationScopeService.currentUser() : null;
-        final String effectiveMakerId = (actor != null && actor.getUsername() != null && !actor.getUsername().isBlank())
-                ? actor.getUsername()
-                : (actor != null && actor.getId() != null && !actor.getId().isBlank()
-                    ? actor.getId()
-                    : (makerId != null && !makerId.isBlank() ? makerId : null));
-        if (effectiveMakerId == null || effectiveMakerId.isBlank()) {
-            throw new org.springframework.security.access.AccessDeniedException("An authenticated maker is required to submit a workflow task.");
-        }
-
-        WorkflowTask task = new WorkflowTask();
-        task.setId("task-" + System.currentTimeMillis() + "-" + new Random().nextInt(1000));
-        task.setEntityType(entityType);
-        task.setEntityId(entityId);
-        task.setActionType(actionType);
-        task.setPayloadDiffJson(diffJson);
-        task.setRemarks(remarks);
-        task.setMakerId(effectiveMakerId);
-
-        // Approval routing and SLA come only from the active Admin-configured
-        // Workflow Approval Hierarchy. No implicit role fallback is permitted.
-        String resolvedRole = roleHierarchyService.resolveApproverRole(processKey, actionType);
-        int sla = approvalHierarchyConfigRepository.findAll().stream()
-                .filter(ApprovalHierarchyConfig::isActive)
-                .filter(cfg -> resolvedRole.equalsIgnoreCase(cfg.getLevel1Role()))
-                .map(ApprovalHierarchyConfig::getSlaHours)
-                .filter(h -> h != null && h > 0)
-                .findFirst()
-                .orElse(24);
-        task.setCandidateRole(resolvedRole);
-        final String finalResolvedRole = resolvedRole;
-
-        // Store a concrete checker when one exists. The role remains the primary
-        // routing key so multiple authorized checkers can see the task.
-        Optional<User> candidateUser = userRepository.findAll().stream()
-                .filter(u -> u.isActive() && u.getRole() != null && finalResolvedRole.equalsIgnoreCase(u.getRole()))
-                .findFirst();
-        candidateUser.ifPresent(u -> task.setCandidateUserId(u.getUsername()));
-        task.setCurrentStep("Checker Review");
-        task.setPriority("High");
-        task.setStatus("Pending");
-        task.setSubmittedAt(LocalDateTime.now().toString());
-
-        // The CIMS workflow task is the authoritative business inbox record.
-        // Persist it BEFORE attempting optional Flowable integration so a Flowable
-        // configuration/runtime problem can never prevent the submission from
-        // reaching the Checker inbox.
-        workflowTaskRepository.saveAndFlush(task);
-
-        if (flowableWorkflowService != null) {
+        WorkflowActionResultDto wfRes = workflowExecutionService.submitToWorkflow(
+                entityType, entityId, actionType != null ? actionType : processKey, makerId, remarks, diffJson, candidateRole);
+        WorkflowTask task = wfRes.getWorkflowTaskId() != null
+                ? workflowTaskRepository.findById(wfRes.getWorkflowTaskId()).orElse(null)
+                : null;
+        if (task != null && flowableWorkflowService != null && (task.getProcessInstanceId() == null || task.getProcessInstanceId().isBlank())) {
             try {
-                String procId = flowableWorkflowService.startMakerCheckerProcess(processKey, entityType, entityId, effectiveMakerId, task.getCandidateRole(), diffJson, remarks);
+                String procId = flowableWorkflowService.startMakerCheckerProcess(
+                        processKey, entityType, entityId, task.getMakerId(), task.getCandidateRole(), diffJson, remarks);
                 task.setProcessInstanceId(procId);
-                workflowTaskRepository.save(task);
+                task = workflowTaskRepository.save(task);
             } catch (Exception e) {
-                // Internal CIMS workflow remains valid. Record the integration
-                // failure in audit rather than losing the business task.
-                logAudit(effectiveMakerId, "SYSADMIN", "FLOWABLE_START_FAILED", entityType, entityId,
+                logAudit(task.getMakerId(), "SYSADMIN", "FLOWABLE_START_FAILED", entityType, entityId,
                         "Process", processKey, e.getMessage(), "CIMS internal approval workflow retained task despite Flowable error.");
             }
         }
-        logAudit(effectiveMakerId, "MAKER", "SUBMIT_WORKFLOW_TASK", entityType, entityId, "Status", "Draft", "Pending Approval", "Submitted " + actionType + " to Checker (" + task.getCandidateRole() + ", SLA " + sla + "h)");
-
-        // Outbound notifications target the concrete configured checker, never a
-        // hardcoded persona. If no user is configured for the role, routing remains
-        // role-based in the inbox and no fabricated recipient is used.
-        Map<String, Object> checkerContext = new HashMap<>();
-        checkerContext.put("targetRole", task.getCandidateRole());
-        checkerContext.put("Maker ID", effectiveMakerId);
-
-        if (candidateUser.isPresent()) {
-            User checker = candidateUser.get();
-            String checkerName = checker.getUsername() != null ? checker.getUsername() : finalResolvedRole;
-            String email = checker.getEmail() != null && !checker.getEmail().isBlank()
-                    ? checker.getEmail() : null;
-            if (email != null) {
-                sendNotification(
-                    "Email",
-                    "WORKFLOW_CHECKER_ALERT",
-                    email,
-                    checkerName,
-                    "Dual Control Authorization Required: " + actionType,
-                    "Dear Checker,\n\nA new maker submission requires your dual-control authorization:\n" +
-                    "• Entity Type: " + entityType + "\n" +
-                    "• Reference: " + entityId + "\n" +
-                    "• Action: " + actionType + "\n" +
-                    "• Submitted By Maker: " + effectiveMakerId + "\n" +
-                    "• Remarks: " + (remarks != null ? remarks : "N/A") + "\n\n" +
-                    "Please log in to CIMS Maker-Checker Inbox to review before authorization.",
-                    entityType,
-                    entityId,
-                    checkerContext
-                );
-            }
-            String phone = checker.getPhone() != null && !checker.getPhone().isBlank()
-                    ? checker.getPhone() : null;
-            if (phone != null) {
-                sendNotification(
-                    "SMS",
-                    "WORKFLOW_CHECKER_SMS",
-                    phone,
-                    checkerName,
-                    "CIMS Dual-Control Alert",
-                    "CIMS Alert: Maker " + effectiveMakerId + " submitted " + actionType + " for " + entityType + " (" + entityId + ") awaiting your authorization.",
-                    entityType,
-                    entityId,
-                    checkerContext
-                );
-            }
-        }
-
         return task;
     }
 
@@ -1205,7 +1230,24 @@ public class CimsService {
             throw new org.springframework.security.access.AccessDeniedException(
                     "An authenticated user with an assigned role is required for this action.");
         }
-        return actor.getRole();
+        return RoleHierarchyService.canonicalRole(actor.getRole());
+    }
+
+    private String resolveDistrictForBranchName(String branchRef) {
+        if (branchRef == null || branchRef.isBlank()) return null;
+        Branch b = branchRepository.findById(branchRef.trim())
+                .or(() -> branchRepository.findFirstByCodeIgnoreCase(branchRef.trim()))
+                .or(() -> branchRepository.findFirstByNameIgnoreCase(branchRef.trim()))
+                .orElse(null);
+        if (b == null) return null;
+        String distId = (b.getCanonicalDistrictId() != null && !b.getCanonicalDistrictId().isBlank())
+                ? b.getCanonicalDistrictId() : b.getParentDistrictId();
+        if (distId == null || distId.isBlank()) return null;
+        if (organizationalUnitRepository != null) {
+            OrganizationalUnit ou = organizationalUnitRepository.findById(distId).orElse(null);
+            if (ou != null && ou.getName() != null && !ou.getName().isBlank()) return ou.getName();
+        }
+        return distId;
     }
 
     private void validateDualControl(WorkflowTask task, String checkerId) {
@@ -1551,67 +1593,9 @@ public class CimsService {
 
     @Transactional
     public void resubmitReturnedWorkflowTask(String taskId, String makerId) {
-        User actor = requireCurrentActor();
-        final String effectiveMakerId = currentActorReference(actor);
-        WorkflowTask task = workflowTaskRepository.findById(taskId)
-                .orElseThrow(() -> new IllegalStateException("Workflow task not found: " + taskId));
-        if (!"Returned".equalsIgnoreCase(task.getStatus())) throw new IllegalStateException("Only returned tasks can be resubmitted.");
-        String tm = normalizeActorIdentity(task.getMakerId());
-        String mm = normalizeActorIdentity(effectiveMakerId);
-        if (tm.isEmpty() || !tm.equalsIgnoreCase(mm)) throw new IllegalStateException("Only the original maker can resubmit this returned task.");
-
-        // Restore the underlying business entity state to pending review. A maintenance
-        // request's base record is already authorized and stays that way - only the task
-        // itself goes back to Pending so the checker can review the (maker-edited) diff.
-        String entityType = task.getEntityType();
-        String entityId = task.getEntityId();
-        if (isMaintenanceAction(task.getActionType())) {
-            // no entity-level state change needed
-        } else if ("Insurance Policy".equalsIgnoreCase(entityType) || "Policy".equalsIgnoreCase(entityType)) {
-            insurancePolicyRepository.findById(entityId)
-                    .or(() -> insurancePolicyRepository.findByPolicyNumber(entityId))
-                    .ifPresent(p -> {
-                        p.setStatus("Pending Approval");
-                        p.setRecordStat("U");
-                        p.setAuthStat("U");
-                        p.setMakerId(effectiveMakerId);
-                        p.setMakerDtStamp(LocalDateTime.now().toString());
-                        insurancePolicyRepository.save(p);
-                    });
-        } else if ("Collateral".equalsIgnoreCase(entityType)) {
-            collateralRepository.findById(entityId)
-                    .or(() -> collateralRepository.findByCode(entityId))
-                    .ifPresent(c -> {
-                        c.setVerificationStatus("Pending");
-                        c.setRecordStat("U");
-                        c.setAuthStat("U");
-                        c.setMakerId(effectiveMakerId);
-                        c.setMakerDtStamp(LocalDateTime.now().toString());
-                        collateralRepository.save(c);
-                    });
-        } else if ("Customer".equalsIgnoreCase(entityType)) {
-            customerRepository.findById(entityId)
-                    .or(() -> customerRepository.findFirstByCifIgnoreCase(entityId))
-                    .ifPresent(cust -> {
-                        cust.setRecordStat("U");
-                        cust.setAuthStat("U");
-                        customerRepository.save(cust);
-                    });
-        } else if ("Document".equalsIgnoreCase(entityType) || "Ownership Document".equalsIgnoreCase(entityType) || "Collateral Document".equalsIgnoreCase(entityType) || "OwnershipDocument".equalsIgnoreCase(entityType)) {
-            ownershipDocumentRepository.findById(entityId).ifPresent(d -> {
-                d.setVerificationStatus("Pending");
-                ownershipDocumentRepository.save(d);
-            });
-        }
-
-        task.setStatus("Pending"); task.setCurrentStep("Checker Review"); task.setCompletedAt(null);
-        task.setSubmittedAt(LocalDateTime.now().toString());
-        workflowTaskRepository.save(task);
-        ApprovalHistory hist = new ApprovalHistory();
-        hist.setId("hist-" + System.currentTimeMillis()); hist.setWorkflowTaskId(taskId); hist.setActorId(effectiveMakerId);
-        hist.setActorRole(actor.getRole()); hist.setStepName("Maker Correction"); hist.setDecision("Resubmitted");
-        hist.setComments(task.getRemarks()); hist.setDecidedAt(LocalDateTime.now().toString()); approvalHistoryRepository.save(hist);
-        logAudit(effectiveMakerId, actor.getRole(), "RESUBMIT_WORKFLOW_TASK", task.getEntityType(), task.getEntityId(), "Status", "Returned", "Pending", "Resubmitted after maker correction");
+        User actor = authorizationScopeService.currentUser();
+        String effMaker = (actor != null) ? currentActorReference(actor) : makerId;
+        workflowExecutionService.resubmitTask(taskId, effMaker, null);
     }
 
     public void updateCollateralStatus(String collateralId) {
@@ -1838,6 +1822,11 @@ public class CimsService {
             throw new IllegalArgumentException("Specified collateral not found: " + policy.getCollateralId() + ". Zero fallback permitted.");
         }
         Collateral col = colOpt.get();
+        if (!isApprovedCollateralRecord(col) || "Released".equalsIgnoreCase(col.getStatus())) {
+            throw new IllegalArgumentException("Only fully approved collaterals can be linked to an insurance policy. Collateral "
+                    + (col.getCode() != null ? col.getCode() : col.getId())
+                    + " is currently '" + col.getStatus() + "' (authStat=" + col.getAuthStat() + ").");
+        }
         policy.setCollateralId(col.getId());
         if (policy.getCustomerId() == null || policy.getCustomerId().isBlank()) {
             policy.setCustomerId(col.getCustomerId());
@@ -4521,14 +4510,42 @@ public class CimsService {
             List<Map<String, Object>> exceptions,
             boolean isDraft,
             String userId) {
-        assertUserPermission(userId, "Collateral", "CREATE");
-        if (collateral.getCustomerId() == null || collateral.getCustomerId().isBlank()) {
+        Collateral existingCollateral = (collateral.getId() != null && !collateral.getId().isBlank())
+                ? collateralRepository.findById(collateral.getId()).orElse(null)
+                : null;
+        boolean isEditingDraft = existingCollateral != null;
+        if (existingCollateral != null && !"Draft".equalsIgnoreCase(existingCollateral.getStatus())) {
+            throw new IllegalArgumentException(isDraft
+                    ? "Collateral " + existingCollateral.getCode() + " has already been submitted (" + existingCollateral.getStatus() + ") and cannot be saved as a draft."
+                    : "Collateral " + existingCollateral.getCode() + " has already been submitted (" + existingCollateral.getStatus() + ") and cannot be overwritten as a draft.");
+        }
+        User actorUser = findUser(userId);
+        String actorUsernameNorm = actorUser != null ? normalizeActorIdentity(actorUser.getUsername()) : normalizeActorIdentity(userId);
+        String actorIdNorm = actorUser != null ? normalizeActorIdentity(actorUser.getId()) : "";
+        String existingMakerNorm = existingCollateral != null ? normalizeActorIdentity(existingCollateral.getMakerId()) : "";
+        boolean isOriginalDraftMaker = existingCollateral != null
+                && (existingMakerNorm.isEmpty()
+                    || (!actorUsernameNorm.isEmpty() && existingMakerNorm.equals(actorUsernameNorm))
+                    || (!actorIdNorm.isEmpty() && existingMakerNorm.equals(actorIdNorm)));
+        if (isOriginalDraftMaker) {
+            String actorRole = actorUser != null && actorUser.getRole() != null ? RoleHierarchyService.canonicalRole(actorUser.getRole()) : "";
+            if ("AUDITOR".equalsIgnoreCase(actorRole) || "RDONLY".equalsIgnoreCase(actorRole)) {
+                throw new IllegalStateException("Read-only accounts cannot modify collateral drafts.");
+            }
+        } else {
+            assertUserPermission(userId, "Collateral", "CREATE");
+        }
+
+        Customer customer = null;
+        if (collateral.getCustomerId() != null && !collateral.getCustomerId().isBlank()) {
+            final String requestedCustId = collateral.getCustomerId();
+            customer = customerRepository.findById(requestedCustId)
+                    .or(() -> customerRepository.findFirstByCifIgnoreCase(requestedCustId))
+                    .orElseThrow(() -> new IllegalArgumentException("Customer not found: " + requestedCustId));
+            collateral.setCustomerId(customer.getId());
+        } else if (!isDraft) {
             throw new IllegalArgumentException("Customer identification is required.");
         }
-        Customer customer = customerRepository.findById(collateral.getCustomerId())
-                .or(() -> customerRepository.findFirstByCifIgnoreCase(collateral.getCustomerId()))
-                .orElseThrow(() -> new IllegalArgumentException("Customer not found: " + collateral.getCustomerId()));
-        collateral.setCustomerId(customer.getId());
 
         if (collateral.getId() == null || collateral.getId().isBlank()) {
             collateral.setId("col-" + UUID.randomUUID().toString().substring(0, 8));
@@ -4537,41 +4554,66 @@ public class CimsService {
             collateral.setCode("COL-" + (System.currentTimeMillis() % 1000000));
         }
         if (collateral.getType() == null || collateral.getType().isBlank()) {
-            if (collateral.getCategory() == null || collateral.getCategory().isBlank()) {
+            if (collateral.getCategory() != null && !collateral.getCategory().isBlank()) {
+                collateral.setType(collateral.getCategory());
+            } else if (isDraft) {
+                collateral.setCategory("Immovable Properties");
+                collateral.setType("Draft Asset");
+            } else {
                 throw new IllegalArgumentException("Collateral category and type are mandatory.");
             }
-            collateral.setType(collateral.getCategory());
         }
         if (collateral.getCurrency() == null || collateral.getCurrency().isBlank()) {
             collateral.setCurrency("ETB");
         }
+        if (collateral.getOwnerType() == null || collateral.getOwnerType().isBlank()) {
+            collateral.setOwnerType("Borrower-owned");
+        }
+        if (collateral.getOwningSegment() == null || collateral.getOwningSegment().isBlank()) {
+            String fallbackSeg = customer != null && customer.getSegment() != null && !customer.getSegment().isBlank()
+                    ? customer.getSegment() : "Corporate Banking";
+            collateral.setOwningSegment(fallbackSeg);
+        }
         if (collateral.getBranch() == null || collateral.getBranch().isBlank()) {
-            if (customer.getBranch() != null && !customer.getBranch().isBlank()) {
+            if (customer != null && customer.getBranch() != null && !customer.getBranch().isBlank()) {
                 collateral.setBranch(customer.getBranch());
+            } else if (isDraft) {
+                User actor = authorizationScopeService != null ? authorizationScopeService.currentUser() : null;
+                collateral.setBranch(actor != null && actor.getBranch() != null && !actor.getBranch().isBlank()
+                        ? actor.getBranch() : "Head Office");
             } else {
                 throw new IllegalArgumentException("Collateral branch is mandatory and cannot be determined from customer.");
             }
         }
-        if (collateral.getCollateralRank() == null || collateral.getCollateralRank().isBlank()) {
+        if (!isDraft && (collateral.getCollateralRank() == null || collateral.getCollateralRank().isBlank())) {
             throw new IllegalArgumentException("Collateral charge ranking (1st degree, 2nd degree, etc.) is mandatory.");
+        }
+
+        // Preserve persisted document collection reference so Hibernate orphanRemoval does not wipe kept docs on merge
+        if (existingCollateral != null && existingCollateral.getDocuments() != null) {
+            collateral.setDocuments(new ArrayList<>(existingCollateral.getDocuments()));
         }
 
         // Initialize or preserve owners
         if (collateral.getOwners() == null || collateral.getOwners().isEmpty()) {
             String oType = collateral.getOwnerType() != null ? collateral.getOwnerType().trim() : "Borrower-owned";
-            if ("Third-party-owned".equalsIgnoreCase(oType)) {
+            if (!isDraft && "Third-party-owned".equalsIgnoreCase(oType)) {
                 throw new IllegalArgumentException("Third-party collateral registration failed: At least one third-party legal owner is required.");
-            } else if ("Jointly-owned".equalsIgnoreCase(oType) || "Joint".equalsIgnoreCase(oType)) {
+            } else if (!isDraft && ("Jointly-owned".equalsIgnoreCase(oType) || "Joint".equalsIgnoreCase(oType))) {
                 throw new IllegalArgumentException("Jointly-owned collateral registration failed: At least two legal owners are required.");
             }
-            CollateralOwner owner = new CollateralOwner("own-" + UUID.randomUUID().toString().substring(0, 8),
-                    customer.getName(), customer.getPhone() != null ? customer.getPhone() : "+251911000000",
-                    collateral.getId(), "Borrower", 100.0);
-            owner.setOwnershipType("Borrower-owned");
-            owner.setOwnerType(customer.getCustomerType() != null ? customer.getCustomerType() : "Corporate");
-            owner.setVerificationStatus("Recorded");
-            owner.setMakerId(userId);
-            collateral.setOwners(new ArrayList<>(List.of(owner)));
+            if (customer != null && "Borrower-owned".equalsIgnoreCase(oType)) {
+                CollateralOwner owner = new CollateralOwner("own-" + UUID.randomUUID().toString().substring(0, 8),
+                        customer.getName(), customer.getPhone() != null ? customer.getPhone() : "+251911000000",
+                        collateral.getId(), "Borrower", 100.0);
+                owner.setOwnershipType("Borrower-owned");
+                owner.setOwnerType(customer.getCustomerType() != null ? customer.getCustomerType() : "Corporate");
+                owner.setVerificationStatus("Recorded");
+                owner.setMakerId(userId);
+                collateral.setOwners(new ArrayList<>(List.of(owner)));
+            } else {
+                collateral.setOwners(new ArrayList<>());
+            }
         } else {
             for (CollateralOwner owner : collateral.getOwners()) {
                 if (owner.getId() == null || owner.getId().isBlank()) {
@@ -4584,43 +4626,24 @@ public class CimsService {
         }
 
         // Ensure collateral is persisted first to satisfy foreign key integrity on attached documents
-        collateralRepository.save(collateral);
+        collateral = collateralRepository.save(collateral);
 
-        // Save attached documents in DMS before mandatory document validation
-        if (documents != null && !documents.isEmpty()) {
-            for (Map<String, Object> docMap : documents) {
-                String docName = (String) docMap.getOrDefault("name", docMap.getOrDefault("docName", "Ownership Document"));
-                String docType = (String) docMap.getOrDefault("type", docMap.getOrDefault("docType", "Title Deed / Property Ownership Certificate"));
-                String fileName = (String) docMap.get("fileName");
-                String contentType = (String) docMap.getOrDefault("contentType", docMap.getOrDefault("mimeType", "application/pdf"));
-                String fileContent = (String) docMap.getOrDefault("fileContent", docMap.get("fileData"));
-                Long fileSize = parseFileSize(docMap.get("fileSize"));
-                String expiryDate = (String) docMap.get("expiryDate");
-                String remarks = (String) docMap.get("remarks");
-
-                OwnershipDocument doc = new OwnershipDocument();
-                doc.setId("doc-" + UUID.randomUUID().toString().substring(0, 8));
-                doc.setName(docName != null ? docName : (fileName != null ? fileName : "Document - " + docType));
-                doc.setType(docType != null ? docType : "Title Deed / Property Ownership Certificate");
-                doc.setFileName(fileName != null ? fileName : doc.getName());
-                doc.setFileSize(fileSize != null && fileSize > 0 ? fileSize : 102400L);
-                doc.setContentType(contentType != null ? contentType : "application/pdf");
-                doc.setFileContent(fileContent);
-                doc.setEntityType("Collateral");
-                doc.setEntityId(collateral.getId());
-                doc.setCollateralId(collateral.getId());
-                doc.setVerificationStatus("Pending Verification");
-                doc.setStatus("Active");
-                doc.setVersion(1);
-                doc.setLatest(true);
-                doc.setUploadedBy(userId != null ? userId : "CRO_USER");
-                doc.setUploadDate(LocalDate.now().toString());
-                doc.setExpiryDate(expiryDate != null && !expiryDate.isBlank() ? expiryDate : null);
-                doc.setRemarks(remarks != null ? remarks : "Attached during collateral registration");
-                doc.setFileUrl("/api/documents/download/" + doc.getId());
-                persistInDmsAndSave(doc);
-                logAudit(userId != null ? userId : "CRO_USER", "CRO", "UPLOAD_DOCUMENT", "Document", doc.getId(), "Name", "None", doc.getName(), "Attached " + doc.getType() + " during collateral registration (" + collateral.getCode() + ")");
-            }
+        // Save/sync attached documents in DMS before mandatory document validation
+        List<OwnershipDocument> syncedDocs = syncEntityDraftDocuments(
+                "Collateral",
+                collateral.getId(),
+                collateral.getId(),
+                documents,
+                "Title Deed / Property Ownership Certificate",
+                userId,
+                null,
+                "Attached during collateral registration",
+                isEditingDraft);
+        if (collateral.getDocuments() == null) {
+            collateral.setDocuments(new ArrayList<>(syncedDocs));
+        } else {
+            collateral.getDocuments().clear();
+            collateral.getDocuments().addAll(syncedDocs);
         }
 
         boolean effectivelyDraft = isDraft;
@@ -4736,11 +4759,17 @@ public class CimsService {
                         exc.setSlaDueDate(LocalDate.now().plusDays(graceDays).toString());
                         exc.computeSlaAndOperationalMetrics(LocalDate.now());
 
+                        String colDist = collateral.getDistrict() != null && !collateral.getDistrict().isBlank()
+                                ? collateral.getDistrict()
+                                : resolveDistrictForBranchName(collateral.getBranch());
+                        exc.setBranch(collateral.getBranch());
+                        exc.setDistrict(colDist);
+                        exc.setBusinessSegment(collateral.getOwningSegment());
                         String approverRole = roleHierarchyService.resolveExceptionApproverRole(
                                 "Missing Mandatory Document",
                                 collateral.getOwningSegment() != null ? collateral.getOwningSegment() : "Corporate Banking",
-                                collateral.getBranch() != null ? collateral.getBranch() : "Addis Ababa Main Branch",
-                                collateral.getBranch() != null ? collateral.getBranch() : "Addis Ababa Main Branch"
+                                collateral.getBranch() != null ? collateral.getBranch() : "Bole Special Branch",
+                                colDist
                         );
                         exc.setAssignedToRole(approverRole);
                         cimsExceptionRepository.save(exc);
@@ -4818,9 +4847,11 @@ public class CimsService {
         } else if (!createdExceptions.isEmpty()) {
             collateral.setStatus("Pending Exception Approval");
             collateral.setVerificationStatus("Recorded");
+            collateral.setDraftPayloadJson(null);
         } else {
             collateral.setStatus("Pending Approval");
             collateral.setVerificationStatus("Recorded");
+            collateral.setDraftPayloadJson(null);
         }
         collateral.setRecordStat("U");
         collateral.setAuthStat("U");
@@ -4839,6 +4870,15 @@ public class CimsService {
         }
 
         collateralRepository.save(collateral);
+
+        if (isEditingDraft) {
+            List<LoanCollateralLink> oldDraftLinks = loanCollateralLinkRepository.findByCollateralId(collateral.getId()).stream()
+                    .filter(l -> "Draft".equalsIgnoreCase(l.getStatus()))
+                    .toList();
+            if (!oldDraftLinks.isEmpty()) {
+                loanCollateralLinkRepository.deleteAllInBatch(oldDraftLinks);
+            }
+        }
 
         // Save links with customerId and relationship status (without deleting history)
         double totalAlloc = 0;
@@ -4894,11 +4934,12 @@ public class CimsService {
         }
         collateral.setCurrentAllocation(totalAlloc);
         collateral.setUtilizationPercentage(allocationCapacity > 0 ? (totalAlloc / allocationCapacity) * 100.0 : 0);
-        collateralRepository.save(collateral);
+        collateral = collateralRepository.save(collateral);
 
         Map<String, Object> result = new HashMap<>();
         result.put("success", true);
         result.put("collateral", collateral);
+        result.put("documents", syncedDocs);
 
         if (effectivelyDraft) {
             result.put("submissionType", "DRAFT");
@@ -4907,6 +4948,7 @@ public class CimsService {
         }
 
         if (!createdExceptions.isEmpty()) {
+            String firstExcTaskId = null;
             for (CimsException exc : createdExceptions) {
                 String payloadJson = null;
                 try {
@@ -4925,10 +4967,11 @@ public class CimsService {
                     payloadJson = objectMapper.writeValueAsString(diffMap);
                 } catch (Exception ignored) {}
 
-                workflowExecutionService.submitToWorkflow(
-                        "CimsException", exc.getId(), "APPROVE_COLLATERAL_AND_EXCEPTION", userId,
+                WorkflowActionResultDto excWf = workflowExecutionService.submitExceptionToWorkflow(
+                        exc, "Collateral", collateral.getId(), userId,
                         "Exception approval requested for " + exc.getFailedRequirement() + " on collateral " + collateral.getCode() + " by Maker " + userId,
-                        payloadJson, exc.getAssignedToRole());
+                        payloadJson, "APPROVE_COLLATERAL_AND_EXCEPTION");
+                if (firstExcTaskId == null) firstExcTaskId = excWf.getWorkflowTaskId();
 
                 logAudit(userId, "MAKER", "USER_EXCEPTION_REQUEST_SUBMITTED", "CimsException", exc.getId(),
                         "Status", "None", "Pending Exception Approval",
@@ -4938,6 +4981,7 @@ public class CimsService {
 
             result.put("submissionType", "EXCEPTION_BASED");
             result.put("exceptionsCount", createdExceptions.size());
+            result.put("workflowTaskId", firstExcTaskId);
             result.put("message", "Collateral " + collateral.getCode() + " submitted with " + createdExceptions.size() + " exception request(s) for authorized management approval.");
             return result;
         }
@@ -5282,25 +5326,63 @@ public class CimsService {
     // --- Insurance Policy Registration & Full Lifecycle ---
     @Transactional
     public Map<String, Object> registerInsurancePolicy(InsurancePolicy policy, String userId) {
-        return registerInsurancePolicy(policy, null, userId);
+        return registerInsurancePolicy(policy, null, "Draft".equalsIgnoreCase(policy.getStatus()), userId);
     }
 
     @Transactional
     public Map<String, Object> registerInsurancePolicy(InsurancePolicy policy, List<Map<String, Object>> documents, String userId) {
-        if (policy.getCollateralId() == null || policy.getCollateralId().isBlank()) {
+        return registerInsurancePolicy(policy, documents, "Draft".equalsIgnoreCase(policy.getStatus()), userId);
+    }
+
+    @Transactional
+    public Map<String, Object> registerInsurancePolicy(InsurancePolicy policy, List<Map<String, Object>> documents, boolean isDraft, String userId) {
+        InsurancePolicy existingPolicy = (policy.getId() != null && !policy.getId().isBlank())
+                ? insurancePolicyRepository.findById(policy.getId()).orElse(null)
+                : null;
+        boolean isEditingDraft = existingPolicy != null;
+        if (existingPolicy != null && !"Draft".equalsIgnoreCase(existingPolicy.getStatus())) {
+            throw new IllegalArgumentException(isDraft
+                    ? "Insurance policy " + existingPolicy.getPolicyNumber() + " has already been submitted (" + existingPolicy.getStatus() + ") and cannot be saved as a draft."
+                    : "Insurance policy " + existingPolicy.getPolicyNumber() + " has already been submitted (" + existingPolicy.getStatus() + ") and cannot be overwritten.");
+        }
+        User actorUser = findUser(userId);
+        String actorUsernameNorm = actorUser != null ? normalizeActorIdentity(actorUser.getUsername()) : normalizeActorIdentity(userId);
+        String actorIdNorm = actorUser != null ? normalizeActorIdentity(actorUser.getId()) : "";
+        String existingMakerNorm = existingPolicy != null ? normalizeActorIdentity(existingPolicy.getMakerId()) : "";
+        boolean isOriginalDraftMaker = existingPolicy != null
+                && (existingMakerNorm.isEmpty()
+                    || (!actorUsernameNorm.isEmpty() && existingMakerNorm.equals(actorUsernameNorm))
+                    || (!actorIdNorm.isEmpty() && existingMakerNorm.equals(actorIdNorm)));
+        if (isOriginalDraftMaker) {
+            String actorRole = actorUser != null && actorUser.getRole() != null ? RoleHierarchyService.canonicalRole(actorUser.getRole()) : "";
+            if ("AUDITOR".equalsIgnoreCase(actorRole) || "RDONLY".equalsIgnoreCase(actorRole)) {
+                throw new IllegalStateException("Read-only accounts cannot modify insurance policy drafts.");
+            }
+        } else {
+            assertUserPermission(userId, "Insurance", "CREATE");
+        }
+
+        Collateral collateral = null;
+        if (policy.getCollateralId() != null && !policy.getCollateralId().isBlank()) {
+            collateral = collateralRepository.findById(policy.getCollateralId())
+                    .or(() -> collateralRepository.findByCode(policy.getCollateralId()))
+                    .orElseThrow(() -> new IllegalArgumentException("Collateral not found: " + policy.getCollateralId()));
+            if (!isApprovedCollateralRecord(collateral) || "Released".equalsIgnoreCase(collateral.getStatus())) {
+                throw new IllegalArgumentException("Only fully approved collaterals can be linked to an insurance policy. Collateral "
+                        + (collateral.getCode() != null ? collateral.getCode() : collateral.getId())
+                        + " is currently '" + collateral.getStatus() + "' (authStat=" + collateral.getAuthStat() + ").");
+            }
+            policy.setCollateralId(collateral.getId());
+        } else if (!isDraft) {
             throw new IllegalArgumentException("A collateral must be linked to register an insurance policy.");
         }
-        Collateral collateral = collateralRepository.findById(policy.getCollateralId())
-                .or(() -> collateralRepository.findByCode(policy.getCollateralId()))
-                .orElseThrow(() -> new IllegalArgumentException("Collateral not found: " + policy.getCollateralId()));
 
-        policy.setCollateralId(collateral.getId());
-        
         // Ownership / customer validation (Audit Finding 23)
         if (policy.getCustomerId() == null || policy.getCustomerId().isBlank()) {
-            policy.setCustomerId(collateral.getCustomerId());
-        } else {
-            // Verify supplied customer belongs to collateral (borrower or authorized legal owner)
+            if (collateral != null) {
+                policy.setCustomerId(collateral.getCustomerId());
+            }
+        } else if (collateral != null) {
             boolean customerMatches = collateral.getCustomerId() != null &&
                     (policy.getCustomerId().equalsIgnoreCase(collateral.getCustomerId()) ||
                      isCustomerMatch(policy.getCustomerId(), collateral.getCustomerId()));
@@ -5323,60 +5405,82 @@ public class CimsService {
             policy.setId("pol-" + UUID.randomUUID().toString().substring(0, 8));
         }
         if (policy.getPolicyNumber() == null || policy.getPolicyNumber().isBlank()) {
-            throw new IllegalArgumentException("Policy number is mandatory. Auto-generated dummy policy numbers are prohibited.");
-        }
-        if (policy.getInsurerName() == null || policy.getInsurerName().isBlank()) {
-            throw new IllegalArgumentException("Approved insurer selection is mandatory. Default insurer assignment is prohibited.");
-        }
-        if (policy.getCoverageType() == null || policy.getCoverageType().isBlank()) {
-            throw new IllegalArgumentException("Coverage type is mandatory.");
-        }
-        if (policy.getEffectiveDate() == null || policy.getEffectiveDate().isBlank() ||
-            policy.getExpiryDate() == null || policy.getExpiryDate().isBlank()) {
-            throw new IllegalArgumentException("Effective date and expiry date are mandatory.");
-        }
-        if (policy.getInsuredAmount() <= 0) {
-            throw new IllegalArgumentException("Insured amount must be greater than zero.");
-        }
-        if (policy.getPremium() <= 0) {
-            throw new IllegalArgumentException("Policy premium must be greater than zero.");
-        }
-
-        // Populate transient documents in policy so validation can verify attached mandatory documents before persistence
-        if (documents != null && !documents.isEmpty()) {
-            if (policy.getDocuments() == null) {
-                policy.setDocuments(new ArrayList<>());
+            if (isDraft) {
+                policy.setPolicyNumber("DRAFT-POL-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase(Locale.ROOT));
+            } else {
+                throw new IllegalArgumentException("Policy number is mandatory. Auto-generated dummy policy numbers are prohibited.");
             }
-            for (Map<String, Object> docMap : documents) {
-                OwnershipDocument tempDoc = new OwnershipDocument();
-                String docName = (String) docMap.getOrDefault("name", docMap.getOrDefault("docName", "Insurance Policy Schedule"));
-                String docType = (String) docMap.getOrDefault("type", docMap.getOrDefault("docType", "Insurance Policy Schedule"));
-                String fileContent = (String) docMap.getOrDefault("fileContent", docMap.get("fileData"));
-                String dmsRef = (String) docMap.get("dmsRef");
-                tempDoc.setName(docName);
-                tempDoc.setType(docType);
-                tempDoc.setFileContent(fileContent);
-                tempDoc.setDmsRef(dmsRef);
-                tempDoc.setEntityId(policy.getId());
-                tempDoc.setCollateralId(collateral.getId());
-                tempDoc.setVerificationStatus((String) docMap.getOrDefault("verificationStatus", "Verified"));
-                policy.getDocuments().add(tempDoc);
+        }
+        if (!isDraft) {
+            if (policy.getInsurerName() == null || policy.getInsurerName().isBlank()) {
+                throw new IllegalArgumentException("Approved insurer selection is mandatory. Default insurer assignment is prohibited.");
+            }
+            if (policy.getCoverageType() == null || policy.getCoverageType().isBlank()) {
+                throw new IllegalArgumentException("Coverage type is mandatory.");
+            }
+            if (policy.getEffectiveDate() == null || policy.getEffectiveDate().isBlank() ||
+                policy.getExpiryDate() == null || policy.getExpiryDate().isBlank()) {
+                throw new IllegalArgumentException("Effective date and expiry date are mandatory.");
+            }
+            if (policy.getInsuredAmount() <= 0) {
+                throw new IllegalArgumentException("Insured amount must be greater than zero.");
+            }
+            if (policy.getPremium() <= 0) {
+                throw new IllegalArgumentException("Policy premium must be greater than zero.");
+            }
+        } else {
+            if (policy.getCoverageType() == null || policy.getCoverageType().isBlank()) {
+                policy.setCoverageType("Fire & Allied Perils");
             }
         }
 
-        // Validate policy BEFORE saving attached documents to prevent orphan records (Audit Finding 24)
-        validationService.validatePolicyForActivation(policy);
+        // Sync kept + newly uploaded documents in DMS (and validate for non-draft submission)
+        String linkedCollateralId = collateral != null ? collateral.getId() : null;
+        List<OwnershipDocument> syncedDocs = syncEntityDraftDocuments(
+                "Insurance Policy",
+                policy.getId(),
+                linkedCollateralId,
+                documents,
+                "Insurance Policy Schedule",
+                userId,
+                policy.getExpiryDate(),
+                "Attached during policy registration",
+                isEditingDraft);
+        policy.setDocuments(new ArrayList<>(syncedDocs));
 
-        // Save attached documents in DMS only after validation succeeds
-        List<OwnershipDocument> savedDocs = saveAttachedDocuments(documents, "Insurance Policy", policy.getId(), collateral.getId(),
-                "Insurance Policy Schedule", userId, policy.getExpiryDate(), "Attached during policy registration");
+        if (!isDraft) {
+            validationService.validatePolicyForActivation(policy);
+            policy.setDraftPayloadJson(null);
+            policy.setStatus("Pending Approval");
+        } else {
+            policy.setStatus("Draft");
+        }
 
-        policy.setStatus("Pending Approval");
         policy.setRecordStat("U");
         policy.setAuthStat("U");
         policy.setVersion(1);
         policy.setMakerId(userId);
         policy.setMakerDtStamp(LocalDateTime.now().toString());
+
+        if (isDraft) {
+            String draftEvent = String.format(Locale.ROOT,
+                    "[{\"event\":\"DRAFT_SAVED\",\"version\":1,\"status\":\"Draft\",\"makerId\":\"%s\",\"timestamp\":\"%s\"}]",
+                    safe(userId), LocalDateTime.now().toString());
+            policy.setHistoryJson(draftEvent);
+            insurancePolicyRepository.save(policy);
+            if (policyCollateralAllocationService != null && collateral != null && policy.getInsuredAmount() > 0) {
+                policyCollateralAllocationService.validateAndSaveAllocations(policy);
+            }
+            logAudit(userId, "CRO", "SAVE_POLICY_DRAFT", "Insurance Policy", policy.getId(), "Status",
+                    isEditingDraft ? "Draft" : "None", "Draft", "Saved policy draft: " + policy.getPolicyNumber());
+            Map<String, Object> result = new HashMap<>();
+            result.put("success", true);
+            result.put("submissionType", "DRAFT");
+            result.put("policy", policy);
+            result.put("documents", syncedDocs);
+            result.put("message", "Insurance policy saved as Draft.");
+            return result;
+        }
 
         String initialHistory = String.format(Locale.ROOT,
                 "[{\"event\":\"REGISTRATION\",\"version\":1,\"status\":\"Pending Approval\",\"insuredAmount\":%.2f,\"premium\":%.2f,\"insurerName\":\"%s\",\"coverageType\":\"%s\",\"effectiveDate\":\"%s\",\"expiryDate\":\"%s\",\"makerId\":\"%s\",\"timestamp\":\"%s\"}]",
@@ -5410,6 +5514,7 @@ public class CimsService {
         Map<String, Object> result = new HashMap<>();
         result.put("success", true);
         result.put("policy", policy);
+        result.put("documents", syncedDocs);
         result.put("workflowTaskId", wfResult.getWorkflowTaskId());
         result.put("message", "Insurance policy " + policy.getPolicyNumber() + " registered and submitted for approval.");
         return result;
@@ -5473,6 +5578,12 @@ public class CimsService {
             col = collateralRepository.findById(policy.getCollateralId())
                     .or(() -> collateralRepository.findByCode(policy.getCollateralId()))
                     .orElseThrow(() -> new IllegalArgumentException("Collateral not found: " + policy.getCollateralId()));
+
+            if (!isApprovedCollateralRecord(col) || "Released".equalsIgnoreCase(col.getStatus())) {
+                throw new IllegalArgumentException("Only fully approved collaterals can be linked to an insurance policy. Collateral "
+                        + (col.getCode() != null ? col.getCode() : col.getId())
+                        + " is currently '" + col.getStatus() + "' (authStat=" + col.getAuthStat() + ").");
+            }
 
             policy.setCollateralId(col.getId());
             if (policy.getCustomerId() == null || policy.getCustomerId().isBlank()) {
@@ -5580,14 +5691,16 @@ public class CimsService {
             }
         }
 
-        // Resolve configured approver role
+        // Resolve configured approver role using proper branch -> district resolution
         String colSegment = col != null ? col.getOwningSegment() : "Corporate Banking";
-        String colBranch = col != null ? col.getBranch() : "Addis Ababa Main Branch";
+        String colBranch = col != null ? col.getBranch() : (actor != null ? actor.getBranch() : "Bole Special Branch");
+        String colDistrict = (col != null && col.getDistrict() != null && !col.getDistrict().isBlank())
+                ? col.getDistrict() : resolveDistrictForBranchName(colBranch);
         String approverRole = roleHierarchyService.resolveExceptionApproverRole(
                 request.getExceptionType(),
                 colSegment,
                 colBranch,
-                colBranch
+                colDistrict
         );
 
         // Create official CimsException record
@@ -5604,6 +5717,9 @@ public class CimsService {
             exc.setCollateralId(request.getCollateralId());
         }
         exc.setCustomerId(resolvedCustomerId);
+        exc.setBranch(colBranch);
+        exc.setDistrict(colDistrict);
+        exc.setBusinessSegment(colSegment);
         exc.setSeverity(request.getSeverity() != null && !request.getSeverity().isBlank() ? request.getSeverity() : "High");
         exc.setDescription("User-initiated exception: " + request.getFailedRequirement() + ". Justification: " + request.getReason().trim());
         exc.setStatus("Pending Exception Approval");
@@ -5657,10 +5773,10 @@ public class CimsService {
             payloadJson = objectMapper.writeValueAsString(diffMap);
         } catch (Exception ignored) {}
 
-        WorkflowActionResultDto wfResult = workflowExecutionService.submitToWorkflow(
-                "CimsException", exc.getId(), "APPROVE_EXCEPTION", userId,
+        WorkflowActionResultDto wfResult = workflowExecutionService.submitExceptionToWorkflow(
+                exc, resolvedEntityType, resolvedEntityId, userId,
                 "Exception approval requested for " + request.getFailedRequirement() + " by Maker " + userId,
-                payloadJson, approverRole);
+                payloadJson, "APPROVE_EXCEPTION");
 
         // Audit Log
         logAudit(userId, "MAKER", "USER_EXCEPTION_REQUEST_SUBMITTED", "CimsException", exc.getId(),
@@ -5681,6 +5797,86 @@ public class CimsService {
         resp.put("approverRole", approverRole);
         resp.put("message", "Exception request for '" + request.getFailedRequirement() + "' submitted to " + approverRole + " for approval.");
         return resp;
+    }
+
+    /**
+     * Synchronizes kept and newly uploaded DMS documents for a draft or newly submitted registration.
+     * Existing documents matching kept IDs are preserved; removed draft documents are deleted; new
+     * uploads carrying binary content or DMS references are stored cleanly.
+     */
+    private List<OwnershipDocument> syncEntityDraftDocuments(
+            String entityType,
+            String entityId,
+            String collateralId,
+            List<Map<String, Object>> incomingDocs,
+            String defaultDocType,
+            String userId,
+            String defaultExpiryDate,
+            String defaultRemarks,
+            boolean isEditingDraft) {
+        List<OwnershipDocument> existingDocs = isEditingDraft
+                ? ownershipDocumentRepository.findByEntityId(entityId)
+                : List.of();
+        Map<String, OwnershipDocument> existingById = new LinkedHashMap<>();
+        for (OwnershipDocument d : existingDocs) {
+            if (d.getId() != null) {
+                existingById.put(d.getId(), d);
+            }
+        }
+
+        List<OwnershipDocument> keptDocs = new ArrayList<>();
+        Set<String> keptIds = new HashSet<>();
+        List<Map<String, Object>> newUploads = new ArrayList<>();
+
+        if (incomingDocs != null) {
+            for (Map<String, Object> docMap : incomingDocs) {
+                Object rawId = docMap.get("id");
+                String docId = rawId != null ? rawId.toString().trim() : "";
+                if (!docId.isBlank() && existingById.containsKey(docId)) {
+                    OwnershipDocument existing = existingById.get(docId);
+                    String name = (String) docMap.get("name");
+                    if (name != null && !name.isBlank()) existing.setName(name);
+                    String type = (String) docMap.get("type");
+                    if (type != null && !type.isBlank()) existing.setType(type);
+                    String expiryDate = (String) docMap.get("expiryDate");
+                    if (expiryDate != null) existing.setExpiryDate(expiryDate);
+                    String remarks = (String) docMap.get("remarks");
+                    if (remarks != null) existing.setRemarks(remarks);
+                    if (collateralId != null && (existing.getCollateralId() == null || existing.getCollateralId().isBlank())) {
+                        existing.setCollateralId(collateralId);
+                    }
+                    keptDocs.add(ownershipDocumentRepository.save(existing));
+                    keptIds.add(docId);
+                } else {
+                    Object content = docMap.getOrDefault("fileContent", docMap.get("fileData"));
+                    Object fileName = docMap.get("fileName");
+                    Object dmsRef = docMap.get("dmsRef");
+                    if ((content != null && !content.toString().isBlank())
+                            || (dmsRef != null && !dmsRef.toString().isBlank())
+                            || (fileName != null && !fileName.toString().isBlank())) {
+                        newUploads.add(docMap);
+                    }
+                }
+            }
+        }
+
+        if (isEditingDraft && !existingDocs.isEmpty()) {
+            List<OwnershipDocument> removed = existingDocs.stream()
+                    .filter(d -> d.getId() != null && !keptIds.contains(d.getId()))
+                    .toList();
+            if (!removed.isEmpty()) {
+                ownershipDocumentRepository.deleteAllInBatch(removed);
+            }
+        }
+
+        List<OwnershipDocument> savedNew = newUploads.isEmpty()
+                ? Collections.emptyList()
+                : saveAttachedDocuments(newUploads, entityType, entityId, collateralId,
+                        defaultDocType, userId, defaultExpiryDate, defaultRemarks);
+
+        List<OwnershipDocument> allSynced = new ArrayList<>(keptDocs);
+        allSynced.addAll(savedNew);
+        return allSynced;
     }
 
     public List<OwnershipDocument> saveAttachedDocuments(

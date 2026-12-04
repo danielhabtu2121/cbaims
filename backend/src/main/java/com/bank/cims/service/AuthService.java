@@ -392,11 +392,13 @@ public class AuthService {
         m.put("name", u.getFullName());
         m.put("email", u.getEmail());
         m.put("phone", u.getPhone());
-        m.put("role", u.getRole());
-        m.put("roleName", roleDisplayName(u.getRole()));
+        String normRole = RoleHierarchyService.canonicalRole(u.getRole());
+        m.put("role", normRole);
+        m.put("roleName", roleDisplayName(normRole));
         m.put("branch", u.getBranch());
         m.put("segment", u.getSegment());
-        m.put("district", u.getDistrict());
+        m.put("district", u.getDistrictId() != null && !u.getDistrictId().isBlank() ? u.getDistrictId() : u.getDistrict());
+        m.put("districtName", u.getDistrict());
         m.put("active", u.isActive());
         m.put("passwordExpired", u.isPasswordExpired());
         m.put("passwordExpiryDate", u.getPasswordExpiryDate() != null ? u.getPasswordExpiryDate().toString() : null);
@@ -406,12 +408,13 @@ public class AuthService {
             if (u.getBranch() != null && !u.getBranch().isBlank()) {
                 branchCode = branchRepository.findFirstByNameIgnoreCase(u.getBranch())
                         .or(() -> branchRepository.findFirstByCodeIgnoreCase(u.getBranch()))
+                        .filter(b -> !"DistrictOffice".equalsIgnoreCase(b.getType()))
                         .map(b -> b.getCode())
                         .orElse(null);
             }
         } catch (Exception ignored) { }
         m.put("branchCode", branchCode);
-        m.put("isAdmin", u.getRole() != null && (u.getRole().toUpperCase(Locale.ROOT).contains("SYSADMIN") || u.getRole().equalsIgnoreCase("ADMIN") || u.getRole().toUpperCase(Locale.ROOT).endsWith("_ADMIN")));
+        m.put("isAdmin", normRole.contains("SYSADMIN") || normRole.equals("ADMIN") || normRole.endsWith("_ADMIN"));
 
         // Authoritative scope resolved from persisted assignment, not from the client.
         AuthorizationScopeService.Scope scope = authorizationScopeService.resolve(u);
@@ -423,7 +426,10 @@ public class AuthService {
         m.put("scopeRestricted", scope.isRestricted());
 
         try {
-            List<RolePermission> perms = rolePermissionRepository.findByRoleCodeIgnoreCase(u.getRole());
+            List<RolePermission> perms = rolePermissionRepository.findByRoleCodeIgnoreCase(normRole);
+            if (perms.isEmpty() && u.getRole() != null && !u.getRole().equalsIgnoreCase(normRole)) {
+                perms = rolePermissionRepository.findByRoleCodeIgnoreCase(u.getRole());
+            }
             m.put("permissions", perms.stream().filter(RolePermission::isActive).toList());
         } catch (Exception ignored) {
             m.put("permissions", List.of());
@@ -443,19 +449,15 @@ public class AuthService {
 
     private String roleDisplayName(String role) {
         if (role == null) return "Bank User";
-        return switch (role.toUpperCase(Locale.ROOT)) {
+        return switch (RoleHierarchyService.canonicalRole(role)) {
             case "SYSADMIN" -> "System Administrator";
-            case "EXEC" -> "Executive Director / VP";
-            case "SRMGMT" -> "Senior Management";
-            case "HODEPT" -> "Head Office Department Head";
+            case "EXEC" -> "Executive Management";
+            case "SRMGMT" -> "Senior Management (District)";
+            case "HODEPT" -> "Head Office Department";
             case "DISTDIR" -> "District Director";
             case "BRMGR" -> "Branch Manager";
-            case "BRO" -> "Branch Relationship Officer";
-            case "CRO" -> "Corporate Relationship Officer";
-            case "SRM" -> "Senior Relationship Manager";
-            case "BRM" -> "Branch Relationship Manager";
-            case "RO" -> "Relationship Officer";
-            case "CRM" -> "Customer Relationship Manager";
+            case "RO" -> "Relationship Officer (Maker)";
+            case "RM" -> "Relationship Manager (Checker)";
             case "MGRCOLLDOC" -> "Manager Collateral & Documentation";
             case "COLLDOCOFF" -> "Collateral & Documentation Officer";
             case "RISK" -> "Risk Management Officer";

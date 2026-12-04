@@ -3,10 +3,20 @@ package com.bank.cims;
 import com.bank.cims.dto.DashboardChartDataDto;
 import com.bank.cims.dto.DashboardPortfolioRowDto;
 import com.bank.cims.dto.DashboardSummaryDto;
+import com.bank.cims.model.Branch;
+import com.bank.cims.model.Collateral;
+import com.bank.cims.model.OrganizationalUnit;
+import com.bank.cims.model.User;
+import com.bank.cims.repository.BranchRepository;
+import com.bank.cims.repository.CollateralRepository;
+import com.bank.cims.repository.OrganizationalUnitRepository;
+import com.bank.cims.repository.UserRepository;
 import com.bank.cims.service.DashboardService;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.util.List;
@@ -14,10 +24,83 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.*;
 
 @SpringBootTest
+@Transactional
 public class DashboardAuthorizationIntegrationTest {
 
     @Autowired
     private DashboardService dashboardService;
+
+    @Autowired
+    private UserRepository userRepository;
+
+    @Autowired
+    private BranchRepository branchRepository;
+
+    @Autowired
+    private OrganizationalUnitRepository organizationalUnitRepository;
+
+    @Autowired
+    private CollateralRepository collateralRepository;
+
+    @BeforeEach
+    void setupScopeFixtures() {
+        OrganizationalUnit eastDist = organizationalUnitRepository.findById("org-dist-aa-east").orElseGet(OrganizationalUnit::new);
+        eastDist.setId("org-dist-aa-east");
+        eastDist.setCode("DIST-AA-EAST");
+        eastDist.setName("Addis Ababa East District");
+        eastDist.setUnitType("DISTRICT");
+        eastDist.setParentId("org-ho");
+        eastDist.setActive(true);
+        organizationalUnitRepository.save(eastDist);
+
+        Branch bole = branchRepository.findById("brn-bole").orElseGet(Branch::new);
+        bole.setId("brn-bole");
+        bole.setCode("BR-BOLE");
+        bole.setName("Bole Special Branch");
+        bole.setType("Branch");
+        bole.setParentDistrictId("org-dist-aa-east");
+        bole.setCanonicalDistrictId("org-dist-aa-east");
+        bole.setActive(true);
+        branchRepository.save(bole);
+
+        seedAuthUser("usr-exec", "exec_user", "EXEC", "Head Office", null, "Corporate Banking",
+                "[\"Corporate Banking\",\"Retail Banking\",\"MSME Banking\",\"Interest-Free Banking (IFB)\"]");
+        seedAuthUser("usr-hodept", "hodept_user", "HODEPT", "Head Office", null, "Corporate Banking",
+                "[\"Corporate Banking\"]");
+        seedAuthUser("usr-distdir", "distdir_user", "DISTDIR", "Head Office", "Addis Ababa East District", "Corporate Banking",
+                "[\"Corporate Banking\",\"Retail Banking\"]");
+        seedAuthUser("usr-brmgr", "brmgr_user", "BRMGR", "Bole Special Branch", "Addis Ababa East District", "Corporate Banking",
+                "[\"Corporate Banking\"]");
+
+        Collateral col = new Collateral();
+        col.setId("col-dash-auth-1");
+        col.setCode("COL-DA-01");
+        col.setDescription("Dashboard Scope Collateral");
+        col.setBranch("Bole Special Branch");
+        col.setDistrict("Addis Ababa East District");
+        col.setOwningSegment("Corporate Banking");
+        col.setCategory("Immovable Properties");
+        col.setType("Commercial Building");
+        col.setValuationAmount(5_000_000.0);
+        col.setStatus("Active");
+        collateralRepository.save(col);
+    }
+
+    private void seedAuthUser(String id, String username, String role, String branch, String district, String segment, String segmentIds) {
+        User u = userRepository.findById(id).orElseGet(User::new);
+        u.setId(id);
+        u.setUsername(username);
+        u.setPassword("password123");
+        u.setFullName(username);
+        u.setRole(role);
+        u.setBranch(branch);
+        u.setDistrict(district);
+        if (district != null) u.setDistrictId("org-dist-aa-east");
+        u.setSegment(segment);
+        u.setSegmentIds(segmentIds);
+        u.setActive(true);
+        userRepository.save(u);
+    }
 
     @Test
     public void testExecutiveHasBankWideScope() {
@@ -36,20 +119,27 @@ public class DashboardAuthorizationIntegrationTest {
 
     @Test
     public void testHeadOfficeDepartmentIsLockedToAssignedSegment() {
-        // HODEPT user assigned to Corporate Banking
-        DashboardService.ResolvedScope scope = dashboardService.resolveUserScope("usr-hodept", "Retail Banking", null, null);
+        // HODEPT user assigned to Corporate Banking cannot override to Retail Banking
+        assertThrows(IllegalArgumentException.class, () ->
+                dashboardService.resolveUserScope("usr-hodept", "Retail Banking", null, null)
+        );
+
+        DashboardService.ResolvedScope scope = dashboardService.resolveUserScope("usr-hodept", null, null, null);
         assertEquals("SEGMENT", scope.scopeLevel);
         assertTrue(scope.lockedSegment);
-        // Unauthorized segment 'Retail Banking' requested by HODEPT must be clamped to authorized segment
         assertEquals("Corporate Banking", scope.effectiveSegment);
 
-        DashboardSummaryDto summary = dashboardService.getSummary("usr-hodept", "Retail Banking", null, null, null, null, null);
+        DashboardSummaryDto summary = dashboardService.getSummary("usr-hodept", null, null, null, null, null, null);
         assertEquals("Corporate Banking", summary.getScopeBanner().getSegment());
     }
 
     @Test
     public void testDistrictDirectorIsLockedToDistrict() {
-        DashboardService.ResolvedScope scope = dashboardService.resolveUserScope("usr-distdir", null, "Hawassa District", null);
+        assertThrows(IllegalArgumentException.class, () ->
+                dashboardService.resolveUserScope("usr-distdir", null, "Hawassa District", null)
+        );
+
+        DashboardService.ResolvedScope scope = dashboardService.resolveUserScope("usr-distdir", null, null, null);
         assertEquals("DISTRICT", scope.scopeLevel);
         assertTrue(scope.lockedDistrict);
         assertEquals("Addis Ababa East District", scope.effectiveDistrict);
@@ -57,7 +147,11 @@ public class DashboardAuthorizationIntegrationTest {
 
     @Test
     public void testBranchManagerIsLockedToBranch() {
-        DashboardService.ResolvedScope scope = dashboardService.resolveUserScope("usr-brmgr", null, null, "Merkato Branch");
+        assertThrows(IllegalArgumentException.class, () ->
+                dashboardService.resolveUserScope("usr-brmgr", null, null, "Merkato Branch")
+        );
+
+        DashboardService.ResolvedScope scope = dashboardService.resolveUserScope("usr-brmgr", null, null, null);
         assertEquals("BRANCH", scope.scopeLevel);
         assertTrue(scope.lockedBranch);
         assertEquals("Bole Special Branch", scope.effectiveBranch);

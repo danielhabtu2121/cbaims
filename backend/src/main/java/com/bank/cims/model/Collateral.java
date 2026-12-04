@@ -139,7 +139,7 @@ public class Collateral {
     private String collateralRank = "1st";
 
     @Column(name = "is_first_degree_internal")
-    private boolean isFirstDegreeInternal = true;
+    private boolean isFirstDegreeInternal = false;
 
     @Column(name = "first_degree_collateral_id")
     private String firstDegreeCollateralId;
@@ -557,6 +557,9 @@ public class Collateral {
 
     @Column(name = "enrichment_status", length = 64)
     private String enrichmentStatus = "NOT_APPLICABLE";
+
+    @Column(name = "draft_payload_json", columnDefinition = "TEXT")
+    private String draftPayloadJson;
 
     @OneToMany(cascade = CascadeType.ALL, orphanRemoval = true)
     @JoinColumn(name = "collateral_id")
@@ -1018,4 +1021,7 @@ public class Collateral {
 
     public String getEnrichmentStatus() { return enrichmentStatus; }
     public void setEnrichmentStatus(String enrichmentStatus) { this.enrichmentStatus = enrichmentStatus; }
+
+    public String getDraftPayloadJson() { return draftPayloadJson; }
+    public void setDraftPayloadJson(String draftPayloadJson) { this.draftPayloadJson = draftPayloadJson; }
 }

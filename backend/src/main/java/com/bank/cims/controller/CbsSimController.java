@@ -10,8 +10,11 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 
@@ -35,6 +38,9 @@ public class CbsSimController {
     @Autowired
     private CbsSyncLogRepository cbsSyncLogRepository;
 
+    @Autowired(required = false)
+    private BranchRepository branchRepository;
+
     @Autowired
     private CbsSyncService cbsSyncService;
 
@@ -54,13 +60,40 @@ public class CbsSimController {
     }
 
     // --- CBS Customers ---
+    @GetMapping("/cbs-sim/branches")
+    public List<Branch> getSimulatorBranches() {
+        if (branchRepository == null) {
+            return List.of();
+        }
+        Map<String, Branch> deduplicated = new LinkedHashMap<>();
+        List<Branch> sorted = branchRepository.findAll().stream()
+                .filter(Branch::isActive)
+                .filter(b -> b.getType() == null || !"DistrictOffice".equalsIgnoreCase(b.getType().trim()))
+                .filter(b -> b.getName() != null && !b.getName().isBlank())
+                .sorted(Comparator
+                        .comparing((Branch b) -> b.getCanonicalDistrictId() != null && !b.getCanonicalDistrictId().isBlank() ? 0 : 1)
+                        .thenComparing(b -> b.getName().trim(), String.CASE_INSENSITIVE_ORDER)
+                        .thenComparing(b -> b.getCode() != null ? b.getCode() : ""))
+                .toList();
+        for (Branch branch : sorted) {
+            deduplicated.putIfAbsent(branch.getName().trim().toLowerCase(Locale.ROOT), branch);
+        }
+        return new ArrayList<>(deduplicated.values());
+    }
+
     @GetMapping("/cbs-sim/customers")
     public ResponseEntity<List<CbsCustomer>> getCbsCustomers() {
         return ResponseEntity.ok(cbsCustomerRepository.findAll());
     }
 
+    public ResponseEntity<?> saveCbsCustomer(CbsCustomer customer) {
+        return saveCbsCustomer(customer, false);
+    }
+
     @PostMapping("/cbs-sim/customers")
-    public ResponseEntity<?> saveCbsCustomer(@RequestBody CbsCustomer customer) {
+    public ResponseEntity<?> saveCbsCustomer(
+            @RequestBody CbsCustomer customer,
+            @RequestParam(required = false, defaultValue = "false") boolean autoSync) {
         if (customer.getCif() == null || customer.getCif().trim().isBlank()) {
             return ResponseEntity.badRequest().body(Map.of("error", "Customer CIF is required."));
         }
@@ -91,9 +124,17 @@ public class CbsSimController {
         if (customer.getCustomerStatus() == null || customer.getCustomerStatus().isBlank()) {
             customer.setCustomerStatus("Active");
         }
+        if (customer.getPhone() == null) {
+            customer.setPhone("");
+        }
 
         customer.setSyncStatus("Not Synced");
-        return ResponseEntity.ok(cbsCustomerRepository.save(customer));
+        CbsCustomer saved = cbsCustomerRepository.save(customer);
+        if (autoSync) {
+            cbsSyncService.syncCustomerFromCbs(saved.getCif(), currentActorUsername(), true);
+            saved = cbsCustomerRepository.findById(saved.getId()).orElse(saved);
+        }
+        return ResponseEntity.ok(saved);
     }
 
     // --- CBS Facilities ---
@@ -102,8 +143,14 @@ public class CbsSimController {
         return ResponseEntity.ok(cbsFacilityRepository.findAll());
     }
 
+    public ResponseEntity<?> saveCbsFacility(CbsFacility facility) {
+        return saveCbsFacility(facility, false);
+    }
+
     @PostMapping("/cbs-sim/facilities")
-    public ResponseEntity<?> saveCbsFacility(@RequestBody CbsFacility facility) {
+    public ResponseEntity<?> saveCbsFacility(
+            @RequestBody CbsFacility facility,
+            @RequestParam(required = false, defaultValue = "false") boolean autoSync) {
         if (facility.getCustomerCif() == null || facility.getCustomerCif().trim().isBlank()) {
             return ResponseEntity.badRequest().body(Map.of("error", "Customer CIF is required for facility."));
         }
@@ -141,12 +188,9 @@ public class CbsSimController {
         if (facility.getFacilityType() == null || facility.getFacilityType().isBlank()) {
             facility.setFacilityType("Term Loan");
         }
-        if (facility.getBusinessSegment() == null || facility.getBusinessSegment().isBlank()) {
-            facility.setBusinessSegment("Corporate Banking");
-        }
-        if (facility.getBranch() == null || facility.getBranch().isBlank()) {
-            facility.setBranch("Main Branch");
-        }
+        String[] resolvedOrg = resolveInheritedOrg(facility.getCustomerCif(), facility.getBranch(), facility.getBusinessSegment());
+        facility.setBranch(resolvedOrg[0]);
+        facility.setBusinessSegment(resolvedOrg[1]);
         if (facility.getLineStartDate() == null || facility.getLineStartDate().isBlank()) {
             facility.setLineStartDate("2026-01-01");
         }
@@ -159,7 +203,12 @@ public class CbsSimController {
 
         facility.setAvailableAmount(Math.max(0, facility.getApprovedLimit() - facility.getOutstandingAmount()));
         facility.setSyncStatus("Not Synced");
-        return ResponseEntity.ok(cbsFacilityRepository.save(facility));
+        CbsFacility saved = cbsFacilityRepository.save(facility);
+        if (autoSync) {
+            cbsSyncService.syncFacilityFromCbs(saved.getLoanRefNo(), currentActorUsername(), true);
+            saved = cbsFacilityRepository.findById(saved.getId()).orElse(saved);
+        }
+        return ResponseEntity.ok(saved);
     }
 
     // --- CBS Collaterals ---
@@ -168,8 +217,14 @@ public class CbsSimController {
         return ResponseEntity.ok(cbsCollateralRepository.findAll());
     }
 
+    public ResponseEntity<?> saveCbsCollateral(CbsCollateral collateral) {
+        return saveCbsCollateral(collateral, false);
+    }
+
     @PostMapping("/cbs-sim/collaterals")
-    public ResponseEntity<?> saveCbsCollateral(@RequestBody CbsCollateral collateral) {
+    public ResponseEntity<?> saveCbsCollateral(
+            @RequestBody CbsCollateral collateral,
+            @RequestParam(required = false, defaultValue = "false") boolean autoSync) {
         if (collateral.getCustomerCif() == null || collateral.getCustomerCif().trim().isBlank()) {
             return ResponseEntity.badRequest().body(Map.of("error", "Customer CIF is required for collateral."));
         }
@@ -216,12 +271,9 @@ public class CbsSimController {
         if (collateral.getCurrency() == null || collateral.getCurrency().isBlank()) {
             collateral.setCurrency("ETB");
         }
-        if (collateral.getBusinessSegment() == null || collateral.getBusinessSegment().isBlank()) {
-            collateral.setBusinessSegment("Corporate Banking");
-        }
-        if (collateral.getBranch() == null || collateral.getBranch().isBlank()) {
-            collateral.setBranch("Main Branch");
-        }
+        String[] resolvedOrg = resolveInheritedOrg(collateral.getCustomerCif(), collateral.getBranch(), collateral.getBusinessSegment());
+        collateral.setBranch(resolvedOrg[0]);
+        collateral.setBusinessSegment(resolvedOrg[1]);
         if (collateral.getStartDate() == null || collateral.getStartDate().isBlank()) {
             collateral.setStartDate("2026-01-01");
         }
@@ -231,7 +283,27 @@ public class CbsSimController {
 
         collateral.setLimitContribution(collateral.getCollateralValue() * (1.0 - (collateral.getHaircut() / 100.0)));
         collateral.setSyncStatus("Not Synced");
-        return ResponseEntity.ok(cbsCollateralRepository.save(collateral));
+        CbsCollateral saved = cbsCollateralRepository.save(collateral);
+        if (autoSync) {
+            cbsSyncService.syncCollateralFromCbs(saved.getCollateralCode(), currentActorUsername(), true);
+            saved = cbsCollateralRepository.findById(saved.getId()).orElse(saved);
+        }
+        return ResponseEntity.ok(saved);
+    }
+
+    private String[] resolveInheritedOrg(String customerCif, String rawBranch, String rawSegment) {
+        CbsCustomer matched = (customerCif != null && !customerCif.isBlank())
+                ? cbsCustomerRepository.findByCifIgnoreCase(customerCif.trim()).orElse(null)
+                : null;
+        String resolvedBranch = (rawBranch != null && !rawBranch.isBlank()) ? rawBranch.trim()
+                : (matched != null && matched.getBranch() != null && !matched.getBranch().isBlank()
+                ? matched.getBranch()
+                : "Main Branch");
+        String resolvedSegment = (rawSegment != null && !rawSegment.isBlank()) ? rawSegment.trim()
+                : (matched != null && matched.getBusinessSegment() != null && !matched.getBusinessSegment().isBlank()
+                ? matched.getBusinessSegment()
+                : "Corporate Banking");
+        return new String[]{resolvedBranch, resolvedSegment};
     }
 
     // --- CBS Linkages ---
@@ -256,20 +328,26 @@ public class CbsSimController {
     }
 
     // --- Sync Engine Endpoints (Forward to Authoritative CbsSyncService) ---
+    public ResponseEntity<?> syncEntity(String entityType, String id, String userId) {
+        return syncEntity(entityType, id, userId, null);
+    }
+
     @PostMapping("/cbs-integration/sync/{entityType}/{id}")
     public ResponseEntity<?> syncEntity(
             @PathVariable String entityType,
             @PathVariable String id,
-            @RequestParam(required = false) String userId) {
+            @RequestParam(required = false) String userId,
+            @RequestParam(required = false) String source) {
         userId = currentActorUsername();
+        boolean forceSimulator = "SIMULATOR".equalsIgnoreCase(source);
 
         try {
             if ("Customer".equalsIgnoreCase(entityType)) {
-                return ResponseEntity.ok(cbsSyncService.syncCustomerFromCbs(id, userId));
+                return ResponseEntity.ok(cbsSyncService.syncCustomerFromCbs(id, userId, forceSimulator));
             } else if ("Facility".equalsIgnoreCase(entityType) || "Loan".equalsIgnoreCase(entityType)) {
-                return ResponseEntity.ok(cbsSyncService.syncFacilityFromCbs(id, userId));
+                return ResponseEntity.ok(cbsSyncService.syncFacilityFromCbs(id, userId, forceSimulator));
             } else if ("Collateral".equalsIgnoreCase(entityType)) {
-                return ResponseEntity.ok(cbsSyncService.syncCollateralFromCbs(id, userId));
+                return ResponseEntity.ok(cbsSyncService.syncCollateralFromCbs(id, userId, forceSimulator));
             }
             return ResponseEntity.badRequest().body(Map.of("success", false, "message", "Unknown entity type: " + entityType));
         } catch (Exception e) {
@@ -277,11 +355,18 @@ public class CbsSimController {
         }
     }
 
+    public ResponseEntity<?> syncAll(String userId) {
+        return syncAll(userId, null);
+    }
+
     @PostMapping("/cbs-integration/sync-all")
-    public ResponseEntity<?> syncAll(@RequestParam(required = false) String userId) {
+    public ResponseEntity<?> syncAll(
+            @RequestParam(required = false) String userId,
+            @RequestParam(required = false) String source) {
         userId = currentActorUsername();
+        boolean forceSimulator = "SIMULATOR".equalsIgnoreCase(source);
         try {
-            return ResponseEntity.ok(cbsSyncService.syncAllFromCbs(userId));
+            return ResponseEntity.ok(cbsSyncService.syncAllFromCbs(userId, forceSimulator));
         } catch (Exception e) {
             return buildErrorResponse(e);
         }

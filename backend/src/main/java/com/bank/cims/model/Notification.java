@@ -96,7 +96,13 @@ public class Notification {
     public String getSentAt() { return sentAt; }
     public void setSentAt(String sentAt) { this.sentAt = sentAt; }
     public String getErrorMessage() { return errorMessage; }
-    public void setErrorMessage(String errorMessage) { this.errorMessage = errorMessage; }
+    public void setErrorMessage(String errorMessage) {
+        if (errorMessage != null && errorMessage.length() > 255) {
+            this.errorMessage = errorMessage.substring(0, 252) + "...";
+        } else {
+            this.errorMessage = errorMessage;
+        }
+    }
     public int getRetryCount() { return retryCount; }
     public void setRetryCount(int retryCount) { this.retryCount = retryCount; }
     public String getChannelProvider() { return channelProvider; }

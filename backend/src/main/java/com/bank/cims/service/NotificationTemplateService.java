@@ -16,7 +16,6 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 @Service
-@Transactional
 public class NotificationTemplateService {
     private static final Logger log = LoggerFactory.getLogger(NotificationTemplateService.class);
 
@@ -129,6 +128,12 @@ public class NotificationTemplateService {
             resolveCollateralContext(entityId, resolved, today);
         } else if ("customer".equals(normType)) {
             resolveCustomerContext(entityId, resolved);
+        } else if ("districthierarchy".equals(normType) || "district".equals(normType)) {
+            resolved.putIfAbsent("District Name", entityId);
+            resolved.putIfAbsent("district name", entityId);
+            resolved.putIfAbsent("District", entityId);
+            resolved.putIfAbsent("Report Date", today.toString());
+            resolved.putIfAbsent("report date", today.toString());
         }
 
         return resolved;
@@ -492,6 +497,7 @@ public class NotificationTemplateService {
         return repository.findAll();
     }
 
+    @Transactional
     public NotificationTemplate saveTemplate(NotificationTemplate t, String userId) {
         if (t == null || t.getName() == null || t.getName().isBlank()) {
             throw new IllegalArgumentException("Template name is mandatory.");

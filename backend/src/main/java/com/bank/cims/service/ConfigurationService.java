@@ -111,11 +111,26 @@ public class ConfigurationService {
             collateralTaxonomyRepository.saveAll(taxonomies);
         }
 
+        String defaultEncodedPwd = new org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder().encode("password123");
+
+        if (userRepository != null && userRepository.findByUsername("rm_user").isEmpty()) {
+            User rm = new User();
+            rm.setId("usr-rm");
+            rm.setUsername("rm_user");
+            rm.setPassword(defaultEncodedPwd);
+            rm.setFullName("Relationship Manager");
+            rm.setRole("RM");
+            rm.setBranch("Head Office");
+            rm.setSegment("Corporate Banking");
+            rm.setActive(true);
+            userRepository.save(rm);
+        }
+
         if (userRepository != null && userRepository.findByUsername("brmgr_user").isEmpty()) {
             User brmgr = new User();
             brmgr.setId("usr-brmgr");
             brmgr.setUsername("brmgr_user");
-            brmgr.setPassword("$2a$10$wE3/bK9j.4L/kL6j7zWqIe7F7vU5N3h1wP4aK0uY9rI3bE6wP1vWy");
+            brmgr.setPassword(defaultEncodedPwd);
             brmgr.setFullName("Branch Manager");
             brmgr.setRole("BRMGR");
             brmgr.setBranch("Addis Ababa Main Branch");

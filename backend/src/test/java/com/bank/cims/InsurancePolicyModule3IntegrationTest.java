@@ -93,8 +93,8 @@ public class InsurancePolicyModule3IntegrationTest {
             checker.setId("brmgr_checker");
             checker.setUsername("brmgr_checker");
             checker.setPassword("password");
-            checker.setFullName("Branch Manager Checker");
-            checker.setRole("BRMGR");
+            checker.setFullName("Relationship Manager Checker");
+            checker.setRole("RM");
             checker.setBranch("Central Corporate Branch");
             checker.setSegment("Corporate Banking");
             checker.setActive(true);
@@ -283,7 +283,7 @@ public class InsurancePolicyModule3IntegrationTest {
         pol1.setExpiryDate(LocalDate.now().plusYears(1).toString());
 
         Map<String, Object> regRes = cimsService.registerInsurancePolicy(pol1, "cro_maker");
-        workflowExecutionService.approveWorkflowTask((String) regRes.get("workflowTaskId"), "brmgr_checker", "BRMGR", "Approve Pol 1");
+        workflowExecutionService.approveWorkflowTask((String) regRes.get("workflowTaskId"), "brmgr_checker", "RM", "Approve Pol 1");
 
         // Attempt second policy with same customer, collateral, and insurer
         InsurancePolicy pol2 = new InsurancePolicy();
@@ -331,7 +331,7 @@ public class InsurancePolicyModule3IntegrationTest {
         assertEquals("REGISTRATION_SUBMITTED", histList.get(0).getEventType());
 
         // 2. Checker Approval
-        WorkflowActionResultDto apr = workflowExecutionService.approveWorkflowTask(taskId, "brmgr_checker", "BRMGR", "Approved registration");
+        WorkflowActionResultDto apr = workflowExecutionService.approveWorkflowTask(taskId, "brmgr_checker", "RM", "Approved registration");
         assertTrue(apr.isSuccess());
 
         InsurancePolicy activePol = insurancePolicyRepository.findById(policy.getId()).orElseThrow();
@@ -351,7 +351,7 @@ public class InsurancePolicyModule3IntegrationTest {
         String amendTaskId = (String) amendRes.get("workflowTaskId");
 
         // Approve Amendment
-        workflowExecutionService.approveWorkflowTask(amendTaskId, "brmgr_checker", "BRMGR", "Approved higher coverage");
+        workflowExecutionService.approveWorkflowTask(amendTaskId, "brmgr_checker", "RM", "Approved higher coverage");
         InsurancePolicy amendedPol = insurancePolicyRepository.findById(policy.getId()).orElseThrow();
         assertEquals("Active", amendedPol.getStatus());
         assertEquals(2, amendedPol.getVersion());
@@ -371,7 +371,7 @@ public class InsurancePolicyModule3IntegrationTest {
         String newPolicyId = (String) renewRes.get("newPolicyId");
 
         // Approve Renewal
-        workflowExecutionService.approveWorkflowTask(renewTaskId, "brmgr_checker", "BRMGR", "Approved renewal");
+        workflowExecutionService.approveWorkflowTask(renewTaskId, "brmgr_checker", "RM", "Approved renewal");
 
         // Verify old policy is Renewed and new policy is Active
         InsurancePolicy oldPol = insurancePolicyRepository.findById(policy.getId()).orElseThrow();

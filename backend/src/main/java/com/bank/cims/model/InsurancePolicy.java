@@ -101,6 +101,9 @@ public class InsurancePolicy {
     @Column(name = "once_auth")
     private String onceAuth = "Y";
 
+    @Column(name = "draft_payload_json", columnDefinition = "TEXT")
+    private String draftPayloadJson;
+
     public InsurancePolicy() {}
 
     public InsurancePolicy(String id, String policyNumber, String insurerName, String effectiveDate, String expiryDate, double insuredAmount, double premium, String coverageType, String collateralId, String status, int version, String historyJson) {
@@ -182,6 +185,9 @@ public class InsurancePolicy {
     public void setLastReminderType(String lastReminderType) { this.lastReminderType = lastReminderType; }
     public String getOnceAuth() { return onceAuth; }
     public void setOnceAuth(String onceAuth) { this.onceAuth = onceAuth; }
+
+    public String getDraftPayloadJson() { return draftPayloadJson; }
+    public void setDraftPayloadJson(String draftPayloadJson) { this.draftPayloadJson = draftPayloadJson; }
 
     @Transient
     private java.util.List<OwnershipDocument> documents = new java.util.ArrayList<>();

@@ -4,6 +4,7 @@ import com.bank.cims.dto.*;
 import com.bank.cims.model.*;
 import com.bank.cims.repository.*;
 import com.bank.cims.service.CimsService;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -15,10 +16,14 @@ import java.util.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 @SpringBootTest
+@Transactional
 public class ExceptionManagementIntegrationTest {
 
     @Autowired
     private CimsService cimsService;
+
+    @Autowired
+    private UserRepository userRepository;
 
     @Autowired
     private CimsExceptionRepository cimsExceptionRepository;
@@ -52,6 +57,100 @@ public class ExceptionManagementIntegrationTest {
 
     @Autowired
     private CustomerRepository customerRepository;
+
+    @Autowired
+    private OwnershipDocumentRepository ownershipDocumentRepository;
+
+    @BeforeEach
+    void ensureExceptionTestUsers() {
+        seedExcUser("usr-cro", "cro_user", "RO", "Addis Ababa Main Branch");
+        seedExcUser("usr-rm", "rm_user", "RM", "Addis Ababa Main Branch");
+        seedExcUser("usr-brmgr", "brmgr_user", "BRMGR", "Addis Ababa Main Branch");
+        seedExcUser("usr-risk", "risk_user", "RISK", "Head Office");
+        seedExcUser("usr-exec", "exec_user", "EXEC", "Head Office");
+        seedExcUser("usr-auditor", "auditor_user", "AUDITOR", "Head Office");
+
+        if (customerRepository.findById("CUST-EXC-SEED").isEmpty()) {
+            Customer c = new Customer();
+            c.setId("CUST-EXC-SEED");
+            c.setCif("CIF-EXC-SEED");
+            c.setName("Seeded Exception Borrower PLC");
+            c.setCustomerType("Corporate");
+            c.setSegment("Corporate Banking");
+            c.setBranch("Addis Ababa Main Branch");
+            c.setStatus("Active");
+            c.setRecordStat("O");
+            c.setAuthStat("A");
+            customerRepository.save(c);
+        }
+        if (collateralRepository.findById("col-exc-seed").isEmpty()) {
+            Collateral col = new Collateral();
+            col.setId("col-exc-seed");
+            col.setCode("COL-EXC-SEED");
+            col.setCustomerId("CUST-EXC-SEED");
+            col.setCategory("Immovable Properties");
+            col.setType("Commercial/Residential/Mixed-use Buildings");
+            col.setValuationAmount(1_000_000.0);
+            col.setInsuredAmount(400_000.0);
+            col.setOwningSegment("Corporate Banking");
+            col.setBranch("Addis Ababa Main Branch");
+            col.setStatus("Active");
+            col.setRecordStat("O");
+            col.setAuthStat("A");
+            collateralRepository.save(col);
+        }
+        if (insurancePolicyRepository.findById("pol-exc-seed").isEmpty()) {
+            InsurancePolicy pol = new InsurancePolicy();
+            pol.setId("pol-exc-seed");
+            pol.setPolicyNumber("POL-EXC-SEED");
+            pol.setCollateralId("col-exc-seed");
+            pol.setCustomerId("CUST-EXC-SEED");
+            pol.setInsurerName("Nyala Insurance Company");
+            pol.setCoverageType("Fire and Lightning");
+            pol.setInsuredAmount(400_000.0);
+            pol.setPremium(12_000.0);
+            pol.setEffectiveDate(LocalDate.now().minusYears(2).toString());
+            pol.setExpiryDate(LocalDate.now().minusDays(10).toString());
+            pol.setStatus("Active");
+            pol.setRecordStat("O");
+            pol.setAuthStat("A");
+            insurancePolicyRepository.save(pol);
+        }
+        if (ownershipDocumentRepository.findById("DOC-EVID-999").isEmpty()) {
+            OwnershipDocument evDoc = new OwnershipDocument();
+            evDoc.setId("DOC-EVID-999");
+            evDoc.setEntityId("col-exc-seed");
+            evDoc.setCollateralId("col-exc-seed");
+            evDoc.setEntityType("Collateral");
+            evDoc.setType("Policy Endorsement");
+            evDoc.setName("Comprehensive Policy Endorsement Schedule");
+            evDoc.setFileName("999.PDF");
+            evDoc.setFileSize(102400L);
+            evDoc.setContentType("application/pdf");
+            evDoc.setFileContent("data:application/pdf;base64,JVBERi0xLjQKJ...");
+            evDoc.setStatus("Active");
+            evDoc.setVerificationStatus("Verified");
+            evDoc.setUploadDate(LocalDate.now().toString());
+            evDoc.setVersion(1);
+            ownershipDocumentRepository.save(evDoc);
+        }
+    }
+
+    private void seedExcUser(String id, String username, String role, String branch) {
+        if (userRepository.findById(id).isEmpty()) {
+            User u = new User();
+            u.setId(id);
+            u.setUsername(username);
+            u.setPassword("password123");
+            u.setFullName(username);
+            u.setRole(role);
+            u.setBranch(branch);
+            u.setSegment("Corporate Banking");
+            u.setSegmentIds("[\"Corporate Banking\",\"Retail Banking\",\"MSME Banking\",\"Interest-Free Banking (IFB)\"]");
+            u.setActive(true);
+            userRepository.save(u);
+        }
+    }
 
     @Test
     public void testExceptionScanDetectsAndAssignsExceptionsIdempotently() {
@@ -341,13 +440,13 @@ public class ExceptionManagementIntegrationTest {
 
         CimsException escalated = cimsExceptionRepository.findById(exc.getId()).orElseThrow();
         assertEquals("Escalated", escalated.getStatus());
-        assertEquals("DISTDIR", escalated.getAssignedToRole());
+        assertEquals("RISK", escalated.getAssignedToRole());
         assertEquals(initialLevel + 1, escalated.getEscalationLevel());
 
         // Verify Escalation History recorded
         List<CimsExceptionEscalationHistory> history = escalationHistoryRepository.findByExceptionIdOrderByEscalatedAtAsc(exc.getId());
         assertFalse(history.isEmpty(), "Escalation history must be recorded in database");
-        assertTrue(history.stream().anyMatch(h -> "DISTDIR".equals(h.getNewRole())));
+        assertTrue(history.stream().anyMatch(h -> "RISK".equals(h.getNewRole())));
     }
 
     @Test
@@ -484,8 +583,12 @@ public class ExceptionManagementIntegrationTest {
         assertEquals("APPROVE_EXCEPTION", wfTask.getActionType());
         assertEquals("Pending", wfTask.getStatus());
 
-        // Step 7 & 8: Configured Approver (BRMGR) decides to APPROVE exception
-        WorkflowActionResultDto appResult = workflowExecutionService.approveWorkflowTask(taskId, "usr-brmgr", "BRMGR", "Approved per Credit Committee sanction");
+        // Step 7 & 8: Configured Approvers (BRMGR -> RISK) decide to APPROVE exception
+        WorkflowActionResultDto stage1Result = workflowExecutionService.approveWorkflowTask(taskId, "usr-brmgr", "BRMGR", "Stage 1 Branch Manager exception review approved");
+        assertTrue(stage1Result.isSuccess());
+        assertEquals("Pending Exception Approval", cimsExceptionRepository.findById(excId).orElseThrow().getStatus());
+
+        WorkflowActionResultDto appResult = workflowExecutionService.approveWorkflowTask(taskId, "usr-risk", "RISK", "Approved per Credit Committee sanction");
         assertTrue(appResult.isSuccess());
 
         // Verify CimsException is now Resolved/Approved

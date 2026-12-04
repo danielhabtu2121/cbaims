@@ -34,7 +34,7 @@ public class AuthorizationScopeService {
     @Autowired private ObjectMapper objectMapper;
 
     /** Roles that inherently see the whole bank (subject to their own module permissions). */
-    private static final Set<String> BANK_WIDE_ROLES = Set.of("SYSADMIN", "EXEC", "SRMGMT");
+    private static final Set<String> BANK_WIDE_ROLES = Set.of("SYSADMIN", "EXEC");
     /**
      * Bank-wide inspection roles. RISK and COMPLIANCE are intentionally not read-only:
      * the Administration > Workflow Approval Hierarchy may route approvals to them.
@@ -43,10 +43,10 @@ public class AuthorizationScopeService {
     private static final Set<String> READ_ONLY_BANK_WIDE_ROLES = Set.of("AUDITOR", "AUDIT", "RDONLY", "TEST_RISK_VIEW", "TEST_COMPLIANCE_VIEW");
     /** Roles limited to the operating branch they are posted to. */
     private static final Set<String> BRANCH_SCOPED_ROLES = Set.of(
-            "BRMGR", "BRO", "CRO", "SRM", "BRM", "RO", "CRM", "COLLDOCOFF", "MGRCOLLDOC"
+            "BRMGR", "RM", "RO", "BRO", "CRO", "SRM", "BRM", "CRM", "COLLDOCOFF", "MGRCOLLDOC"
     );
     /** Roles limited to a district and all branches inside it. */
-    private static final Set<String> DISTRICT_SCOPED_ROLES = Set.of("DISTDIR");
+    private static final Set<String> DISTRICT_SCOPED_ROLES = Set.of("DISTDIR", "SRMGMT");
 
     public static class Scope {
         private String userId;
@@ -182,20 +182,21 @@ public class AuthorizationScopeService {
     public Scope resolve(User user) {
         if (user == null) return unrestricted(null);
 
-        String role = user.getRole() == null ? "" : user.getRole().trim().toUpperCase(Locale.ROOT);
+        String rawRole = user.getRole() == null ? "" : user.getRole().trim().toUpperCase(Locale.ROOT);
+        String role = RoleHierarchyService.canonicalRole(rawRole);
         Scope scope = new Scope();
         scope.userId = user.getId();
         scope.username = user.getUsername();
         scope.role = role;
         scope.branch = user.getBranch();
         scope.segment = user.getSegment();
-        scope.district = user.getDistrict();
-        scope.readOnly = READ_ONLY_BANK_WIDE_ROLES.contains(role)
-                || role.contains("AUDIT") || role.contains("RDONLY") || role.contains("TEST_RISK_VIEW")
-                || role.contains("TEST_COMPLIANCE_VIEW");
+        scope.district = user.getDistrictId() != null && !user.getDistrictId().isBlank() ? user.getDistrictId() : user.getDistrict();
+        scope.readOnly = READ_ONLY_BANK_WIDE_ROLES.contains(rawRole) || READ_ONLY_BANK_WIDE_ROLES.contains(role)
+                || rawRole.contains("AUDIT") || rawRole.contains("RDONLY") || rawRole.contains("TEST_RISK_VIEW")
+                || rawRole.contains("TEST_COMPLIANCE_VIEW");
 
-        boolean bankWide = BANK_WIDE_ROLES.contains(role) || READ_ONLY_BANK_WIDE_ROLES.contains(role)
-                || role.contains("AUDIT") || role.contains("RISK") || role.contains("COMPLIANCE");
+        boolean bankWide = BANK_WIDE_ROLES.contains(role) || READ_ONLY_BANK_WIDE_ROLES.contains(rawRole)
+                || rawRole.contains("AUDIT") || rawRole.contains("RISK") || rawRole.contains("COMPLIANCE");
         // Head-office users without an operating branch are not branch restricted.
         boolean headOffice = isHeadOffice(user.getBranch()) || isHeadOffice(user.getSegment());
 
@@ -241,12 +242,19 @@ public class AuthorizationScopeService {
 
         if (DISTRICT_SCOPED_ROLES.contains(role)) {
             Set<String> districtRefs = new LinkedHashSet<>();
+            if (!isBlank(user.getDistrictId())) districtRefs.add(user.getDistrictId());
             if (!isBlank(user.getDistrict())) districtRefs.add(user.getDistrict());
             for (UserOrgAssignment a : assignments) {
                 if (!isBlank(a.getUnitId())) {
                     organizationalUnitRepository.findById(a.getUnitId())
                             .filter(u -> "DISTRICT".equalsIgnoreCase(u.getUnitType()))
                             .ifPresent(u -> districtRefs.add(u.getId()));
+                }
+            }
+            if (districtRefs.isEmpty() && !resolvedBranches.isEmpty()) {
+                for (Branch b : resolvedBranches) {
+                    if (!isBlank(b.getCanonicalDistrictId())) districtRefs.add(b.getCanonicalDistrictId());
+                    else if (!isBlank(b.getParentDistrictId())) districtRefs.add(b.getParentDistrictId());
                 }
             }
             Set<OrganizationalUnit> districts = new LinkedHashSet<>();
@@ -257,12 +265,24 @@ public class AuthorizationScopeService {
                 scope.allowedDistricts.add(norm(d.getName()));
                 scope.allowedDistricts.add(norm(d.getCode()));
                 scope.allowedDistricts.add(norm(d.getId()));
-                for (Branch b : branchRepository.findByParentDistrictId(d.getId())) addBranch(scope, b);
+                scope.district = d.getName();
+                for (Branch b : branchRepository.findByParentDistrictId(d.getId())) {
+                    if (!"DistrictOffice".equalsIgnoreCase(b.getType())) addBranch(scope, b);
+                }
                 for (Branch b : branchRepository.findAll()) {
-                    if (d.getId().equalsIgnoreCase(b.getCanonicalDistrictId())) addBranch(scope, b);
+                    if ("DistrictOffice".equalsIgnoreCase(b.getType())) continue;
+                    if (d.getId().equalsIgnoreCase(b.getCanonicalDistrictId())
+                            || d.getId().equalsIgnoreCase(b.getParentDistrictId())) {
+                        addBranch(scope, b);
+                    }
                 }
             }
-            for (Branch b : resolvedBranches) addBranch(scope, b);
+            for (String ref : districtRefs) {
+                if (!isBlank(ref)) scope.allowedDistricts.add(norm(ref));
+            }
+            if (scope.allowedBranches.isEmpty()) {
+                for (Branch b : resolvedBranches) addBranch(scope, b);
+            }
         }
 
         // Portfolio assignments can extend (never reduce) a user's visible portfolio.
@@ -318,9 +338,11 @@ public class AuthorizationScopeService {
         if (isBlank(reference)) return Optional.empty();
         String ref = reference.trim();
         return branchRepository.findById(ref)
-                .or(() -> branchRepository.findFirstByCodeIgnoreCase(ref))
-                .or(() -> branchRepository.findFirstByNameIgnoreCase(ref))
+                .filter(b -> !"DistrictOffice".equalsIgnoreCase(b.getType()))
+                .or(() -> branchRepository.findFirstByCodeIgnoreCase(ref).filter(b -> !"DistrictOffice".equalsIgnoreCase(b.getType())))
+                .or(() -> branchRepository.findFirstByNameIgnoreCase(ref).filter(b -> !"DistrictOffice".equalsIgnoreCase(b.getType())))
                 .or(() -> branchRepository.findAll().stream()
+                        .filter(b -> !"DistrictOffice".equalsIgnoreCase(b.getType()))
                         .filter(b -> ref.equalsIgnoreCase(b.getCbsBranchCode())
                                 || ref.equalsIgnoreCase(b.getCode())
                                 || ref.equalsIgnoreCase(b.getName()))
@@ -330,15 +352,26 @@ public class AuthorizationScopeService {
     private Optional<OrganizationalUnit> resolveDistrict(String reference) {
         if (isBlank(reference)) return Optional.empty();
         String ref = reference.trim();
+        String refNorm = normDistrict(ref);
         return organizationalUnitRepository.findById(ref)
                 .or(() -> organizationalUnitRepository.findByCodeIgnoreCase(ref))
                 .or(() -> organizationalUnitRepository.findAll().stream()
                         .filter(u -> "DISTRICT".equalsIgnoreCase(u.getUnitType()))
                         .filter(u -> ref.equalsIgnoreCase(u.getName())
                                 || ref.equalsIgnoreCase(u.getCode())
-                                || norm(u.getName()).contains(norm(ref))
-                                || norm(ref).contains(norm(u.getName())))
+                                || normDistrict(u.getName()).equals(refNorm)
+                                || normDistrict(u.getName()).contains(refNorm)
+                                || refNorm.contains(normDistrict(u.getName())))
                         .findFirst());
+    }
+
+    private static String normDistrict(String value) {
+        if (value == null) return "";
+        return value.toLowerCase(Locale.ROOT)
+                .replace("district", "")
+                .replaceAll("[–-]+", " ")
+                .replaceAll("\\s+", " ")
+                .trim();
     }
 
     private List<UserOrgAssignment> safeAssignments(User user) {

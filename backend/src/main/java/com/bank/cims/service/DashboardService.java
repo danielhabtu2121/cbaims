@@ -63,6 +63,12 @@ public class DashboardService {
     @Autowired
     private DistrictHierarchyRepository districtHierarchyRepository;
 
+    @Autowired(required = false)
+    private OrganizationalUnitRepository organizationalUnitRepository;
+
+    @Autowired(required = false)
+    private UserOrgAssignmentRepository userOrgAssignmentRepository;
+
     @Autowired
     private PolicyEndorsementRepository policyEndorsementRepository;
 
@@ -192,12 +198,7 @@ public class DashboardService {
         ResolvedScope scope = new ResolvedScope();
         scope.user = user;
         String rawRole = user.getRole() == null ? "RDONLY" : user.getRole().trim().toUpperCase();
-        String role = rawRole;
-        if (rawRole.equals("EXECUTIVE") || rawRole.equals("EXEC_MGMT") || rawRole.equals("MANAGEMENT")) role = "EXEC";
-        else if (rawRole.equals("SENIOR_MANAGEMENT") || rawRole.equals("SR_MGMT")) role = "SRMGMT";
-        else if (rawRole.equals("HO_SEGMENT_USER") || rawRole.equals("HO_USER") || rawRole.equals("HODEPT_USER") || rawRole.equals("SEGMENT_USER")) role = "HODEPT";
-        else if (rawRole.equals("BRANCH_MANAGER") || rawRole.equals("BRANCH_MGR")) role = "BRMGR";
-        else if (rawRole.equals("DISTRICT_DIRECTOR") || rawRole.equals("DIST_DIR")) role = "DISTDIR";
+        String role = RoleHierarchyService.canonicalRole(rawRole);
         scope.role = role;
 
         List<String> allSegments = getCanonicalSegments();
@@ -213,19 +214,28 @@ public class DashboardService {
             userAssignedSegments.add(user.getSegment());
         }
 
-        List<Branch> allBranches = branchRepository.findAll();
-        List<String> allBranchNames = allBranches.stream().map(Branch::getName).toList();
-        List<String> allDistrictNames = allBranches.stream()
-                .filter(b -> "DistrictOffice".equalsIgnoreCase(b.getType()) || (b.getCode() != null && b.getCode().startsWith("DIST-")))
-                .map(Branch::getName)
-                .distinct()
+        List<Branch> rawBranches = branchRepository.findAll();
+        List<Branch> allBranches = rawBranches.stream()
+                .filter(b -> !"DistrictOffice".equalsIgnoreCase(b.getType()))
                 .toList();
+        List<String> allBranchNames = allBranches.stream().map(Branch::getName).toList();
+        List<String> allDistrictNames = organizationalUnitRepository != null
+                ? organizationalUnitRepository.findByUnitTypeAndActiveTrue("DISTRICT").stream()
+                        .map(OrganizationalUnit::getName)
+                        .distinct()
+                        .toList()
+                : List.of();
         if (allDistrictNames.isEmpty()) {
-            allDistrictNames = allBranches.stream()
-                    .map(Branch::getParentDistrictId)
+            allDistrictNames = districtHierarchyRepository.findAll().stream()
+                    .map(DistrictHierarchy::getDistrictName)
                     .filter(Objects::nonNull)
-                    .map(id -> branchRepository.findById(id).map(Branch::getName).orElse(null))
-                    .filter(Objects::nonNull)
+                    .distinct()
+                    .toList();
+        }
+        if (allDistrictNames.isEmpty()) {
+            allDistrictNames = rawBranches.stream()
+                    .filter(b -> "DistrictOffice".equalsIgnoreCase(b.getType()) || (b.getCode() != null && b.getCode().startsWith("DIST-")))
+                    .map(Branch::getName)
                     .distinct()
                     .toList();
         }
@@ -239,7 +249,6 @@ public class DashboardService {
 
         switch (role) {
             case "EXEC":
-            case "SRMGMT":
                 scope.scopeLevel = "BANK_WIDE";
                 scope.isBankWide = true;
                 scope.allowedSegments = allSegments;
@@ -291,18 +300,17 @@ public class DashboardService {
                 break;
 
             case "DISTDIR":
+            case "SRMGMT":
                 scope.scopeLevel = "DISTRICT";
                 scope.isBankWide = false;
                 scope.allowedSegments = userAssignedSegments.isEmpty() ? allSegments : userAssignedSegments;
                 scope.effectiveSegment = (reqSegment != null && !reqSegment.equalsIgnoreCase("ALL")) ? reqSegment : null;
-                String resolvedDist = resolveDistrictForBranch(user.getBranch());
-                final String assignedDistrict = (user.getDistrict() != null && !user.getDistrict().isBlank())
-                        ? user.getDistrict() : resolvedDist;
+                final String assignedDistrict = resolveUserAssignedDistrict(user);
                 if (assignedDistrict == null || assignedDistrict.isBlank()) {
                     throw new org.springframework.security.access.AccessDeniedException("Access Denied: no district assignment is configured for user " + user.getUsername());
                 }
-                if (reqDistrict != null && !reqDistrict.equalsIgnoreCase("ALL") && !reqDistrict.equalsIgnoreCase(assignedDistrict)) {
-                    throw new IllegalArgumentException("Access Denied: District Director is locked to district '" + assignedDistrict + "', cannot access district: " + reqDistrict);
+                if (reqDistrict != null && !reqDistrict.equalsIgnoreCase("ALL") && !isSameDistrictName(reqDistrict, assignedDistrict)) {
+                    throw new IllegalArgumentException("Access Denied: District officer is locked to district '" + assignedDistrict + "', cannot access district: " + reqDistrict);
                 }
                 scope.effectiveDistrict = assignedDistrict;
                 scope.lockedSegment = false;
@@ -437,44 +445,128 @@ public class DashboardService {
         }
         Map<String, Set<String>> distToBranches = new HashMap<>();
         Map<String, String> branchToDist = new HashMap<>();
+        Map<String, String> districtIdToName = new HashMap<>();
+        if (organizationalUnitRepository != null) {
+            for (OrganizationalUnit ou : organizationalUnitRepository.findByUnitType("DISTRICT")) {
+                if (ou.getId() != null && ou.getName() != null && !ou.getName().isBlank()) {
+                    String dName = ou.getName().trim();
+                    districtIdToName.put(ou.getId().toUpperCase(Locale.ROOT), dName);
+                    if (ou.getCode() != null) districtIdToName.put(ou.getCode().toUpperCase(Locale.ROOT), dName);
+                    districtIdToName.put(dName.toUpperCase(Locale.ROOT), dName);
+                    branchToDist.putIfAbsent(ou.getId().toUpperCase(Locale.ROOT), dName);
+                    branchToDist.putIfAbsent(dName.toUpperCase(Locale.ROOT), dName);
+                }
+            }
+        }
         List<DistrictHierarchy> hierarchies = districtHierarchyRepository.findAll();
         List<Branch> allBranches = branchRepository.findAll();
         Map<String, Branch> branchById = new HashMap<>();
         for (Branch b : allBranches) {
             if (b.getId() != null) branchById.put(b.getId().toUpperCase(Locale.ROOT), b);
+            if ("DistrictOffice".equalsIgnoreCase(b.getType()) && b.getName() != null && !b.getName().isBlank()) {
+                String canonical = b.getCanonicalDistrictId() != null
+                        ? districtIdToName.getOrDefault(b.getCanonicalDistrictId().toUpperCase(Locale.ROOT), b.getName().trim())
+                        : b.getName().trim();
+                districtIdToName.putIfAbsent(b.getId().toUpperCase(Locale.ROOT), canonical);
+                if (b.getCode() != null) districtIdToName.putIfAbsent(b.getCode().toUpperCase(Locale.ROOT), canonical);
+                districtIdToName.putIfAbsent(b.getName().trim().toUpperCase(Locale.ROOT), canonical);
+            }
         }
         for (DistrictHierarchy dh : hierarchies) {
             if (dh.getDistrictName() == null || dh.getDistrictName().isBlank()) continue;
-            String dName = dh.getDistrictName().trim();
+            String rawDist = dh.getDistrictName().trim();
+            String dName = districtIdToName.getOrDefault(rawDist.toUpperCase(Locale.ROOT), rawDist);
             String dUpper = dName.toUpperCase(Locale.ROOT);
             if (dh.getBranchName() != null && !dh.getBranchName().isBlank()) {
                 String bUpper = dh.getBranchName().trim().toUpperCase(Locale.ROOT);
                 distToBranches.computeIfAbsent(dUpper, k -> new HashSet<>()).add(bUpper);
+                if (!rawDist.equalsIgnoreCase(dName)) {
+                    distToBranches.computeIfAbsent(rawDist.toUpperCase(Locale.ROOT), k -> new HashSet<>()).add(bUpper);
+                }
                 branchToDist.putIfAbsent(bUpper, dName);
             }
             branchToDist.putIfAbsent(dUpper, dName);
         }
         for (Branch b : allBranches) {
             if (b.getName() == null || b.getName().isBlank()) continue;
+            if ("DistrictOffice".equalsIgnoreCase(b.getType())) continue;
             String bName = b.getName().trim();
             String bUpper = bName.toUpperCase(Locale.ROOT);
-            if ("DistrictOffice".equalsIgnoreCase(b.getType()) || (b.getCode() != null && b.getCode().startsWith("DIST-"))) {
-                distToBranches.computeIfAbsent(bUpper, k -> new HashSet<>()).add(bUpper);
-                branchToDist.putIfAbsent(bUpper, bName);
-            }
-            String parentId = b.getParentDistrictId() != null ? b.getParentDistrictId() : b.getCanonicalDistrictId();
-            if (parentId != null) {
-                Branch dist = branchById.get(parentId.toUpperCase(Locale.ROOT));
-                if (dist != null && dist.getName() != null && !dist.getName().isBlank()) {
-                    String dUpper = dist.getName().trim().toUpperCase(Locale.ROOT);
-                    distToBranches.computeIfAbsent(dUpper, k -> new HashSet<>()).add(bUpper);
-                    branchToDist.putIfAbsent(bUpper, dist.getName().trim());
+            String parentId = b.getCanonicalDistrictId() != null && !b.getCanonicalDistrictId().isBlank()
+                    ? b.getCanonicalDistrictId() : b.getParentDistrictId();
+            if (parentId != null && !parentId.isBlank()) {
+                String pUpper = parentId.trim().toUpperCase(Locale.ROOT);
+                String distName = districtIdToName.get(pUpper);
+                if (distName == null) {
+                    Branch dist = branchById.get(pUpper);
+                    if (dist != null && dist.getName() != null && !dist.getName().isBlank()) {
+                        distName = dist.getName().trim();
+                    }
+                }
+                if (distName != null && !distName.isBlank()) {
+                    distToBranches.computeIfAbsent(distName.toUpperCase(Locale.ROOT), k -> new HashSet<>()).add(bUpper);
+                    distToBranches.computeIfAbsent(pUpper, k -> new HashSet<>()).add(bUpper);
+                    if (b.getId() != null) {
+                        distToBranches.computeIfAbsent(distName.toUpperCase(Locale.ROOT), k -> new HashSet<>()).add(b.getId().trim().toUpperCase(Locale.ROOT));
+                        branchToDist.putIfAbsent(b.getId().trim().toUpperCase(Locale.ROOT), distName);
+                    }
+                    branchToDist.putIfAbsent(bUpper, distName);
                 }
             }
         }
         cachedDistrictBranchesUpper = distToBranches;
         cachedBranchToDistrict = branchToDist;
         orgCacheLoadedAtMs = now;
+    }
+
+    private String resolveUserAssignedDistrict(User user) {
+        if (user == null) return null;
+        if (user.getDistrictId() != null && !user.getDistrictId().isBlank()) {
+            String resolved = resolveCanonicalDistrictName(user.getDistrictId());
+            if (resolved != null) return resolved;
+        }
+        if (user.getDistrict() != null && !user.getDistrict().isBlank()) {
+            String resolved = resolveCanonicalDistrictName(user.getDistrict());
+            return resolved != null ? resolved : user.getDistrict().trim();
+        }
+        if (userOrgAssignmentRepository != null && user.getId() != null) {
+            for (UserOrgAssignment a : userOrgAssignmentRepository.findByUserIdAndActiveTrue(user.getId())) {
+                if (a.getUnitId() != null && !a.getUnitId().isBlank()) {
+                    String resolved = resolveCanonicalDistrictName(a.getUnitId());
+                    if (resolved != null) return resolved;
+                }
+            }
+        }
+        return resolveDistrictForBranch(user.getBranch());
+    }
+
+    private String resolveCanonicalDistrictName(String ref) {
+        if (ref == null || ref.isBlank()) return null;
+        String clean = ref.trim();
+        if (organizationalUnitRepository != null) {
+            String normRef = normalizeDistrictToken(clean);
+            for (OrganizationalUnit ou : organizationalUnitRepository.findByUnitType("DISTRICT")) {
+                if (clean.equalsIgnoreCase(ou.getId()) || clean.equalsIgnoreCase(ou.getCode())
+                        || clean.equalsIgnoreCase(ou.getName())
+                        || (!normRef.isEmpty() && normRef.equals(normalizeDistrictToken(ou.getName())))) {
+                    return ou.getName();
+                }
+            }
+        }
+        return clean;
+    }
+
+    private boolean isSameDistrictName(String a, String b) {
+        if (a == null || b == null) return false;
+        if (a.trim().equalsIgnoreCase(b.trim())) return true;
+        String na = normalizeDistrictToken(a);
+        String nb = normalizeDistrictToken(b);
+        return !na.isEmpty() && na.equals(nb);
+    }
+
+    private static String normalizeDistrictToken(String s) {
+        if (s == null) return "";
+        return s.toLowerCase(Locale.ROOT).replace("district", "").replaceAll("[–-]+", " ").replaceAll("\\s+", " ").trim();
     }
 
     private boolean isBranchInDistrict(String branchName, String districtName) {

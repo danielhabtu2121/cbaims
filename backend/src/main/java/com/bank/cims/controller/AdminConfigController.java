@@ -34,11 +34,18 @@ public class AdminConfigController {
     @Autowired
     private ApprovalHierarchyConfigRepository approvalHierarchyConfigRepository;
 
+    @Autowired(required = false)
+    private ApprovalWorkflowStageRepository approvalWorkflowStageRepository;
+
     @Autowired
     private ReminderScheduleRepository reminderScheduleRepository;
 
     @Autowired
     private ReminderConfigurationService reminderConfigurationService;
+
+    @Autowired(required = false)
+    @org.springframework.context.annotation.Lazy
+    private WorkflowExecutionService workflowExecutionService;
 
     @Autowired
     private ScheduledReportRepository scheduledReportRepository;
@@ -271,17 +278,51 @@ public class AdminConfigController {
         if (user.getFullName() == null || user.getFullName().isBlank()) {
             user.setFullName(user.getUsername());
         }
-        if (user.getRole() == null || user.getRole().isBlank()) {
-            user.setRole("CRO");
-        }
-        if (user.getBranch() == null || user.getBranch().isBlank()) {
-            user.setBranch("Bole Special Branch");
+        String canonicalRole = RoleHierarchyService.canonicalRole(user.getRole());
+        if (canonicalRole.isBlank()) canonicalRole = "RO";
+        user.setRole(canonicalRole);
+
+        if (RoleHierarchyService.isDistrictScopedRole(canonicalRole)) {
+            String distRef = (user.getDistrictId() != null && !user.getDistrictId().isBlank())
+                    ? user.getDistrictId().trim()
+                    : (user.getDistrict() != null ? user.getDistrict().trim() : null);
+            if (distRef == null || distRef.isBlank()) {
+                throw new IllegalArgumentException("District-level officers (" + canonicalRole + ") must be assigned to a District Office.");
+            }
+            OrganizationalUnit matchedDistrict = resolveCanonicalDistrict(distRef)
+                    .orElseThrow(() -> new IllegalArgumentException("Invalid district assignment: " + distRef));
+            user.setDistrictId(matchedDistrict.getId());
+            user.setDistrict(matchedDistrict.getName());
+            user.setBranch("Head Office");
         } else {
-            user.setBranch(user.getBranch().trim());
+            if (user.getBranch() == null || user.getBranch().isBlank()) {
+                user.setBranch("Bole Special Branch");
+            } else {
+                user.setBranch(user.getBranch().trim());
+            }
+            Branch matchedBranch = branchRepository.findById(user.getBranch())
+                    .or(() -> branchRepository.findFirstByCodeIgnoreCase(user.getBranch()))
+                    .or(() -> branchRepository.findFirstByNameIgnoreCase(user.getBranch()))
+                    .orElse(null);
+            if (matchedBranch != null && "DistrictOffice".equalsIgnoreCase(matchedBranch.getType())) {
+                throw new IllegalArgumentException("'" + matchedBranch.getName() + "' is a District Office, not a customer-serving branch. Assign a valid operational branch instead.");
+            }
+            if (matchedBranch != null) {
+                user.setBranch(matchedBranch.getName());
+                String distId = matchedBranch.getCanonicalDistrictId() != null && !matchedBranch.getCanonicalDistrictId().isBlank()
+                        ? matchedBranch.getCanonicalDistrictId() : matchedBranch.getParentDistrictId();
+                if (distId != null && !distId.isBlank()) {
+                    user.setDistrictId(distId);
+                    organizationalUnitRepository.findById(distId).ifPresent(ou -> user.setDistrict(ou.getName()));
+                }
+            } else if (user.getDistrict() != null && !user.getDistrict().isBlank()) {
+                resolveCanonicalDistrict(user.getDistrict().trim()).ifPresent(ou -> {
+                    user.setDistrictId(ou.getId());
+                    user.setDistrict(ou.getName());
+                });
+            }
         }
-        if (user.getDistrict() != null && !user.getDistrict().isBlank()) {
-            user.setDistrict(user.getDistrict().trim());
-        }
+
         if (user.getSegment() == null || user.getSegment().isBlank()) {
             user.setSegment("Corporate Banking");
         } else {
@@ -291,8 +332,50 @@ public class AdminConfigController {
             user.setSegmentIds(user.getSegment());
         }
         User saved = userRepository.save(user);
+        syncUserOrgAssignment(saved);
         cimsService.logAudit(actor, "SYSADMIN", "SAVE_USER", "User", saved.getId(), "All", "Old", saved.getUsername(), "Saved user " + saved.getUsername());
         return ResponseEntity.ok(saved);
+    }
+
+    private Optional<OrganizationalUnit> resolveCanonicalDistrict(String ref) {
+        if (ref == null || ref.isBlank()) return Optional.empty();
+        String r = ref.trim();
+        String normR = r.toLowerCase(Locale.ROOT).replace("district", "").replaceAll("[–-]+", " ").replaceAll("\\s+", " ").trim();
+        return organizationalUnitRepository.findById(r)
+                .filter(u -> "DISTRICT".equalsIgnoreCase(u.getUnitType()))
+                .or(() -> organizationalUnitRepository.findByUnitType("DISTRICT").stream()
+                        .filter(u -> r.equalsIgnoreCase(u.getCode()) || r.equalsIgnoreCase(u.getName())
+                                || normR.equals(u.getName().toLowerCase(Locale.ROOT).replace("district", "").replaceAll("[–-]+", " ").replaceAll("\\s+", " ").trim()))
+                        .findFirst());
+    }
+
+    private void syncUserOrgAssignment(User saved) {
+        if (saved == null || saved.getId() == null) return;
+        List<UserOrgAssignment> existing = userOrgAssignmentRepository.findByUserId(saved.getId());
+        for (UserOrgAssignment a : existing) {
+            if (a.isPrimary()) {
+                a.setActive(false);
+                userOrgAssignmentRepository.save(a);
+            }
+        }
+        String branchId = null;
+        if (!RoleHierarchyService.isDistrictScopedRole(saved.getRole()) && saved.getBranch() != null) {
+            branchId = branchRepository.findFirstByNameIgnoreCase(saved.getBranch())
+                    .filter(b -> !"DistrictOffice".equalsIgnoreCase(b.getType()))
+                    .map(Branch::getId)
+                    .orElse(null);
+        }
+        if (saved.getDistrictId() != null || branchId != null) {
+            UserOrgAssignment primary = new UserOrgAssignment();
+            primary.setId("uoa-" + UUID.randomUUID().toString().substring(0, 8));
+            primary.setUserId(saved.getId());
+            primary.setUnitId(saved.getDistrictId());
+            primary.setBranchId(branchId);
+            primary.setSegmentId(saved.getSegment());
+            primary.setPrimary(true);
+            primary.setActive(true);
+            userOrgAssignmentRepository.save(primary);
+        }
     }
 
     @PostMapping("/users/{id}/toggle-status")
@@ -379,10 +462,17 @@ public class AdminConfigController {
         return ResponseEntity.ok(saved);
     }
 
-    // --- Branches Hierarchy ---
+    // --- Branches & Districts Hierarchy ---
     @GetMapping("/branches")
     public List<Branch> getBranches() {
-        return branchRepository.findAll();
+        return branchRepository.findAll().stream()
+                .filter(b -> !"DistrictOffice".equalsIgnoreCase(b.getType()))
+                .toList();
+    }
+
+    @GetMapping("/org-districts")
+    public List<OrganizationalUnit> getOrgDistricts() {
+        return organizationalUnitRepository.findByUnitTypeAndActiveTrue("DISTRICT");
     }
 
     @PostMapping("/branches/save")
@@ -393,6 +483,20 @@ public class AdminConfigController {
         String actor = resolveAndVerifyAdminUser(headerUserId, adminUserId);
         if (branch.getCode() == null || branch.getCode().trim().isBlank()) throw new IllegalArgumentException("Branch code is mandatory.");
         if (branch.getName() == null || branch.getName().trim().isBlank()) throw new IllegalArgumentException("Branch name is mandatory.");
+        if ("DistrictOffice".equalsIgnoreCase(branch.getType())) {
+            throw new IllegalArgumentException("District Offices are district-level organizational units and cannot be created or saved as customer-serving branches.");
+        }
+        if (branch.getType() == null || branch.getType().isBlank()) {
+            branch.setType("Branch");
+        }
+        String distRef = (branch.getCanonicalDistrictId() != null && !branch.getCanonicalDistrictId().isBlank())
+                ? branch.getCanonicalDistrictId() : branch.getParentDistrictId();
+        if (distRef != null && !distRef.isBlank()) {
+            resolveCanonicalDistrict(distRef).ifPresent(ou -> {
+                branch.setCanonicalDistrictId(ou.getId());
+                branch.setParentDistrictId(ou.getId());
+            });
+        }
 
         if (branch.getId() == null || branch.getId().isBlank()) {
             branch.setId("brn-" + UUID.randomUUID().toString().substring(0, 8));
@@ -402,7 +506,7 @@ public class AdminConfigController {
         return ResponseEntity.ok(saved);
     }
 
-    // --- Approval Hierarchies (Audit Finding 31) ---
+    // --- Approval Workflows (Dynamic N-Stage Normal & Exception Rules) ---
     @GetMapping("/approval-configs")
     public List<ApprovalHierarchyConfig> getApprovalConfigs() {
         return approvalHierarchyConfigRepository.findAll();
@@ -414,63 +518,116 @@ public class AdminConfigController {
             @RequestHeader(value = "X-User-Id", required = false) String headerUserId,
             @RequestParam(required = false) String adminUserId) {
         String actor = resolveAndVerifyAdminUser(headerUserId, adminUserId);
+        if (config.getWorkflowName() != null && !config.getWorkflowName().isBlank()
+                && (config.getTransactionType() == null || config.getTransactionType().isBlank())) {
+            config.setTransactionType(config.getWorkflowName().trim().toUpperCase(Locale.ROOT).replaceAll("[^A-Z0-9]+", "_"));
+        }
         if (config.getTransactionType() == null || config.getTransactionType().isBlank()) {
-            throw new IllegalArgumentException("Transaction type is mandatory.");
+            throw new IllegalArgumentException("Workflow identifier / transaction type is mandatory.");
         }
-        if (config.getLevel1Role() == null || config.getLevel1Role().isBlank()) {
-            throw new IllegalArgumentException("Level 1 checker role is mandatory.");
+        String kind = "EXCEPTION".equalsIgnoreCase(config.getWorkflowKind())
+                || (config.getExceptionType() != null && !config.getExceptionType().isBlank())
+                ? "EXCEPTION" : "NORMAL";
+        config.setWorkflowKind(kind);
+        if (config.getWorkflowName() == null || config.getWorkflowName().isBlank()) {
+            config.setWorkflowName(config.getTransactionType());
         }
-        if ("SYSADMIN".equalsIgnoreCase(config.getLevel1Role()) || "SYSADMIN".equalsIgnoreCase(config.getLevel2Role())) {
-            throw new IllegalArgumentException("System Administrator cannot be configured as a transactional checker.");
-        }
-        if (config.getApprovalLevels() < 1 || config.getApprovalLevels() > 2) {
-            throw new IllegalArgumentException("Approval levels must be 1 or 2.");
-        }
-        if (config.getApprovalLevels() == 2) {
-            if (config.getLevel2Role() == null || config.getLevel2Role().trim().isBlank()) {
-                throw new IllegalArgumentException("Level 2 checker role is mandatory when 2 approval levels are configured.");
-            }
-            if (config.getLevel1Role().trim().equalsIgnoreCase(config.getLevel2Role().trim())) {
-                throw new IllegalArgumentException("Level 1 and Level 2 checker roles must be distinct for dual-control separation.");
-            }
+        if (config.getMakerRole() != null && !config.getMakerRole().isBlank()) {
+            config.setMakerRole(RoleHierarchyService.canonicalRole(config.getMakerRole()));
+        } else if ("NORMAL".equals(kind)) {
+            config.setMakerRole("RO");
         }
 
-        List<String> knownRoles = rolePermissionRepository.findAll().stream()
-                .filter(RolePermission::isActive)
-                .map(RolePermission::getRoleCode)
-                .distinct()
-                .toList();
-        if (!knownRoles.isEmpty()) {
-            if (knownRoles.stream().noneMatch(r -> r.equalsIgnoreCase(config.getLevel1Role().trim()))) {
-                throw new IllegalArgumentException("Level 1 checker role '" + config.getLevel1Role() + "' is not a recognized active system role.");
+        // Build and validate ordered N-stage chain (supports dynamic 1..N stages, fallback to legacy level1/level2)
+        List<ApprovalWorkflowStage> incomingStages = config.getStages();
+        if ((incomingStages == null || incomingStages.isEmpty()) && config.getLevel1Role() != null && !config.getLevel1Role().isBlank()) {
+            incomingStages = new ArrayList<>();
+            incomingStages.add(new ApprovalWorkflowStage(null, null, 1, "Stage 1 Review", config.getLevel1Role(), null, true));
+            if (config.getApprovalLevels() >= 2 && config.getLevel2Role() != null && !config.getLevel2Role().isBlank()) {
+                incomingStages.add(new ApprovalWorkflowStage(null, null, 2, "Stage 2 Review", config.getLevel2Role(), null, true));
             }
-            if (config.getApprovalLevels() == 2 && config.getLevel2Role() != null) {
-                if (knownRoles.stream().noneMatch(r -> r.equalsIgnoreCase(config.getLevel2Role().trim()))) {
-                    throw new IllegalArgumentException("Level 2 checker role '" + config.getLevel2Role() + "' is not a recognized active system role.");
-                }
+        }
+        if (incomingStages == null || incomingStages.isEmpty()) {
+            throw new IllegalArgumentException("At least one active approval stage must be configured.");
+        }
+
+        if (config.getId() == null || config.getId().isBlank()) {
+            config.setId((("EXCEPTION".equals(kind)) ? "ah-exc-" : "ah-normal-") + UUID.randomUUID().toString().substring(0, 8));
+        }
+
+        List<ApprovalWorkflowStage> activeStages = new ArrayList<>();
+        int order = 1;
+        for (ApprovalWorkflowStage s : incomingStages) {
+            if (!s.isActive()) continue;
+            if (s.getApproverRole() == null || s.getApproverRole().isBlank()) {
+                throw new IllegalArgumentException("Every active workflow stage requires an approver role.");
             }
+            String canonicalStageRole = RoleHierarchyService.canonicalRole(s.getApproverRole());
+            if ("SYSADMIN".equalsIgnoreCase(canonicalStageRole) || "AUDITOR".equalsIgnoreCase(canonicalStageRole)
+                    || "RDONLY".equalsIgnoreCase(canonicalStageRole) || "RO".equalsIgnoreCase(canonicalStageRole)) {
+                throw new IllegalArgumentException("Role '" + canonicalStageRole + "' cannot be configured as a transactional approval stage checker.");
+            }
+            String orgLevel = (s.getOrgLevel() != null && !s.getOrgLevel().isBlank())
+                    ? s.getOrgLevel().trim().toUpperCase(Locale.ROOT)
+                    : RoleHierarchyService.orgLevelForRole(canonicalStageRole);
+            String stageName = (s.getStageName() != null && !s.getStageName().isBlank())
+                    ? s.getStageName().trim() : ("Stage " + order + " (" + canonicalStageRole + ")");
+            if (s.getId() == null || s.getId().isBlank()) {
+                s.setId("st-" + UUID.randomUUID().toString().substring(0, 8));
+            }
+            s.setWorkflowConfigId(config.getId());
+            s.setStageOrder(order++);
+            s.setApproverRole(canonicalStageRole);
+            s.setOrgLevel(orgLevel);
+            s.setStageName(stageName);
+            s.setActive(true);
+            activeStages.add(s);
+        }
+
+        if (activeStages.isEmpty()) {
+            throw new IllegalArgumentException("At least one active approval stage must be enabled.");
         }
         if (config.getSlaHours() <= 0) {
             throw new IllegalArgumentException("Approval SLA hours must be greater than zero.");
         }
 
-        // Overlap / Ambiguity Check
         String targetType = config.getTransactionType().trim();
-        List<ApprovalHierarchyConfig> existingConfigs = approvalHierarchyConfigRepository.findAll();
-        for (ApprovalHierarchyConfig ex : existingConfigs) {
+        for (ApprovalHierarchyConfig ex : approvalHierarchyConfigRepository.findAll()) {
+            if (ex.getId().equalsIgnoreCase(config.getId())) continue;
+            if (!ex.isActive() || !config.isActive()) continue;
             if (ex.getTransactionType() != null && ex.getTransactionType().trim().equalsIgnoreCase(targetType)) {
-                if (config.getId() == null || config.getId().isBlank() || !ex.getId().equalsIgnoreCase(config.getId())) {
-                    throw new IllegalArgumentException("Approval configuration already exists for transaction type '" + targetType + "'. Ambiguous duplicate rules are not permitted.");
-                }
+                throw new IllegalArgumentException("An active workflow configuration already exists for '" + targetType + "'. Deactivate the existing rule first or edit it.");
             }
         }
 
-        if (config.getId() == null || config.getId().isBlank()) {
-            config.setId("ah-" + UUID.randomUUID().toString().substring(0, 8));
-        }
+        config.setApprovalLevels(activeStages.size());
+        config.setLevel1Role(activeStages.get(0).getApproverRole());
+        config.setLevel2Role(activeStages.size() > 1 ? activeStages.get(1).getApproverRole() : null);
+        config.setStages(activeStages);
+
         ApprovalHierarchyConfig saved = approvalHierarchyConfigRepository.save(config);
-        cimsService.logAudit(actor, "SYSADMIN", "SAVE_APPROVAL_CONFIG", "ApprovalConfig", saved.getId(), "Config", "Old", saved.getTransactionType(), "Saved approval hierarchy config");
+        if (workflowExecutionService != null) {
+            workflowExecutionService.reconcilePendingTasksWithConfig(saved);
+        }
+        cimsService.logAudit(actor, "SYSADMIN", "SAVE_APPROVAL_CONFIG", "ApprovalConfig", saved.getId(),
+                "Config", "Old", saved.getWorkflowName() + " (" + activeStages.size() + " stages)",
+                "Saved configurable multi-stage approval workflow");
         return ResponseEntity.ok(saved);
+    }
+
+    @DeleteMapping("/approval-configs/{id}")
+    public ResponseEntity<Map<String, Object>> deactivateApprovalConfig(
+            @PathVariable String id,
+            @RequestHeader(value = "X-User-Id", required = false) String headerUserId,
+            @RequestParam(required = false) String adminUserId) {
+        String actor = resolveAndVerifyAdminUser(headerUserId, adminUserId);
+        ApprovalHierarchyConfig cfg = approvalHierarchyConfigRepository.findById(id)
+                .orElseThrow(() -> new IllegalArgumentException("Approval workflow configuration not found: " + id));
+        cfg.setActive(false);
+        approvalHierarchyConfigRepository.save(cfg);
+        cimsService.logAudit(actor, "SYSADMIN", "DEACTIVATE_APPROVAL_CONFIG", "ApprovalConfig", id,
+                "Active", "true", "false", "Deactivated workflow configuration (history preserved)");
+        return ResponseEntity.ok(Map.of("success", true, "id", id, "active", false));
     }
 
     // --- Reminder Schedules ---

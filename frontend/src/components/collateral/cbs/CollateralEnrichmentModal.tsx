@@ -1421,7 +1421,7 @@ export const CollateralEnrichmentModal: React.FC<CollateralEnrichmentModalProps>
                               {doc.fileName || 'document.pdf'}
                               {doc.fileSize ? ` (${Math.round(doc.fileSize / 1024)} KB)` : ''}
                             </td>
-                            <td className="py-2 px-3 text-slate-600">{doc.uploadedBy || 'CRO'}</td>
+                            <td className="py-2 px-3 text-slate-600">{doc.uploadedBy || 'RO'}</td>
                             <td className="py-2 px-3 text-slate-500">{doc.uploadDate?.substring(0, 10) || 'N/A'}</td>
                             <td className="py-2 px-3">
                               <span

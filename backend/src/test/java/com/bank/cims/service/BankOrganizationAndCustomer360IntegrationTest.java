@@ -84,9 +84,9 @@ public class BankOrganizationAndCustomer360IntegrationTest {
         assertFalse(roleHierarchyService.isAuthorizedToActOn("TEST_AUDIT_VIEW", "BRMGR"));
         assertFalse(roleHierarchyService.isAuthorizedToActOn("TEST_SYSADMIN", "BRMGR"));
 
-        // 2. Even when exact match, governance roles cannot approve transactions
-        assertFalse(roleHierarchyService.isAuthorizedToActOn("RISK", "RISK"));
-        assertFalse(roleHierarchyService.isAuthorizedToActOn("COMPLIANCE", "COMPLIANCE"));
+        // 2. RISK / COMPLIANCE can ONLY act when a workflow stage is explicitly configured for them
+        assertTrue(roleHierarchyService.isAuthorizedToActOn("RISK", "RISK"));
+        assertTrue(roleHierarchyService.isAuthorizedToActOn("COMPLIANCE", "COMPLIANCE"));
         assertFalse(roleHierarchyService.isAuthorizedToActOn("AUDITOR", "AUDITOR"));
         assertFalse(roleHierarchyService.isAuthorizedToActOn("SYSADMIN", "SYSADMIN"));
 
@@ -96,13 +96,20 @@ public class BankOrganizationAndCustomer360IntegrationTest {
         assertFalse(roleHierarchyService.isAuthorizedToActOn("RO", "BRMGR"));
         assertFalse(roleHierarchyService.isAuthorizedToActOn("CRO", "CRO"));
 
-        // 4. Authorized checkers can approve
-        assertTrue(roleHierarchyService.isAuthorizedToActOn("BRMGR", "BRMGR"));
+        // 4. Consolidated & strict stage-matching checkers can approve only their configured stage role
+        assertTrue(roleHierarchyService.isAuthorizedToActOn("RM", "RM"));
+        assertTrue(roleHierarchyService.isAuthorizedToActOn("SRM", "RM"));
+        assertTrue(roleHierarchyService.isAuthorizedToActOn("BRM", "RM"));
         assertTrue(roleHierarchyService.isAuthorizedToActOn("CRM", "CRM"));
-        assertTrue(roleHierarchyService.isAuthorizedToActOn("DISTDIR", "BRMGR"));
-        assertTrue(roleHierarchyService.isAuthorizedToActOn("HODEPT", "DISTDIR"));
-        assertTrue(roleHierarchyService.isAuthorizedToActOn("SRMGMT", "HODEPT"));
-        assertTrue(roleHierarchyService.isAuthorizedToActOn("EXEC", "SRMGMT"));
+        assertTrue(roleHierarchyService.isAuthorizedToActOn("BRMGR", "BRMGR"));
+        assertTrue(roleHierarchyService.isAuthorizedToActOn("DISTDIR", "DISTDIR"));
+        assertTrue(roleHierarchyService.isAuthorizedToActOn("SRMGMT", "SRMGMT"));
+        assertTrue(roleHierarchyService.isAuthorizedToActOn("HODEPT", "HODEPT"));
+        assertTrue(roleHierarchyService.isAuthorizedToActOn("EXEC", "EXEC"));
+        assertFalse(roleHierarchyService.isAuthorizedToActOn("DISTDIR", "BRMGR"));
+        assertFalse(roleHierarchyService.isAuthorizedToActOn("HODEPT", "DISTDIR"));
+        assertFalse(roleHierarchyService.isAuthorizedToActOn("SRMGMT", "HODEPT"));
+        assertFalse(roleHierarchyService.isAuthorizedToActOn("EXEC", "SRMGMT"));
     }
 
     @Test

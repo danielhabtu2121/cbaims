@@ -44,7 +44,7 @@ public class NotificationService {
     @Autowired @Lazy
     private CimsService cimsService;
 
-    @Transactional
+    @Transactional(noRollbackFor = {IllegalArgumentException.class, IllegalStateException.class})
     public Notification sendNotification(
             String channel,
             String templateCode,

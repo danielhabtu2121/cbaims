@@ -2,6 +2,7 @@ package com.bank.cims.service;
 
 import com.bank.cims.model.*;
 import com.bank.cims.repository.*;
+import com.bank.cims.service.cbs.CbsAdapter;
 import com.bank.cims.service.cbs.CbsConnectionStatus;
 import com.bank.cims.service.cbs.CbsGateway;
 import com.bank.cims.service.cbs.CbsMapper;
@@ -9,6 +10,7 @@ import com.bank.cims.service.cbs.CbsSyncException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -25,6 +27,22 @@ public class CbsSyncService {
 
     @Autowired
     private CbsGateway cbsGateway;
+
+    @Autowired(required = false)
+    @Qualifier("cbsSimulatorAdapter")
+    private CbsAdapter simulatorAdapter;
+
+    @Autowired(required = false)
+    private CbsCustomerRepository cbsCustomerRepository;
+
+    @Autowired(required = false)
+    private CbsFacilityRepository cbsFacilityRepository;
+
+    @Autowired(required = false)
+    private CbsCollateralRepository cbsCollateralRepository;
+
+    @Autowired(required = false)
+    private CbsAccCollLinkDtlsRepository cbsAccCollLinkDtlsRepository;
 
     @Autowired
     private CbsMapper cbsMapper;
@@ -66,9 +84,16 @@ public class CbsSyncService {
      */
     @Transactional
     public Map<String, Object> syncAllFromCbs(String userId) {
+        return syncAllFromCbs(userId, false);
+    }
+
+    @Transactional
+    public Map<String, Object> syncAllFromCbs(String userId, boolean forceSimulator) {
         String syncId = "sync-" + UUID.randomUUID().toString().substring(0, 8);
         String startTime = LocalDateTime.now().toString();
-        String sourceSystem = "REAL".equalsIgnoreCase(cbsGateway.getMode()) ? "REAL_CBS" : "CBS_SIM";
+        boolean isSimulatorSource = forceSimulator || !"REAL".equalsIgnoreCase(cbsGateway.getMode());
+        CbsAdapter adapter = resolveSyncAdapter(forceSimulator);
+        String sourceSystem = isSimulatorSource ? "CBS_SIM" : "REAL_CBS";
 
         if (!isSyncInProgress.compareAndSet(false, true)) {
             log.warn("CBS batch synchronization requested but already in progress (activeSyncId={})", currentRunningSyncId);
@@ -104,11 +129,12 @@ public class CbsSyncService {
         Set<String> affectedCollateralIds = new HashSet<>();
         long totalStart = System.currentTimeMillis();
 
-        log.info("Starting CBS batch synchronization: syncId={}, userId={}, mode={}", syncId, userId, cbsGateway.getMode());
+        log.info("Starting CBS batch synchronization: syncId={}, userId={}, mode={}, forceSimulator={}",
+                syncId, userId, cbsGateway.getMode(), forceSimulator);
 
         try {
             // Verify source availability before proceeding
-            CbsConnectionStatus connStatus = cbsGateway.checkConnectionStatus();
+            CbsConnectionStatus connStatus = adapter.checkConnectionStatus();
             if ("NOT_CONFIGURED".equalsIgnoreCase(connStatus.getStatus()) || "UNAVAILABLE".equalsIgnoreCase(connStatus.getStatus())) {
                 throw new CbsSyncException(
                         CbsSyncException.ErrorCode.SOURCE_NOT_AVAILABLE,
@@ -120,8 +146,8 @@ public class CbsSyncService {
             // Facilities and Collaterals are fetched concurrently first to isolate required CIFs
             log.info("Initiating concurrent fetch of CBS Facility and Collateral views...");
             long fetchStart = System.currentTimeMillis();
-            CompletableFuture<List<CbsFacility>> facFuture = CompletableFuture.supplyAsync(() -> cbsGateway.fetchFacilities());
-            CompletableFuture<List<CbsCollateral>> colFuture = CompletableFuture.supplyAsync(() -> cbsGateway.fetchCollaterals());
+            CompletableFuture<List<CbsFacility>> facFuture = CompletableFuture.supplyAsync(adapter::fetchFacilities);
+            CompletableFuture<List<CbsCollateral>> colFuture = CompletableFuture.supplyAsync(adapter::fetchCollaterals);
 
             List<CbsFacility> cbsFacilities;
             List<CbsCollateral> cbsCollaterals;
@@ -147,31 +173,49 @@ public class CbsSyncService {
             Set<String> neededCifs = new HashSet<>();
             for (CbsFacility f : cbsFacilities) {
                 if (f.getCustomerCif() != null && !f.getCustomerCif().isBlank()) {
-                    neededCifs.add(f.getCustomerCif().trim());
+                    neededCifs.add(f.getCustomerCif().trim().toUpperCase());
                 }
             }
             for (CbsCollateral c : cbsCollaterals) {
                 if (c.getCustomerCif() != null && !c.getCustomerCif().isBlank()) {
-                    neededCifs.add(c.getCustomerCif().trim());
+                    neededCifs.add(c.getCustomerCif().trim().toUpperCase());
                 }
             }
 
             List<CbsCustomer> cbsCustomers;
             if (!neededCifs.isEmpty()) {
                 log.info("Targeting {} distinct CIFs from credit facilities/collaterals for customer query...", neededCifs.size());
-                cbsCustomers = cbsGateway.fetchCustomersByCifs(neededCifs);
+                cbsCustomers = adapter.fetchCustomersByCifs(neededCifs);
                 if (cbsCustomers == null || cbsCustomers.isEmpty()) {
                     log.info("Targeted CIF query returned empty; falling back to full customer query...");
-                    cbsCustomers = cbsGateway.fetchCustomers();
+                    cbsCustomers = adapter.fetchCustomers();
+                } else if (isSimulatorSource) {
+                    // Ensure standalone simulator customers with no facilities/collaterals yet are also synced
+                    List<CbsCustomer> allSimCustomers = adapter.fetchCustomers();
+                    if (allSimCustomers != null && !allSimCustomers.isEmpty()) {
+                        Set<String> seenCifs = cbsCustomers.stream()
+                                .map(CbsCustomer::getCif)
+                                .filter(Objects::nonNull)
+                                .map(c -> c.trim().toUpperCase())
+                                .collect(Collectors.toSet());
+                        List<CbsCustomer> mergedCustomers = new ArrayList<>(cbsCustomers);
+                        for (CbsCustomer simCust : allSimCustomers) {
+                            String simCif = simCust.getCif() != null ? simCust.getCif().trim().toUpperCase() : "";
+                            if (!simCif.isEmpty() && seenCifs.add(simCif)) {
+                                mergedCustomers.add(simCust);
+                            }
+                        }
+                        cbsCustomers = mergedCustomers;
+                    }
                 }
             } else {
                 log.info("No credit CIFs identified in facilities/collaterals; querying customer view...");
-                cbsCustomers = cbsGateway.fetchCustomers();
+                cbsCustomers = adapter.fetchCustomers();
             }
             log.info("Completed CBS data fetch: {} customers, {} facilities, {} collaterals in {}ms",
                     cbsCustomers.size(), cbsFacilities.size(), cbsCollaterals.size(), (System.currentTimeMillis() - fetchStart));
 
-            List<CbsAccCollLinkDtls> cbsLinks = cbsGateway.fetchAllAccountCollateralLinks();
+            List<CbsAccCollLinkDtls> cbsLinks = adapter.fetchAllAccountCollateralLinks();
 
             // 2. Pre-populate CIMS Lookups in bulk to eliminate 380,000+ individual SQL queries
             log.info("Pre-loading existing CIMS records into memory for fast zero-query matching...");
@@ -552,6 +596,12 @@ public class CbsSyncService {
                 log.info("Batch sync contains {} collaterals; skipping synchronous exposure recalculation to prevent HTTP timeout.", affectedCollateralIds.size());
             }
 
+            // Mark simulator source records as Synced once persisted to CIMS
+            if (isSimulatorSource) {
+                markSimulatorRecordsSynced(cbsCustomers, cbsFacilities, cbsCollaterals, cbsLinks,
+                        cimsCustByCif, cimsLoanByRef, cimsColByCode, cimsLinkById);
+            }
+
             String completionTime = LocalDateTime.now().toString();
             int totalProcessed = customersProcessed + facilitiesProcessed + collateralsProcessed + linksProcessed;
             int totalSucceeded = customersSucceeded + facilitiesSucceeded + collateralsSucceeded + linksSucceeded;
@@ -660,8 +710,18 @@ public class CbsSyncService {
      */
     @Transactional
     public Map<String, Object> syncCustomerFromCbs(String customerCif, String userId) {
-        String sourceSystem = "REAL".equalsIgnoreCase(cbsGateway.getMode()) ? "REAL_CBS" : "CBS_SIM";
-        CbsCustomer cc = cbsGateway.fetchCustomerByCif(customerCif)
+        return syncCustomerFromCbs(customerCif, userId, false);
+    }
+
+    @Transactional
+    public Map<String, Object> syncCustomerFromCbs(String customerCif, String userId, boolean forceSimulator) {
+        boolean isSimulatorSource = forceSimulator || !"REAL".equalsIgnoreCase(cbsGateway.getMode());
+        CbsAdapter adapter = resolveSyncAdapter(forceSimulator);
+        String sourceSystem = isSimulatorSource ? "CBS_SIM" : "REAL_CBS";
+        if (branchRepository != null) {
+            cbsMapper.refreshBranchCache(branchRepository.findAll());
+        }
+        CbsCustomer cc = adapter.fetchCustomerByCif(customerCif)
                 .orElseThrow(() -> new IllegalArgumentException("Customer CIF not found in CBS: " + customerCif));
 
         Customer existingCust = customerRepository.findFirstByCifIgnoreCase(cc.getCif())
@@ -669,19 +729,28 @@ public class CbsSyncService {
                 .orElse(null);
 
         Customer cust = customerRepository.save(cbsMapper.mapCustomer(cc, existingCust, sourceSystem));
+        if (isSimulatorSource) {
+            markSimulatorCustomerSynced(cc);
+        }
 
         // Sync associated facilities
-        List<CbsFacility> facs = cbsGateway.fetchFacilitiesByCustomerCif(customerCif);
+        List<CbsFacility> facs = adapter.fetchFacilitiesByCustomerCif(customerCif);
         for (CbsFacility cf : facs) {
             LoanAccount existingLa = loanAccountRepository.findByLoanReference(cf.getLoanRefNo()).orElse(null);
             loanAccountRepository.save(cbsMapper.mapFacility(cf, existingLa, cust, sourceSystem));
+            if (isSimulatorSource) {
+                markSimulatorFacilitySynced(cf);
+            }
         }
 
         // Sync associated collaterals
-        List<CbsCollateral> cols = cbsGateway.fetchCollateralsByCustomerCif(customerCif);
+        List<CbsCollateral> cols = adapter.fetchCollateralsByCustomerCif(customerCif);
         for (CbsCollateral ccol : cols) {
             Collateral existingCol = collateralRepository.findByCode(ccol.getCollateralCode()).orElse(null);
             Collateral savedCol = collateralRepository.save(cbsMapper.mapCollateral(ccol, existingCol, cust, sourceSystem));
+            if (isSimulatorSource) {
+                markSimulatorCollateralSynced(ccol);
+            }
             try {
                 exposureCalculationService.calculateExposureAndAdequacy(savedCol.getId());
             } catch (Exception ignored) {}
@@ -715,19 +784,29 @@ public class CbsSyncService {
      */
     @Transactional
     public Map<String, Object> syncFacilityFromCbs(String loanRefOrLineCode, String userId) {
-        String sourceSystem = "REAL".equalsIgnoreCase(cbsGateway.getMode()) ? "REAL_CBS" : "CBS_SIM";
+        return syncFacilityFromCbs(loanRefOrLineCode, userId, false);
+    }
 
-        CbsFacility target = cbsGateway.fetchFacilityByLoanReference(loanRefOrLineCode)
-                .or(() -> cbsGateway.fetchFacilityByLineCode(loanRefOrLineCode))
+    @Transactional
+    public Map<String, Object> syncFacilityFromCbs(String loanRefOrLineCode, String userId, boolean forceSimulator) {
+        boolean isSimulatorSource = forceSimulator || !"REAL".equalsIgnoreCase(cbsGateway.getMode());
+        CbsAdapter adapter = resolveSyncAdapter(forceSimulator);
+        String sourceSystem = isSimulatorSource ? "CBS_SIM" : "REAL_CBS";
+        if (branchRepository != null) {
+            cbsMapper.refreshBranchCache(branchRepository.findAll());
+        }
+
+        CbsFacility target = adapter.fetchFacilityByLoanReference(loanRefOrLineCode)
+                .or(() -> adapter.fetchFacilityByLineCode(loanRefOrLineCode))
                 .orElseThrow(() -> new IllegalArgumentException("Facility loan reference or line code not found in CBS: " + loanRefOrLineCode));
 
-        Customer matchedCustomer = null;
-        if (target.getCustomerCif() != null) {
-            matchedCustomer = customerRepository.findFirstByCifIgnoreCase(target.getCustomerCif()).orElse(null);
-        }
+        Customer matchedCustomer = resolveOrSyncCustomerForCif(adapter, target.getCustomerCif(), sourceSystem, isSimulatorSource);
 
         LoanAccount existingLa = loanAccountRepository.findByLoanReference(target.getLoanRefNo()).orElse(null);
         LoanAccount la = loanAccountRepository.save(cbsMapper.mapFacility(target, existingLa, matchedCustomer, sourceSystem));
+        if (isSimulatorSource) {
+            markSimulatorFacilitySynced(target);
+        }
 
         // Recalculate exposures for linked collaterals
         List<LoanCollateralLink> links = loanCollateralLinkRepository.findByLoanAccountId(la.getId());
@@ -766,18 +845,28 @@ public class CbsSyncService {
      */
     @Transactional
     public Map<String, Object> syncCollateralFromCbs(String collateralCode, String userId) {
-        String sourceSystem = "REAL".equalsIgnoreCase(cbsGateway.getMode()) ? "REAL_CBS" : "CBS_SIM";
+        return syncCollateralFromCbs(collateralCode, userId, false);
+    }
 
-        CbsCollateral ccol = cbsGateway.fetchCollateralByCode(collateralCode)
+    @Transactional
+    public Map<String, Object> syncCollateralFromCbs(String collateralCode, String userId, boolean forceSimulator) {
+        boolean isSimulatorSource = forceSimulator || !"REAL".equalsIgnoreCase(cbsGateway.getMode());
+        CbsAdapter adapter = resolveSyncAdapter(forceSimulator);
+        String sourceSystem = isSimulatorSource ? "CBS_SIM" : "REAL_CBS";
+        if (branchRepository != null) {
+            cbsMapper.refreshBranchCache(branchRepository.findAll());
+        }
+
+        CbsCollateral ccol = adapter.fetchCollateralByCode(collateralCode)
                 .orElseThrow(() -> new IllegalArgumentException("Collateral code not found in CBS: " + collateralCode));
 
-        Customer matchedCustomer = null;
-        if (ccol.getCustomerCif() != null) {
-            matchedCustomer = customerRepository.findFirstByCifIgnoreCase(ccol.getCustomerCif()).orElse(null);
-        }
+        Customer matchedCustomer = resolveOrSyncCustomerForCif(adapter, ccol.getCustomerCif(), sourceSystem, isSimulatorSource);
 
         Collateral existingCol = collateralRepository.findByCode(ccol.getCollateralCode()).orElse(null);
         Collateral col = collateralRepository.save(cbsMapper.mapCollateral(ccol, existingCol, matchedCustomer, sourceSystem));
+        if (isSimulatorSource) {
+            markSimulatorCollateralSynced(ccol);
+        }
 
         try {
             exposureCalculationService.calculateExposureAndAdequacy(col.getId());
@@ -804,6 +893,122 @@ public class CbsSyncService {
         res.put("haircut", col.getHaircut());
         res.put("status", "SUCCESS");
         return res;
+    }
+
+    private CbsAdapter resolveSyncAdapter(boolean forceSimulator) {
+        if (forceSimulator && simulatorAdapter != null) {
+            return simulatorAdapter;
+        }
+        return cbsGateway;
+    }
+
+    private Customer resolveOrSyncCustomerForCif(
+            CbsAdapter adapter,
+            String rawCif,
+            String sourceSystem,
+            boolean isSimulatorSource) {
+        if (rawCif == null || rawCif.isBlank()) {
+            return null;
+        }
+        String trimmedCif = rawCif.trim();
+        Optional<Customer> existing = customerRepository.findFirstByCifIgnoreCase(trimmedCif)
+                .or(() -> customerRepository.findById(trimmedCif));
+        if (existing.isPresent()) {
+            return existing.get();
+        }
+        Optional<CbsCustomer> cbsCustOpt = adapter.fetchCustomerByCif(trimmedCif);
+        if (cbsCustOpt.isEmpty()) {
+            return null;
+        }
+        CbsCustomer cc = cbsCustOpt.get();
+        Customer mapped = customerRepository.save(cbsMapper.mapCustomer(cc, null, sourceSystem));
+        if (isSimulatorSource) {
+            markSimulatorCustomerSynced(cc);
+        }
+        return mapped;
+    }
+
+    private void markSimulatorCustomerSynced(CbsCustomer cc) {
+        if (cbsCustomerRepository == null || cc == null) return;
+        if (!"Synced".equalsIgnoreCase(cc.getSyncStatus())) {
+            cc.setSyncStatus("Synced");
+            cbsCustomerRepository.save(cc);
+        }
+    }
+
+    private void markSimulatorFacilitySynced(CbsFacility cf) {
+        if (cbsFacilityRepository == null || cf == null) return;
+        if (!"Synced".equalsIgnoreCase(cf.getSyncStatus())) {
+            cf.setSyncStatus("Synced");
+            cbsFacilityRepository.save(cf);
+        }
+    }
+
+    private void markSimulatorCollateralSynced(CbsCollateral ccol) {
+        if (cbsCollateralRepository == null || ccol == null) return;
+        if (!"Synced".equalsIgnoreCase(ccol.getSyncStatus())) {
+            ccol.setSyncStatus("Synced");
+            cbsCollateralRepository.save(ccol);
+        }
+    }
+
+    private void markSimulatorRecordsSynced(
+            List<CbsCustomer> cbsCustomers,
+            List<CbsFacility> cbsFacilities,
+            List<CbsCollateral> cbsCollaterals,
+            List<CbsAccCollLinkDtls> cbsLinks,
+            Map<String, Customer> cimsCustByCif,
+            Map<String, LoanAccount> cimsLoanByRef,
+            Map<String, Collateral> cimsColByCode,
+            Map<String, LoanCollateralLink> cimsLinkById) {
+        if (cbsCustomerRepository != null && cbsCustomers != null) {
+            List<CbsCustomer> dirtyCusts = new ArrayList<>();
+            for (CbsCustomer cc : cbsCustomers) {
+                if (cc.getCif() != null
+                        && cimsCustByCif.containsKey(cc.getCif().trim().toUpperCase())
+                        && !"Synced".equalsIgnoreCase(cc.getSyncStatus())) {
+                    cc.setSyncStatus("Synced");
+                    dirtyCusts.add(cc);
+                }
+            }
+            if (!dirtyCusts.isEmpty()) cbsCustomerRepository.saveAll(dirtyCusts);
+        }
+        if (cbsFacilityRepository != null && cbsFacilities != null) {
+            List<CbsFacility> dirtyFacs = new ArrayList<>();
+            for (CbsFacility cf : cbsFacilities) {
+                boolean synced = (cf.getLoanRefNo() != null && cimsLoanByRef.containsKey(cf.getLoanRefNo().trim().toUpperCase()))
+                        || (cf.getLineCode() != null && cimsLoanByRef.containsKey(cf.getLineCode().trim().toUpperCase()));
+                if (synced && !"Synced".equalsIgnoreCase(cf.getSyncStatus())) {
+                    cf.setSyncStatus("Synced");
+                    dirtyFacs.add(cf);
+                }
+            }
+            if (!dirtyFacs.isEmpty()) cbsFacilityRepository.saveAll(dirtyFacs);
+        }
+        if (cbsCollateralRepository != null && cbsCollaterals != null) {
+            List<CbsCollateral> dirtyCols = new ArrayList<>();
+            for (CbsCollateral ccol : cbsCollaterals) {
+                if (ccol.getCollateralCode() != null
+                        && cimsColByCode.containsKey(ccol.getCollateralCode().trim().toUpperCase())
+                        && !"Synced".equalsIgnoreCase(ccol.getSyncStatus())) {
+                    ccol.setSyncStatus("Synced");
+                    dirtyCols.add(ccol);
+                }
+            }
+            if (!dirtyCols.isEmpty()) cbsCollateralRepository.saveAll(dirtyCols);
+        }
+        if (cbsAccCollLinkDtlsRepository != null && cbsLinks != null) {
+            List<CbsAccCollLinkDtls> dirtyLinks = new ArrayList<>();
+            for (CbsAccCollLinkDtls cl : cbsLinks) {
+                if (cl.getId() != null
+                        && cimsLinkById.containsKey(cl.getId().trim().toUpperCase())
+                        && !"Synced".equalsIgnoreCase(cl.getSyncStatus())) {
+                    cl.setSyncStatus("Synced");
+                    dirtyLinks.add(cl);
+                }
+            }
+            if (!dirtyLinks.isEmpty()) cbsAccCollLinkDtlsRepository.saveAll(dirtyLinks);
+        }
     }
 
     public List<CbsSyncLog> getCbsSyncLogs() {

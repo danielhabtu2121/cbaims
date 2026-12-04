@@ -5,6 +5,7 @@ import com.bank.cims.repository.*;
 import com.bank.cims.service.cbs.CbsMapper;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -15,6 +16,7 @@ import org.springframework.http.MediaType;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.web.context.request.RequestContextHolder;
 
 import java.time.LocalDate;
 import java.util.List;
@@ -69,6 +71,11 @@ public class UatEndToEndVerificationTest {
         ensureCollateral("col-uat-bole-1", "COL-UAT-B1", boleCust.getId(), "Bole Branch", "Retail Banking", 10_000_000.0, 20.0);
         ensureCollateral("col-uat-bole-2", "COL-UAT-B2", boleCust.getId(), "Bole Branch", "Retail Banking", 6_000_000.0, 20.0);
         ensureCollateral("col-uat-merk-1", "COL-UAT-M1", merkatoCust.getId(), "Merkato Branch", "Corporate Banking", 15_000_000.0, 20.0);
+    }
+
+    @AfterEach
+    void cleanupRequestContext() {
+        RequestContextHolder.resetRequestAttributes();
     }
 
     private void ensureBranch(String id, String code, String cbsCode, String name) {

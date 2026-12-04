@@ -7,16 +7,15 @@ export type RoleCode =
   | 'HODEPT'
   | 'DISTDIR'
   | 'BRMGR'
-  | 'SRM'
-  | 'BRM'
-  | 'CRO'
-  | 'BRO'
+  | 'RM'
+  | 'RO'
   | 'MGRCOLLDOC'
   | 'COLLDOCOFF'
   | 'COMPLIANCE'
   | 'RISK'
   | 'AUDITOR'
-  | 'RDONLY';
+  | 'RDONLY'
+  | string;
 
 export interface UserSession {
   userId: string;
@@ -215,6 +214,7 @@ export interface Customer {
   checkerDtStamp?: string;
   recordStat?: 'U' | 'O' | 'R' | string;
   authStat?: 'U' | 'A' | 'R' | string;
+  draftPayloadJson?: string;
 }
 
 export interface LoanAccount {
@@ -419,6 +419,7 @@ export interface Collateral {
   branch: string;
   zipCode?: string;
   insuredAmount: number;
+  draftPayloadJson?: string;
   netInsuranceCoveragePct: number;
   insuranceStatus: 'Uninsured' | 'Underinsured' | 'Adequately Insured' | 'Fully Insured' | string;
   verificationStatus?: 'Recorded' | 'Pending Verification' | 'Not Verified' | string;
@@ -1072,6 +1073,7 @@ export interface InsurancePolicy {
   checkerDtStamp?: string;
   recordStat?: 'U' | 'O' | 'R' | string;
   authStat?: 'U' | 'A' | 'R' | string;
+  draftPayloadJson?: string;
 }
 
 export interface InsuranceComplianceDto {
@@ -1127,12 +1129,25 @@ export interface WorkflowTask {
   currentStep: string;
   candidateRole: string;
   candidateUserId?: string;
-  status: 'Pending' | 'Approved' | 'Rejected' | 'Returned' | string;
+  status: 'Pending' | 'Pending Exception' | 'Approved' | 'Rejected' | 'Returned' | string;
   priority?: 'High' | 'Medium' | 'Low' | string;
   submittedAt: string;
   completedAt?: string;
   slaDueAt?: string;
   isEscalated?: boolean;
+  workflowConfigId?: string;
+  workflowKind?: 'NORMAL' | 'EXCEPTION' | string;
+  currentStageOrder?: number;
+  totalStages?: number;
+  currentStageName?: string;
+  originBranch?: string;
+  originDistrict?: string;
+  originSegment?: string;
+  assignedApproverName?: string;
+  parentTaskId?: string;
+  resumeStageOrder?: number;
+  actorIds?: string[];
+  approvalHistory?: ApprovalHistory[];
 }
 
 export interface ApprovalHistory {
@@ -1318,9 +1333,23 @@ export interface AuditLog {
   reason?: string;
 }
 
+export interface ApprovalWorkflowStage {
+  id?: string;
+  workflowConfigId?: string;
+  stageOrder: number;
+  stageName: string;
+  approverRole: string;
+  orgLevel: 'BRANCH' | 'DISTRICT' | 'HEAD_OFFICE' | string;
+  active: boolean;
+}
+
 export interface ApprovalHierarchyConfig {
   id: string;
+  workflowName?: string;
+  workflowKind?: 'NORMAL' | 'EXCEPTION' | string;
   transactionType: string;
+  requestTypeScope?: string;
+  segmentScope?: string;
   approvalLevels: number;
   level1Role: string;
   level2Role?: string;
@@ -1333,6 +1362,7 @@ export interface ApprovalHierarchyConfig {
   hoDepartment?: string;
   exceptionType?: string;
   makerRole?: string;
+  stages?: ApprovalWorkflowStage[];
 }
 
 export interface ReminderSchedule {

@@ -1,4 +1,5 @@
 import { formatEtbNumber } from '../../utils/format.ts';
+import { isNonDraftRecord } from '../../utils/recordStatus.ts';
 import { AmountInput } from '../common/AmountInput';
 import React, { useState, useEffect, useMemo } from 'react';
 import {
@@ -313,7 +314,7 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
   const [maintainSubmitting, setMaintainSubmitting] = useState(false);
 
   // 1st / 2nd Degree Collateral Priority & Promotion States
-  const [filterRank, setFilterRank] = useState<'ALL' | '1ST' | '2ND_INTERNAL' | '2ND_EXTERNAL' | 'PROMOTION_ELIGIBLE'>('ALL');
+  const [filterRank, setFilterRank] = useState<'ALL' | '1ST' | '2ND' | 'PROMOTION_ELIGIBLE'>('ALL');
   const [showPromoteModal, setShowPromoteModal] = useState(false);
   const [promotingCol, setPromotingCol] = useState<Collateral | null>(null);
   const [promoteReviewNotes, setPromoteReviewNotes] = useState('');
@@ -411,7 +412,7 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
     financialInstrumentRef: '',
     issuingEntity: '',
     collateralRank: '1st',
-    isFirstDegreeInternal: true,
+    isFirstDegreeInternal: false,
     firstDegreeCollateralId: '',
     firstDegreeHolderName: '',
     firstDegreeFacilityRef: '',
@@ -922,14 +923,14 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
 
     // Conditional Immovable Property Validation
     const isImmovable = (newCol.category || '').toLowerCase().includes('immovable') ||
-                        (newCol.type || '').toLowerCase().includes('building') ||
-                        (newCol.type || '').toLowerCase().includes('land');
+      (newCol.type || '').toLowerCase().includes('building') ||
+      (newCol.type || '').toLowerCase().includes('land');
     if (isImmovable) {
       if (!newCol.location || !newCol.location.trim()) {
         errors.push('Physical location/address is mandatory for immovable property collateral.');
       }
       const hasRegId = (newCol.titleDeedNumber && newCol.titleDeedNumber.trim()) ||
-                       (newCol.registrationNumber && newCol.registrationNumber.trim());
+        (newCol.registrationNumber && newCol.registrationNumber.trim());
       if (!hasRegId) {
         errors.push('Title deed number or property registration number is mandatory for immovable collateral.');
       }
@@ -937,11 +938,11 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
 
     // Conditional Vehicle Validation
     const isVehicle = (newCol.category || '').toLowerCase().includes('movable') &&
-                      ((newCol.type || '').toLowerCase().includes('vehicle') || (newCol.type || '').toLowerCase().includes('truck') || (newCol.type || '').toLowerCase().includes('car'));
+      ((newCol.type || '').toLowerCase().includes('vehicle') || (newCol.type || '').toLowerCase().includes('truck') || (newCol.type || '').toLowerCase().includes('car'));
     if (isVehicle) {
       const hasVehId = (newCol.registrationNumber && newCol.registrationNumber.trim()) ||
-                       (newCol.chassisNumber && newCol.chassisNumber.trim()) ||
-                       (newCol.engineNumber && newCol.engineNumber.trim());
+        (newCol.chassisNumber && newCol.chassisNumber.trim()) ||
+        (newCol.engineNumber && newCol.engineNumber.trim());
       if (!hasVehId) {
         errors.push('Vehicle plate, chassis, or engine registration number is mandatory for vehicle collateral.');
       }
@@ -968,28 +969,13 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
       }
     }
 
-    // 1st / 2nd Degree Validation
+    // 1st / 2nd Degree Validation (secondary always means external bank holds 1st degree)
     if (newCol.collateralRank === '2nd') {
-      if (newCol.isFirstDegreeInternal) {
-        if (!newCol.firstDegreeCollateralId || !newCol.firstDegreeCollateralId.trim()) {
-          errors.push('Internal 2nd-degree collateral must link to an existing active CBAIMS first-degree collateral.');
-        }
-      } else {
-        if (!newCol.firstDegreeHolderName || !newCol.firstDegreeHolderName.trim()) {
-          errors.push('External 1st-degree holder financial institution name is mandatory.');
-        }
-        if (!newCol.firstDegreeFacilityRef || !newCol.firstDegreeFacilityRef.trim()) {
-          errors.push('External 1st-degree facility reference is mandatory.');
-        }
-        if (!newCol.firstDegreeOutstandingBalance || Number(newCol.firstDegreeOutstandingBalance) <= 0) {
-          errors.push('External 1st-degree outstanding balance must be greater than zero.');
-        }
-        if (!newCol.registeredMortgageAmount || Number(newCol.registeredMortgageAmount) <= 0) {
-          errors.push('Registered mortgage amount is mandatory.');
-        }
-        if (!newCol.mortgageRegistrationNumber || !newCol.mortgageRegistrationNumber.trim()) {
-          errors.push('Mortgage / Cadastral registration number is mandatory.');
-        }
+      if (!newCol.firstDegreeHolderName || !newCol.firstDegreeHolderName.trim()) {
+        errors.push('1st-degree holding bank / financial institution name is mandatory.');
+      }
+      if (!newCol.firstDegreeOutstandingBalance || Number(newCol.firstDegreeOutstandingBalance) <= 0) {
+        errors.push('1st-degree outstanding balance must be greater than zero.');
       }
     }
 
@@ -1383,11 +1369,10 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
         const isCbs = c.originType === 'CBS_IMPORTED';
         return (
           <span
-            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border ${
-              isCbs
-                ? 'bg-blue-50 text-blue-700 border-blue-200'
-                : 'bg-emerald-50 text-emerald-700 border-emerald-200'
-            }`}
+            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border ${isCbs
+              ? 'bg-blue-50 text-blue-700 border-blue-200'
+              : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+              }`}
           >
             {isCbs ? <Database className="w-3 h-3 text-blue-600" /> : <ShieldCheck className="w-3 h-3 text-emerald-600" />}
             {isCbs ? 'CBS Imported' : 'CBAIMS Registered'}
@@ -1431,11 +1416,10 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
                 1st Degree
               </span>
             ) : (
-              <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border ${
-                isInternal 
-                  ? 'bg-purple-100 text-purple-800 border-purple-300' 
-                  : 'bg-amber-100 text-amber-800 border-amber-300'
-              }`}>
+              <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border ${isInternal
+                ? 'bg-purple-100 text-purple-800 border-purple-300'
+                : 'bg-amber-100 text-amber-800 border-amber-300'
+                }`}>
                 {isInternal ? '🔗 2nd (Internal)' : '🏛️ 2nd (External)'}
               </span>
             )}
@@ -1531,12 +1515,24 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
     {
       header: 'Workflow State',
       accessorKey: 'authStat',
-      cell: (c) => (
-        <StatusChip
-          label={c.authStat === 'A' ? 'Active / Authorized' : c.authStat === 'R' ? 'Rejected' : 'Pending Approval'}
-          variant={c.authStat === 'A' ? 'success' : c.authStat === 'R' ? 'danger' : 'warning'}
-        />
-      ),
+      cell: (c) => {
+        const st = String(c.status || '').trim().toLowerCase();
+        const label = c.authStat === 'A'
+          ? 'Active / Authorized'
+          : c.authStat === 'R' || st === 'rejected'
+            ? 'Rejected'
+            : st === 'pending exception approval'
+              ? 'Pending Exception'
+              : st === 'returned'
+                ? 'Returned'
+                : 'Pending Approval';
+        const variant = c.authStat === 'A'
+          ? 'success'
+          : c.authStat === 'R' || st === 'rejected'
+            ? 'danger'
+            : 'warning';
+        return <StatusChip label={label} variant={variant} />;
+      },
     },
     {
       header: 'Actions',
@@ -1647,7 +1643,7 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
       gpsX: undefined,
       gpsY: undefined,
       collateralRank: '1st',
-      isFirstDegreeInternal: true,
+      isFirstDegreeInternal: false,
       firstDegreeCollateralId: '',
       firstDegreeHolderName: '',
       firstDegreeFacilityRef: '',
@@ -1726,8 +1722,8 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
     if (missingMandatoryDocs.length > 0) {
       alert(
         `Cannot submit: Missing uploaded files for mandatory document(s) configured in Admin:\n\n• ` +
-          missingMandatoryDocs.map((m) => m.documentType).join('\n• ') +
-          `\n\nPlease attach valid files for all mandatory documents before submitting, or submit as an authorized exception.`
+        missingMandatoryDocs.map((m) => m.documentType).join('\n• ') +
+        `\n\nPlease attach valid files for all mandatory documents before submitting, or submit as an authorized exception.`
       );
       setWizardStep(7);
       return;
@@ -1792,7 +1788,7 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
           effectiveDate: meta.effectiveDate || new Date().toISOString().substring(0, 10),
           endDate: meta.endDate || undefined,
           collateralRank: newCol.collateralRank || '1st',
-          isFirstDegreeInternal: newCol.isFirstDegreeInternal,
+          isFirstDegreeInternal: false,
           firstDegreeCollateralId: newCol.firstDegreeCollateralId,
           firstDegreeHolderName: newCol.firstDegreeHolderName,
           firstDegreeFacilityRef: newCol.firstDegreeFacilityRef,
@@ -1946,20 +1942,23 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
     }
   };
 
+  const nonDraftCollaterals = useMemo(() => {
+    return collaterals.filter((c) => isNonDraftRecord(c));
+  }, [collaterals]);
+
   const filteredCollaterals = useMemo(() => {
-    return collaterals.filter((c) => {
+    return nonDraftCollaterals.filter((c) => {
       // Subtab filtering
       if (mainSubTab === 'cbaims' && c.originType === 'CBS_IMPORTED') return false;
       if (mainSubTab === 'overview' && filterOrigin === 'CBAIMS_REGISTERED' && c.originType === 'CBS_IMPORTED') return false;
       if (mainSubTab === 'overview' && filterOrigin === 'CBS_IMPORTED' && c.originType !== 'CBS_IMPORTED') return false;
 
       if (filterRank === '1ST') return c.collateralRank !== '2nd';
-      if (filterRank === '2ND_INTERNAL') return c.collateralRank === '2nd' && c.isFirstDegreeInternal;
-      if (filterRank === '2ND_EXTERNAL') return c.collateralRank === '2nd' && !c.isFirstDegreeInternal;
+      if (filterRank === '2ND') return c.collateralRank === '2nd';
       if (filterRank === 'PROMOTION_ELIGIBLE') return Boolean(c.promotionEligible);
       return true;
     });
-  }, [collaterals, filterRank, mainSubTab, filterOrigin]);
+  }, [nonDraftCollaterals, filterRank, mainSubTab, filterOrigin]);
 
   useEffect(() => {
     if (filterRank !== 'ALL') return;
@@ -1971,7 +1970,7 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
         const segParam = selectedSegment && selectedSegment !== 'ALL' ? selectedSegment : '';
         const res = await cimsApi.getPagedCollaterals(colPage - 1, colPageSize, colSearch, segParam, originParam);
         if (active && res && Array.isArray(res.content)) {
-          setPagedCollaterals(res.content);
+          setPagedCollaterals(res.content.filter((c) => isNonDraftRecord(c)));
           setTotalCollaterals(res.totalElements ?? res.content.length);
         }
       } catch (e) {
@@ -1986,10 +1985,9 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
     return () => { active = false; clearTimeout(timer); };
   }, [colPage, colPageSize, colSearch, selectedSegment, mainSubTab, filterOrigin, filterRank, filteredCollaterals]);
 
-  const count1st = collaterals.filter((c) => c.collateralRank !== '2nd').length;
-  const count2ndInt = collaterals.filter((c) => c.collateralRank === '2nd' && c.isFirstDegreeInternal).length;
-  const count2ndExt = collaterals.filter((c) => c.collateralRank === '2nd' && !c.isFirstDegreeInternal).length;
-  const countPromo = collaterals.filter((c) => c.promotionEligible).length;
+  const count1st = nonDraftCollaterals.filter((c) => c.collateralRank !== '2nd').length;
+  const count2nd = nonDraftCollaterals.filter((c) => c.collateralRank === '2nd').length;
+  const countPromo = nonDraftCollaterals.filter((c) => c.promotionEligible).length;
 
   return (
     <div className="p-6 space-y-6">
@@ -1999,11 +1997,10 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
           <button
             type="button"
             onClick={() => setMainSubTab('overview')}
-            className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg font-bold transition-all ${
-              mainSubTab === 'overview'
-                ? 'bg-[#00205B] text-white shadow-xs'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
-            }`}
+            className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg font-bold transition-all ${mainSubTab === 'overview'
+              ? 'bg-[#00205B] text-white shadow-xs'
+              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
+              }`}
           >
             <Layers className="w-4 h-4" />
             1. Collateral Overview
@@ -2012,11 +2009,10 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
           <button
             type="button"
             onClick={() => setMainSubTab('cbaims')}
-            className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg font-bold transition-all ${
-              mainSubTab === 'cbaims'
-                ? 'bg-[#00205B] text-white shadow-xs'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
-            }`}
+            className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg font-bold transition-all ${mainSubTab === 'cbaims'
+              ? 'bg-[#00205B] text-white shadow-xs'
+              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
+              }`}
           >
             <ShieldCheck className="w-4 h-4 text-emerald-400" />
             2. CBAIMS Registered Collateral
@@ -2025,11 +2021,10 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
           <button
             type="button"
             onClick={() => setMainSubTab('cbs')}
-            className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg font-bold transition-all ${
-              mainSubTab === 'cbs'
-                ? 'bg-[#00205B] text-white shadow-xs'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
-            }`}
+            className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg font-bold transition-all ${mainSubTab === 'cbs'
+              ? 'bg-[#00205B] text-white shadow-xs'
+              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
+              }`}
           >
             <Database className="w-4 h-4 text-blue-400" />
             3. CBS Synced Collateral
@@ -2038,11 +2033,10 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
           <button
             type="button"
             onClick={() => setMainSubTab('quality')}
-            className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg font-bold transition-all ${
-              mainSubTab === 'quality'
-                ? 'bg-[#00205B] text-white shadow-xs'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
-            }`}
+            className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg font-bold transition-all ${mainSubTab === 'quality'
+              ? 'bg-[#00205B] text-white shadow-xs'
+              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
+              }`}
           >
             <AlertTriangle className="w-4 h-4 text-amber-400" />
             4. Data Quality & Enrichment
@@ -2114,56 +2108,41 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
               <button
                 type="button"
                 onClick={() => setFilterRank('ALL')}
-                className={`px-3 py-1 rounded-lg font-semibold transition-all ${
-                  filterRank === 'ALL'
-                    ? 'bg-slate-900 text-white shadow-xs'
-                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                }`}
+                className={`px-3 py-1 rounded-lg font-semibold transition-all ${filterRank === 'ALL'
+                  ? 'bg-slate-900 text-white shadow-xs'
+                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                  }`}
               >
                 All Charges ({filteredCollaterals.length})
               </button>
               <button
                 type="button"
                 onClick={() => setFilterRank('1ST')}
-                className={`px-3 py-1 rounded-lg font-semibold transition-all ${
-                  filterRank === '1ST'
-                    ? 'bg-blue-600 text-white shadow-xs'
-                    : 'bg-blue-50 text-blue-700 hover:bg-blue-100'
-                }`}
+                className={`px-3 py-1 rounded-lg font-semibold transition-all ${filterRank === '1ST'
+                  ? 'bg-blue-600 text-white shadow-xs'
+                  : 'bg-blue-50 text-blue-700 hover:bg-blue-100'
+                  }`}
               >
                 1st Degree ({count1st})
               </button>
               <button
                 type="button"
-                onClick={() => setFilterRank('2ND_INTERNAL')}
-                className={`px-3 py-1 rounded-lg font-semibold transition-all ${
-                  filterRank === '2ND_INTERNAL'
-                    ? 'bg-purple-700 text-white shadow-xs'
-                    : 'bg-purple-50 text-purple-700 hover:bg-purple-100'
-                }`}
+                onClick={() => setFilterRank('2ND')}
+                className={`px-3 py-1 rounded-lg font-semibold transition-all ${filterRank === '2ND'
+                  ? 'bg-purple-700 text-white shadow-xs'
+                  : 'bg-purple-50 text-purple-700 hover:bg-purple-100'
+                  }`}
               >
-                🔗 2nd Degree (Internal) ({count2ndInt})
-              </button>
-              <button
-                type="button"
-                onClick={() => setFilterRank('2ND_EXTERNAL')}
-                className={`px-3 py-1 rounded-lg font-semibold transition-all ${
-                  filterRank === '2ND_EXTERNAL'
-                    ? 'bg-amber-600 text-white shadow-xs'
-                    : 'bg-amber-50 text-amber-800 hover:bg-amber-100'
-                }`}
-              >
-                🏛️ 2nd Degree (External) ({count2ndExt})
+                2nd Degree ({count2nd})
               </button>
               {countPromo > 0 && (
                 <button
                   type="button"
                   onClick={() => setFilterRank('PROMOTION_ELIGIBLE')}
-                  className={`px-3 py-1 rounded-lg font-bold transition-all flex items-center gap-1.5 ${
-                    filterRank === 'PROMOTION_ELIGIBLE'
-                      ? 'bg-emerald-600 text-white shadow-xs animate-none'
-                      : 'bg-emerald-50 text-emerald-800 hover:bg-emerald-100 border border-emerald-300 animate-pulse'
-                  }`}
+                  className={`px-3 py-1 rounded-lg font-bold transition-all flex items-center gap-1.5 ${filterRank === 'PROMOTION_ELIGIBLE'
+                    ? 'bg-emerald-600 text-white shadow-xs animate-none'
+                    : 'bg-emerald-50 text-emerald-800 hover:bg-emerald-100 border border-emerald-300 animate-pulse'
+                    }`}
                 >
                   <span>⚡ Promotion Ready ({countPromo})</span>
                 </button>
@@ -2351,9 +2330,8 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
                 <button
                   key={tab}
                   onClick={() => setActiveTab(tab)}
-                  className={`pb-2.5 px-3 font-semibold border-b-2 capitalize transition-colors whitespace-nowrap ${
-                    activeTab === tab ? 'border-[#D48806] text-[#00205B] font-bold' : 'border-transparent text-slate-500 hover:text-slate-800'
-                  }`}
+                  className={`pb-2.5 px-3 font-semibold border-b-2 capitalize transition-colors whitespace-nowrap ${activeTab === tab ? 'border-[#D48806] text-[#00205B] font-bold' : 'border-transparent text-slate-500 hover:text-slate-800'
+                    }`}
                 >
                   {tab === 'details' && 'Overview & Valuation'}
                   {tab === 'exposure' && 'Exposure Metrics'}
@@ -2362,13 +2340,12 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
                       <ShieldCheck className="w-3.5 h-3.5 text-[#00205B]" />
                       Insurance Adequacy (BR-18)
                       {adequacyAssessment && (
-                        <span className={`text-[10px] px-1.5 py-0.2 rounded font-bold uppercase ${
-                          (adequacyAssessment.overallAdequacyStatus || adequacyAssessment.adequacyStatus) === 'Adequate'
-                            ? 'bg-emerald-100 text-emerald-800'
-                            : (adequacyAssessment.overallAdequacyStatus || adequacyAssessment.adequacyStatus) === 'Over insured'
+                        <span className={`text-[10px] px-1.5 py-0.2 rounded font-bold uppercase ${(adequacyAssessment.overallAdequacyStatus || adequacyAssessment.adequacyStatus) === 'Adequate'
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : (adequacyAssessment.overallAdequacyStatus || adequacyAssessment.adequacyStatus) === 'Over insured'
                             ? 'bg-blue-100 text-blue-800'
                             : 'bg-red-100 text-red-800'
-                        }`}>
+                          }`}>
                           {adequacyAssessment.overallAdequacyStatus || adequacyAssessment.adequacyStatus}
                         </span>
                       )}
@@ -2379,13 +2356,12 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
                       <Unlock className="w-3.5 h-3.5 text-purple-700" />
                       Early Release
                       {preReleaseImpact && (
-                        <span className={`text-[10px] px-1.5 py-0.2 rounded font-bold uppercase ${
-                          (preReleaseImpact.overallStatus || (preReleaseImpact.hardBlocked ? 'BLOCKED' : preReleaseImpact.canProceedWithRelease ? 'CAN_PROCEED' : 'NEEDS_REVIEW')) === 'CAN_PROCEED'
-                            ? 'bg-emerald-100 text-emerald-800'
-                            : (preReleaseImpact.overallStatus || (preReleaseImpact.hardBlocked ? 'BLOCKED' : preReleaseImpact.canProceedWithRelease ? 'CAN_PROCEED' : 'NEEDS_REVIEW')) === 'BLOCKED'
+                        <span className={`text-[10px] px-1.5 py-0.2 rounded font-bold uppercase ${(preReleaseImpact.overallStatus || (preReleaseImpact.hardBlocked ? 'BLOCKED' : preReleaseImpact.canProceedWithRelease ? 'CAN_PROCEED' : 'NEEDS_REVIEW')) === 'CAN_PROCEED'
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : (preReleaseImpact.overallStatus || (preReleaseImpact.hardBlocked ? 'BLOCKED' : preReleaseImpact.canProceedWithRelease ? 'CAN_PROCEED' : 'NEEDS_REVIEW')) === 'BLOCKED'
                             ? 'bg-red-100 text-red-800'
                             : 'bg-amber-100 text-amber-800'
-                        }`}>
+                          }`}>
                           {preReleaseImpact.overallStatus || (preReleaseImpact.hardBlocked ? 'BLOCKED' : preReleaseImpact.canProceedWithRelease ? 'CAN_PROCEED' : 'NEEDS_REVIEW')}
                         </span>
                       )}
@@ -2444,40 +2420,22 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
                         </h4>
                       </div>
                       <div className="flex items-center gap-2">
-                        <span className={`px-2.5 py-1 rounded-full text-xs font-bold border ${
-                          selectedCol.collateralRank === '2nd'
-                            ? selectedCol.isFirstDegreeInternal
-                              ? 'bg-purple-100 text-purple-900 border-purple-300'
-                              : 'bg-amber-100 text-amber-900 border-amber-300'
-                            : 'bg-blue-100 text-blue-900 border-blue-300'
-                        }`}>
+                        <span className={`px-2.5 py-1 rounded-full text-xs font-bold border ${selectedCol.collateralRank === '2nd'
+                          ? 'bg-amber-100 text-amber-900 border-amber-300'
+                          : 'bg-blue-100 text-blue-900 border-blue-300'
+                          }`}>
                           {selectedCol.collateralRank === '2nd'
-                            ? selectedCol.isFirstDegreeInternal
-                              ? '🔗 2nd-Degree (Internal Dashen Bank Charge)'
-                              : '🏛️ 2nd-Degree (External Financial Institution)'
-                            : 'Primary 1st-Degree Mortgage'}
+                            ? '2nd-Degree (External 1st Degree — Dashen Secondary)'
+                            : '1st-Degree (Taken First by Dashen Bank)'}
                         </span>
                         {selectedCol.collateralRank === '2nd' && (
                           <button
                             type="button"
-                            onClick={async () => {
-                              if (selectedCol.isFirstDegreeInternal) {
-                                try {
-                                  const userId = currentUser?.username || currentUser?.name || 'CRO_OFFICER';
-                                  await cimsApi.refreshFirstDegreeBalance(selectedCol.id, undefined, undefined, userId);
-                                  alert(`✓ 1st-Degree CBS Loan Balance refreshed successfully for ${selectedCol.code}!`);
-                                  loadExposureSummary(selectedCol.id);
-                                  loadCollateral360(selectedCol.id);
-                                  onRefreshData?.();
-                                } catch (err: any) {
-                                  alert(`CBS balance refresh failed: ${err.message || err}`);
-                                }
-                              } else {
-                                setRefreshingCol(selectedCol);
-                                setRefreshBalAmt(selectedCol.firstDegreeOutstandingBalance || 0);
-                                setRefreshAsOfDate(selectedCol.firstDegreeBalanceAsOfDate || new Date().toISOString().substring(0, 10));
-                                setShowRefreshBalModal(true);
-                              }
+                            onClick={() => {
+                              setRefreshingCol(selectedCol);
+                              setRefreshBalAmt(selectedCol.firstDegreeOutstandingBalance || 0);
+                              setRefreshAsOfDate(selectedCol.firstDegreeBalanceAsOfDate || new Date().toISOString().substring(0, 10));
+                              setShowRefreshBalModal(true);
                             }}
                             className="px-2.5 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded text-[11px] font-semibold flex items-center gap-1 transition-colors"
                             title="Refresh first-degree loan balance"
@@ -2494,10 +2452,10 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
                           <div className="p-2.5 bg-white rounded border border-slate-200">
                             <span className="text-[10px] text-slate-500 uppercase font-semibold block">1st-Degree Holder</span>
                             <strong className="text-slate-900 font-bold block mt-0.5">
-                              {selectedCol.firstDegreeHolderName || (selectedCol.isFirstDegreeInternal ? 'Dashen Bank S.C.' : '—')}
+                              {selectedCol.firstDegreeHolderName || '—'}
                             </strong>
                             <span className="text-[10px] text-indigo-600">
-                              {selectedCol.isFirstDegreeInternal ? 'Internal CBAIMS Record' : 'External Institution'}
+                              External Financial Institution
                             </span>
                           </div>
 
@@ -2539,9 +2497,8 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
                           const isOver = combined > val;
                           const excess = isOver ? combined - val : 0;
                           return (
-                            <div className={`p-3 rounded-lg border text-xs space-y-2 ${
-                              isOver ? 'bg-amber-50 border-amber-300 text-amber-950' : 'bg-slate-50 border-slate-200 text-slate-900'
-                            }`}>
+                            <div className={`p-3 rounded-lg border text-xs space-y-2 ${isOver ? 'bg-amber-50 border-amber-300 text-amber-950' : 'bg-slate-50 border-slate-200 text-slate-900'
+                              }`}>
                               <div className="flex items-center justify-between font-bold">
                                 <span className="flex items-center gap-1.5">
                                   {isOver ? (
@@ -2600,9 +2557,8 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
                           </div>
                           <div>
                             <span className="text-[10px] text-slate-500 block">Second Mortgagee Endorsement:</span>
-                            <span className={`inline-flex items-center gap-1 font-bold ${
-                              selectedCol.bankNotedAsSecondMortgagee ? 'text-emerald-700' : 'text-amber-700'
-                            }`}>
+                            <span className={`inline-flex items-center gap-1 font-bold ${selectedCol.bankNotedAsSecondMortgagee ? 'text-emerald-700' : 'text-amber-700'
+                              }`}>
                               {selectedCol.bankNotedAsSecondMortgagee ? '✓ Noted on Policy' : '⚠️ Not Formally Noted'}
                             </span>
                           </div>
@@ -3013,8 +2969,8 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
                               {(exposureSummary.requiredInsuranceAmount > 0
                                 ? (exposureSummary.currentInsuredAmount / exposureSummary.requiredInsuranceAmount) * 100
                                 : exposureSummary.currentInsuredAmount > 0
-                                ? 100
-                                : 0
+                                  ? 100
+                                  : 0
                               ).toFixed(1)}
                               %
                             </div>
@@ -3025,8 +2981,8 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
                               exposureSummary.requiredInsuranceAmount > 0
                                 ? (exposureSummary.currentInsuredAmount / exposureSummary.requiredInsuranceAmount) * 100
                                 : exposureSummary.currentInsuredAmount > 0
-                                ? 100
-                                : 0
+                                  ? 100
+                                  : 0
                             )}
                             size={48}
                             strokeWidth={5}
@@ -3044,9 +3000,8 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
                         const excess = Math.max(0, combined - val);
 
                         return (
-                          <div className={`p-4 rounded-xl border space-y-3 ${
-                            isExceeded ? 'bg-amber-50/80 border-amber-300' : 'bg-slate-50 border-slate-200'
-                          }`}>
+                          <div className={`p-4 rounded-xl border space-y-3 ${isExceeded ? 'bg-amber-50/80 border-amber-300' : 'bg-slate-50 border-slate-200'
+                            }`}>
                             <div className="flex items-center justify-between border-b border-black/10 pb-2">
                               <div className="flex items-center gap-2">
                                 <Layers className="w-4 h-4 text-purple-700" />
@@ -3054,9 +3009,8 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
                                   Subordinate Charge: 1st + 2nd Degree Combined Exposure Assessment
                                 </span>
                               </div>
-                              <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                                isExceeded ? 'bg-amber-200 text-amber-900' : 'bg-emerald-100 text-emerald-800'
-                              }`}>
+                              <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${isExceeded ? 'bg-amber-200 text-amber-900' : 'bg-emerald-100 text-emerald-800'
+                                }`}>
                                 {isExceeded ? '⚠️ Cap Exceeded (Warning Raised)' : '✓ Within Valuation Cap'}
                               </span>
                             </div>
@@ -3201,25 +3155,23 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
                   ) : adequacyAssessment ? (
                     <div className="space-y-4">
                       {/* Overall Status Banner */}
-                      <div className={`p-4 rounded-xl border flex flex-wrap items-center justify-between gap-3 ${
-                        (adequacyAssessment.overallAdequacyStatus || adequacyAssessment.adequacyStatus) === 'Adequate'
-                          ? 'bg-emerald-50 border-emerald-300 text-emerald-950'
-                          : (adequacyAssessment.overallAdequacyStatus || adequacyAssessment.adequacyStatus) === 'Over insured'
+                      <div className={`p-4 rounded-xl border flex flex-wrap items-center justify-between gap-3 ${(adequacyAssessment.overallAdequacyStatus || adequacyAssessment.adequacyStatus) === 'Adequate'
+                        ? 'bg-emerald-50 border-emerald-300 text-emerald-950'
+                        : (adequacyAssessment.overallAdequacyStatus || adequacyAssessment.adequacyStatus) === 'Over insured'
                           ? 'bg-blue-50 border-blue-300 text-blue-950'
                           : (adequacyAssessment.overallAdequacyStatus || adequacyAssessment.adequacyStatus) === 'Underinsured'
-                          ? 'bg-red-50 border-red-300 text-red-950'
-                          : 'bg-slate-100 border-slate-300 text-slate-900'
-                      }`}>
+                            ? 'bg-red-50 border-red-300 text-red-950'
+                            : 'bg-slate-100 border-slate-300 text-slate-900'
+                        }`}>
                         <div className="flex items-center gap-3">
-                          <span className={`px-3 py-1 rounded-lg text-xs font-black uppercase tracking-wider ${
-                            (adequacyAssessment.overallAdequacyStatus || adequacyAssessment.adequacyStatus) === 'Adequate'
-                              ? 'bg-emerald-600 text-white'
-                              : (adequacyAssessment.overallAdequacyStatus || adequacyAssessment.adequacyStatus) === 'Over insured'
+                          <span className={`px-3 py-1 rounded-lg text-xs font-black uppercase tracking-wider ${(adequacyAssessment.overallAdequacyStatus || adequacyAssessment.adequacyStatus) === 'Adequate'
+                            ? 'bg-emerald-600 text-white'
+                            : (adequacyAssessment.overallAdequacyStatus || adequacyAssessment.adequacyStatus) === 'Over insured'
                               ? 'bg-blue-600 text-white'
                               : (adequacyAssessment.overallAdequacyStatus || adequacyAssessment.adequacyStatus) === 'Underinsured'
-                              ? 'bg-red-600 text-white'
-                              : 'bg-slate-700 text-white'
-                          }`}>
+                                ? 'bg-red-600 text-white'
+                                : 'bg-slate-700 text-white'
+                            }`}>
                             {adequacyAssessment.overallAdequacyStatus || adequacyAssessment.adequacyStatus}
                           </span>
                           <div>
@@ -3324,9 +3276,8 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
                                 Compares Total Insured vs Insurable Structure Value × Rule Coverage %
                               </span>
                             </div>
-                            <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                              (adequacyAssessment.primaryTestPassed ?? adequacyAssessment.isPrimaryPass) ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-800'
-                            }`}>
+                            <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${(adequacyAssessment.primaryTestPassed ?? adequacyAssessment.isPrimaryPass) ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-800'
+                              }`}>
                               {adequacyAssessment.primaryTestStatus || adequacyAssessment.primaryTestResult}
                             </span>
                           </div>
@@ -3368,9 +3319,8 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
                                 Compares Total Insured vs Aggregate Balances of All Distinct Facilities
                               </span>
                             </div>
-                            <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                              (adequacyAssessment.secondaryTestPassed ?? adequacyAssessment.isSecondaryPass) ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-800'
-                            }`}>
+                            <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${(adequacyAssessment.secondaryTestPassed ?? adequacyAssessment.isSecondaryPass) ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-800'
+                              }`}>
                               {adequacyAssessment.secondaryTestStatus || adequacyAssessment.secondaryTestResult}
                             </span>
                           </div>
@@ -3664,21 +3614,19 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
                   ) : preReleaseImpact ? (
                     <div className="space-y-4">
                       {/* Overall Status Banner */}
-                      <div className={`p-4 rounded-xl border flex flex-wrap items-center justify-between gap-3 ${
-                        (preReleaseImpact.overallStatus || (preReleaseImpact.hardBlocked ? 'BLOCKED' : preReleaseImpact.canProceedWithRelease ? 'CAN_PROCEED' : 'NEEDS_REVIEW')) === 'CAN_PROCEED'
-                          ? 'bg-emerald-50 border-emerald-300 text-emerald-950'
-                          : (preReleaseImpact.overallStatus || (preReleaseImpact.hardBlocked ? 'BLOCKED' : preReleaseImpact.canProceedWithRelease ? 'CAN_PROCEED' : 'NEEDS_REVIEW')) === 'BLOCKED'
+                      <div className={`p-4 rounded-xl border flex flex-wrap items-center justify-between gap-3 ${(preReleaseImpact.overallStatus || (preReleaseImpact.hardBlocked ? 'BLOCKED' : preReleaseImpact.canProceedWithRelease ? 'CAN_PROCEED' : 'NEEDS_REVIEW')) === 'CAN_PROCEED'
+                        ? 'bg-emerald-50 border-emerald-300 text-emerald-950'
+                        : (preReleaseImpact.overallStatus || (preReleaseImpact.hardBlocked ? 'BLOCKED' : preReleaseImpact.canProceedWithRelease ? 'CAN_PROCEED' : 'NEEDS_REVIEW')) === 'BLOCKED'
                           ? 'bg-red-50 border-red-300 text-red-950'
                           : 'bg-amber-50 border-amber-300 text-amber-950'
-                      }`}>
+                        }`}>
                         <div className="flex items-center gap-3">
-                          <span className={`px-3 py-1 rounded-lg text-xs font-black uppercase tracking-wider ${
-                            (preReleaseImpact.overallStatus || (preReleaseImpact.hardBlocked ? 'BLOCKED' : preReleaseImpact.canProceedWithRelease ? 'CAN_PROCEED' : 'NEEDS_REVIEW')) === 'CAN_PROCEED'
-                              ? 'bg-emerald-600 text-white'
-                              : (preReleaseImpact.overallStatus || (preReleaseImpact.hardBlocked ? 'BLOCKED' : preReleaseImpact.canProceedWithRelease ? 'CAN_PROCEED' : 'NEEDS_REVIEW')) === 'BLOCKED'
+                          <span className={`px-3 py-1 rounded-lg text-xs font-black uppercase tracking-wider ${(preReleaseImpact.overallStatus || (preReleaseImpact.hardBlocked ? 'BLOCKED' : preReleaseImpact.canProceedWithRelease ? 'CAN_PROCEED' : 'NEEDS_REVIEW')) === 'CAN_PROCEED'
+                            ? 'bg-emerald-600 text-white'
+                            : (preReleaseImpact.overallStatus || (preReleaseImpact.hardBlocked ? 'BLOCKED' : preReleaseImpact.canProceedWithRelease ? 'CAN_PROCEED' : 'NEEDS_REVIEW')) === 'BLOCKED'
                               ? 'bg-red-600 text-white'
                               : 'bg-amber-500 text-slate-900'
-                          }`}>
+                            }`}>
                             {preReleaseImpact.overallStatus || (preReleaseImpact.hardBlocked ? 'BLOCKED' : preReleaseImpact.canProceedWithRelease ? 'CAN_PROCEED' : 'NEEDS_REVIEW')}
                           </span>
                           <div>
@@ -3823,11 +3771,11 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
                           <div className="flex justify-between py-1 font-bold">
                             <span>Coverage Ratio:</span>
                             <span className="tabular-nums">
-                              {preReleaseImpact.currentCoverageRatio != null 
+                              {preReleaseImpact.currentCoverageRatio != null
                                 ? preReleaseImpact.currentCoverageRatio.toFixed(1)
                                 : preReleaseImpact.currentAggregateExposure > 0
-                                ? ((preReleaseImpact.currentTotalAllocatedSecurity || preReleaseImpact.currentCollateralValuation) / preReleaseImpact.currentAggregateExposure * 100).toFixed(1)
-                                : '100.0'}%
+                                  ? ((preReleaseImpact.currentTotalAllocatedSecurity || preReleaseImpact.currentCollateralValuation) / preReleaseImpact.currentAggregateExposure * 100).toFixed(1)
+                                  : '100.0'}%
                             </span>
                           </div>
                         </div>
@@ -3854,8 +3802,8 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
                               {preReleaseImpact.projectedPostReleaseCoverageRatio != null
                                 ? preReleaseImpact.projectedPostReleaseCoverageRatio.toFixed(1)
                                 : preReleaseImpact.projectedPostReleaseAggregateExposure > 0
-                                ? ((preReleaseImpact.projectedPostReleaseAllocatedSecurity / preReleaseImpact.projectedPostReleaseAggregateExposure) * 100).toFixed(1)
-                                : '100.0'}%
+                                  ? ((preReleaseImpact.projectedPostReleaseAllocatedSecurity / preReleaseImpact.projectedPostReleaseAggregateExposure) * 100).toFixed(1)
+                                  : '100.0'}%
                             </strong>
                           </div>
                           <div className="flex justify-between py-1 font-bold">
@@ -4002,9 +3950,8 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
                                     }
                                   }}
                                   disabled={processingReleaseApproval || !(preReleaseImpact.canProceedWithRelease || preReleaseImpact.canProceed)}
-                                  className={`btn-primary py-1.5 px-3 text-xs font-bold text-white rounded flex items-center gap-1.5 ${
-                                    (preReleaseImpact.canProceedWithRelease || preReleaseImpact.canProceed) ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-slate-400 cursor-not-allowed'
-                                  }`}
+                                  className={`btn-primary py-1.5 px-3 text-xs font-bold text-white rounded flex items-center gap-1.5 ${(preReleaseImpact.canProceedWithRelease || preReleaseImpact.canProceed) ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-slate-400 cursor-not-allowed'
+                                    }`}
                                   title={!(preReleaseImpact.canProceedWithRelease || preReleaseImpact.canProceed) ? 'Cannot approve: release is blocked by Credit Policy conditions' : 'Approve Release Request'}
                                 >
                                   <CheckCircle className="w-4 h-4" />
@@ -4142,9 +4089,8 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
 
                         <div className="p-2.5 bg-white/10 rounded-lg border border-white/10 min-w-0">
                           <span className="text-[10px] text-blue-200 uppercase font-semibold block truncate">7. Insurance Gap</span>
-                          <strong className={`text-xs sm:text-sm font-bold block mt-0.5 tabular-nums truncate ${
-                            (m3SecuredSummary?.insuranceGap ?? 0) > 0 ? 'text-rose-400 font-black' : 'text-emerald-400'
-                          }`}>
+                          <strong className={`text-xs sm:text-sm font-bold block mt-0.5 tabular-nums truncate ${(m3SecuredSummary?.insuranceGap ?? 0) > 0 ? 'text-rose-400 font-black' : 'text-emerald-400'
+                            }`}>
                             ETB {formatEtbNumber((m3SecuredSummary?.insuranceGap ?? 0))}
                           </strong>
                           <span className="text-[9px] text-blue-300 block truncate">
@@ -4245,11 +4191,10 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
                       </div>
                       <div className="flex items-center gap-2">
                         <span
-                          className={`px-2.5 py-1 rounded-full text-xs font-bold ${
-                            (m3SecuredSummary?.adequacyStatus === 'ADEQUATE' || m3SecuredSummary?.adequacyStatus === 'Adequately Insured')
-                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                              : 'bg-amber-50 text-amber-700 border border-amber-200'
-                          }`}
+                          className={`px-2.5 py-1 rounded-full text-xs font-bold ${(m3SecuredSummary?.adequacyStatus === 'ADEQUATE' || m3SecuredSummary?.adequacyStatus === 'Adequately Insured')
+                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                            : 'bg-amber-50 text-amber-700 border border-amber-200'
+                            }`}
                         >
                           {m3SecuredSummary?.adequacyStatus || selectedCol.insuranceStatus || 'Adequately Insured'}
                         </span>
@@ -4388,11 +4333,10 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
                                     <span className="inline-block px-1.5 py-0.5 rounded text-[10px] font-semibold bg-blue-50 text-blue-800 border border-blue-200">
                                       {l.linkageType || 'Primary'}
                                     </span>
-                                    <span className={`inline-block px-1.5 py-0.5 rounded text-[9px] font-bold border ${
-                                      l.collateralRank === '2nd'
-                                        ? 'bg-purple-100 text-purple-900 border-purple-300'
-                                        : 'bg-slate-100 text-slate-800 border-slate-300'
-                                    }`}>
+                                    <span className={`inline-block px-1.5 py-0.5 rounded text-[9px] font-bold border ${l.collateralRank === '2nd'
+                                      ? 'bg-purple-100 text-purple-900 border-purple-300'
+                                      : 'bg-slate-100 text-slate-800 border-slate-300'
+                                      }`}>
                                       {l.collateralRank === '2nd' ? '2nd-Degree' : '1st-Degree'}
                                     </span>
                                   </div>
@@ -4581,13 +4525,12 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
                         {col360Data.documentChecklist.map((item, idx) => (
                           <div
                             key={idx}
-                            className={`p-2.5 rounded-lg border flex items-start gap-2.5 text-xs ${
-                              item.satisfied
-                                ? 'bg-emerald-50/60 border-emerald-200 text-emerald-950'
-                                : item.mandatory
+                            className={`p-2.5 rounded-lg border flex items-start gap-2.5 text-xs ${item.satisfied
+                              ? 'bg-emerald-50/60 border-emerald-200 text-emerald-950'
+                              : item.mandatory
                                 ? 'bg-amber-50/60 border-amber-200 text-amber-950'
                                 : 'bg-slate-50 border-slate-200 text-slate-700'
-                            }`}
+                              }`}
                           >
                             {item.satisfied ? (
                               <CheckCircle className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
@@ -4600,11 +4543,10 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
                               <div className="flex items-center justify-between">
                                 <span className="font-bold">{item.documentName}</span>
                                 <span
-                                  className={`text-[10px] px-1.5 py-0.5 rounded font-semibold ${
-                                    item.mandatory
-                                      ? 'bg-amber-200/80 text-amber-900'
-                                      : 'bg-slate-200 text-slate-700'
-                                  }`}
+                                  className={`text-[10px] px-1.5 py-0.5 rounded font-semibold ${item.mandatory
+                                    ? 'bg-amber-200/80 text-amber-900'
+                                    : 'bg-slate-200 text-slate-700'
+                                    }`}
                                 >
                                   {item.mandatory ? 'Mandatory' : 'Optional'}
                                 </span>
@@ -4818,6 +4760,10 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
           mandatoryDocRules={mandatoryDocRules}
           systemParameters={systemParameters}
           onClose={() => setShowRegisterWizard(false)}
+          onDraftSaved={async () => {
+            await onRefreshData?.();
+            setShowRegisterWizard(false);
+          }}
           onSuccess={(col, persisted) => {
             // The wizard persists the record itself; never post it a second time.
             if (!persisted) void onRegisterCollateral?.(col);

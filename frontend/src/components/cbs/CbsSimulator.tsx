@@ -1,5 +1,5 @@
 import { formatEtbNumber } from '../../utils/format.ts';
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   AlertTriangle,
   RotateCw,
@@ -23,7 +23,7 @@ import {
   Server,
   EyeOff,
 } from 'lucide-react';
-import { CbsCustomer, CbsFacility, CbsCollateral, CbsSyncLog, CbsSyncStatus } from '../../types';
+import { Branch, BusinessSegment, CbsCustomer, CbsFacility, CbsCollateral, CbsSyncLog, CbsSyncStatus } from '../../types';
 import { cimsApi } from '../../api/cimsApi';
 import { DataGrid, ColumnDef } from '../layout/DataGrid';
 import { StatusChip } from '../layout/StatusChip';
@@ -33,11 +33,13 @@ interface CbsSimulatorProps {
   facilities: CbsFacility[];
   collaterals: CbsCollateral[];
   syncLogs: CbsSyncLog[];
-  onSyncEntity: (type: string, id: string) => Promise<any>;
-  onSyncAll: () => Promise<any>;
-  onSaveCustomer: (cust: Partial<CbsCustomer>) => Promise<void>;
-  onSaveFacility: (fac: Partial<CbsFacility>) => Promise<void>;
-  onSaveCollateral: (col: Partial<CbsCollateral>) => Promise<void>;
+  branches?: Branch[];
+  segments?: (string | BusinessSegment)[];
+  onSyncEntity: (type: string, id: string, source?: 'SIMULATOR' | 'REAL') => Promise<any>;
+  onSyncAll: (source?: 'SIMULATOR' | 'REAL') => Promise<any>;
+  onSaveCustomer: (cust: Partial<CbsCustomer>, autoSync?: boolean) => Promise<void>;
+  onSaveFacility: (fac: Partial<CbsFacility>, autoSync?: boolean) => Promise<void>;
+  onSaveCollateral: (col: Partial<CbsCollateral>, autoSync?: boolean) => Promise<void>;
 }
 
 export const CbsSimulator: React.FC<CbsSimulatorProps> = ({
@@ -45,6 +47,8 @@ export const CbsSimulator: React.FC<CbsSimulatorProps> = ({
   facilities,
   collaterals,
   syncLogs,
+  branches = [],
+  segments = [],
   onSyncEntity,
   onSyncAll,
   onSaveCustomer,
@@ -52,6 +56,8 @@ export const CbsSimulator: React.FC<CbsSimulatorProps> = ({
   onSaveCollateral,
 }) => {
   const [activeTab, setActiveTab] = useState<'customers' | 'facilities' | 'collaterals' | 'logs'>('customers');
+  const [simulatorBranches, setSimulatorBranches] = useState<Branch[]>([]);
+  const autoSyncOnSubmitRef = useRef(false);
   const [showCustModal, setShowCustModal] = useState(false);
   const [showFacModal, setShowFacModal] = useState(false);
   const [showColModal, setShowColModal] = useState(false);
@@ -201,11 +207,96 @@ export const CbsSimulator: React.FC<CbsSimulatorProps> = ({
     loadCbsConfig();
   }, [syncLogs]);
 
+  useEffect(() => {
+    cimsApi
+      .getSimulatorBranches()
+      .then((list) => {
+        if (Array.isArray(list) && list.length > 0) {
+          setSimulatorBranches(list);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const branchOptions = useMemo(() => {
+    const merged = [...simulatorBranches, ...branches];
+    const byNormalizedName = new Map<string, Branch>();
+    for (const branch of merged) {
+      if (!branch?.name?.trim()) continue;
+      if (branch.active === false) continue;
+      if (branch.type && branch.type.trim().toLowerCase() === 'districtoffice') continue;
+      const key = branch.name.trim().toLowerCase();
+      if (!byNormalizedName.has(key)) {
+        byNormalizedName.set(key, { ...branch, name: branch.name.trim() });
+      }
+    }
+    return Array.from(byNormalizedName.values()).sort((a, b) =>
+      a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })
+    );
+  }, [simulatorBranches, branches]);
+
+  const segmentOptions = useMemo(() => {
+    const defaults = [
+      'Corporate Banking',
+      'Retail Banking',
+      'MSME Banking',
+      'Interest-Free Banking (IFB)',
+    ];
+    const seen = new Set<string>();
+    const combined: string[] = [];
+    for (const seg of [...defaults, ...segments]) {
+      const clean = (typeof seg === 'string' ? seg : seg?.name)?.trim();
+      if (clean && !seen.has(clean.toLowerCase())) {
+        seen.add(clean.toLowerCase());
+        combined.push(clean);
+      }
+    }
+    return combined;
+  }, [segments]);
+
+  const findCustomerByCif = (cif?: string) => {
+    if (!cif?.trim()) return undefined;
+    const key = cif.trim().toLowerCase();
+    return customers.find((c) => c.cif?.trim().toLowerCase() === key);
+  };
+
+  const renderBranchSelect = (
+    value: string | undefined,
+    onChange: (nextBranch: string) => void,
+    required = true
+  ) => {
+    const current = value?.trim() || '';
+    const hasCurrent =
+      current !== '' &&
+      branchOptions.some((b) => b.name.toLowerCase() === current.toLowerCase());
+    return (
+      <select
+        required={required}
+        value={current}
+        onChange={(e) => onChange(e.target.value)}
+        className="w-full p-2 border border-[#E2E8F0] rounded bg-white"
+      >
+        <option value="">
+          -- Select Branch ({branchOptions.length} available) --
+        </option>
+        {!hasCurrent && current !== '' && (
+          <option value={current}>{current}</option>
+        )}
+        {branchOptions.map((b) => (
+          <option key={b.id || b.code || b.name} value={b.name}>
+            {b.name}
+            {b.code ? ` (${b.code})` : ''}
+          </option>
+        ))}
+      </select>
+    );
+  };
+
   const handleSync = async (type: string, id: string) => {
     setSyncingId(id);
     setSyncBanner(null);
     try {
-      const res: any = await onSyncEntity(type, id);
+      const res: any = await onSyncEntity(type, id, 'SIMULATOR');
       await loadStatus();
       if (res && res.success === false) {
         setSyncBanner({
@@ -217,6 +308,12 @@ export const CbsSimulator: React.FC<CbsSimulatorProps> = ({
               : 'CBS Entity Sync Failed',
           message: res.message,
           failingView: res.failingView,
+        });
+      } else {
+        setSyncBanner({
+          type: 'success',
+          title: `${type} Synchronized to CBAIMS`,
+          message: `${type} "${id}" is now active in CBAIMS under its assigned branch portfolio.`,
         });
       }
     } catch (err: any) {
@@ -234,7 +331,8 @@ export const CbsSimulator: React.FC<CbsSimulatorProps> = ({
     setBatchSyncing(true);
     setSyncBanner(null);
     try {
-      const res: any = await onSyncAll();
+      const source = (liveStatus?.cbsMode || cbsConfig?.mode) === 'SIMULATOR' ? 'SIMULATOR' : undefined;
+      const res: any = await onSyncAll(source);
       await loadStatus();
       if (res && res.success === false) {
         setSyncBanner({
@@ -862,7 +960,7 @@ export const CbsSimulator: React.FC<CbsSimulatorProps> = ({
                   customerStatus: 'Active',
                   riskRating: 'Low',
                   businessSegment: 'Corporate Banking',
-                  branch: 'Bole Special Branch',
+                  branch: branchOptions.length === 1 ? branchOptions[0].name : '',
                 });
                 setShowCustModal(true);
               }}
@@ -888,6 +986,7 @@ export const CbsSimulator: React.FC<CbsSimulatorProps> = ({
                 setModalError(null);
                 const approved = 10000000;
                 const outstanding = 7500000;
+                const defaultCustomer = customers[0];
                 setSelectedFac({
                   lineCode: `FAC-${Math.floor(1000 + Math.random() * 9000)}`,
                   loanRefNo: `LN-CORP-2026-${Math.floor(100 + Math.random() * 900)}`,
@@ -899,14 +998,14 @@ export const CbsSimulator: React.FC<CbsSimulatorProps> = ({
                   availableAmount: approved - outstanding,
                   collateralContribution: approved,
                   collateralPct: 100,
-                  businessSegment: 'Corporate Banking',
-                  branch: 'Bole Special Branch',
+                  businessSegment: defaultCustomer?.businessSegment || 'Corporate Banking',
+                  branch: defaultCustomer?.branch || '',
                   relationshipManager: 'Abebe Kebede',
                   limitStatus: 'Active',
                   lineStartDate: '2026-01-01',
                   lineExpiryDate: '2029-01-01',
                   nextReviewDate: '2026-12-31',
-                  customerCif: customers[0]?.cif || 'CIF-000101',
+                  customerCif: defaultCustomer?.cif || 'CIF-000101',
                 });
                 setShowFacModal(true);
               }}
@@ -932,6 +1031,7 @@ export const CbsSimulator: React.FC<CbsSimulatorProps> = ({
                 setModalError(null);
                 const val = 15000000;
                 const hc = 20;
+                const defaultCustomer = customers[0];
                 setSelectedCol({
                   collateralCode: `COL-2026-${Math.floor(100000 + Math.random() * 900000)}`,
                   category: 'Immovable Properties',
@@ -941,15 +1041,15 @@ export const CbsSimulator: React.FC<CbsSimulatorProps> = ({
                   collateralValue: val,
                   haircut: hc,
                   limitContribution: Math.round(val * (1 - hc / 100)),
-                  businessSegment: 'Corporate Banking',
-                  branch: 'Bole Special Branch',
+                  businessSegment: defaultCustomer?.businessSegment || 'Corporate Banking',
+                  branch: defaultCustomer?.branch || '',
                   startDate: '2026-01-15',
                   reviewDate: '2027-01-15',
                   tangible: true,
                   linkedLoanRefs: 'LN-CORP-2026-101',
                   linkedAccountNo: '0132089456200',
                   linkageType: 'Primary',
-                  customerCif: customers[0]?.cif || 'CIF-000101',
+                  customerCif: defaultCustomer?.cif || 'CIF-000101',
                 });
                 setShowColModal(true);
               }}
@@ -1026,6 +1126,14 @@ export const CbsSimulator: React.FC<CbsSimulatorProps> = ({
         </div>
       )}
 
+      <datalist id="cbs-sim-customer-cifs">
+        {customers.map((c) => (
+          <option key={c.id || c.cif} value={c.cif}>
+            {c.fullName} — {c.branch} ({c.businessSegment})
+          </option>
+        ))}
+      </datalist>
+
       {/* Customer Create/Edit Modal */}
       {showCustModal && selectedCust && (
         <div className="fixed inset-0 bg-[#00205B]/60 backdrop-blur-2xs flex items-center justify-center z-50 p-4 animate-fadeIn">
@@ -1050,10 +1158,20 @@ export const CbsSimulator: React.FC<CbsSimulatorProps> = ({
                   return;
                 }
                 try {
-                  await onSaveCustomer(selectedCust);
+                  const shouldSync = autoSyncOnSubmitRef.current;
+                  await onSaveCustomer(selectedCust, shouldSync);
                   setShowCustModal(false);
+                  if (shouldSync) {
+                    setSyncBanner({
+                      type: 'success',
+                      title: 'Customer Registered & Synced',
+                      message: `${selectedCust.fullName} (${selectedCust.cif}) is now visible in CBAIMS under ${selectedCust.branch || 'assigned branch'}.`,
+                    });
+                  }
                 } catch (err: any) {
                   setModalError(err?.message || 'Failed to save customer in CBS simulator.');
+                } finally {
+                  autoSyncOnSubmitRef.current = false;
                 }
               }}
               className="p-5 space-y-4 max-h-[80vh] overflow-y-auto text-xs"
@@ -1218,13 +1336,9 @@ export const CbsSimulator: React.FC<CbsSimulatorProps> = ({
                 </div>
                 <div>
                   <label className="block font-semibold text-[#101828] mb-1">Branch (M)</label>
-                  <input
-                    type="text"
-                    required
-                    value={selectedCust.branch || 'Bole Special Branch'}
-                    onChange={(e) => setSelectedCust({ ...selectedCust, branch: e.target.value })}
-                    className="w-full p-2 border border-[#E2E8F0] rounded"
-                  />
+                  {renderBranchSelect(selectedCust.branch, (nextBranch) =>
+                    setSelectedCust({ ...selectedCust, branch: nextBranch })
+                  )}
                 </div>
                 <div>
                   <label className="block font-semibold text-[#101828] mb-1">Risk Rating (CBS Master)</label>
@@ -1245,8 +1359,19 @@ export const CbsSimulator: React.FC<CbsSimulatorProps> = ({
                 <button type="button" onClick={() => setShowCustModal(false)} className="btn-secondary">
                   Cancel
                 </button>
-                <button type="submit" className="btn-primary">
+                <button
+                  type="submit"
+                  onClick={() => { autoSyncOnSubmitRef.current = false; }}
+                  className="btn-secondary"
+                >
                   Save Draft
+                </button>
+                <button
+                  type="submit"
+                  onClick={() => { autoSyncOnSubmitRef.current = true; }}
+                  className="btn-primary"
+                >
+                  Save &amp; Sync to CBAIMS
                 </button>
               </div>
             </form>
@@ -1297,10 +1422,20 @@ export const CbsSimulator: React.FC<CbsSimulatorProps> = ({
                   return;
                 }
                 try {
-                  await onSaveFacility(selectedFac);
+                  const shouldSync = autoSyncOnSubmitRef.current;
+                  await onSaveFacility(selectedFac, shouldSync);
                   setShowFacModal(false);
+                  if (shouldSync) {
+                    setSyncBanner({
+                      type: 'success',
+                      title: 'Facility Registered & Synced',
+                      message: `Facility "${selectedFac.loanRefNo}" (${selectedFac.customerCif}) is now visible in CBAIMS under ${selectedFac.branch || 'assigned branch'}.`,
+                    });
+                  }
                 } catch (err: any) {
                   setModalError(err?.message || 'Failed to save facility in CBS simulator.');
+                } finally {
+                  autoSyncOnSubmitRef.current = false;
                 }
               }}
               className="p-5 space-y-4 max-h-[80vh] overflow-y-auto text-xs"
@@ -1327,10 +1462,28 @@ export const CbsSimulator: React.FC<CbsSimulatorProps> = ({
                   <input
                     type="text"
                     required
+                    list="cbs-sim-customer-cifs"
                     value={selectedFac.customerCif || ''}
-                    onChange={(e) => setSelectedFac({ ...selectedFac, customerCif: e.target.value })}
+                    onChange={(e) => {
+                      const nextCif = e.target.value;
+                      const matched = findCustomerByCif(nextCif);
+                      setSelectedFac({
+                        ...selectedFac,
+                        customerCif: nextCif,
+                        ...(matched?.branch ? { branch: matched.branch } : {}),
+                        ...(matched?.businessSegment ? { businessSegment: matched.businessSegment } : {}),
+                      });
+                    }}
                     className="w-full p-2 border border-[#E2E8F0] rounded font-mono"
                   />
+                  {(() => {
+                    const matched = findCustomerByCif(selectedFac.customerCif);
+                    return matched ? (
+                      <p className="text-[10px] text-emerald-700 mt-0.5">
+                        {matched.fullName} · {matched.branch} ({matched.businessSegment})
+                      </p>
+                    ) : null;
+                  })()}
                 </div>
               </div>
 
@@ -1465,13 +1618,9 @@ export const CbsSimulator: React.FC<CbsSimulatorProps> = ({
                 </div>
                 <div>
                   <label className="block font-semibold text-[#101828] mb-1">Branch (M)</label>
-                  <input
-                    type="text"
-                    required
-                    value={selectedFac.branch || 'Bole Special Branch'}
-                    onChange={(e) => setSelectedFac({ ...selectedFac, branch: e.target.value })}
-                    className="w-full p-2 border border-[#E2E8F0] rounded"
-                  />
+                  {renderBranchSelect(selectedFac.branch, (nextBranch) =>
+                    setSelectedFac({ ...selectedFac, branch: nextBranch })
+                  )}
                 </div>
                 <div>
                   <label className="block font-semibold text-[#101828] mb-1">Relationship Manager</label>
@@ -1535,8 +1684,19 @@ export const CbsSimulator: React.FC<CbsSimulatorProps> = ({
                 <button type="button" onClick={() => setShowFacModal(false)} className="btn-secondary">
                   Cancel
                 </button>
-                <button type="submit" className="btn-primary">
+                <button
+                  type="submit"
+                  onClick={() => { autoSyncOnSubmitRef.current = false; }}
+                  className="btn-secondary"
+                >
                   Save Draft
+                </button>
+                <button
+                  type="submit"
+                  onClick={() => { autoSyncOnSubmitRef.current = true; }}
+                  className="btn-primary"
+                >
+                  Save &amp; Sync to CBAIMS
                 </button>
               </div>
             </form>
@@ -1586,16 +1746,26 @@ export const CbsSimulator: React.FC<CbsSimulatorProps> = ({
                 }
                 const derivedLimit = Math.round(val * (1 - hc / 100));
                 try {
+                  const shouldSync = autoSyncOnSubmitRef.current;
                   await onSaveCollateral({
                     ...selectedCol,
                     limitContribution: derivedLimit,
                     currency: selectedCol.currency || 'ETB',
                     collateralType: selectedCol.collateralType || 'Building',
                     ownershipType: selectedCol.ownershipType || 'Borrower-owned',
-                  });
+                  }, shouldSync);
                   setShowColModal(false);
+                  if (shouldSync) {
+                    setSyncBanner({
+                      type: 'success',
+                      title: 'Collateral Registered & Synced',
+                      message: `Collateral "${selectedCol.collateralCode}" (${selectedCol.customerCif}) is now visible in CBAIMS under ${selectedCol.branch || 'assigned branch'}.`,
+                    });
+                  }
                 } catch (err: any) {
                   setModalError(err?.message || 'Failed to save collateral in CBS simulator.');
+                } finally {
+                  autoSyncOnSubmitRef.current = false;
                 }
               }}
               className="p-5 space-y-4 max-h-[80vh] overflow-y-auto text-xs"
@@ -1622,10 +1792,28 @@ export const CbsSimulator: React.FC<CbsSimulatorProps> = ({
                   <input
                     type="text"
                     required
+                    list="cbs-sim-customer-cifs"
                     value={selectedCol.customerCif || ''}
-                    onChange={(e) => setSelectedCol({ ...selectedCol, customerCif: e.target.value })}
+                    onChange={(e) => {
+                      const nextCif = e.target.value;
+                      const matched = findCustomerByCif(nextCif);
+                      setSelectedCol({
+                        ...selectedCol,
+                        customerCif: nextCif,
+                        ...(matched?.branch ? { branch: matched.branch } : {}),
+                        ...(matched?.businessSegment ? { businessSegment: matched.businessSegment } : {}),
+                      });
+                    }}
                     className="w-full p-2 border border-[#E2E8F0] rounded font-mono"
                   />
+                  {(() => {
+                    const matched = findCustomerByCif(selectedCol.customerCif);
+                    return matched ? (
+                      <p className="text-[10px] text-emerald-700 mt-0.5">
+                        {matched.fullName} · {matched.branch} ({matched.businessSegment})
+                      </p>
+                    ) : null;
+                  })()}
                 </div>
               </div>
 
@@ -1789,14 +1977,10 @@ export const CbsSimulator: React.FC<CbsSimulatorProps> = ({
                   </select>
                 </div>
                 <div>
-                  <label className="block font-semibold text-[#101828] mb-1">Branch</label>
-                  <input
-                    type="text"
-                    required
-                    value={selectedCol.branch || 'Bole Special Branch'}
-                    onChange={(e) => setSelectedCol({ ...selectedCol, branch: e.target.value })}
-                    className="w-full p-2 border border-[#E2E8F0] rounded"
-                  />
+                  <label className="block font-semibold text-[#101828] mb-1">Branch (M)</label>
+                  {renderBranchSelect(selectedCol.branch, (nextBranch) =>
+                    setSelectedCol({ ...selectedCol, branch: nextBranch })
+                  )}
                 </div>
               </div>
 
@@ -1837,8 +2021,19 @@ export const CbsSimulator: React.FC<CbsSimulatorProps> = ({
                 <button type="button" onClick={() => setShowColModal(false)} className="btn-secondary">
                   Cancel
                 </button>
-                <button type="submit" className="btn-primary">
+                <button
+                  type="submit"
+                  onClick={() => { autoSyncOnSubmitRef.current = false; }}
+                  className="btn-secondary"
+                >
                   Save Draft
+                </button>
+                <button
+                  type="submit"
+                  onClick={() => { autoSyncOnSubmitRef.current = true; }}
+                  className="btn-primary"
+                >
+                  Save &amp; Sync to CBAIMS
                 </button>
               </div>
             </form>

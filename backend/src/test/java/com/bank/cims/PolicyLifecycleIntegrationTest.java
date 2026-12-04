@@ -197,7 +197,7 @@ public class PolicyLifecycleIntegrationTest {
         assertTrue(pendingPol.getHistoryJson().contains("REGISTRATION"), "History must record REGISTRATION event");
 
         // Checker approves task
-        WorkflowActionResultDto approval = workflowExecutionService.approveWorkflowTask(taskId, "brmgr_user", "BRMGR", "Approved policy registration");
+        WorkflowActionResultDto approval = workflowExecutionService.approveWorkflowTask(taskId, "rm_user", "RM", "Approved policy registration");
         assertTrue(approval.isSuccess());
 
         // Verify activated state
@@ -205,7 +205,7 @@ public class PolicyLifecycleIntegrationTest {
         assertEquals("Active", activePol.getStatus());
         assertEquals("A", activePol.getAuthStat());
         assertEquals("O", activePol.getRecordStat());
-        assertEquals("brmgr_user", activePol.getCheckerId());
+        assertEquals("rm_user", activePol.getCheckerId());
         assertNotNull(activePol.getCheckerDtStamp());
         assertTrue(activePol.getHistoryJson().contains("REGISTRATION_APPROVED"), "History must record REGISTRATION_APPROVED");
 
@@ -219,7 +219,7 @@ public class PolicyLifecycleIntegrationTest {
     public void test02_Amendment_RequiresApprovalAndPreservesPreviousValues() {
         InsurancePolicy policy = createBasePolicy("POL-TEST-AMD-01", 10000000.0, 30000.0);
         Map<String, Object> regResult = cimsService.registerInsurancePolicy(policy, "cro_user");
-        workflowExecutionService.approveWorkflowTask((String) regResult.get("workflowTaskId"), "brmgr_user", "BRMGR", "Approve registration");
+        workflowExecutionService.approveWorkflowTask((String) regResult.get("workflowTaskId"), "rm_user", "RM", "Approve registration");
 
         // Mandatory reason check
         InsurancePolicy amendReq = new InsurancePolicy();
@@ -245,7 +245,7 @@ public class PolicyLifecycleIntegrationTest {
         assertTrue(pendingAmend.getHistoryJson().contains("Increased collateral valuation adjustment"));
 
         // Checker approves amendment
-        workflowExecutionService.approveWorkflowTask(taskId, "brmgr_user", "BRMGR", "Approve amendment");
+        workflowExecutionService.approveWorkflowTask(taskId, "rm_user", "RM", "Approve amendment");
         InsurancePolicy activePol = insurancePolicyRepository.findById(policy.getId()).orElseThrow();
         assertEquals("Active", activePol.getStatus());
         assertEquals("A", activePol.getAuthStat());
@@ -257,17 +257,17 @@ public class PolicyLifecycleIntegrationTest {
     public void test03_Endorsements_MultipleRemainLinkedToOriginal() {
         InsurancePolicy policy = createBasePolicy("POL-TEST-END-01", 12000000.0, 36000.0);
         Map<String, Object> regResult = cimsService.registerInsurancePolicy(policy, "cro_user");
-        workflowExecutionService.approveWorkflowTask((String) regResult.get("workflowTaskId"), "brmgr_user", "BRMGR", "Approve");
+        workflowExecutionService.approveWorkflowTask((String) regResult.get("workflowTaskId"), "rm_user", "RM", "Approve");
 
         // Issue Endorsement 1
         Map<String, Object> end1 = cimsService.endorsePolicy(policy.getId(), "END-001", "Bank Co-Insurance Clause Endorsement", "2026-09-01", null, "cro_user");
         assertTrue((Boolean) end1.get("success"));
-        workflowExecutionService.approveWorkflowTask((String) end1.get("workflowTaskId"), "brmgr_user", "BRMGR", "Approve Endorsement 1");
+        workflowExecutionService.approveWorkflowTask((String) end1.get("workflowTaskId"), "rm_user", "RM", "Approve Endorsement 1");
 
         // Issue Endorsement 2
         Map<String, Object> end2 = cimsService.endorsePolicy(policy.getId(), "END-002", "Hazard Warranty Update Endorsement", "2026-10-01", null, "cro_user");
         assertTrue((Boolean) end2.get("success"));
-        workflowExecutionService.approveWorkflowTask((String) end2.get("workflowTaskId"), "brmgr_user", "BRMGR", "Approve Endorsement 2");
+        workflowExecutionService.approveWorkflowTask((String) end2.get("workflowTaskId"), "rm_user", "RM", "Approve Endorsement 2");
 
         // Check Endorsements Repository & Count
         List<PolicyEndorsement> endorsements = policyEndorsementRepository.findByPolicyId(policy.getId());
@@ -275,7 +275,7 @@ public class PolicyLifecycleIntegrationTest {
         for (PolicyEndorsement pe : endorsements) {
             assertEquals("O", pe.getRecordStat());
             assertEquals("A", pe.getAuthStat());
-            assertEquals("brmgr_user", pe.getCheckerId());
+            assertEquals("rm_user", pe.getCheckerId());
         }
 
         InsurancePolicy pol = insurancePolicyRepository.findById(policy.getId()).orElseThrow();
@@ -292,7 +292,7 @@ public class PolicyLifecycleIntegrationTest {
     public void test04_Renewal_MaintainsChainAndUpdatesOldPolicy() {
         InsurancePolicy oldPolicy = createBasePolicy("POL-ORIG-001", 12000000.0, 36000.0);
         Map<String, Object> regResult = cimsService.registerInsurancePolicy(oldPolicy, "cro_user");
-        workflowExecutionService.approveWorkflowTask((String) regResult.get("workflowTaskId"), "brmgr_user", "BRMGR", "Approve");
+        workflowExecutionService.approveWorkflowTask((String) regResult.get("workflowTaskId"), "rm_user", "RM", "Approve");
 
         // Renew Policy
         InsurancePolicy renewalReq = new InsurancePolicy();
@@ -312,7 +312,7 @@ public class PolicyLifecycleIntegrationTest {
         assertEquals("Pending Approval", newPolicy.getStatus());
 
         // Checker authorizes renewal
-        workflowExecutionService.approveWorkflowTask(renewTaskId, "brmgr_user", "BRMGR", "Approve Renewal");
+        workflowExecutionService.approveWorkflowTask(renewTaskId, "rm_user", "RM", "Approve Renewal");
 
         // Verify new policy is Active
         InsurancePolicy activeNew = insurancePolicyRepository.findById(newPolicyId).orElseThrow();
@@ -333,7 +333,7 @@ public class PolicyLifecycleIntegrationTest {
     public void test05_Replacement_MaintainsChainAndPreservesOldPolicy() {
         InsurancePolicy oldPolicy = createBasePolicy("POL-ORIG-REPL-01", 12000000.0, 36000.0);
         Map<String, Object> regResult = cimsService.registerInsurancePolicy(oldPolicy, "cro_user");
-        workflowExecutionService.approveWorkflowTask((String) regResult.get("workflowTaskId"), "brmgr_user", "BRMGR", "Approve");
+        workflowExecutionService.approveWorkflowTask((String) regResult.get("workflowTaskId"), "rm_user", "RM", "Approve");
 
         // Replacement with new Insurer
         InsurancePolicy replacement = new InsurancePolicy();
@@ -356,7 +356,7 @@ public class PolicyLifecycleIntegrationTest {
         String replacementId = (String) repResult.get("replacementPolicyId");
 
         // Approve Replacement
-        workflowExecutionService.approveWorkflowTask(taskId, "brmgr_user", "BRMGR", "Approve Replacement");
+        workflowExecutionService.approveWorkflowTask(taskId, "rm_user", "RM", "Approve Replacement");
 
         InsurancePolicy activeReplacement = insurancePolicyRepository.findById(replacementId).orElseThrow();
         assertEquals("Active", activeReplacement.getStatus());
@@ -372,7 +372,7 @@ public class PolicyLifecycleIntegrationTest {
     public void test06_Cancellation_RejectsWithoutReasonAndRequiresApproval() {
         InsurancePolicy policy = createBasePolicy("POL-TEST-CANCEL-01", 10000000.0, 30000.0);
         Map<String, Object> regResult = cimsService.registerInsurancePolicy(policy, "cro_user");
-        workflowExecutionService.approveWorkflowTask((String) regResult.get("workflowTaskId"), "brmgr_user", "BRMGR", "Approve");
+        workflowExecutionService.approveWorkflowTask((String) regResult.get("workflowTaskId"), "rm_user", "RM", "Approve");
 
         // Missing reason rejected
         assertThrows(IllegalArgumentException.class, () -> {
@@ -392,7 +392,7 @@ public class PolicyLifecycleIntegrationTest {
         assertEquals("Borrower settled facility in full", pendingCancel.getCancellationReason());
 
         // Checker approves cancellation
-        workflowExecutionService.approveWorkflowTask(taskId, "brmgr_user", "BRMGR", "Confirmed facility settlement");
+        workflowExecutionService.approveWorkflowTask(taskId, "rm_user", "RM", "Confirmed facility settlement");
 
         InsurancePolicy cancelledPol = insurancePolicyRepository.findById(policy.getId()).orElseThrow();
         assertEquals("Cancelled", cancelledPol.getStatus());
@@ -405,7 +405,7 @@ public class PolicyLifecycleIntegrationTest {
     public void test07_Closure_RetainsPolicyRecordWithoutDeletion() {
         InsurancePolicy policy = createBasePolicy("POL-TEST-CLOSE-01", 10000000.0, 30000.0);
         Map<String, Object> regResult = cimsService.registerInsurancePolicy(policy, "cro_user");
-        workflowExecutionService.approveWorkflowTask((String) regResult.get("workflowTaskId"), "brmgr_user", "BRMGR", "Approve");
+        workflowExecutionService.approveWorkflowTask((String) regResult.get("workflowTaskId"), "rm_user", "RM", "Approve");
 
         // Mandatory reason check
         assertThrows(IllegalArgumentException.class, () -> {
@@ -420,7 +420,7 @@ public class PolicyLifecycleIntegrationTest {
         assertEquals("Closure Pending", pendingClose.getStatus());
 
         // Checker approves closure
-        workflowExecutionService.approveWorkflowTask(taskId, "brmgr_user", "BRMGR", "Approved closure");
+        workflowExecutionService.approveWorkflowTask(taskId, "rm_user", "RM", "Approved closure");
 
         InsurancePolicy closedPol = insurancePolicyRepository.findById(policy.getId()).orElseThrow();
         assertEquals("Closed", closedPol.getStatus());
@@ -434,11 +434,11 @@ public class PolicyLifecycleIntegrationTest {
     public void test08_Reopening_RequiresApprovalAndActivates() {
         InsurancePolicy policy = createBasePolicy("POL-TEST-REOPEN-01", 12000000.0, 36000.0);
         Map<String, Object> regResult = cimsService.registerInsurancePolicy(policy, "cro_user");
-        workflowExecutionService.approveWorkflowTask((String) regResult.get("workflowTaskId"), "brmgr_user", "BRMGR", "Approve");
+        workflowExecutionService.approveWorkflowTask((String) regResult.get("workflowTaskId"), "rm_user", "RM", "Approve");
 
         // Close Policy first
         Map<String, Object> closeRes = cimsService.closePolicy(policy.getId(), "Temporary closure", "cro_user");
-        workflowExecutionService.approveWorkflowTask((String) closeRes.get("workflowTaskId"), "brmgr_user", "BRMGR", "Approve close");
+        workflowExecutionService.approveWorkflowTask((String) closeRes.get("workflowTaskId"), "rm_user", "RM", "Approve close");
 
         // Reopen Policy without reason should fail
         assertThrows(IllegalArgumentException.class, () -> {
@@ -454,7 +454,7 @@ public class PolicyLifecycleIntegrationTest {
         assertEquals("Reopen Pending", pendingReopen.getStatus());
 
         // Checker approves reopening
-        workflowExecutionService.approveWorkflowTask(taskId, "brmgr_user", "BRMGR", "Approved reopening");
+        workflowExecutionService.approveWorkflowTask(taskId, "rm_user", "RM", "Approved reopening");
 
         InsurancePolicy activePol = insurancePolicyRepository.findById(policy.getId()).orElseThrow();
         assertEquals("Active", activePol.getStatus());
@@ -471,12 +471,12 @@ public class PolicyLifecycleIntegrationTest {
 
         // Maker attempts self-approval -> Must throw IllegalStateException
         IllegalStateException ex = assertThrows(IllegalStateException.class, () -> {
-            workflowExecutionService.approveWorkflowTask(taskId, "cro_user", "BRMGR", "Attempting self-approval");
+            workflowExecutionService.approveWorkflowTask(taskId, "cro_user", "RM", "Attempting self-approval");
         });
         assertTrue(ex.getMessage().contains("Dual Control Violation") || ex.getMessage().contains("Maker"));
 
         // Different checker user approves successfully
-        WorkflowActionResultDto result = workflowExecutionService.approveWorkflowTask(taskId, "brmgr_user", "BRMGR", "Proper checker authorization");
+        WorkflowActionResultDto result = workflowExecutionService.approveWorkflowTask(taskId, "rm_user", "RM", "Proper checker authorization");
         assertTrue(result.isSuccess());
         assertEquals("Active", insurancePolicyRepository.findById(policy.getId()).orElseThrow().getStatus());
     }
@@ -488,17 +488,17 @@ public class PolicyLifecycleIntegrationTest {
 
         // 1. Register & Approve
         Map<String, Object> reg = cimsService.registerInsurancePolicy(policy, "cro_user");
-        workflowExecutionService.approveWorkflowTask((String) reg.get("workflowTaskId"), "brmgr_user", "BRMGR", "Approve Reg");
+        workflowExecutionService.approveWorkflowTask((String) reg.get("workflowTaskId"), "rm_user", "RM", "Approve Reg");
 
         // 2. Amend & Approve
         InsurancePolicy amendReq = new InsurancePolicy();
         amendReq.setInsuredAmount(11000000.0);
         Map<String, Object> amd = cimsService.amendPolicy(policy.getId(), amendReq, "First amendment reason", "cro_user");
-        workflowExecutionService.approveWorkflowTask((String) amd.get("workflowTaskId"), "brmgr_user", "BRMGR", "Approve Amend");
+        workflowExecutionService.approveWorkflowTask((String) amd.get("workflowTaskId"), "rm_user", "RM", "Approve Amend");
 
         // 3. Endorse & Approve
         Map<String, Object> end = cimsService.endorsePolicy(policy.getId(), "END-HIST-01", "Added special clause", "2026-09-15", null, "cro_user");
-        workflowExecutionService.approveWorkflowTask((String) end.get("workflowTaskId"), "brmgr_user", "BRMGR", "Approve Endorse");
+        workflowExecutionService.approveWorkflowTask((String) end.get("workflowTaskId"), "rm_user", "RM", "Approve Endorse");
 
         // 4. Retrieve complete history
         Map<String, Object> history = cimsService.getPolicyHistory(policy.getId());
@@ -539,7 +539,7 @@ public class PolicyLifecycleIntegrationTest {
 
         // Checker can authorize policy
         WorkflowActionResultDto approval = workflowExecutionService.approveWorkflowTask(
-                (String) regResult.get("workflowTaskId"), "brmgr_user", "BRMGR", "Approved without verification blocker");
+                (String) regResult.get("workflowTaskId"), "rm_user", "RM", "Approved without verification blocker");
         assertTrue(approval.isSuccess());
         assertEquals("Active", insurancePolicyRepository.findById(policy.getId()).orElseThrow().getStatus());
     }
@@ -550,7 +550,7 @@ public class PolicyLifecycleIntegrationTest {
         // Policy 1: Initial policy that gets Renewed
         InsurancePolicy pol1 = createBasePolicy("POL-CUST-001", 10000000.0, 30000.0);
         Map<String, Object> reg1 = cimsService.registerInsurancePolicy(pol1, "cro_user");
-        workflowExecutionService.approveWorkflowTask((String) reg1.get("workflowTaskId"), "brmgr_user", "BRMGR", "Approve 1");
+        workflowExecutionService.approveWorkflowTask((String) reg1.get("workflowTaskId"), "rm_user", "RM", "Approve 1");
 
         // Renew Policy 1 -> Creates Policy 2
         InsurancePolicy renReq = new InsurancePolicy();
@@ -559,15 +559,15 @@ public class PolicyLifecycleIntegrationTest {
         renReq.setPremium(33000.0);
         renReq.setExpiryDate("2028-08-01");
         Map<String, Object> renRes = cimsService.renewPolicy(pol1.getId(), renReq, "cro_user");
-        workflowExecutionService.approveWorkflowTask((String) renRes.get("workflowTaskId"), "brmgr_user", "BRMGR", "Approve Renewal");
+        workflowExecutionService.approveWorkflowTask((String) renRes.get("workflowTaskId"), "rm_user", "RM", "Approve Renewal");
 
         // Policy 3: Separate policy that gets Closed
         InsurancePolicy pol3 = createBasePolicy("POL-CUST-003", 5000000.0, 15000.0);
         pol3.setInsurerName("Awash Insurance Company");
         Map<String, Object> reg3 = cimsService.registerInsurancePolicy(pol3, "cro_user");
-        workflowExecutionService.approveWorkflowTask((String) reg3.get("workflowTaskId"), "brmgr_user", "BRMGR", "Approve 3");
+        workflowExecutionService.approveWorkflowTask((String) reg3.get("workflowTaskId"), "rm_user", "RM", "Approve 3");
         Map<String, Object> closeRes = cimsService.closePolicy(pol3.getId(), "Retired facility", "cro_user");
-        workflowExecutionService.approveWorkflowTask((String) closeRes.get("workflowTaskId"), "brmgr_user", "BRMGR", "Approve Close");
+        workflowExecutionService.approveWorkflowTask((String) closeRes.get("workflowTaskId"), "rm_user", "RM", "Approve Close");
 
         // Customer 360 lookup
         Customer360Dto c360 = cimsService.getCustomer360(testCustomer.getId());
