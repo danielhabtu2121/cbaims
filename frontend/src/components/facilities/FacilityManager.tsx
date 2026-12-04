@@ -109,18 +109,35 @@ export const FacilityManager: React.FC<FacilityManagerProps> = ({
   }, [selectedFacility]);
 
   useEffect(() => {
-    if (initialFacilityId && facilities.length > 0) {
-      const found = facilities.find(
-        (f) =>
-          f.id === initialFacilityId ||
-          f.lineCode === initialFacilityId ||
-          f.loanReference === initialFacilityId
-      );
-      if (found) {
-        setSelectedFacility(found);
+    if (!initialFacilityId) return;
+    const target = initialFacilityId.trim().toLowerCase();
+    const pool = [...pagedFacilities, ...facilities];
+    const found = pool.find(
+      (f) =>
+        f.id?.toLowerCase() === target ||
+        f.lineCode?.toLowerCase() === target ||
+        f.loanReference?.toLowerCase() === target
+    );
+    if (found) {
+      setSelectedFacility(found);
+      setShowDetailModal(true);
+      return;
+    }
+    let active = true;
+    cimsApi.getPagedFacilities(0, 10, initialFacilityId, '').then((res) => {
+      if (!active || !res?.content?.length) return;
+      const remoteMatch = res.content.find(
+        (f: LoanAccount) =>
+          f.id?.toLowerCase() === target ||
+          f.lineCode?.toLowerCase() === target ||
+          f.loanReference?.toLowerCase() === target
+      ) || res.content[0];
+      if (remoteMatch) {
+        setSelectedFacility(remoteMatch);
         setShowDetailModal(true);
       }
-    }
+    }).catch(() => {});
+    return () => { active = false; };
   }, [initialFacilityId, facilities]);
 
   const facilityColumns: ColumnDef<LoanAccount>[] = [
@@ -134,7 +151,10 @@ export const FacilityManager: React.FC<FacilityManagerProps> = ({
         return (
           <button
             type="button"
-            onClick={() => onNavigate && onNavigate('customers', { customerId: cust?.id || r.customerId, cif: cust?.cif || r.customerId })}
+            onClick={(e) => {
+              e.stopPropagation();
+              if (onNavigate) onNavigate('customers', { customerId: cust?.id || r.customerId, cif: cust?.cif || r.customerId });
+            }}
             className="text-left font-medium text-blue-700 hover:text-blue-900 hover:underline flex items-center gap-1 cursor-pointer"
             title="Open Customer 360"
           >

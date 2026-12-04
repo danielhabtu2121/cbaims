@@ -291,77 +291,12 @@ public class FirstDegreeSecondDegreeService {
     // 2. PROMOTION ENGINE (RULE 5: WHEN 1ST DEGREE IS RELEASED/CLOSED)
     // =========================================================================
 
+    /**
+     * Retired: under the simplified 1st/2nd-degree business model, all 2nd-degree charges are external
+     * (no internal 1st-degree collateral promotion). Preserved as a safe no-op for legacy callers.
+     */
     public int checkAndFlagSecondDegreePromotion(String firstDegreeCollateralId, String releaseReason, String userId) {
-        if (firstDegreeCollateralId == null || firstDegreeCollateralId.isBlank()) return 0;
-
-        Collateral firstCol = collateralRepository.findById(firstDegreeCollateralId)
-                .or(() -> collateralRepository.findByCode(firstDegreeCollateralId)).orElse(null);
-
-        String lookupId = firstCol != null ? firstCol.getId() : firstDegreeCollateralId;
-        String lookupCode = firstCol != null ? firstCol.getCode() : firstDegreeCollateralId;
-
-        List<Collateral> candidates = collateralRepository.findAll().stream()
-                .filter(c -> "2nd".equalsIgnoreCase(c.getCollateralRank()))
-                .filter(c -> c.isFirstDegreeInternal())
-                .filter(c -> lookupId.equalsIgnoreCase(c.getFirstDegreeCollateralId()) ||
-                             (lookupCode != null && lookupCode.equalsIgnoreCase(c.getFirstDegreeCollateralId())))
-                .collect(Collectors.toList());
-
-        int count = 0;
-        String todayStr = LocalDate.now().toString();
-
-        for (Collateral secCol : candidates) {
-            secCol.setPromotionEligible(true);
-            secCol.setPromotionStatus("ELIGIBLE");
-            secCol.setPromotionFlagDate(todayStr);
-            secCol.setPromotionReason(String.format(
-                    "Internal first-degree charge [%s] released/closed (%s). Second-degree collateral is eligible for promotion to first-degree priority.",
-                    lookupCode, releaseReason != null ? releaseReason : "Facility settled / obligation cleared"
-            ));
-
-            collateralRepository.save(secCol);
-            count++;
-
-            // Audit Log
-            AuditLog al = new AuditLog();
-            al.setId("log-pr-" + System.currentTimeMillis() + "-" + UUID.randomUUID().toString().substring(0, 8));
-            al.setTimestamp(LocalDateTime.now().toString());
-            al.setUserId(userId != null ? userId : "SYSTEM");
-            al.setUserName(userId != null ? userId : "SYSTEM");
-            al.setRoleCode("MGRCOLLDOC");
-            al.setIpAddress("127.0.0.1");
-            al.setActionType("FLAG_SECOND_DEGREE_PROMOTION");
-            al.setEntityType("Collateral");
-            al.setEntityId(secCol.getId());
-            al.setFieldName("PromotionStatus");
-            al.setOldValue("NONE");
-            al.setNewValue("ELIGIBLE");
-            al.setComments("Flagged second-degree collateral " + secCol.getCode() + " for promotion to first-degree priority following release of " + lookupCode);
-            auditLogRepository.save(al);
-
-            // Notification
-            Notification notif = new Notification();
-            notif.setId("notif-pr-" + System.currentTimeMillis() + "-" + UUID.randomUUID().toString().substring(0, 8));
-            notif.setChannel("Email");
-            notif.setTemplateCode("COLLATERAL_PROMOTION_ELIGIBLE");
-            notif.setRecipient("colldoc@cims-bank.et");
-            notif.setRecipientName("Collateral Documentation Department");
-            notif.setSubject("ACTION REQUIRED: Collateral Eligible for Promotion to 1st Degree (" + secCol.getCode() + ")");
-            notif.setMessageBody(String.format(
-                    "Internal first-degree collateral %s has been released or closed. Linked second-degree collateral %s (%s) is now eligible for promotion to first-degree priority. Please review and complete promotion.",
-                    lookupCode, secCol.getCode(), secCol.getDescription()
-            ));
-            notif.setEntityType("Collateral");
-            notif.setEntityId(secCol.getId());
-            notif.setTargetRole("MGRCOLLDOC");
-            notif.setTargetBranch(secCol.getBranch());
-            notif.setStatus("Sent");
-            notif.setSentAt(LocalDateTime.now().toString());
-            notificationRepository.save(notif);
-        }
-
-        log.info("Checked promotion eligibility for first-degree collateral {}: Flagged {} second-degree records.", lookupCode, count);
-        return count;
+        return 0;
     }
 
     public Collateral promoteToFirstDegree(String collateralId, String reviewNotes, String userId) {
@@ -518,43 +453,13 @@ public class FirstDegreeSecondDegreeService {
         double priorBal = col.getFirstDegreeOutstandingBalance();
         String priorDate = col.getFirstDegreeBalanceAsOfDate();
 
-        if (col.isFirstDegreeInternal()) {
-            // Retrieve latest CBS balance from linked first-degree collateral facilities
-            if (col.getFirstDegreeCollateralId() != null) {
-                Collateral firstCol = collateralRepository.findById(col.getFirstDegreeCollateralId())
-                        .or(() -> collateralRepository.findByCode(col.getFirstDegreeCollateralId())).orElse(null);
-                if (firstCol != null) {
-                    List<LoanCollateralLink> links = loanCollateralLinkRepository.findByCollateralId(firstCol.getId());
-                    double resolvedBal = 0.0;
-                    String facRef = col.getFirstDegreeFacilityRef();
-                    Set<String> processedFacIds = new HashSet<>();
-                    for (LoanCollateralLink l : links) {
-                        if ("Active".equalsIgnoreCase(l.getStatus()) || "Active".equalsIgnoreCase(l.getRelationshipStatus())) {
-                            String facId = l.getLoanAccountId() != null ? l.getLoanAccountId() : l.getFacilityId();
-                            if (facId != null && processedFacIds.add(facId)) {
-                                LoanAccount fac = loanAccountRepository.findById(facId).or(() -> loanAccountRepository.findByLoanReference(facId)).orElse(null);
-                                if (fac != null) {
-                                    resolvedBal += fac.getOutstandingBalance();
-                                    if (facRef == null || facRef.isBlank()) {
-                                        facRef = fac.getLoanReference();
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    col.setFirstDegreeOutstandingBalance(resolvedBal);
-                    if (facRef != null) col.setFirstDegreeFacilityRef(facRef);
-                    col.setFirstDegreeBalanceAsOfDate(LocalDate.now().toString());
-                }
-            }
-        } else {
-            // External: captured manually with updated 'as of' date
-            if (newBalance == null || newBalance < 0) {
-                throw new IllegalArgumentException("External first-degree balance must be greater than or equal to zero.");
-            }
-            col.setFirstDegreeOutstandingBalance(newBalance);
-            col.setFirstDegreeBalanceAsOfDate(asOfDate != null && !asOfDate.isBlank() ? asOfDate : LocalDate.now().toString());
+        // External 1st-degree balance refresh
+        if (newBalance == null || newBalance < 0) {
+            throw new IllegalArgumentException("External first-degree balance must be greater than or equal to zero.");
         }
+        col.setFirstDegreeInternal(false);
+        col.setFirstDegreeOutstandingBalance(newBalance);
+        col.setFirstDegreeBalanceAsOfDate(asOfDate != null && !asOfDate.isBlank() ? asOfDate : LocalDate.now().toString());
 
         collateralRepository.save(col);
 
@@ -562,9 +467,9 @@ public class FirstDegreeSecondDegreeService {
         AuditLog al = new AuditLog();
         al.setId("log-rf-" + System.currentTimeMillis() + "-" + UUID.randomUUID().toString().substring(0, 8));
         al.setTimestamp(LocalDateTime.now().toString());
-        al.setUserId(userId != null ? userId : "CRO_USER");
-        al.setUserName(userId != null ? userId : "CRO_USER");
-        al.setRoleCode("CRO");
+        al.setUserId(userId != null ? userId : "RO_USER");
+        al.setUserName(userId != null ? userId : "RO_USER");
+        al.setRoleCode("RO");
         al.setIpAddress("127.0.0.1");
         al.setActionType("REFRESH_FIRST_DEGREE_BALANCE");
         al.setEntityType("Collateral");
@@ -572,9 +477,9 @@ public class FirstDegreeSecondDegreeService {
         al.setFieldName("FirstDegreeOutstandingBalance");
         al.setOldValue(String.valueOf(priorBal));
         al.setNewValue(String.valueOf(col.getFirstDegreeOutstandingBalance()));
-        al.setComments(String.format("Refreshed first-degree balance from ETB %,.2f (as of %s) to ETB %,.2f (as of %s) for %s collateral %s",
+        al.setComments(String.format("Refreshed external first-degree balance from ETB %,.2f (as of %s) to ETB %,.2f (as of %s) for collateral %s",
                 priorBal, priorDate, col.getFirstDegreeOutstandingBalance(), col.getFirstDegreeBalanceAsOfDate(),
-                col.isFirstDegreeInternal() ? "internal" : "external", col.getCode()));
+                col.getCode()));
         auditLogRepository.save(al);
 
         // Recalculate downstream exposures and insurance checks
@@ -601,8 +506,8 @@ public class FirstDegreeSecondDegreeService {
         map.put("haircut", col.getHaircut());
         map.put("nsv", col.getNsv());
         map.put("collateralRank", col.getCollateralRank());
-        map.put("isFirstDegreeInternal", col.isFirstDegreeInternal());
-        map.put("firstDegreeCollateralId", col.getFirstDegreeCollateralId());
+        map.put("isFirstDegreeInternal", !"2nd".equalsIgnoreCase(col.getCollateralRank()));
+        map.put("firstDegreeCollateralId", null);
         map.put("firstDegreeHolderName", col.getFirstDegreeHolderName());
         map.put("firstDegreeFacilityRef", col.getFirstDegreeFacilityRef());
         map.put("firstDegreeOutstandingBalance", col.getFirstDegreeOutstandingBalance());
@@ -619,10 +524,10 @@ public class FirstDegreeSecondDegreeService {
         map.put("promotionReason", col.getPromotionReason());
         map.put("promotionFlagDate", col.getPromotionFlagDate());
 
-        // Stale balance calculation for external charges
+        // Stale balance calculation for external 1st-degree charges
         boolean isStale = false;
         long daysSinceRefresh = 0;
-        if (!col.isFirstDegreeInternal() && col.getFirstDegreeBalanceAsOfDate() != null && !col.getFirstDegreeBalanceAsOfDate().isBlank()) {
+        if ("2nd".equalsIgnoreCase(col.getCollateralRank()) && col.getFirstDegreeBalanceAsOfDate() != null && !col.getFirstDegreeBalanceAsOfDate().isBlank()) {
             try {
                 LocalDate asOf = LocalDate.parse(col.getFirstDegreeBalanceAsOfDate().trim().substring(0, 10));
                 daysSinceRefresh = java.time.temporal.ChronoUnit.DAYS.between(asOf, LocalDate.now());
@@ -648,34 +553,16 @@ public class FirstDegreeSecondDegreeService {
         List<OwnershipDocument> docs = ownershipDocumentRepository.findByCollateralId(col.getId());
         map.put("documents", docs);
 
-        // If internal first-degree, fetch parent details
-        if (col.getFirstDegreeCollateralId() != null) {
-            collateralRepository.findById(col.getFirstDegreeCollateralId())
-                    .or(() -> collateralRepository.findByCode(col.getFirstDegreeCollateralId()))
-                    .ifPresent(parent -> {
-                        Map<String, Object> pMap = new HashMap<>();
-                        pMap.put("id", parent.getId());
-                        pMap.put("code", parent.getCode());
-                        pMap.put("description", parent.getDescription());
-                        pMap.put("status", parent.getStatus());
-                        pMap.put("valuationAmount", parent.getValuationAmount());
-                        map.put("linkedFirstDegreeCollateral", pMap);
-                    });
-        }
-
         return map;
     }
 
     public List<Collateral> getPromotionEligibleCollaterals() {
-        return collateralRepository.findAll().stream()
-                .filter(c -> "2nd".equalsIgnoreCase(c.getCollateralRank()) && (c.isPromotionEligible() || "ELIGIBLE".equalsIgnoreCase(c.getPromotionStatus())))
-                .collect(Collectors.toList());
+        return List.of();
     }
 
     /**
-     * Finding 39: Scheduled/periodic first-degree balance review & refresh control.
-     * For internal 1st-degree collaterals: automatically refreshes balances from live linked CBS facilities.
-     * For external 1st-degree collaterals: inspects balance age. If > 90 days, raises warning/escalation
+     * Finding 39: Scheduled/periodic external first-degree balance review.
+     * Inspects balance age on active second-degree collaterals. If > 90 days, raises warning/escalation
      * and flags the balance as stale.
      */
     public Map<String, Object> runPeriodicFirstDegreeBalanceReview(String triggeredBy) {
@@ -690,44 +577,39 @@ public class FirstDegreeSecondDegreeService {
 
         for (Collateral col : all2nd) {
             try {
-                if (col.isFirstDegreeInternal()) {
-                    refreshFirstDegreeBalance(col.getId(), null, LocalDate.now().toString(), triggeredBy != null ? triggeredBy : "SYSTEM");
-                    internalRefreshed++;
+                boolean isStale = false;
+                long daysOld = 999;
+                if (col.getFirstDegreeBalanceAsOfDate() == null || col.getFirstDegreeBalanceAsOfDate().isBlank()) {
+                    isStale = true;
                 } else {
-                    boolean isStale = false;
-                    long daysOld = 999;
-                    if (col.getFirstDegreeBalanceAsOfDate() == null || col.getFirstDegreeBalanceAsOfDate().isBlank()) {
-                        isStale = true;
-                    } else {
-                        try {
-                            LocalDate asOf = LocalDate.parse(col.getFirstDegreeBalanceAsOfDate().substring(0, 10));
-                            daysOld = java.time.temporal.ChronoUnit.DAYS.between(asOf, LocalDate.now());
-                            if (daysOld > 90) {
-                                isStale = true;
-                            }
-                        } catch (Exception e) {
+                    try {
+                        LocalDate asOf = LocalDate.parse(col.getFirstDegreeBalanceAsOfDate().substring(0, 10));
+                        daysOld = java.time.temporal.ChronoUnit.DAYS.between(asOf, LocalDate.now());
+                        if (daysOld > 90) {
                             isStale = true;
                         }
+                    } catch (Exception e) {
+                        isStale = true;
                     }
+                }
 
-                    if (isStale) {
-                        externalStaleCount++;
-                        staleExternalCollaterals.add(col.getCode() + " (" + (col.getFirstDegreeHolderName() != null ? col.getFirstDegreeHolderName() : "External") + ", " + daysOld + " days old)");
-                        Notification notif = new Notification();
-                        notif.setId("notif-stale-1st-" + col.getId() + "-" + System.currentTimeMillis());
-                        notif.setChannel("In-App");
-                        notif.setRecipient("cro@cims-bank.et");
-                        notif.setRecipientName("Credit Risk Officer");
-                        notif.setSubject("Stale External 1st-Degree Mortgage Balance: " + col.getCode());
-                        notif.setMessageBody(String.format("Action Required: External first-degree mortgage balance on collateral %s (Primary Mortgagee: %s) has not been refreshed for %d days (as of %s). Balance must be confirmed with the primary mortgagee.",
-                                col.getCode(), col.getFirstDegreeHolderName() != null ? col.getFirstDegreeHolderName() : "External Bank", daysOld, col.getFirstDegreeBalanceAsOfDate()));
-                        notif.setStatus("Pending");
-                        notif.setEntityType("Collateral");
-                        notif.setEntityId(col.getId());
-                        notif.setTargetRole("CRO");
-                        notif.setTargetBranch(col.getBranch());
-                        notificationRepository.save(notif);
-                    }
+                if (isStale) {
+                    externalStaleCount++;
+                    staleExternalCollaterals.add(col.getCode() + " (" + (col.getFirstDegreeHolderName() != null ? col.getFirstDegreeHolderName() : "External") + ", " + daysOld + " days old)");
+                    Notification notif = new Notification();
+                    notif.setId("notif-stale-1st-" + col.getId() + "-" + System.currentTimeMillis());
+                    notif.setChannel("In-App");
+                    notif.setRecipient("ro@cims-bank.et");
+                    notif.setRecipientName("Relationship Officer");
+                    notif.setSubject("Stale External 1st-Degree Mortgage Balance: " + col.getCode());
+                    notif.setMessageBody(String.format("Action Required: External first-degree mortgage balance on collateral %s (Primary Mortgagee: %s) has not been refreshed for %d days (as of %s). Balance must be confirmed with the primary mortgagee.",
+                            col.getCode(), col.getFirstDegreeHolderName() != null ? col.getFirstDegreeHolderName() : "External Bank", daysOld, col.getFirstDegreeBalanceAsOfDate()));
+                    notif.setStatus("Pending");
+                    notif.setEntityType("Collateral");
+                    notif.setEntityId(col.getId());
+                    notif.setTargetRole("RO");
+                    notif.setTargetBranch(col.getBranch());
+                    notificationRepository.save(notif);
                 }
             } catch (Exception e) {
                 log.error("Error in periodic 1st-degree balance review for collateral {}: {}", col.getId(), e.getMessage());

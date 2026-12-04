@@ -51,7 +51,7 @@ public class AuthoritativeIdentityFilter implements Filter {
         }
 
         String uri = httpRequest.getRequestURI();
-        if (!uri.startsWith("/api/") || uri.startsWith("/api/audit/")) {
+        if (!uri.startsWith("/api/") || uri.equals("/api/audit") || uri.startsWith("/api/audit/")) {
             chain.doFilter(request, response);
             return;
         }

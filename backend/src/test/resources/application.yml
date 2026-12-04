@@ -22,6 +22,9 @@ flowable:
   async-executor-activate: false
 
 cims:
+  dashboard:
+    cache:
+      enabled: false
   scheduler:
     enabled: false
   cbs:

@@ -80,14 +80,33 @@ export const CustomerManager: React.FC<CustomerManagerProps> = ({
   }, [custPage, custPageSize, custSearch, selectedSegment, customers]);
 
   useEffect(() => {
-    if (initialCustomerId && customers.length > 0) {
-      const found = customers.find(
-        (c) => c.id === initialCustomerId || c.cif === initialCustomerId
-      );
-      if (found) {
-        load360Data(found);
-      }
+    if (!initialCustomerId) return;
+    const target = initialCustomerId.trim().toLowerCase();
+    const pool = [...pagedCustomers, ...customers];
+    const found = pool.find(
+      (c) => c.id?.toLowerCase() === target || c.cif?.toLowerCase() === target
+    );
+    if (found) {
+      load360Data(found);
+      return;
     }
+    let active = true;
+    cimsApi.fetchCustomer360(initialCustomerId).then((data) => {
+      if (!active || !data?.customer) return;
+      setSelectedCustomer(data.customer);
+      setCustomer360(data);
+      setShow360Modal(true);
+      setLoading360(false);
+    }).catch(() => {
+      cimsApi.getPagedCustomers(0, 10, initialCustomerId, '').then((res) => {
+        if (!active || !res?.content?.length) return;
+        const remoteMatch = res.content.find(
+          (c: Customer) => c.id?.toLowerCase() === target || c.cif?.toLowerCase() === target
+        ) || res.content[0];
+        if (remoteMatch) load360Data(remoteMatch);
+      }).catch(() => { });
+    });
+    return () => { active = false; };
   }, [initialCustomerId, customers]);
 
   const [newCust, setNewCust] = useState<Partial<Customer>>({
@@ -185,7 +204,7 @@ export const CustomerManager: React.FC<CustomerManagerProps> = ({
       header: 'Linked Facilities',
       align: 'center',
       cell: (r) => {
-        const count = facilities.filter((f) => f.customerId === r.id || f.customerId === r.cif).length;
+        const count = (r as any).linkedFacilityCount ?? facilities.filter((f) => f.customerId === r.id || f.customerId === r.cif).length;
         return <span className="font-semibold tabular-nums">{count}</span>;
       },
     },
@@ -193,7 +212,7 @@ export const CustomerManager: React.FC<CustomerManagerProps> = ({
       header: 'Linked Collateral',
       align: 'center',
       cell: (r) => {
-        const count = collaterals.filter((c) => c.customerId === r.id || c.customerId === r.cif).length;
+        const count = (r as any).linkedCollateralCount ?? collaterals.filter((c) => c.customerId === r.id || c.customerId === r.cif).length;
         return <span className="font-semibold tabular-nums">{count}</span>;
       },
     },
@@ -202,7 +221,7 @@ export const CustomerManager: React.FC<CustomerManagerProps> = ({
       align: 'center',
       cell: (r) => {
         const custColIds = collaterals.filter((c) => c.customerId === r.id || c.customerId === r.cif).map((c) => c.id);
-        const count = policies.filter((p) => p.customerId === r.id || p.customerId === r.cif || custColIds.includes(p.collateralId)).length;
+        const count = (r as any).activePolicyCount ?? policies.filter((p) => p.customerId === r.id || p.customerId === r.cif || custColIds.includes(p.collateralId)).length;
         return <span className="font-semibold tabular-nums">{count}</span>;
       },
     },
@@ -211,7 +230,7 @@ export const CustomerManager: React.FC<CustomerManagerProps> = ({
       accessorKey: 'source',
       cell: (r) => (
         <span style={{ fontSize: '11px', color: '#5B6B82', fontWeight: 600 }}>
-          {r.source === 'CBS_SIM' ? 'CBS-Synced' : 'Manual'}
+          {r.source === 'CBS_SIM' || r.source === 'CBS_ORACLE' || r.source === 'REAL_CBS' || r.source === 'CBS' || (r as any).originType === 'CBS_IMPORTED' ? 'CBS-Synced' : 'Manual'}
         </span>
       ),
     },
@@ -323,7 +342,7 @@ export const CustomerManager: React.FC<CustomerManagerProps> = ({
                 <div className="text-xs text-slate-300 mt-1 flex gap-4">
                   <span>CIF: <strong className="text-white">{selectedCustomer.cif}</strong></span>
                   <span>Branch: <strong className="text-white">{selectedCustomer.branch}</strong></span>
-                  <span>Source: <strong className="text-white">{selectedCustomer.source === 'CBS_SIM' ? 'CBS Core' : 'Manual Entry'}</strong></span>
+                  <span>Source: <strong className="text-white">{selectedCustomer.source === 'CBS_SIM' || selectedCustomer.source === 'CBS_ORACLE' || selectedCustomer.source === 'REAL_CBS' || selectedCustomer.source === 'CBS' || (selectedCustomer as any).originType === 'CBS_IMPORTED' ? 'CBS Core' : 'Manual Entry'}</strong></span>
                 </div>
               </div>
               <div className="flex items-center gap-2.5">

@@ -21,6 +21,7 @@ public class WorkflowAuthorizationService {
     @Autowired(required = false) private CollateralRepository collateralRepository;
     @Autowired(required = false) private InsurancePolicyRepository insurancePolicyRepository;
     @Autowired(required = false) private CustomerRepository customerRepository;
+    @Autowired(required = false) private LoanAccountRepository loanAccountRepository;
     @Autowired(required = false) private LoanCollateralLinkRepository loanCollateralLinkRepository;
     @Autowired(required = false) private CimsExceptionRepository cimsExceptionRepository;
     @Autowired(required = false)
@@ -99,8 +100,15 @@ public class WorkflowAuthorizationService {
                     + " is not authorized for workflow stage role " + task.getCandidateRole() + ".");
         }
 
-        // Enforce Branch / District / Head Office organizational scope
+        // Enforce Branch / District / Head Office organizational scope (+ IFB/CONVENTIONAL bankingType)
         assertOrganizationalScope(user, task);
+        if (authorizationScopeService != null && task.getEntityId() != null) {
+            AuthorizationScopeService.Scope authScope = authorizationScopeService.resolve(user);
+            if (!isTaskBankingTypeAllowed(task, authScope)) {
+                throw new IllegalStateException("Organizational Scope Violation: Workflow task " + taskId
+                        + " belongs to a different banking classification (" + authScope.getBankingType() + " mismatch).");
+            }
+        }
 
         // Module approval permission check (supports consolidated canonical role and legacy role codes)
         String canonicalRole = RoleHierarchyService.canonicalRole(user.getRole());
@@ -427,5 +435,33 @@ public class WorkflowAuthorizationService {
             }
         }
         return null;
+    }
+
+    public boolean isTaskBankingTypeAllowed(WorkflowTask task, AuthorizationScopeService.Scope scope) {
+        if (task == null || scope == null || scope.getBankingType() == null || scope.getBankingType().isBlank()
+                || "ALL".equalsIgnoreCase(scope.getBankingType())) {
+            return true;
+        }
+        String etype = task.getEntityType() != null ? task.getEntityType().trim().toLowerCase(Locale.ROOT) : "";
+        String eid = task.getEntityId();
+        if (eid == null || eid.isBlank()) return true;
+        if (etype.contains("customer") && customerRepository != null) {
+            return customerRepository.findById(eid).or(() -> customerRepository.findFirstByCifIgnoreCase(eid))
+                    .map(c -> scope.bankingTypeAllowed(c.getBankingType(), c.getCif())).orElse(true);
+        }
+        if (etype.contains("collateral") && collateralRepository != null) {
+            return collateralRepository.findById(eid).or(() -> collateralRepository.findByCode(eid))
+                    .map(c -> scope.bankingTypeAllowed(c.getBankingType(), c.getCustomerId())).orElse(true);
+        }
+        if ((etype.contains("facility") || etype.contains("loan")) && loanAccountRepository != null) {
+            return loanAccountRepository.findById(eid).or(() -> loanAccountRepository.findByLoanReference(eid))
+                    .map(f -> scope.bankingTypeAllowed(f.getBankingType(), f.getCustomerId())).orElse(true);
+        }
+        if (etype.contains("exception") && cimsExceptionRepository != null) {
+            return cimsExceptionRepository.findById(eid)
+                    .map(ex -> scope.bankingTypeAllowed(ex.getBankingType(), ex.getCustomerCif() != null ? ex.getCustomerCif() : ex.getCustomerId()))
+                    .orElse(true);
+        }
+        return true;
     }
 }

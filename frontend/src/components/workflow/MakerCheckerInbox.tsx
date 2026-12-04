@@ -430,15 +430,20 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
   };
 
   // Helper: check if task was created by the current user (Four-Eyes Principle)
-  const isMakerSelfTask = (taskOrMakerId?: WorkflowTask | string | null): boolean => {
-    if (!taskOrMakerId || !currentUser) return false;
-    const maker = (typeof taskOrMakerId === 'string' ? taskOrMakerId : taskOrMakerId.makerId || '')
+  const normalizeIdentity = (val?: string | null): string =>
+    (val || '')
       .trim()
       .toLowerCase()
-      .replace(/_user$/, '');
-    const uname = (currentUser.username || '').trim().toLowerCase().replace(/_user$/, '');
-    const uid = (currentUser.userId || '').trim().toLowerCase().replace(/_user$/, '');
-    return Boolean(maker && (maker === uname || (uid !== '' && maker === uid)));
+      .replace(/_user$/, '')
+      .replace(/^usr[-_ ]?/, '')
+      .replace(/-/g, '');
+
+  const isMakerSelfTask = (taskOrMakerId?: WorkflowTask | string | null): boolean => {
+    if (!taskOrMakerId || !currentUser) return false;
+    const maker = normalizeIdentity(typeof taskOrMakerId === 'string' ? taskOrMakerId : taskOrMakerId.makerId);
+    const uname = normalizeIdentity(currentUser.username);
+    const uid = normalizeIdentity(currentUser.userId);
+    return Boolean(maker && ((uname !== '' && maker === uname) || (uid !== '' && maker === uid)));
   };
 
   // Helper: Evaluate Understandable 4-Part Validations (§Requirement 5)
@@ -1413,6 +1418,11 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
                           </td>
                           <td className="p-3">
                             <StatusChip label={t.status} />
+                            {(t.status === 'Returned' || t.status === 'Rejected') && t.remarks && (
+                              <div className="text-[11px] text-slate-600 mt-1 max-w-xs truncate" title={t.remarks}>
+                                Note: {t.remarks}
+                              </div>
+                            )}
                           </td>
                           <td className="p-3 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
                             <button

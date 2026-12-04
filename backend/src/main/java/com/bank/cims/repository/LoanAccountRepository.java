@@ -30,16 +30,33 @@ public interface LoanAccountRepository extends JpaRepository<LoanAccount, String
     @Query("SELECT l FROM LoanAccount l ORDER BY l.outstandingBalance DESC")
     List<LoanAccount> findTopByOutstandingBalance(Pageable pageable);
 
+    default org.springframework.data.domain.Page<LoanAccount> findPaged(
+            String query,
+            String segment,
+            boolean applyBranchFilter,
+            Collection<String> branches,
+            Pageable pageable) {
+        return findPaged(query, segment, null, applyBranchFilter, branches, pageable);
+    }
+
     @Query("SELECT l FROM LoanAccount l WHERE (:segment IS NULL OR :segment = '' OR UPPER(l.segment) = UPPER(:segment)) " +
+           "AND (:bankingType IS NULL OR :bankingType = '' OR UPPER(COALESCE(l.bankingType, 'CONVENTIONAL')) = UPPER(:bankingType)) " +
            "AND (:applyBranchFilter = false OR (l.branch IS NOT NULL AND UPPER(TRIM(l.branch)) IN :branches)) " +
-           "AND (:query IS NULL OR :query = '' OR LOWER(l.loanReference) LIKE LOWER(CONCAT('%', :query, '%')) " +
+           "AND (:query IS NULL OR :query = '' OR LOWER(l.id) = LOWER(:query) OR LOWER(l.loanReference) LIKE LOWER(CONCAT('%', :query, '%')) " +
            "OR (l.lineCode IS NOT NULL AND LOWER(l.lineCode) LIKE LOWER(CONCAT('%', :query, '%'))) " +
            "OR (l.accountNumber IS NOT NULL AND LOWER(l.accountNumber) LIKE LOWER(CONCAT('%', :query, '%'))) " +
            "OR (l.customerId IS NOT NULL AND LOWER(l.customerId) LIKE LOWER(CONCAT('%', :query, '%'))))")
     org.springframework.data.domain.Page<LoanAccount> findPaged(
             @Param("query") String query,
             @Param("segment") String segment,
+            @Param("bankingType") String bankingType,
             @Param("applyBranchFilter") boolean applyBranchFilter,
             @Param("branches") Collection<String> branches,
             Pageable pageable);
+
+    @Query("SELECT UPPER(TRIM(l.customerId)), COUNT(l) FROM LoanAccount l WHERE l.customerId IS NOT NULL AND UPPER(TRIM(l.customerId)) IN :custKeys GROUP BY UPPER(TRIM(l.customerId))")
+    List<Object[]> countByCustomerKeys(@Param("custKeys") Collection<String> custKeys);
+
+    @Query("SELECT UPPER(TRIM(l.customerId)), COUNT(DISTINCT lnk.collateralId) FROM LoanAccount l JOIN LoanCollateralLink lnk ON lnk.loanAccountId = l.id WHERE l.customerId IS NOT NULL AND UPPER(TRIM(l.customerId)) IN :custKeys AND (lnk.status IS NULL OR UPPER(lnk.status) <> 'RELEASED') GROUP BY UPPER(TRIM(l.customerId))")
+    List<Object[]> countLinkedCollateralsByCustomerKeys(@Param("custKeys") Collection<String> custKeys);
 }

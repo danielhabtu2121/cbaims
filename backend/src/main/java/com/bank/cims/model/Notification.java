@@ -68,6 +68,9 @@ public class Notification {
     @Column(name = "target_segment")
     private String targetSegment;
 
+    @Column(name = "target_banking_type")
+    private String targetBankingType;
+
     @Column(name = "is_bank_wide")
     private boolean bankWide = false;
 
@@ -122,6 +125,8 @@ public class Notification {
     public void setTargetBranch(String targetBranch) { this.targetBranch = targetBranch; }
     public String getTargetSegment() { return targetSegment; }
     public void setTargetSegment(String targetSegment) { this.targetSegment = targetSegment; }
+    public String getTargetBankingType() { return targetBankingType; }
+    public void setTargetBankingType(String targetBankingType) { this.targetBankingType = targetBankingType; }
     public boolean isBankWide() { return bankWide; }
     public void setBankWide(boolean bankWide) { this.bankWide = bankWide; }
 }

@@ -103,6 +103,9 @@ public class Customer {
 
     private String district;
 
+    @Column(name = "banking_type")
+    private String bankingType = "CONVENTIONAL";
+
     public Customer() {}
 
     public Customer(String id, String name, String segment, String email, String phone) {
@@ -193,4 +196,25 @@ public class Customer {
 
     public String getDistrict() { return district; }
     public void setDistrict(String district) { this.district = district; }
+
+    public String getBankingType() { return bankingType != null && !bankingType.isBlank() ? bankingType : "CONVENTIONAL"; }
+    public void setBankingType(String bankingType) { this.bankingType = bankingType; }
+
+    @Transient
+    private Integer linkedFacilityCount;
+
+    @Transient
+    private Integer linkedCollateralCount;
+
+    @Transient
+    private Integer activePolicyCount;
+
+    public Integer getLinkedFacilityCount() { return linkedFacilityCount; }
+    public void setLinkedFacilityCount(Integer linkedFacilityCount) { this.linkedFacilityCount = linkedFacilityCount; }
+
+    public Integer getLinkedCollateralCount() { return linkedCollateralCount; }
+    public void setLinkedCollateralCount(Integer linkedCollateralCount) { this.linkedCollateralCount = linkedCollateralCount; }
+
+    public Integer getActivePolicyCount() { return activePolicyCount; }
+    public void setActivePolicyCount(Integer activePolicyCount) { this.activePolicyCount = activePolicyCount; }
 }

@@ -40,6 +40,7 @@ import {
   UserSession,
 } from '../../../types';
 import { authenticatedFetch, cimsApi } from '../../../api/cimsApi';
+import { DocumentAttachmentPreviewModal, PendingDocumentAttachment } from '../../documents/DocumentAttachmentPreviewModal';
 
 interface CollateralEnrichmentModalProps {
   collateral: Collateral;
@@ -80,6 +81,9 @@ export const CollateralEnrichmentModal: React.FC<CollateralEnrichmentModalProps>
   const [selectedFileName, setSelectedFileName] = useState('');
   const [selectedFileSize, setSelectedFileSize] = useState<number | undefined>(undefined);
   const [selectedFileContent, setSelectedFileContent] = useState('');
+  const [selectedFileMime, setSelectedFileMime] = useState('');
+  const [selectedFileDataUrl, setSelectedFileDataUrl] = useState('');
+  const [preUploadAttachment, setPreUploadAttachment] = useState<PendingDocumentAttachment | null>(null);
   const [isUploading, setIsUploading] = useState(false);
 
   // Exception Request Modal State
@@ -208,14 +212,17 @@ export const CollateralEnrichmentModal: React.FC<CollateralEnrichmentModalProps>
     if (!file) return;
     setSelectedFileName(file.name);
     setSelectedFileSize(file.size);
+    setSelectedFileMime(file.type || 'application/octet-stream');
     if (!uploadDocName.trim()) {
       setUploadDocName(file.name.replace(/\.[^/.]+$/, ''));
     }
 
     const reader = new FileReader();
     reader.onload = () => {
-      const base64 = (reader.result as string).split(',')[1] || '';
+      const dataUrl = reader.result as string;
+      const base64 = dataUrl.split(',')[1] || '';
       setSelectedFileContent(base64);
+      setSelectedFileDataUrl(dataUrl);
     };
     reader.readAsDataURL(file);
   };
@@ -426,15 +433,15 @@ export const CollateralEnrichmentModal: React.FC<CollateralEnrichmentModalProps>
         d.status !== 'Archived' &&
         d.verificationStatus !== 'Rejected' &&
         (d.type?.toLowerCase().includes(docType.toLowerCase()) ||
-         docType.toLowerCase().includes(d.type?.toLowerCase() || '') ||
-         d.name?.toLowerCase().includes(docType.toLowerCase()))
+          docType.toLowerCase().includes(d.type?.toLowerCase() || '') ||
+          d.name?.toLowerCase().includes(docType.toLowerCase()))
     );
 
     const approvedExc = colExceptions.find(
       (e) =>
         e.failedRequirement &&
         (e.failedRequirement.toLowerCase().includes(docType.toLowerCase()) ||
-         docType.toLowerCase().includes(e.failedRequirement.toLowerCase())) &&
+          docType.toLowerCase().includes(e.failedRequirement.toLowerCase())) &&
         ['Approved', 'Resolved', 'Authorized Exception / Management Override'].includes(e.status)
     );
 
@@ -442,7 +449,7 @@ export const CollateralEnrichmentModal: React.FC<CollateralEnrichmentModalProps>
       (e) =>
         e.failedRequirement &&
         (e.failedRequirement.toLowerCase().includes(docType.toLowerCase()) ||
-         docType.toLowerCase().includes(e.failedRequirement.toLowerCase())) &&
+          docType.toLowerCase().includes(e.failedRequirement.toLowerCase())) &&
         ['Pending Exception Approval', 'Under Review', 'PENDING'].includes(e.status)
     );
 
@@ -594,13 +601,11 @@ export const CollateralEnrichmentModal: React.FC<CollateralEnrichmentModalProps>
                     onClick={() => {
                       if (isDoc) setActiveTab('documents');
                     }}
-                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium border text-left transition-all ${
-                      isDoc ? 'hover:scale-102 cursor-pointer shadow-2xs' : ''
-                    } ${
-                      f.mandatory
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium border text-left transition-all ${isDoc ? 'hover:scale-102 cursor-pointer shadow-2xs' : ''
+                      } ${f.mandatory
                         ? 'bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100'
                         : 'bg-amber-100 text-amber-800 border-amber-300 hover:bg-amber-200'
-                    }`}
+                      }`}
                   >
                     <strong>{f.fieldName}:</strong> {f.message}
                     {isDoc && <span className="underline ml-0.5 font-bold text-[10px]">Fix in Docs &gt;</span>}
@@ -616,11 +621,10 @@ export const CollateralEnrichmentModal: React.FC<CollateralEnrichmentModalProps>
           <button
             type="button"
             onClick={() => setActiveTab('asset')}
-            className={`py-2.5 px-3 font-semibold border-b-2 text-xs transition-colors flex items-center gap-1.5 ${
-              activeTab === 'asset'
+            className={`py-2.5 px-3 font-semibold border-b-2 text-xs transition-colors flex items-center gap-1.5 ${activeTab === 'asset'
                 ? 'border-blue-600 text-blue-700 bg-white'
                 : 'border-transparent text-slate-500 hover:text-slate-800'
-            }`}
+              }`}
           >
             <Building className="w-3.5 h-3.5" />
             Asset & Taxonomy
@@ -629,11 +633,10 @@ export const CollateralEnrichmentModal: React.FC<CollateralEnrichmentModalProps>
           <button
             type="button"
             onClick={() => setActiveTab('ownership')}
-            className={`py-2.5 px-3 font-semibold border-b-2 text-xs transition-colors flex items-center gap-1.5 ${
-              activeTab === 'ownership'
+            className={`py-2.5 px-3 font-semibold border-b-2 text-xs transition-colors flex items-center gap-1.5 ${activeTab === 'ownership'
                 ? 'border-blue-600 text-blue-700 bg-white'
                 : 'border-transparent text-slate-500 hover:text-slate-800'
-            }`}
+              }`}
           >
             <User className="w-3.5 h-3.5" />
             Ownership ({owners.length})
@@ -642,11 +645,10 @@ export const CollateralEnrichmentModal: React.FC<CollateralEnrichmentModalProps>
           <button
             type="button"
             onClick={() => setActiveTab('location')}
-            className={`py-2.5 px-3 font-semibold border-b-2 text-xs transition-colors flex items-center gap-1.5 ${
-              activeTab === 'location'
+            className={`py-2.5 px-3 font-semibold border-b-2 text-xs transition-colors flex items-center gap-1.5 ${activeTab === 'location'
                 ? 'border-blue-600 text-blue-700 bg-white'
                 : 'border-transparent text-slate-500 hover:text-slate-800'
-            }`}
+              }`}
           >
             <MapPin className="w-3.5 h-3.5" />
             Location & Coordinates
@@ -655,11 +657,10 @@ export const CollateralEnrichmentModal: React.FC<CollateralEnrichmentModalProps>
           <button
             type="button"
             onClick={() => setActiveTab('valuation')}
-            className={`py-2.5 px-3 font-semibold border-b-2 text-xs transition-colors flex items-center gap-1.5 ${
-              activeTab === 'valuation'
+            className={`py-2.5 px-3 font-semibold border-b-2 text-xs transition-colors flex items-center gap-1.5 ${activeTab === 'valuation'
                 ? 'border-blue-600 text-blue-700 bg-white'
                 : 'border-transparent text-slate-500 hover:text-slate-800'
-            }`}
+              }`}
           >
             <DollarSign className="w-3.5 h-3.5" />
             Valuation & Haircut
@@ -668,11 +669,10 @@ export const CollateralEnrichmentModal: React.FC<CollateralEnrichmentModalProps>
           <button
             type="button"
             onClick={() => setActiveTab('org')}
-            className={`py-2.5 px-3 font-semibold border-b-2 text-xs transition-colors flex items-center gap-1.5 ${
-              activeTab === 'org'
+            className={`py-2.5 px-3 font-semibold border-b-2 text-xs transition-colors flex items-center gap-1.5 ${activeTab === 'org'
                 ? 'border-blue-600 text-blue-700 bg-white'
                 : 'border-transparent text-slate-500 hover:text-slate-800'
-            }`}
+              }`}
           >
             <ShieldCheck className="w-3.5 h-3.5" />
             Org & Assignment
@@ -681,11 +681,10 @@ export const CollateralEnrichmentModal: React.FC<CollateralEnrichmentModalProps>
           <button
             type="button"
             onClick={() => setActiveTab('documents')}
-            className={`py-2.5 px-3 font-semibold border-b-2 text-xs transition-colors flex items-center gap-1.5 ${
-              activeTab === 'documents'
+            className={`py-2.5 px-3 font-semibold border-b-2 text-xs transition-colors flex items-center gap-1.5 ${activeTab === 'documents'
                 ? 'border-blue-600 text-blue-700 bg-white'
                 : 'border-transparent text-slate-500 hover:text-slate-800'
-            }`}
+              }`}
           >
             <FileText className="w-3.5 h-3.5" />
             Documents & Exceptions
@@ -703,11 +702,10 @@ export const CollateralEnrichmentModal: React.FC<CollateralEnrichmentModalProps>
           <button
             type="button"
             onClick={() => setActiveTab('audit')}
-            className={`py-2.5 px-3 font-semibold border-b-2 text-xs transition-colors flex items-center gap-1.5 ${
-              activeTab === 'audit'
+            className={`py-2.5 px-3 font-semibold border-b-2 text-xs transition-colors flex items-center gap-1.5 ${activeTab === 'audit'
                 ? 'border-blue-600 text-blue-700 bg-white'
                 : 'border-transparent text-slate-500 hover:text-slate-800'
-            }`}
+              }`}
           >
             <History className="w-3.5 h-3.5" />
             Change Reason *
@@ -1155,11 +1153,10 @@ export const CollateralEnrichmentModal: React.FC<CollateralEnrichmentModalProps>
             <div className="space-y-4">
               {docFeedback && (
                 <div
-                  className={`p-3 rounded-lg border text-xs flex items-center justify-between ${
-                    docFeedback.type === 'success'
+                  className={`p-3 rounded-lg border text-xs flex items-center justify-between ${docFeedback.type === 'success'
                       ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
                       : 'bg-rose-50 border-rose-200 text-rose-800'
-                  }`}
+                    }`}
                 >
                   <div className="flex items-center gap-2">
                     {docFeedback.type === 'success' ? (
@@ -1183,11 +1180,10 @@ export const CollateralEnrichmentModal: React.FC<CollateralEnrichmentModalProps>
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3 bg-gradient-to-r from-blue-50/70 via-indigo-50/40 to-slate-50 border border-blue-200/60 rounded-xl">
                 <div className="flex items-center gap-3">
                   <div
-                    className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
-                      missingMandatoryDocsCount === 0
+                    className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${missingMandatoryDocsCount === 0
                         ? 'bg-emerald-100 text-emerald-700'
                         : 'bg-rose-100 text-rose-700'
-                    }`}
+                      }`}
                   >
                     <FileCheck className="w-4 h-4" />
                   </div>
@@ -1249,15 +1245,14 @@ export const CollateralEnrichmentModal: React.FC<CollateralEnrichmentModalProps>
                     return (
                       <div
                         key={idx}
-                        className={`p-3 rounded-lg border transition-all ${
-                          reqStatus.status === 'VERIFIED'
+                        className={`p-3 rounded-lg border transition-all ${reqStatus.status === 'VERIFIED'
                             ? 'bg-emerald-50/50 border-emerald-200'
                             : reqStatus.status === 'EXCEPTION_APPROVED'
-                            ? 'bg-purple-50/50 border-purple-200'
-                            : reqStatus.status === 'EXCEPTION_PENDING'
-                            ? 'bg-amber-50/50 border-amber-200'
-                            : 'bg-rose-50/50 border-rose-200'
-                        }`}
+                              ? 'bg-purple-50/50 border-purple-200'
+                              : reqStatus.status === 'EXCEPTION_PENDING'
+                                ? 'bg-amber-50/50 border-amber-200'
+                                : 'bg-rose-50/50 border-rose-200'
+                          }`}
                       >
                         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                           <div className="space-y-0.5">
@@ -1425,13 +1420,12 @@ export const CollateralEnrichmentModal: React.FC<CollateralEnrichmentModalProps>
                             <td className="py-2 px-3 text-slate-500">{doc.uploadDate?.substring(0, 10) || 'N/A'}</td>
                             <td className="py-2 px-3">
                               <span
-                                className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                                  doc.verificationStatus === 'Verified'
+                                className={`px-2 py-0.5 rounded text-[10px] font-bold ${doc.verificationStatus === 'Verified'
                                     ? 'bg-emerald-100 text-emerald-800'
                                     : doc.verificationStatus === 'Rejected'
-                                    ? 'bg-rose-100 text-rose-800'
-                                    : 'bg-amber-100 text-amber-800'
-                                }`}
+                                      ? 'bg-rose-100 text-rose-800'
+                                      : 'bg-amber-100 text-amber-800'
+                                  }`}
                               >
                                 {doc.verificationStatus || doc.status || 'Active'}
                               </span>
@@ -1489,13 +1483,12 @@ export const CollateralEnrichmentModal: React.FC<CollateralEnrichmentModalProps>
                             <td className="py-2 px-3 text-slate-600">{exc.exceptionType}</td>
                             <td className="py-2 px-3">
                               <span
-                                className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                                  ['Approved', 'Resolved', 'Authorized Exception / Management Override'].includes(exc.status)
+                                className={`px-2 py-0.5 rounded text-[10px] font-bold ${['Approved', 'Resolved', 'Authorized Exception / Management Override'].includes(exc.status)
                                     ? 'bg-purple-100 text-purple-800'
                                     : ['Pending Exception Approval', 'Under Review'].includes(exc.status)
-                                    ? 'bg-amber-100 text-amber-800'
-                                    : 'bg-slate-100 text-slate-700'
-                                }`}
+                                      ? 'bg-amber-100 text-amber-800'
+                                      : 'bg-slate-100 text-slate-700'
+                                  }`}
                               >
                                 {exc.status}
                               </span>
@@ -1658,9 +1651,30 @@ export const CollateralEnrichmentModal: React.FC<CollateralEnrichmentModalProps>
                   className="w-full px-3 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-xs file:mr-2 file:py-1 file:px-2 file:rounded-md file:border-0 file:text-[11px] file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100"
                 />
                 {selectedFileName && (
-                  <p className="text-[11px] text-emerald-600 font-medium">
-                    Selected: {selectedFileName} ({Math.round((selectedFileSize || 0) / 1024)} KB)
-                  </p>
+                  <div className="flex items-center justify-between p-2 bg-white border border-slate-200 rounded-lg text-xs">
+                    <div>
+                      <span className="font-semibold text-slate-800">{selectedFileName}</span>
+                      <span className="text-[10px] text-slate-500 ml-2 font-mono">
+                        ({Math.round((selectedFileSize || 0) / 1024)} KB)
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPreUploadAttachment({
+                          fileName: selectedFileName,
+                          fileSize: selectedFileSize || 0,
+                          fileContent: selectedFileDataUrl || selectedFileContent,
+                          mimeType: selectedFileMime || 'application/octet-stream',
+                          requirementName: uploadDocType || uploadDocName,
+                        })
+                      }
+                      className="px-2.5 py-1 bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200 rounded text-xs font-bold flex items-center gap-1 transition"
+                    >
+                      <Eye className="w-3.5 h-3.5" />
+                      Preview File
+                    </button>
+                  </div>
                 )}
               </div>
 
@@ -1852,6 +1866,13 @@ export const CollateralEnrichmentModal: React.FC<CollateralEnrichmentModalProps>
           </div>
         </div>
       )}
+
+      {/* Pre-Upload Attachment Preview Modal */}
+      <DocumentAttachmentPreviewModal
+        attachment={preUploadAttachment}
+        onCancel={() => setPreUploadAttachment(null)}
+        subtitle="Preview selected file before uploading to DMS Vault"
+      />
     </div>
   );
 };

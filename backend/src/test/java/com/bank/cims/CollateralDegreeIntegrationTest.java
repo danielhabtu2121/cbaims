@@ -321,43 +321,15 @@ public class CollateralDegreeIntegrationTest {
         secCol.setPromotionStatus("NONE");
         collateralRepository.save(secCol);
 
-        // 2. Simulate release of 1st-degree collateral
+        // 2. Retired internal 2nd-degree auto-promotion engine returns 0 (whole secondary is external)
         int flaggedCount = degreeService.checkAndFlagSecondDegreePromotion(
                 firstDegreeCol.getId(), "Borrower settled primary facility in full", "USR-TEST-MGR"
         );
-        assertEquals(1, flaggedCount, "Exactly 1 second-degree collateral should be flagged for promotion");
+        assertEquals(0, flaggedCount, "Obsolete internal 2nd-degree promotion scan is retired (returns 0)");
 
-        // Verify the 2nd degree record is now promotion eligible
         Collateral refreshedSecCol = collateralRepository.findById(secCol.getId()).orElseThrow();
-        assertTrue(refreshedSecCol.isPromotionEligible(), "Collateral must be marked promotionEligible = true");
-        assertEquals("ELIGIBLE", refreshedSecCol.getPromotionStatus());
-        assertNotNull(refreshedSecCol.getPromotionReason());
-        assertTrue(refreshedSecCol.getPromotionReason().contains("released/closed"));
-
-        // Verify audit log and notification were written
-        List<AuditLog> auditLogs = auditLogRepository.findByEntityId(secCol.getId());
-        assertTrue(auditLogs.stream().anyMatch(a -> "FLAG_SECOND_DEGREE_PROMOTION".equals(a.getActionType())),
-                "Audit log must record FLAG_SECOND_DEGREE_PROMOTION");
-
-        List<Notification> notifs = notificationRepository.findAll();
-        assertTrue(notifs.stream().anyMatch(n -> secCol.getId().equals(n.getEntityId()) && "COLLATERAL_PROMOTION_ELIGIBLE".equals(n.getTemplateCode())),
-                "Notification must be queued for promotion eligibility");
-
-        // 3. Manager performs review and executes promotion
-        Collateral promotedCol = degreeService.promoteToFirstDegree(
-                secCol.getId(), "Approved formal promotion following full discharge of 1st degree mortgage at Land Registry", "MGRCOLLDOC"
-        );
-
-        assertEquals("1st", promotedCol.getCollateralRank(), "Rank must be promoted to '1st'");
-        assertFalse(promotedCol.isPromotionEligible(), "promotionEligible must be reset to false");
-        assertEquals("PROMOTED", promotedCol.getPromotionStatus());
-        assertEquals("MGRCOLLDOC", promotedCol.getPromotionReviewedBy());
-        assertEquals(0.0, promotedCol.getFirstDegreeOutstandingBalance(), 0.01, "First degree outstanding balance should be cleared to 0");
-
-        // Verify promotion audit log
-        List<AuditLog> postPromoteLogs = auditLogRepository.findByEntityId(secCol.getId());
-        assertTrue(postPromoteLogs.stream().anyMatch(a -> "PROMOTE_COLLATERAL_TO_FIRST_DEGREE".equals(a.getActionType())),
-                "Audit log must record PROMOTE_COLLATERAL_TO_FIRST_DEGREE");
+        assertFalse(refreshedSecCol.isPromotionEligible(), "Internal auto-promotion is retired under simplified 1st/2nd degree rules");
+        assertEquals("NONE", refreshedSecCol.getPromotionStatus());
     }
 
     // =========================================================================
@@ -602,11 +574,11 @@ public class CollateralDegreeIntegrationTest {
         // Release 1st degree collateral
         degreeService.checkAndFlagSecondDegreePromotion(firstDegreeCol.getId(), "Primary loan closed", "TEST-USER");
 
-        // Verify rank is STILL 2nd
+        // Verify rank is STILL 2nd and internal auto-promotion flag stays retired
         Collateral afterRelease = collateralRepository.findById(sec.getId()).orElseThrow();
         assertEquals("2nd", afterRelease.getCollateralRank(), "Legal rank must NOT be automatically promoted to 1st");
-        assertTrue(afterRelease.isPromotionEligible(), "Must be flagged as promotionEligible = true");
-        assertEquals("ELIGIBLE", afterRelease.getPromotionStatus(), "Promotion status must be ELIGIBLE pending manager review");
+        assertFalse(afterRelease.isPromotionEligible(), "Retired internal 2nd-degree auto-promotion must leave promotionEligible = false");
+        assertEquals("NONE", afterRelease.getPromotionStatus(), "Promotion status remains NONE");
     }
 
     @Test

@@ -32,6 +32,7 @@ import {
   Layers,
   MapPin,
   RefreshCw,
+  Database,
 } from 'lucide-react';
 import {
   BusinessSegment,
@@ -441,6 +442,39 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   // --- System Parameters State ---
   const [showParamModal, setShowParamModal] = useState(false);
   const [editingParam, setEditingParam] = useState<Partial<SystemParameter> | null>(null);
+  const [cbsMode, setCbsMode] = useState<'REAL' | 'SIMULATOR'>('REAL');
+  const [cbsModeSwitching, setCbsModeSwitching] = useState(false);
+
+  const loadCbsMode = async () => {
+    try {
+      const st = await cimsApi.fetchCbsSyncStatus();
+      const m = (st?.cbsMode || 'REAL').toUpperCase();
+      setCbsMode(m === 'SIMULATOR' ? 'SIMULATOR' : 'REAL');
+    } catch {
+      const paramMode = systemParameters.find((p) => p.paramKey === 'cbs_integration_mode')?.paramValue?.toUpperCase();
+      if (paramMode === 'SIMULATOR' || paramMode === 'REAL') {
+        setCbsMode(paramMode);
+      }
+    }
+  };
+
+  useEffect(() => {
+    loadCbsMode();
+  }, [systemParameters]);
+
+  const handleSwitchCbsMode = async (targetMode: 'REAL' | 'SIMULATOR') => {
+    if (currentUser?.role !== 'SYSADMIN' || cbsMode === targetMode) return;
+    setCbsModeSwitching(true);
+    setModalError(null);
+    try {
+      await cimsApi.setCbsMode(targetMode);
+      setCbsMode(targetMode);
+    } catch (err: any) {
+      setModalError(err?.message || 'Failed to switch CBS integration mode.');
+    } finally {
+      setCbsModeSwitching(false);
+    }
+  };
 
   // --- Holidays State ---
   const [showHolidayModal, setShowHolidayModal] = useState(false);
@@ -2743,6 +2777,56 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
       {/* --- Tab 10: System Parameters --- */}
       {activeTab === 'parameters' && (
         <div className="space-y-4">
+          {/* SYSADMIN-only Persisted CBS Integration Mode Switcher */}
+          <div className="bg-white p-4 rounded-lg border border-[#E2E8F0] flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+            <div className="flex items-start gap-3">
+              <div className={`p-2 rounded-lg border ${cbsMode === 'REAL' ? 'bg-emerald-50 border-emerald-200 text-emerald-700' : 'bg-amber-50 border-amber-200 text-amber-700'}`}>
+                <Database className="w-5 h-5" />
+              </div>
+              <div>
+                <div className="flex items-center gap-2">
+                  <h4 className="text-sm font-bold text-[#101828]">Core Banking (CBS) Integration Mode</h4>
+                  <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                    cbsMode === 'REAL'
+                      ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                      : 'bg-amber-100 text-amber-800 border-amber-300'
+                  }`}>
+                    {cbsMode === 'REAL' ? 'REAL CBS (DEFAULT)' : 'CBS SIMULATOR'}
+                  </span>
+                </div>
+                <p className="text-xs text-[#5B6472] mt-0.5">
+                  Persisted in <code>cbs_integration_mode</code> and active across restarts. Only <strong>SYSADMIN</strong> may switch active CBS adapters.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                disabled={currentUser?.role !== 'SYSADMIN' || cbsModeSwitching || cbsMode === 'REAL'}
+                onClick={() => handleSwitchCbsMode('REAL')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition ${
+                  cbsMode === 'REAL'
+                    ? 'bg-emerald-700 text-white border-emerald-700'
+                    : 'bg-white text-emerald-800 border-emerald-300 hover:bg-emerald-50 disabled:opacity-50'
+                }`}
+              >
+                Real CBS (Default)
+              </button>
+              <button
+                type="button"
+                disabled={currentUser?.role !== 'SYSADMIN' || cbsModeSwitching || cbsMode === 'SIMULATOR'}
+                onClick={() => handleSwitchCbsMode('SIMULATOR')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition ${
+                  cbsMode === 'SIMULATOR'
+                    ? 'bg-amber-600 text-white border-amber-600'
+                    : 'bg-white text-amber-800 border-amber-300 hover:bg-amber-50 disabled:opacity-50'
+                }`}
+              >
+                CBS Simulator
+              </button>
+            </div>
+          </div>
+
           <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center bg-white p-4 rounded-lg border border-[#E2E8F0] gap-4">
             <div>
               <h3 className="text-sm font-bold text-[#101828]">System Global Configuration Parameters</h3>

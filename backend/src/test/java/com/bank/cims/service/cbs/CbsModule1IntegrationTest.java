@@ -418,7 +418,8 @@ public class CbsModule1IntegrationTest {
         assertEquals("MSME Banking", CbsMapper.resolveBusinessSegment("MSME"));
         assertEquals("MSME Banking", CbsMapper.resolveBusinessSegment("MSME Banking Customers"));
         assertEquals("Corporate Banking", CbsMapper.resolveBusinessSegment("CORPORATE"));
-        assertEquals("Interest-Free Banking (IFB)", CbsMapper.resolveBusinessSegment("IFB"));
+        assertEquals("Corporate Banking", CbsMapper.resolveBusinessSegment("IFB"));
+        assertEquals("IFB", CbsMapper.resolveBankingTypeFromCif("A000105"));
         assertTrue(CbsMapper.isPlaceholderSegment("General"));
         assertTrue(CbsMapper.isPlaceholderSegment("UNSEGMENTED"));
         assertTrue(CbsMapper.isPlaceholderSegment("MEDIUM"));

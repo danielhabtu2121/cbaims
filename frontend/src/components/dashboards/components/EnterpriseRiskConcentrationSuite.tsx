@@ -1,4 +1,4 @@
-import { formatEtbNumber } from '../../../utils/format.ts';
+import { formatEtbNumber, formatCompactEtb } from '../../../utils/format.ts';
 import React, { useState, useEffect, useCallback } from 'react';
 import {
   TrendingUp,
@@ -99,7 +99,7 @@ export const EnterpriseRiskConcentrationSuite: React.FC<EnterpriseRiskConcentrat
             <CreditCard className="w-4 h-4 text-[#1F4E7A]" />
           </div>
           <div className="mt-2 text-2xl font-black text-[#1F4E7A]">
-            ETB {((data.totalCreditExposure || 0) / 1e6).toFixed(1)}M
+            {formatCompactEtb(data.totalCreditExposure)}
           </div>
           <div className="mt-1 flex items-center gap-1.5 text-[11px] text-slate-500">
             <span>Aggregated corporate funded & non-funded limits</span>
@@ -114,10 +114,10 @@ export const EnterpriseRiskConcentrationSuite: React.FC<EnterpriseRiskConcentrat
             <Shield className="w-4 h-4 text-emerald-700" />
           </div>
           <div className="mt-2 text-2xl font-black text-[#101828]">
-            ETB {((data.singleCountedPledgedValue || 0) / 1e6).toFixed(1)}M
+            {formatCompactEtb(data.singleCountedPledgedValue)}
           </div>
           <div className="mt-1 flex items-center gap-1.5 text-[11px] text-emerald-700 font-semibold">
-            <span>Net Realizable: ETB {((data.netRealizableSecurityValue || 0) / 1e6).toFixed(1)}M</span>
+            <span>Net Realizable: {formatCompactEtb(data.netRealizableSecurityValue)}</span>
           </div>
           <div className="absolute top-0 right-0 w-1.5 h-full bg-emerald-600" />
         </div>
@@ -153,7 +153,7 @@ export const EnterpriseRiskConcentrationSuite: React.FC<EnterpriseRiskConcentrat
             <ShieldAlert className={`w-4 h-4 ${data.netUncoveredDeficit > 0 ? 'text-amber-600' : 'text-emerald-600'}`} />
           </div>
           <div className="mt-2 text-2xl font-black text-[#101828]">
-            ETB {((data.netUncoveredDeficit || 0) / 1e6).toFixed(1)}M
+            {formatCompactEtb(data.netUncoveredDeficit)}
           </div>
           <div className="mt-1 flex items-center gap-1.5 text-[11px] text-slate-500">
             <span>Coverage Ratio: <strong className="text-slate-800">{data.portfolioCoveragePct}%</strong></span>

@@ -114,8 +114,8 @@ public class AuthService {
             int currentAttempts = (user.getFailedAttempts() != null ? user.getFailedAttempts() : 0) + 1;
             user.setFailedAttempts(currentAttempts);
 
-            int maxAttempts = configurationService.getInt("max_login_failed_attempts", 5);
-            int lockoutMinutes = configurationService.getInt("account_lockout_duration_minutes", 15);
+            int maxAttempts = configurationService.getInt("max_login_failed_attempts", 6);
+            int lockoutMinutes = configurationService.getInt("account_lockout_duration_minutes", 30);
 
             if (currentAttempts >= maxAttempts) {
                 user.setLockedUntil(now.plusMinutes(lockoutMinutes));
@@ -308,7 +308,7 @@ public class AuthService {
     }
 
     public void validatePasswordHistory(User user, String newPassword) {
-        int historyCount = configurationService.getInt("password_history_count", 5);
+        int historyCount = configurationService.getInt("password_history_count", 4);
         if (historyCount <= 0) return;
 
         // Check against current password
@@ -328,14 +328,18 @@ public class AuthService {
     }
 
     public void validatePasswordPolicy(String password) {
-        int minLength = configurationService.getInt("password_min_length", 8);
+        int minLength = configurationService.getInt("password_min_length", 12);
         boolean requireSpecial = configurationService.getBoolean("password_require_special", true);
         boolean requireUpper = configurationService.getBoolean("password_require_uppercase", true);
+        boolean requireAlpha = configurationService.getBoolean("password_require_alpha", true);
         boolean requireDigit = configurationService.getBoolean("password_require_digit", true);
 
         List<String> violations = new ArrayList<>();
         if (password.length() < minLength) {
             violations.add("must be at least " + minLength + " characters long");
+        }
+        if (requireAlpha && !password.matches(".*[A-Za-z].*")) {
+            violations.add("must contain at least one alphabetic character (A-Z, a-z)");
         }
         if (requireSpecial && !password.matches(".*[^A-Za-z0-9].*")) {
             violations.add("must contain at least one special character (!@#$%^&*...)");
@@ -354,15 +358,16 @@ public class AuthService {
 
     public Map<String, Object> getPasswordPolicy() {
         Map<String, Object> policy = new LinkedHashMap<>();
-        policy.put("minLength", configurationService.getInt("password_min_length", 8));
+        policy.put("minLength", configurationService.getInt("password_min_length", 12));
         policy.put("requireSpecial", configurationService.getBoolean("password_require_special", true));
         policy.put("requireUppercase", configurationService.getBoolean("password_require_uppercase", true));
+        policy.put("requireAlpha", configurationService.getBoolean("password_require_alpha", true));
         policy.put("requireDigit", configurationService.getBoolean("password_require_digit", true));
-        policy.put("maxFailedAttempts", configurationService.getInt("max_login_failed_attempts", 5));
-        policy.put("lockoutDurationMinutes", configurationService.getInt("account_lockout_duration_minutes", 15));
+        policy.put("maxFailedAttempts", configurationService.getInt("max_login_failed_attempts", 6));
+        policy.put("lockoutDurationMinutes", configurationService.getInt("account_lockout_duration_minutes", 30));
         policy.put("sessionTimeoutMinutes", configurationService.getInt("session_timeout_minutes", 15));
         policy.put("passwordExpiryDays", configurationService.getInt("password_expiry_days", 90));
-        policy.put("passwordHistoryCount", configurationService.getInt("password_history_count", 5));
+        policy.put("passwordHistoryCount", configurationService.getInt("password_history_count", 4));
         return policy;
     }
 
@@ -397,6 +402,7 @@ public class AuthService {
         m.put("roleName", roleDisplayName(normRole));
         m.put("branch", u.getBranch());
         m.put("segment", u.getSegment());
+        m.put("bankingType", u.getBankingType());
         m.put("district", u.getDistrictId() != null && !u.getDistrictId().isBlank() ? u.getDistrictId() : u.getDistrict());
         m.put("districtName", u.getDistrict());
         m.put("active", u.isActive());

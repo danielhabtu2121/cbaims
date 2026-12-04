@@ -71,6 +71,9 @@ public class CbsSyncService {
     @Autowired(required = false)
     private BranchRepository branchRepository;
 
+    @Autowired(required = false)
+    private DashboardService dashboardService;
+
     @jakarta.persistence.PersistenceContext
     private jakarta.persistence.EntityManager entityManager;
 
@@ -171,9 +174,16 @@ public class CbsSyncService {
 
             // Extract all distinct CIFs required by facilities and collaterals
             Set<String> neededCifs = new HashSet<>();
+            Map<String, CbsFacility> latestFacilityByCif = new HashMap<>();
             for (CbsFacility f : cbsFacilities) {
                 if (f.getCustomerCif() != null && !f.getCustomerCif().isBlank()) {
-                    neededCifs.add(f.getCustomerCif().trim().toUpperCase());
+                    String cifTrimmed = f.getCustomerCif().trim();
+                    neededCifs.add(cifTrimmed.toUpperCase());
+                    latestFacilityByCif.merge(cifTrimmed.toUpperCase(), f, (a, b) -> {
+                        String dA = a.getLineStartDate() != null ? a.getLineStartDate() : "";
+                        String dB = b.getLineStartDate() != null ? b.getLineStartDate() : "";
+                        return dB.compareTo(dA) >= 0 ? b : a;
+                    });
                 }
             }
             for (CbsCollateral c : cbsCollaterals) {
@@ -290,6 +300,14 @@ public class CbsSyncService {
                     }
                     Customer existing = findExistingCustomer(cc.getCif(), cimsCustByCif);
                     Customer mapped = cbsMapper.mapCustomer(cc, existing, sourceSystem);
+                    mapped.setBankingType(CbsMapper.resolveBankingTypeFromCif(mapped.getCif(), cc.getBusinessSegment()));
+                    CbsFacility latestLoan = latestFacilityByCif.get(cc.getCif().trim().toUpperCase());
+                    if (latestLoan != null && latestLoan.getBusinessSegment() != null && !latestLoan.getBusinessSegment().isBlank()) {
+                        String loanSeg = CbsMapper.resolveBusinessSegment(latestLoan.getBusinessSegment());
+                        if (loanSeg != null && !loanSeg.isBlank()) {
+                            mapped.setSegment(loanSeg);
+                        }
+                    }
                     if (mapped.getName() == null || mapped.getName().isBlank()) {
                         mapped.setName("CBS Customer " + cc.getCif().trim());
                     }
@@ -641,6 +659,9 @@ public class CbsSyncService {
             ));
 
             cbsSyncLogRepository.save(syncLog);
+            if (dashboardService != null) {
+                dashboardService.invalidateCache();
+            }
 
             log.info("CBS batch synchronization completed in {}ms: status={}, customers={}/{}, facilities={}/{}, collaterals={}/{}, links={}/{}",
                     (System.currentTimeMillis() - totalStart), resultStatus,

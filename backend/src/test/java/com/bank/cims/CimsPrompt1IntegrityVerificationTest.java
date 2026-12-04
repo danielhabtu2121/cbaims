@@ -1476,10 +1476,11 @@ public class CimsPrompt1IntegrityVerificationTest {
         secondDegree.setPromotionStatus("NOT_APPLICABLE");
         collateralRepository.save(secondDegree);
 
-        firstDegreeSecondDegreeService.checkAndFlagSecondDegreePromotion(firstDegree.getId(), "Loan settled", "CHECKER_USER");
+        int flagged = firstDegreeSecondDegreeService.checkAndFlagSecondDegreePromotion(firstDegree.getId(), "Loan settled", "CHECKER_USER");
 
         Collateral updatedSecondDegree = collateralRepository.findById(secondDegree.getId()).orElseThrow();
-        assertEquals("ELIGIBLE", updatedSecondDegree.getPromotionStatus());
+        assertEquals(0, flagged, "Obsolete internal 2nd-degree promotion is retired under simplified 1st/2nd degree logic");
+        assertEquals("NOT_APPLICABLE", updatedSecondDegree.getPromotionStatus());
         assertEquals("2nd", updatedSecondDegree.getCollateralRank()); // Does not auto-promote!
     }
 

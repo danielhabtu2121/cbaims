@@ -75,6 +75,9 @@ public class User {
     @JsonDeserialize(using = StringOrArrayDeserializer.class)
     private String segmentIds;
 
+    @Column(name = "banking_type")
+    private String bankingType = "ALL"; // ALL, CONVENTIONAL, IFB
+
     public User() {}
 
     public User(String id, String username, String password, String fullName, String email, String role, String branch, String segment) {
@@ -148,4 +151,7 @@ public class User {
 
     public boolean isPasswordExpired() { return passwordExpired; }
     public void setPasswordExpired(boolean passwordExpired) { this.passwordExpired = passwordExpired; }
+
+    public String getBankingType() { return bankingType != null && !bankingType.isBlank() ? bankingType : "ALL"; }
+    public void setBankingType(String bankingType) { this.bankingType = bankingType; }
 }

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Check, Eye, FileText, Loader2 } from 'lucide-react';
+import { Check, Download, Eye, FileText, Loader2, RotateCw, ZoomIn, ZoomOut } from 'lucide-react';
 import { authenticatedFetch } from '../../api/cimsApi';
 
 export const SUPPORTED_ATTACHMENT_EXTENSIONS = ['pdf', 'png', 'jpg', 'jpeg', 'tiff'] as const;
@@ -45,8 +45,12 @@ export const DocumentAttachmentPreviewModal: React.FC<DocumentAttachmentPreviewM
   const [resolvedUrl, setResolvedUrl] = useState<string>('');
   const [loadingRemote, setLoadingRemote] = useState<boolean>(false);
   const [remoteError, setRemoteError] = useState<string>('');
+  const [zoom, setZoom] = useState<number>(1);
+  const [rotation, setRotation] = useState<number>(0);
 
   useEffect(() => {
+    setZoom(1);
+    setRotation(0);
     if (!attachment) {
       setResolvedUrl('');
       setRemoteError('');
@@ -160,38 +164,88 @@ export const DocumentAttachmentPreviewModal: React.FC<DocumentAttachmentPreviewM
           </div>
         </div>
 
-        <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 min-h-64 flex items-center justify-center overflow-hidden">
-          {loadingRemote ? (
-            <div className="flex items-center gap-2 text-slate-600 font-medium">
-              <Loader2 className="w-4 h-4 animate-spin text-[#00205B]" />
-              <span>Loading document preview...</span>
-            </div>
-          ) : remoteError ? (
-            <div className="text-center text-slate-600 space-y-1">
-              <FileText className="w-10 h-10 text-slate-400 mx-auto" />
-              <p className="font-semibold">{remoteError}</p>
-            </div>
-          ) : previewKind === 'pdf' && resolvedUrl ? (
-            <iframe
-              src={resolvedUrl}
-              title="Document preview"
-              className="w-full h-80 rounded border border-slate-300 bg-white"
-            />
-          ) : previewKind === 'image' && resolvedUrl ? (
-            <img
-              src={resolvedUrl}
-              alt="Document preview"
-              className="max-h-80 max-w-full object-contain rounded border border-slate-300 bg-white"
-            />
-          ) : (
-            <div className="text-center text-slate-600 space-y-1">
-              <FileText className="w-10 h-10 text-slate-400 mx-auto" />
-              <p className="font-semibold">No in-browser preview for this file type</p>
-              <p className="text-[11px]">
-                Accepted document files (including TIFF/DOC) can be verified from the details above before attaching.
-              </p>
+        <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 min-h-64 flex flex-col gap-2 overflow-hidden">
+          {resolvedUrl && !loadingRemote && !remoteError && (
+            <div className="flex items-center justify-between gap-2 px-1 pb-1.5 border-b border-slate-200 text-[11px]">
+              <div className="flex items-center gap-1.5">
+                {previewKind === 'image' && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setZoom((z) => Math.max(0.5, Number((z - 0.25).toFixed(2))))}
+                      className="px-2 py-1 border border-slate-300 rounded bg-white hover:bg-slate-100 text-slate-700 flex items-center gap-1"
+                      title="Zoom Out"
+                    >
+                      <ZoomOut className="w-3 h-3" />
+                    </button>
+                    <span className="font-mono text-slate-600 px-1">{Math.round(zoom * 100)}%</span>
+                    <button
+                      type="button"
+                      onClick={() => setZoom((z) => Math.min(2.5, Number((z + 0.25).toFixed(2))))}
+                      className="px-2 py-1 border border-slate-300 rounded bg-white hover:bg-slate-100 text-slate-700 flex items-center gap-1"
+                      title="Zoom In"
+                    >
+                      <ZoomIn className="w-3 h-3" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRotation((r) => (r + 90) % 360)}
+                      className="px-2 py-1 border border-slate-300 rounded bg-white hover:bg-slate-100 text-slate-700 flex items-center gap-1"
+                      title="Rotate 90°"
+                    >
+                      <RotateCw className="w-3 h-3" />
+                      Rotate
+                    </button>
+                  </>
+                )}
+              </div>
+              <a
+                href={resolvedUrl}
+                download={attachment.fileName}
+                className="px-2.5 py-1 border border-slate-300 rounded bg-white hover:bg-slate-100 text-[#00205B] font-semibold flex items-center gap-1"
+              >
+                <Download className="w-3 h-3" />
+                Download
+              </a>
             </div>
           )}
+          <div className="flex-1 flex items-center justify-center overflow-auto max-h-96">
+            {loadingRemote ? (
+              <div className="flex items-center gap-2 text-slate-600 font-medium py-12">
+                <Loader2 className="w-4 h-4 animate-spin text-[#00205B]" />
+                <span>Loading document preview...</span>
+              </div>
+            ) : remoteError ? (
+              <div className="text-center text-slate-600 space-y-1 py-10">
+                <FileText className="w-10 h-10 text-slate-400 mx-auto" />
+                <p className="font-semibold">{remoteError}</p>
+              </div>
+            ) : previewKind === 'pdf' && resolvedUrl ? (
+              <iframe
+                src={resolvedUrl}
+                title="Document preview"
+                className="w-full h-80 rounded border border-slate-300 bg-white"
+              />
+            ) : previewKind === 'image' && resolvedUrl ? (
+              <img
+                src={resolvedUrl}
+                alt="Document preview"
+                style={{
+                  transform: `scale(${zoom}) rotate(${rotation}deg)`,
+                  transition: 'transform 0.15s ease-out',
+                }}
+                className="max-h-80 max-w-full object-contain rounded border border-slate-300 bg-white"
+              />
+            ) : (
+              <div className="text-center text-slate-600 space-y-1 py-10">
+                <FileText className="w-10 h-10 text-slate-400 mx-auto" />
+                <p className="font-semibold">No in-browser preview for this file type</p>
+                <p className="text-[11px]">
+                  Accepted document files (including TIFF/DOC) can be verified from the details above before attaching.
+                </p>
+              </div>
+            )}
+          </div>
         </div>
 
         {error && (

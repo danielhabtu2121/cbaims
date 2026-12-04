@@ -44,11 +44,14 @@ class PolicyCollateralAllocationServiceTest {
         col1.setId("col-1");
         col1.setCode("COL-001");
         col1.setBranch("Bole Special Branch");
+        col1.setStatus("Active");
+        col1.setStatus("Active");
 
         Collateral col2 = new Collateral();
         col2.setId("col-2");
         col2.setCode("COL-002");
         col2.setBranch("Bole Special Branch");
+        col2.setStatus("Active");
 
         when(collateralRepository.findById("col-1")).thenReturn(Optional.of(col1));
         when(collateralRepository.findById("col-2")).thenReturn(Optional.of(col2));
@@ -82,11 +85,14 @@ class PolicyCollateralAllocationServiceTest {
         col1.setId("col-1");
         col1.setCode("COL-001");
         col1.setBranch("Bole Special Branch");
+        col1.setStatus("Active");
+        col1.setStatus("Active");
 
         Collateral col2 = new Collateral();
         col2.setId("col-2");
         col2.setCode("COL-002");
         col2.setBranch("Kality Branch");
+        col2.setStatus("Active");
 
         when(collateralRepository.findById("col-1")).thenReturn(Optional.of(col1));
         when(collateralRepository.findById("col-2")).thenReturn(Optional.of(col2));
@@ -115,6 +121,7 @@ class PolicyCollateralAllocationServiceTest {
         col1.setId("col-1");
         col1.setCode("COL-001");
         col1.setBranch("Bole Special Branch");
+        col1.setStatus("Active");
 
         when(collateralRepository.findById("col-1")).thenReturn(Optional.of(col1));
 

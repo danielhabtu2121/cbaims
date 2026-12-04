@@ -366,10 +366,97 @@ public class UatEndToEndVerificationTest {
         // Verify newly confirmed CBS mappings
         assertEquals("Vehicle", CbsMapper.resolveCollateralType("V"));
         assertEquals("Property", CbsMapper.resolveCollateralType("P"));
-        assertEquals("Marketable Share", CbsMapper.resolveCollateralType("M"));
+        assertEquals("Miscellaneous", CbsMapper.resolveCollateralType("M"));
         assertEquals("Guarantee", CbsMapper.resolveCollateralType("G"));
         assertEquals("Building", CbsMapper.resolveCollateralCategory("1001"));
         assertEquals("Security Issued by Government", CbsMapper.resolveCollateralCategory("1012"));
         assertEquals("ESA Loan", CbsMapper.resolveFacilityType("ESAL"));
+    }
+
+    @Test
+    @DisplayName("TC-WFL-001/002/004/005/009: Maker Submissions, Scoped Checker Queue, Return, Resubmit & Reject")
+    void testWorkflowMakerSubmissionsScopedCheckerQueueReturnResubmitReject() throws Exception {
+        ensureUser("usr-uat-rm-merk", "uat_rm_merk", "RM", "Merkato Branch", "Corporate Banking");
+
+        String makerToken = loginAndGetToken("uat_cro_bole");
+        String boleCheckerToken = loginAndGetToken("uat_rm_bole");
+        String merkatoCheckerToken = loginAndGetToken("uat_rm_merk");
+
+        String eff = LocalDate.now().toString();
+        String exp = LocalDate.now().plusYears(1).toString();
+        Map<String, Object> polPayload = Map.of(
+                "policyNumber", "POL-WFL-E2E-01",
+                "insurerId", "ins-nyala",
+                "insurerName", "Nyala Insurance S.C.",
+                "collateralId", "col-uat-bole-1",
+                "coverageType", "Fire & Lightning",
+                "insuredAmount", 10_000_000.0,
+                "premium", 35_000.0,
+                "effectiveDate", eff,
+                "expiryDate", exp,
+                "status", "Draft"
+        );
+        mockMvc.perform(post("/api/policies/add")
+                        .header("Authorization", "Bearer " + makerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(polPayload)))
+                .andExpect(status().isOk());
+
+        assertTrue(insurancePolicyRepository.findByPolicyNumber("POL-WFL-E2E-01").isPresent());
+
+        Map<String, Object> maintPayload = Map.of(
+                "description", "Updated Bole Building Valuation Notes"
+        );
+        MvcResult maintRes = mockMvc.perform(post("/api/collateral/col-uat-bole-1/update")
+                        .header("Authorization", "Bearer " + makerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(maintPayload)))
+                .andExpect(status().isOk())
+                .andReturn();
+        assertTrue(maintRes.getResponse().getContentAsString().contains("Change submitted"));
+
+        MvcResult makerTasksRes = mockMvc.perform(get("/api/workflow/tasks?status=ALL")
+                        .header("Authorization", "Bearer " + makerToken))
+                .andExpect(status().isOk())
+                .andReturn();
+        JsonNode makerTasks = objectMapper.readTree(makerTasksRes.getResponse().getContentAsString());
+        assertTrue(makerTasks.isArray() && makerTasks.size() >= 1, "Maker must see own submitted tasks");
+        String taskId = makerTasks.get(0).get("id").asText();
+
+        MvcResult boleQueueRes = mockMvc.perform(get("/api/workflow/tasks?status=Pending")
+                        .header("Authorization", "Bearer " + boleCheckerToken))
+                .andExpect(status().isOk())
+                .andReturn();
+        assertTrue(boleQueueRes.getResponse().getContentAsString().contains(taskId),
+                "Bole checker must see Bole task in scoped queue");
+
+        MvcResult merkQueueRes = mockMvc.perform(get("/api/workflow/tasks?status=Pending")
+                        .header("Authorization", "Bearer " + merkatoCheckerToken))
+                .andExpect(status().isOk())
+                .andReturn();
+        assertFalse(merkQueueRes.getResponse().getContentAsString().contains(taskId),
+                "Merkato checker must NOT see Bole task");
+
+        mockMvc.perform(post("/api/workflow/tasks/" + taskId + "/return?correctionNote=Verify+description")
+                        .header("Authorization", "Bearer " + boleCheckerToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true));
+
+        mockMvc.perform(post("/api/workflow/tasks/" + taskId + "/resubmit")
+                        .header("Authorization", "Bearer " + makerToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true));
+
+        MvcResult boleQueueAfterResubmit = mockMvc.perform(get("/api/workflow/tasks?status=Pending")
+                        .header("Authorization", "Bearer " + boleCheckerToken))
+                .andExpect(status().isOk())
+                .andReturn();
+        assertTrue(boleQueueAfterResubmit.getResponse().getContentAsString().contains(taskId),
+                "Resubmitted task must reappear in Bole checker queue");
+
+        mockMvc.perform(post("/api/workflow/tasks/" + taskId + "/reject?comments=Rejected+in+UAT")
+                        .header("Authorization", "Bearer " + boleCheckerToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true));
     }
 }

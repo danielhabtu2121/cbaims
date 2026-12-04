@@ -179,6 +179,10 @@ public class WorkflowController {
         if (participated) {
             return true;
         }
+        // Non-maker visibility respects actor's explicit bankingType (CONVENTIONAL / IFB) when configured
+        if (!workflowAuthorizationService.isTaskBankingTypeAllowed(t, scope)) {
+            return false;
+        }
         // 3. Bank-wide executive / sysadmin / audit / compliance / risk visibility
         if (isBankWideViewer) {
             if ("RISK".equalsIgnoreCase(canonicalActorRole)) {

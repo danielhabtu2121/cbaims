@@ -64,6 +64,9 @@ public class Collateral {
     
     @Column(name = "owning_segment")
     private String owningSegment = "Corporate Banking";
+
+    @Column(name = "banking_type")
+    private String bankingType = "CONVENTIONAL";
     
     @Column(name = "registration_number")
     private String registrationNumber;
@@ -1024,4 +1027,7 @@ public class Collateral {
 
     public String getDraftPayloadJson() { return draftPayloadJson; }
     public void setDraftPayloadJson(String draftPayloadJson) { this.draftPayloadJson = draftPayloadJson; }
+
+    public String getBankingType() { return bankingType != null && !bankingType.isBlank() ? bankingType : "CONVENTIONAL"; }
+    public void setBankingType(String bankingType) { this.bankingType = bankingType; }
 }

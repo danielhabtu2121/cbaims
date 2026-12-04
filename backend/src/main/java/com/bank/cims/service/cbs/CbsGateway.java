@@ -1,6 +1,8 @@
 package com.bank.cims.service.cbs;
 
 import com.bank.cims.model.*;
+import com.bank.cims.repository.SystemParameterRepository;
+import jakarta.annotation.PostConstruct;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
@@ -20,11 +22,26 @@ public class CbsGateway implements CbsAdapter {
     @Qualifier("realCbsAdapter")
     private CbsAdapter realAdapter;
 
+    @Autowired(required = false)
+    private SystemParameterRepository systemParameterRepository;
+
     @Value("${cims.cbs.mode:REAL}")
     private String cbsMode;
 
+    @PostConstruct
+    public void initPersistedMode() {
+        if (systemParameterRepository == null) return;
+        try {
+            systemParameterRepository.findById("cbs_integration_mode")
+                    .map(SystemParameter::getParamValue)
+                    .map(String::trim)
+                    .filter(v -> "REAL".equalsIgnoreCase(v) || "SIMULATOR".equalsIgnoreCase(v))
+                    .ifPresent(v -> this.cbsMode = v.toUpperCase());
+        } catch (Exception ignored) { }
+    }
+
     public String getMode() {
-        return cbsMode != null ? cbsMode.trim().toUpperCase() : "SIMULATOR";
+        return (cbsMode != null && !cbsMode.isBlank()) ? cbsMode.trim().toUpperCase() : "REAL";
     }
 
     public synchronized void setMode(String mode) {

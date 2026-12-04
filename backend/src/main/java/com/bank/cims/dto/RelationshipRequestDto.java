@@ -46,6 +46,12 @@ public class RelationshipRequestDto {
     private String legalOwnerName;
     private boolean ownerWithoutCif;
     private boolean finalSubmission;
+    private boolean isDraft;
+    private boolean submitWithException;
+    private String exceptionType;
+    private String exceptionReason;
+    private String exceptionComments;
+    private String exceptionTargetDate;
 
     public RelationshipRequestDto() {}
 
@@ -159,4 +165,17 @@ public class RelationshipRequestDto {
     public void setLegalOwnerName(String legalOwnerName) { this.legalOwnerName = legalOwnerName; }
     public boolean isOwnerWithoutCif() { return ownerWithoutCif; }
     public void setOwnerWithoutCif(boolean ownerWithoutCif) { this.ownerWithoutCif = ownerWithoutCif; }
+
+    public boolean isDraft() { return isDraft; }
+    public void setDraft(boolean draft) { isDraft = draft; }
+    public boolean isSubmitWithException() { return submitWithException; }
+    public void setSubmitWithException(boolean submitWithException) { this.submitWithException = submitWithException; }
+    public String getExceptionType() { return exceptionType; }
+    public void setExceptionType(String exceptionType) { this.exceptionType = exceptionType; }
+    public String getExceptionReason() { return exceptionReason; }
+    public void setExceptionReason(String exceptionReason) { this.exceptionReason = exceptionReason; }
+    public String getExceptionComments() { return exceptionComments; }
+    public void setExceptionComments(String exceptionComments) { this.exceptionComments = exceptionComments; }
+    public String getExceptionTargetDate() { return exceptionTargetDate; }
+    public void setExceptionTargetDate(String exceptionTargetDate) { this.exceptionTargetDate = exceptionTargetDate; }
 }

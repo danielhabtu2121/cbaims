@@ -19,6 +19,9 @@ public class AdminConfigController {
     @Autowired
     private BusinessSegmentRepository businessSegmentRepository;
 
+    @Autowired(required = false)
+    private javax.sql.DataSource dataSource;
+
     @Autowired
     private jakarta.servlet.http.HttpServletRequest httpRequest;
 
@@ -210,6 +213,7 @@ public class AdminConfigController {
         m.put("role", u.getRole());
         m.put("branch", u.getBranch());
         m.put("segment", u.getSegment());
+        m.put("bankingType", u.getBankingType());
         m.put("active", u.isActive());
         m.put("isAdmin", u.getRole() != null && (u.getRole().toUpperCase(Locale.ROOT).contains("SYSADMIN") || u.getRole().equalsIgnoreCase("ADMIN") || u.getRole().toUpperCase(Locale.ROOT).endsWith("_ADMIN")));
         if (u.getSegmentIds() != null && !u.getSegmentIds().isBlank()) {
@@ -428,15 +432,28 @@ public class AdminConfigController {
         if (permission.getRoleCode() == null || permission.getRoleCode().isBlank()) throw new IllegalArgumentException("Role code is mandatory.");
         if (permission.getScreenName() == null || permission.getScreenName().isBlank()) throw new IllegalArgumentException("Screen name is mandatory.");
 
-        if (permission.getId() == null || permission.getId().isBlank()) {
-            List<RolePermission> existing = rolePermissionRepository.findByRoleCodeAndScreenName(permission.getRoleCode(), permission.getScreenName());
-            if (!existing.isEmpty()) {
-                permission.setId(existing.get(0).getId());
-            } else {
-                permission.setId("perm-" + permission.getRoleCode().toLowerCase() + "-" + permission.getScreenName().toLowerCase().replaceAll("\\s+", ""));
+        String roleCode = RoleHierarchyService.canonicalRole(permission.getRoleCode().trim());
+        String screenName = permission.getScreenName().trim();
+        Optional<RolePermission> existingOpt = rolePermissionRepository
+                .findFirstByRoleCodeIgnoreCaseAndScreenNameIgnoreCase(roleCode, screenName);
+        RolePermission target;
+        if (existingOpt.isPresent()) {
+            target = existingOpt.get();
+            target.setCanView(permission.isCanView());
+            target.setCanCreate(permission.isCanCreate());
+            target.setCanEdit(permission.isCanEdit());
+            target.setCanApprove(permission.isCanApprove());
+            target.setCanDelete(permission.isCanDelete());
+            target.setActive(permission.isActive());
+        } else {
+            target = permission;
+            target.setRoleCode(roleCode);
+            target.setScreenName(screenName);
+            if (target.getId() == null || target.getId().isBlank()) {
+                target.setId("perm-" + roleCode.toLowerCase(Locale.ROOT) + "-" + screenName.toLowerCase(Locale.ROOT).replaceAll("\\s+", ""));
             }
         }
-        RolePermission saved = rolePermissionRepository.save(permission);
+        RolePermission saved = rolePermissionRepository.saveAndFlush(target);
         cimsService.logAudit(actor, "SYSADMIN", "SAVE_ROLE_PERMISSION", "RolePermission", saved.getId(), "Permission", "Old", saved.getRoleCode() + ":" + saved.getScreenName(), "Updated role permission");
         return ResponseEntity.ok(saved);
     }
@@ -447,17 +464,33 @@ public class AdminConfigController {
             @RequestHeader(value = "X-User-Id", required = false) String headerUserId,
             @RequestParam(required = false) String adminUserId) {
         String actor = resolveAndVerifyAdminUser(headerUserId, adminUserId);
+        List<RolePermission> toSave = new ArrayList<>();
         for (RolePermission p : permissions) {
-            if (p.getId() == null || p.getId().isBlank()) {
-                List<RolePermission> existing = rolePermissionRepository.findByRoleCodeAndScreenName(p.getRoleCode(), p.getScreenName());
-                if (!existing.isEmpty()) {
-                    p.setId(existing.get(0).getId());
-                } else {
-                    p.setId("perm-" + p.getRoleCode().toLowerCase() + "-" + p.getScreenName().toLowerCase().replaceAll("\\s+", ""));
+            if (p.getRoleCode() == null || p.getRoleCode().isBlank() || p.getScreenName() == null || p.getScreenName().isBlank()) continue;
+            String roleCode = RoleHierarchyService.canonicalRole(p.getRoleCode().trim());
+            String screenName = p.getScreenName().trim();
+            Optional<RolePermission> existingOpt = rolePermissionRepository
+                    .findFirstByRoleCodeIgnoreCaseAndScreenNameIgnoreCase(roleCode, screenName);
+            RolePermission target;
+            if (existingOpt.isPresent()) {
+                target = existingOpt.get();
+                target.setCanView(p.isCanView());
+                target.setCanCreate(p.isCanCreate());
+                target.setCanEdit(p.isCanEdit());
+                target.setCanApprove(p.isCanApprove());
+                target.setCanDelete(p.isCanDelete());
+                target.setActive(p.isActive());
+            } else {
+                target = p;
+                target.setRoleCode(roleCode);
+                target.setScreenName(screenName);
+                if (target.getId() == null || target.getId().isBlank()) {
+                    target.setId("perm-" + roleCode.toLowerCase(Locale.ROOT) + "-" + screenName.toLowerCase(Locale.ROOT).replaceAll("\\s+", ""));
                 }
             }
+            toSave.add(target);
         }
-        List<RolePermission> saved = rolePermissionRepository.saveAll(permissions);
+        List<RolePermission> saved = rolePermissionRepository.saveAllAndFlush(toSave);
         cimsService.logAudit(actor, "SYSADMIN", "SAVE_ROLE_PERMISSIONS_BATCH", "RolePermission", "BATCH", "Permissions", "Old", "Count: " + saved.size(), "Batch updated " + saved.size() + " role permissions");
         return ResponseEntity.ok(saved);
     }
@@ -1252,5 +1285,64 @@ public class AdminConfigController {
         dto.setRiskWarnings(warnings);
         dto.setAffectedOfficers(officers);
         return ResponseEntity.ok(dto);
+    }
+
+    @GetMapping("/security/hardening-status")
+    public ResponseEntity<Map<String, Object>> getSecurityHardeningStatus() {
+        Map<String, Object> status = new LinkedHashMap<>();
+        status.put("serverTimestamp", java.time.ZonedDateTime.now().toString());
+        status.put("applicationName", "CBAIMS2 (Collateral & Insurance Management System)");
+        status.put("cardStore", "No (CBAIMS2 does not store payment card or PAN data)");
+        status.put("encryption", Map.of(
+                "dataAtRestEncryption", "Application-level BCrypt (passwords) & SHA-256 (session tokens); no PAN/cardholder data stored",
+                "passwordTransmissionEncryption", "HTTPS/TLS + PostgreSQL SCRAM-SHA-256",
+                "passwordStorageEncryption", "BCrypt (salted one-way hash)",
+                "panMaskedOrEncrypted", "N/A - No PAN / card data stored in CBAIMS2",
+                "kekDekStorage", "N/A - No PAN encryption keys required"
+        ));
+        status.put("passwordPolicy", authService != null ? authService.getPasswordPolicy() : Map.of());
+        status.put("auditPolicy", Map.of(
+                "storage", "Centralized PostgreSQL audit tables (cims_audit_logs, cims_approval_history, cims_cbs_sync_logs) + container stdout/stderr logs",
+                "logTypes", List.of("Transaction Logs (cims_audit_logs)", "History Logs (cims_approval_history)", "CBS Sync Logs (cims_cbs_sync_logs)", "Error & Debug Logs (Spring Boot / PostgreSQL)")
+        ));
+        status.put("retentionPolicy", Map.of(
+                "mechanism", "Automated daily purge via DataRetentionService (@Scheduled cron 0 0 2 * * *)",
+                "sessionRetentionDays", 90,
+                "snapshotRetentionDays", 365
+        ));
+
+        List<User> users = userRepository.findAll();
+        long activeUsers = users.stream().filter(User::isActive).count();
+        long lockedUsers = users.stream().filter(u -> u.getLockedUntil() != null && u.getLockedUntil().isAfter(java.time.LocalDateTime.now())).count();
+        long expiredPasswords = users.stream().filter(User::isPasswordExpired).count();
+        status.put("userSummary", Map.of(
+                "total", users.size(),
+                "active", activeUsers,
+                "inactive", users.size() - activeUsers,
+                "locked", lockedUsers,
+                "passwordExpired", expiredPasswords
+        ));
+
+        if (dataSource != null) {
+            try (java.sql.Connection conn = dataSource.getConnection()) {
+                java.sql.DatabaseMetaData meta = conn.getMetaData();
+                Map<String, Object> dbInfo = new LinkedHashMap<>();
+                dbInfo.put("vendor", meta.getDatabaseProductName());
+                dbInfo.put("version", meta.getDatabaseProductVersion());
+                dbInfo.put("url", meta.getURL());
+                dbInfo.put("user", meta.getUserName());
+                try (java.sql.Statement st = conn.createStatement()) {
+                    for (String setting : List.of("password_encryption", "ssl", "log_destination", "logging_collector", "log_statement", "log_connections", "log_disconnections")) {
+                        try (java.sql.ResultSet rs = st.executeQuery("SHOW " + setting)) {
+                            if (rs.next()) dbInfo.put(setting, rs.getString(1));
+                        } catch (Exception ignored) {}
+                    }
+                }
+                status.put("database", dbInfo);
+            } catch (Exception ex) {
+                status.put("databaseError", ex.getMessage());
+            }
+        }
+        return ResponseEntity.ok(status);
     }
 }

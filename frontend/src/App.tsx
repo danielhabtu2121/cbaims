@@ -278,7 +278,7 @@ function AppContent() {
         cimsApi.getExceptions(),
         cimsApi.getNotifications(),
         cimsApi.getAuditLogs(),
-        cimsApi.getWorkflowTasks(validated.role, undefined, validated.username || validated.userId),
+        cimsApi.getWorkflowTasks(validated.role, 'ALL', validated.username || validated.userId),
         cimsApi.getDelegations(),
         cimsApi.getSegments(),
         cimsApi.getBranches(),
@@ -1423,6 +1423,7 @@ function AppContent() {
                 syncLogs={cbsSyncLogs}
                 branches={branches}
                 segments={segments}
+                currentUser={effectiveUserSession}
                 onSyncEntity={handleSyncEntity}
                 onSyncAll={handleSyncAll}
                 onSaveCustomer={handleSaveCbsCustomer}

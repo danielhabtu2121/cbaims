@@ -23,7 +23,7 @@ import {
   Server,
   EyeOff,
 } from 'lucide-react';
-import { Branch, BusinessSegment, CbsCustomer, CbsFacility, CbsCollateral, CbsSyncLog, CbsSyncStatus } from '../../types';
+import { Branch, BusinessSegment, CbsCustomer, CbsFacility, CbsCollateral, CbsSyncLog, CbsSyncStatus, UserSession } from '../../types';
 import { cimsApi } from '../../api/cimsApi';
 import { DataGrid, ColumnDef } from '../layout/DataGrid';
 import { StatusChip } from '../layout/StatusChip';
@@ -35,6 +35,7 @@ interface CbsSimulatorProps {
   syncLogs: CbsSyncLog[];
   branches?: Branch[];
   segments?: (string | BusinessSegment)[];
+  currentUser?: UserSession;
   onSyncEntity: (type: string, id: string, source?: 'SIMULATOR' | 'REAL') => Promise<any>;
   onSyncAll: (source?: 'SIMULATOR' | 'REAL') => Promise<any>;
   onSaveCustomer: (cust: Partial<CbsCustomer>, autoSync?: boolean) => Promise<void>;
@@ -49,6 +50,7 @@ export const CbsSimulator: React.FC<CbsSimulatorProps> = ({
   syncLogs,
   branches = [],
   segments = [],
+  currentUser,
   onSyncEntity,
   onSyncAll,
   onSaveCustomer,
@@ -635,14 +637,16 @@ export const CbsSimulator: React.FC<CbsSimulatorProps> = ({
               <Settings className="w-3.5 h-3.5" />
               CBS Config
             </button>
-            <button
-              onClick={handleToggleMode}
-              disabled={switchingMode}
-              className="btn-secondary py-1.5 px-3 text-xs flex items-center gap-1 cursor-pointer"
-            >
-              <Database className="w-3.5 h-3.5 text-amber-600" />
-              {switchingMode ? 'Switching...' : 'Switch to Simulator'}
-            </button>
+            {(!currentUser || currentUser.role === 'SYSADMIN') && (
+              <button
+                onClick={handleToggleMode}
+                disabled={switchingMode}
+                className="btn-secondary py-1.5 px-3 text-xs flex items-center gap-1 cursor-pointer"
+              >
+                <Database className="w-3.5 h-3.5 text-amber-600" />
+                {switchingMode ? 'Switching...' : 'Switch to Simulator'}
+              </button>
+            )}
             <button
               onClick={handleBatchSync}
               disabled={batchSyncing}
@@ -691,14 +695,16 @@ export const CbsSimulator: React.FC<CbsSimulatorProps> = ({
               <Settings className="w-3.5 h-3.5" />
               CBS Config
             </button>
-            <button
-              onClick={handleToggleMode}
-              disabled={switchingMode}
-              className="btn-secondary py-1.5 px-3 text-xs flex items-center gap-1 font-semibold text-emerald-700 border-emerald-300 hover:bg-emerald-50 cursor-pointer"
-            >
-              <Server className="w-3.5 h-3.5 text-emerald-600" />
-              {switchingMode ? 'Switching...' : 'Switch to Real CBS'}
-            </button>
+            {(!currentUser || currentUser.role === 'SYSADMIN') && (
+              <button
+                onClick={handleToggleMode}
+                disabled={switchingMode}
+                className="btn-secondary py-1.5 px-3 text-xs flex items-center gap-1 font-semibold text-emerald-700 border-emerald-300 hover:bg-emerald-50 cursor-pointer"
+              >
+                <Server className="w-3.5 h-3.5 text-emerald-600" />
+                {switchingMode ? 'Switching...' : 'Switch to Real CBS'}
+              </button>
+            )}
             <button
               onClick={handleBatchSync}
               disabled={batchSyncing}
@@ -763,13 +769,13 @@ export const CbsSimulator: React.FC<CbsSimulatorProps> = ({
               <span className="text-xs font-semibold text-[#5B6472]">CBS Adapter Mode</span>
               <button
                 type="button"
-                onClick={handleToggleMode}
-                disabled={switchingMode}
-                className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-xs font-bold transition-all cursor-pointer ${(liveStatus?.cbsMode || cbsConfig?.mode) === 'REAL'
+                onClick={(!currentUser || currentUser.role === 'SYSADMIN') ? handleToggleMode : undefined}
+                disabled={switchingMode || (!!currentUser && currentUser.role !== 'SYSADMIN')}
+                className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-xs font-bold transition-all ${(!currentUser || currentUser.role === 'SYSADMIN') ? 'cursor-pointer' : 'cursor-not-allowed opacity-85'} ${(liveStatus?.cbsMode || cbsConfig?.mode) === 'REAL'
                     ? 'bg-emerald-50 text-emerald-700 border border-emerald-300 hover:bg-emerald-100'
                     : 'bg-[#EFF6FF] text-[#1D4ED8] border border-[#BFDBFE] hover:bg-blue-100'
                   }`}
-                title="Click to toggle between SIMULATOR and REAL CBS mode"
+                title={(!currentUser || currentUser.role === 'SYSADMIN') ? 'Click to toggle between SIMULATOR and REAL CBS mode' : 'Only SYSADMIN may switch CBS mode'}
               >
                 <span
                   className={`w-2 h-2 rounded-full ${(liveStatus?.cbsMode || cbsConfig?.mode) === 'REAL' ? 'bg-emerald-500' : 'bg-[#2563EB]'

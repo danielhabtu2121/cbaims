@@ -386,13 +386,27 @@ public class EffectiveInsuranceService {
      * Determines whether insurance is mandatory by resolving against CollateralTaxonomy.
      * Evaluates specific subCategory / type first, and falls back to category-level rule.
      */
+    private volatile long taxonomyCacheLoadedAtMs = 0L;
+    private volatile List<CollateralTaxonomy> cachedActiveTaxonomy = Collections.emptyList();
+
+    private List<CollateralTaxonomy> getActiveTaxonomyCached() {
+        long now = System.currentTimeMillis();
+        if (now - taxonomyCacheLoadedAtMs < 60_000L && !cachedActiveTaxonomy.isEmpty()) {
+            return cachedActiveTaxonomy;
+        }
+        List<CollateralTaxonomy> fresh = collateralTaxonomyRepository.findAll().stream()
+                .filter(CollateralTaxonomy::isActive)
+                .toList();
+        cachedActiveTaxonomy = fresh;
+        taxonomyCacheLoadedAtMs = now;
+        return fresh;
+    }
+
     public boolean isInsuranceMandatory(String category, String type) {
         if (category == null || category.isBlank()) return true;
         try {
             // Finding 35: ONLY active taxonomy records can determine insurance requirements
-            List<CollateralTaxonomy> allTax = collateralTaxonomyRepository.findAll().stream()
-                    .filter(CollateralTaxonomy::isActive)
-                    .toList();
+            List<CollateralTaxonomy> allTax = getActiveTaxonomyCached();
             if (allTax.isEmpty()) return true;
 
             String normCat = category.trim().toLowerCase(Locale.ROOT);
@@ -437,9 +451,7 @@ public class EffectiveInsuranceService {
         if (category == null || category.isBlank()) return null;
         try {
             // Finding 35: ONLY active taxonomy records can determine mandatory coverage
-            List<CollateralTaxonomy> allTax = collateralTaxonomyRepository.findAll().stream()
-                    .filter(CollateralTaxonomy::isActive)
-                    .toList();
+            List<CollateralTaxonomy> allTax = getActiveTaxonomyCached();
             String normCat = category.trim().toLowerCase(Locale.ROOT);
             String normType = type != null ? type.trim().toLowerCase(Locale.ROOT) : "";
 

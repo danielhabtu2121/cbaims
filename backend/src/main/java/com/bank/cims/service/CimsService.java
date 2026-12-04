@@ -197,6 +197,9 @@ public class CimsService {
     @Autowired(required = false)
     private PolicyCollateralAllocationService policyCollateralAllocationService;
 
+    @Autowired(required = false)
+    private PolicyCollateralLinkRepository policyCollateralLinkRepository;
+
     @Autowired
     private InsuranceRequirementService insuranceRequirementService;
 
@@ -248,7 +251,8 @@ public class CimsService {
         java.util.function.Predicate<InsurancePolicy> statusFilter = approvedOnly
                 ? CimsService::isApprovedPolicyRecord
                 : p -> p != null && !"Draft".equalsIgnoreCase(p.getStatus() != null ? p.getStatus().trim() : "");
-        if (scope.isBankWide()) {
+        boolean unrestrictedBankingType = scope.getBankingType() == null || "ALL".equalsIgnoreCase(scope.getBankingType());
+        if (scope.isBankWide() && unrestrictedBankingType) {
             List<InsurancePolicy> allPolicies = insurancePolicyRepository.findAll().stream()
                     .filter(statusFilter)
                     .toList();
@@ -267,15 +271,29 @@ public class CimsService {
                 .flatMap(c -> java.util.stream.Stream.of(c.getId(), c.getCode()))
                 .filter(Objects::nonNull)
                 .collect(java.util.stream.Collectors.toSet());
+        Set<String> linkedPolicyIds = resolveLinkedPolicyIdsForCollaterals(collateralIds);
         List<InsurancePolicy> scopedPolicies = insurancePolicyRepository.findAll().stream()
                 .filter(statusFilter)
-                .filter(p -> (p.getCollateralId() != null && collateralIds.contains(p.getCollateralId()))
+                .filter(p -> (p.getId() != null && linkedPolicyIds.contains(p.getId()))
+                        || (p.getCollateralId() != null && collateralIds.contains(p.getCollateralId()))
                         || (p.getCustomerId() != null && customerIds.contains(p.getCustomerId())))
                 .toList();
         if (policyCollateralAllocationService != null) {
             policyCollateralAllocationService.populateAllocations(scopedPolicies);
         }
         return scopedPolicies;
+    }
+
+    private Set<String> resolveLinkedPolicyIdsForCollaterals(Set<String> collateralIds) {
+        if (policyCollateralLinkRepository == null || collateralIds == null || collateralIds.isEmpty()) {
+            return Set.of();
+        }
+        return policyCollateralLinkRepository.findByCollateralIdIn(collateralIds).stream()
+                .filter(link -> link.getPolicyId() != null
+                        && !"Released".equalsIgnoreCase(link.getStatus())
+                        && !"Cancelled".equalsIgnoreCase(link.getStatus()))
+                .map(PolicyCollateralLink::getPolicyId)
+                .collect(java.util.stream.Collectors.toSet());
     }
 
     public Map<String, Object> getDraftsForCurrentUser() {
@@ -640,7 +658,8 @@ public class CimsService {
         }
 
         AuthorizationScopeService.Scope scope = authorizationScopeService.resolve(currentUser);
-        if (scope.isBankWide() && scope.getAllowedEntityIds().isEmpty()) {
+        boolean unrestrictedBankingType = scope.getBankingType() == null || "ALL".equalsIgnoreCase(scope.getBankingType());
+        if (scope.isBankWide() && scope.getAllowedEntityIds().isEmpty() && unrestrictedBankingType) {
             return getFullState();
         }
 
@@ -665,21 +684,29 @@ public class CimsService {
                 .flatMap(c -> java.util.stream.Stream.of(c.getId(), c.getCode()))
                 .filter(Objects::nonNull)
                 .collect(java.util.stream.Collectors.toSet());
+        Set<String> collateralCodes = collaterals.stream().map(Collateral::getCode).filter(Objects::nonNull)
+                .collect(java.util.stream.Collectors.toSet());
 
         List<LoanCollateralLink> links = loanCollateralLinkRepository.findAll().stream()
                 .filter(l -> (l.getCollateralId() != null && collateralIds.contains(l.getCollateralId()))
                         || (l.getLoanAccountId() != null && facilityIds.contains(l.getLoanAccountId()))
                         || (l.getFacilityId() != null && facilityIds.contains(l.getFacilityId())))
                 .toList();
+        Set<String> linkIds = links.stream().map(LoanCollateralLink::getId).filter(Objects::nonNull)
+                .collect(java.util.stream.Collectors.toSet());
 
+        Set<String> linkedPolicyIds = resolveLinkedPolicyIdsForCollaterals(collateralIds);
         List<InsurancePolicy> policies = insurancePolicyRepository.findAll().stream()
-                .filter(p -> (p.getCollateralId() != null && collateralIds.contains(p.getCollateralId()))
+                .filter(p -> (p.getId() != null && linkedPolicyIds.contains(p.getId()))
+                        || (p.getCollateralId() != null && collateralIds.contains(p.getCollateralId()))
                         || (p.getCustomerId() != null && customerIds.contains(p.getCustomerId())))
                 .toList();
         if (policyCollateralAllocationService != null) {
             policyCollateralAllocationService.populateAllocations(policies);
         }
         Set<String> policyIds = policies.stream().map(InsurancePolicy::getId).filter(Objects::nonNull)
+                .collect(java.util.stream.Collectors.toSet());
+        Set<String> policyNumbers = policies.stream().map(InsurancePolicy::getPolicyNumber).filter(Objects::nonNull)
                 .collect(java.util.stream.Collectors.toSet());
 
         List<PolicyEndorsement> endorsements = policyEndorsementRepository.findAll().stream()
@@ -700,7 +727,8 @@ public class CimsService {
                 .collect(java.util.stream.Collectors.toSet());
 
         List<WorkflowTask> tasks = workflowTaskRepository.findAll().stream()
-                .filter(t -> isWorkflowTaskVisible(t, currentUser, customerIds, collateralIds, policyIds, facilityIds, exceptionIds))
+                .filter(t -> isWorkflowTaskVisible(t, currentUser, customerIds, collateralIds, collateralCodes,
+                        policyIds, policyNumbers, facilityIds, linkIds, exceptionIds))
                 .toList();
         Set<String> taskIds = tasks.stream().map(WorkflowTask::getId).filter(Objects::nonNull)
                 .collect(java.util.stream.Collectors.toSet());
@@ -721,12 +749,31 @@ public class CimsService {
                     .filter(n -> n.getRecipient() == null || n.getRecipient().equalsIgnoreCase(currentUser.getEmail())
                             || n.getRecipient().equalsIgnoreCase(currentUser.getUsername()))
                     .toList());
-        state.put("auditLogs", scope.isReadOnly() || "SYSADMIN".equals(scope.getRole())
-                ? auditLogRepository.findTop500ByOrderByTimestampDesc()
-                : auditLogRepository.findTop500ByOrderByTimestampDesc().stream()
+        List<AuditLog> scopedAuditLogs;
+        if ("SYSADMIN".equals(scope.getRole()) || (scope.isReadOnly() && scope.isBankWide())) {
+            scopedAuditLogs = auditLogRepository.findTop500ByOrderByTimestampDesc();
+        } else if (scope.isReadOnly() && !scope.isBankWide()) {
+            Set<String> scopedActorIdentities = userRepository.findAll().stream()
+                    .filter(u -> u.getDistrict() != null && scope.districtAllowed(u.getDistrict()))
+                    .flatMap(u -> java.util.stream.Stream.of(u.getId(), u.getUsername()))
+                    .filter(Objects::nonNull)
+                    .map(s -> s.trim().toLowerCase(Locale.ROOT))
+                    .collect(java.util.stream.Collectors.toSet());
+            scopedAuditLogs = auditLogRepository.findTop500ByOrderByTimestampDesc().stream()
+                    .filter(a -> (a.getUserId() != null && scopedActorIdentities.contains(a.getUserId().trim().toLowerCase(Locale.ROOT)))
+                            || (a.getEntityId() != null && (customerIds.contains(a.getEntityId())
+                            || collateralIds.contains(a.getEntityId())
+                            || policyIds.contains(a.getEntityId())
+                            || facilityIds.contains(a.getEntityId())
+                            || exceptionIds.contains(a.getEntityId()))))
+                    .toList();
+        } else {
+            scopedAuditLogs = auditLogRepository.findTop500ByOrderByTimestampDesc().stream()
                     .filter(a -> a.getUserId() != null && (a.getUserId().equalsIgnoreCase(currentUser.getId())
                             || a.getUserId().equalsIgnoreCase(currentUser.getUsername())))
-                    .toList());
+                    .toList();
+        }
+        state.put("auditLogs", scopedAuditLogs);
         state.put("exceptions", exceptions);
         state.put("segments", businessSegmentRepository.findAll().stream()
                 .filter(s -> scope.isBankWide() || scope.segmentAllowed(s.getName()) || scope.segmentAllowed(s.getCode()))
@@ -765,23 +812,25 @@ public class CimsService {
         state.put("cbsSyncLogs", cbsSyncLogRepository.findAllByOrderByTimestampDesc());
         state.put("cbsSync", cbsSyncService.getCbsSyncStatus());
         state.put("systemDate", simulatedSystemDate);
-        state.put("authorizationScope", Map.of(
-                "role", scope.getRole(),
-                "branch", scope.getBranch() == null ? "" : scope.getBranch(),
-                "segment", scope.getSegment() == null ? "" : scope.getSegment(),
-                "district", scope.getDistrict() == null ? "" : scope.getDistrict(),
-                "bankWide", scope.isBankWide(),
-                "readOnly", scope.isReadOnly(),
-                "restricted", scope.isRestricted(),
-                "allowedSegments", scope.getAllowedSegments(),
-                "allowedBranches", scope.getAllowedBranches(),
-                "allowedDistricts", scope.getAllowedDistricts()
+        state.put("authorizationScope", Map.ofEntries(
+                Map.entry("role", scope.getRole()),
+                Map.entry("branch", scope.getBranch() == null ? "" : scope.getBranch()),
+                Map.entry("segment", scope.getSegment() == null ? "" : scope.getSegment()),
+                Map.entry("district", scope.getDistrict() == null ? "" : scope.getDistrict()),
+                Map.entry("bankingType", scope.getBankingType() == null ? "ALL" : scope.getBankingType()),
+                Map.entry("bankWide", scope.isBankWide()),
+                Map.entry("readOnly", scope.isReadOnly()),
+                Map.entry("restricted", scope.isRestricted()),
+                Map.entry("allowedSegments", scope.getAllowedSegments()),
+                Map.entry("allowedBranches", scope.getAllowedBranches()),
+                Map.entry("allowedDistricts", scope.getAllowedDistricts())
         ));
         return state;
     }
 
     private boolean isWorkflowTaskVisible(WorkflowTask t, User actor, Set<String> customerIds, Set<String> collateralIds,
-                                          Set<String> policyIds, Set<String> facilityIds, Set<String> exceptionIds) {
+                                          Set<String> collateralCodes, Set<String> policyIds, Set<String> policyNumbers,
+                                          Set<String> facilityIds, Set<String> linkIds, Set<String> exceptionIds) {
         if (t == null) return false;
         if (actor != null) {
             String actorNorm = normalizeActorIdentity(actor.getUsername());
@@ -802,8 +851,9 @@ public class CimsService {
         if (t.getEntityId() == null) return true;
         String entityId = t.getEntityId();
         if (customerIds.contains(entityId) || collateralIds.contains(entityId)
-                || policyIds.contains(entityId) || facilityIds.contains(entityId)
-                || exceptionIds.contains(entityId)) return true;
+                || collateralCodes.contains(entityId) || policyIds.contains(entityId)
+                || policyNumbers.contains(entityId) || facilityIds.contains(entityId)
+                || linkIds.contains(entityId) || exceptionIds.contains(entityId)) return true;
         return t.getEntityType() == null;
     }
 
@@ -4573,6 +4623,11 @@ public class CimsService {
             String fallbackSeg = customer != null && customer.getSegment() != null && !customer.getSegment().isBlank()
                     ? customer.getSegment() : "Corporate Banking";
             collateral.setOwningSegment(fallbackSeg);
+        }
+        if (collateral.getBankingType() == null || collateral.getBankingType().isBlank()) {
+            String fallbackBt = customer != null && customer.getBankingType() != null && !customer.getBankingType().isBlank()
+                    ? customer.getBankingType() : "CONVENTIONAL";
+            collateral.setBankingType(fallbackBt);
         }
         if (collateral.getBranch() == null || collateral.getBranch().isBlank()) {
             if (customer != null && customer.getBranch() != null && !customer.getBranch().isBlank()) {

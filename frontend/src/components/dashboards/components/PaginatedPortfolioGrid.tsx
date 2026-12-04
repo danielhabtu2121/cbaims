@@ -129,11 +129,8 @@ export const PaginatedPortfolioGrid: React.FC<PaginatedPortfolioGridProps> = ({
       <div className="flex items-center justify-between flex-wrap gap-3">
         <div>
           <h4 className="font-extrabold text-sm text-slate-900">
-            Scoped Collateral & Insurance Portfolio Grid
+            Collateral & Insurance Portfolio
           </h4>
-          <p className="text-xs text-slate-500">
-            Server-side paginated asset portfolio matching authenticated security scope
-          </p>
         </div>
 
         <div className="flex items-center gap-2">

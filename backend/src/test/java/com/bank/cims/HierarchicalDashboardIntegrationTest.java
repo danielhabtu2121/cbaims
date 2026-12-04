@@ -183,11 +183,15 @@ public class HierarchicalDashboardIntegrationTest {
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> segments = (List<Map<String, Object>>) bankView.get("segments");
         assertNotNull(segments);
-        assertTrue(segments.size() >= 4, "Must contain all active configured business segments (at least 4 canonical)");
+        assertTrue(segments.size() >= 3, "Must contain all active canonical business segments (Corporate, MSME, Retail)");
         assertTrue(segments.stream().anyMatch(m -> "Corporate Banking".equalsIgnoreCase((String) m.get("segmentName"))));
         assertTrue(segments.stream().anyMatch(m -> "Retail Banking".equalsIgnoreCase((String) m.get("segmentName"))));
         assertTrue(segments.stream().anyMatch(m -> "MSME Banking".equalsIgnoreCase((String) m.get("segmentName"))));
-        assertTrue(segments.stream().anyMatch(m -> "Interest-Free Banking (IFB)".equalsIgnoreCase((String) m.get("segmentName"))));
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> bankingTypes = (List<Map<String, Object>>) bankView.get("bankingTypes");
+        assertNotNull(bankingTypes);
+        assertTrue(bankingTypes.stream().anyMatch(m -> "CONVENTIONAL".equalsIgnoreCase((String) m.get("bankingType"))));
+        assertTrue(bankingTypes.stream().anyMatch(m -> "IFB".equalsIgnoreCase((String) m.get("bankingType"))));
 
         assertNotNull(bankView.get("exposureVsProtection"), "Exposure vs protection chart data must be present");
         assertNotNull(bankView.get("sharedCollaterals"), "Shared collaterals list must be present");
@@ -503,11 +507,11 @@ public class HierarchicalDashboardIntegrationTest {
         assertTrue(broScope.allowedSegments.contains("Corporate Banking"));
         assertTrue(broScope.allowedSegments.contains("Retail Banking"));
         assertTrue(broScope.allowedSegments.contains("MSME Banking"));
-        assertTrue(broScope.allowedSegments.contains("Interest-Free Banking (IFB)"));
+        assertTrue(broScope.allowedBankingTypes.containsAll(List.of("CONVENTIONAL", "IFB")));
 
         DashboardService.ResolvedScope croScope = dashboardService.resolveUserScope("usr-cro", null, null, null);
         assertFalse(croScope.lockedSegment, "CRO must not be locked to a single segment");
-        assertTrue(croScope.allowedSegments.size() >= 4);
+        assertTrue(croScope.allowedSegments.size() >= 3);
     }
 
     // =========================================================================

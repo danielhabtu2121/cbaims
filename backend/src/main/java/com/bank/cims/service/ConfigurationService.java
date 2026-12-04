@@ -30,13 +30,17 @@ public class ConfigurationService {
     @Autowired private CollateralRepository collateralRepository;
     @Autowired private UserRepository userRepository;
     @Autowired @Lazy private CimsService cimsService;
+    @Autowired(required = false) @Lazy private com.bank.cims.service.cbs.CbsGateway cbsGateway;
 
     private final Map<String, String> cache = new ConcurrentHashMap<>();
 
     private static final Map<String,String> DEFAULTS = Map.ofEntries(
         Map.entry("session_timeout_minutes","15"),
-        Map.entry("password_min_length","8"),
+        Map.entry("password_min_length","12"),
         Map.entry("password_require_special","true"),
+        Map.entry("password_require_uppercase","true"),
+        Map.entry("password_require_alpha","true"),
+        Map.entry("password_require_digit","true"),
         Map.entry("max_login_failed_attempts","5"),
         Map.entry("cbs_sync_mode","Manual"),
         Map.entry("cbs_sync_interval_minutes","60"),
@@ -111,9 +115,10 @@ public class ConfigurationService {
             collateralTaxonomyRepository.saveAll(taxonomies);
         }
 
-        String defaultEncodedPwd = new org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder().encode("password123");
+        // Preserve any custom/existing users in the database; only seed minimal defaults on a completely empty user table.
+        if (userRepository != null && userRepository.count() == 0) {
+            String defaultEncodedPwd = new org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder().encode("password123");
 
-        if (userRepository != null && userRepository.findByUsername("rm_user").isEmpty()) {
             User rm = new User();
             rm.setId("usr-rm");
             rm.setUsername("rm_user");
@@ -124,9 +129,7 @@ public class ConfigurationService {
             rm.setSegment("Corporate Banking");
             rm.setActive(true);
             userRepository.save(rm);
-        }
 
-        if (userRepository != null && userRepository.findByUsername("brmgr_user").isEmpty()) {
             User brmgr = new User();
             brmgr.setId("usr-brmgr");
             brmgr.setUsername("brmgr_user");
@@ -238,6 +241,9 @@ public class ConfigurationService {
         target.setDescription(incoming.getDescription()!=null&&!incoming.getDescription().isBlank()?incoming.getDescription().trim():defaultDescription(key));
         SystemParameter saved=systemParameterRepository.save(target);
         cache.put(key,value);
+        if ("cbs_integration_mode".equals(key) && cbsGateway != null) {
+            cbsGateway.setMode(value.toUpperCase());
+        }
         boolean sensitive = isSensitiveKey(key, incoming.getParamType());
         cimsService.logAudit(userId==null?"SYSADMIN":userId,"SYSADMIN","UPDATE_SYSTEM_PARAMETER","SystemParameter",key,"ParamValue",
                 old==null?"<not configured>":(sensitive ? "••••••••" : old),
@@ -253,6 +259,7 @@ public class ConfigurationService {
             case "policy_expiry_grace_period_days","minimum_policy_validity_days","session_timeout_minutes","password_min_length","max_login_failed_attempts","password_expiry_days","password_history_count","cbs_sync_interval_minutes","reminder_scheduler_interval_minutes","reminder_continuation_interval_working_days","max_reminder_notifications_per_recipient_per_day","customer_notification_frequency_days","customer_notification_start_days","escalation_first_days_before_expiry","escalation_second_days_before_expiry","escalation_overdue_start_days","escalation_overdue_interval_days","document_expiry_warning_days","policy_expiring_status_days","exception_scan_interval_minutes" -> { if(parseInt(key,value)<=0)throw new IllegalArgumentException(key+" must be greater than zero."); }
             case "password_require_special","dual_control_strict_mode","approved_insurer_required","mandatory_document_rules_enabled","reminder_scheduler_enabled","exception_scan_enabled" -> { if(!value.matches("(?i)(true|false|1|0|yes|no|y|n)"))throw new IllegalArgumentException(key+" must be boolean."); }
             case "cbs_sync_mode" -> { if(!value.equalsIgnoreCase("Manual")&&!value.equalsIgnoreCase("Scheduled"))throw new IllegalArgumentException("CBS sync mode must be Manual or Scheduled."); }
+            case "cbs_integration_mode" -> { if(!value.equalsIgnoreCase("REAL")&&!value.equalsIgnoreCase("SIMULATOR"))throw new IllegalArgumentException("CBS integration mode must be REAL or SIMULATOR."); }
             case "default_currency" -> { if(!value.matches("[A-Za-z]{3}"))throw new IllegalArgumentException("Default currency must be a three-letter code."); }
             default -> { if(value.length()>4000)throw new IllegalArgumentException("Parameter value is too long."); }
         }

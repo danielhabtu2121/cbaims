@@ -276,7 +276,9 @@ export const TopBar: React.FC<TopBarProps> = ({
   const bankWide = currentUser.bankWide === true;
   const canSelectSegment = bankWide || segmentList.length > 1;
   const segmentOptions = bankWide
-    ? (availableSegments && availableSegments.length > 0 ? availableSegments : segmentList)
+    ? (availableSegments && availableSegments.length > 0
+        ? availableSegments.filter((s) => !s.toUpperCase().includes('IFB') && !s.toUpperCase().includes('INTEREST-FREE'))
+        : segmentList.filter((s) => !s.toUpperCase().includes('IFB') && !s.toUpperCase().includes('INTEREST-FREE')))
     : segmentList;
 
   const userInitials = currentUser.name

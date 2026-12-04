@@ -128,6 +128,14 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
   const [bankNotedAsSecondMortgagee, setBankNotedAsSecondMortgagee] = useState<boolean>(false);
   const [firstDegreeConfirmationDocId, setFirstDegreeConfirmationDocId] = useState<string>('');
   const [firstDegreeExtractDocId, setFirstDegreeExtractDocId] = useState<string>('');
+  const [submitWithException, setSubmitWithException] = useState<boolean>(false);
+  const [showExceptionForm, setShowExceptionForm] = useState<boolean>(false);
+  const [exceptionReason, setExceptionReason] = useState<string>('');
+  const [exceptionComments, setExceptionComments] = useState<string>('');
+  const [exceptionTargetDate, setExceptionTargetDate] = useState<string>('');
+  const [inlineDocType, setInlineDocType] = useState<string>('Title Deed / Ownership Certificate');
+  const [inlineDocUploading, setInlineDocUploading] = useState<boolean>(false);
+  const [docRefreshTick, setDocRefreshTick] = useState<number>(0);
 
   // Guided 8-Step Wizard State
   const [wizardStep, setWizardStep] = useState<number>(1);
@@ -876,6 +884,11 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
       bankNotedAsSecondMortgagee: collateralRank === '2nd' ? bankNotedAsSecondMortgagee : undefined,
       firstDegreeConfirmationDocId: collateralRank === '2nd' ? firstDegreeConfirmationDocId : undefined,
       firstDegreeExtractDocId: collateralRank === '2nd' ? firstDegreeExtractDocId : undefined,
+      submitWithException,
+      exceptionType: submitWithException ? 'Missing Mandatory Document' : undefined,
+      exceptionReason: submitWithException ? exceptionReason : undefined,
+      exceptionComments: submitWithException ? exceptionComments : undefined,
+      exceptionTargetDate: submitWithException ? exceptionTargetDate : undefined,
     };
 
     let active = true;
@@ -932,7 +945,92 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
     bankNotedAsSecondMortgagee,
     firstDegreeConfirmationDocId,
     firstDegreeExtractDocId,
+    submitWithException,
+    exceptionReason,
+    docRefreshTick,
   ]);
+
+  const handleInlineDocUpload = async (file: File) => {
+    const targetCol = selectedCollateral || collaterals.find((c) => c.id === selectedCollateralId || c.code === selectedCollateralId);
+    if (!targetCol?.id) return;
+    setInlineDocUploading(true);
+    setErrorMsg(null);
+    try {
+      const reader = new FileReader();
+      const base64: string = await new Promise((resolve, reject) => {
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = reject;
+        reader.readAsDataURL(file);
+      });
+      await cimsApi.uploadDocument(
+        'Collateral',
+        targetCol.id,
+        file.name,
+        inlineDocType || 'Mandatory Supporting Document',
+        undefined,
+        currentUser?.userId || currentUser?.username || 'CRO_OFFICER',
+        {
+          fileName: file.name,
+          fileSize: file.size,
+          contentType: file.type || 'application/pdf',
+          fileContent: base64,
+        }
+      );
+      setDocRefreshTick((t) => t + 1);
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Failed to upload missing document.');
+    } finally {
+      setInlineDocUploading(false);
+    }
+  };
+
+  const handleSaveDraft = async () => {
+    setErrorMsg(null);
+    if (!selectedCollateralId || !selectedLoanAccountId) {
+      setErrorMsg('Select both a collateral and a facility before saving a draft.');
+      return;
+    }
+    const targetCol = selectedCollateral || collaterals.find((c) => c.id === selectedCollateralId || c.code === selectedCollateralId);
+    const payload: RelationshipRequestDto = {
+      id: mode === 'edit' && existingLink ? existingLink.id : undefined,
+      collateralId: targetCol?.id || selectedCollateralId,
+      loanAccountId: selectedLoanAccountId,
+      facilityId: selectedFacility?.id,
+      allocatedAmount: Number(allocatedAmount || 0),
+      linkageType,
+      utilOrder: Number(utilOrder),
+      reinstateOrder: Number(reinstateOrder),
+      effectiveDate,
+      endDate: endDate || undefined,
+      changeReason: changeReason || 'Saved as Draft',
+      source: 'CIMS',
+      status: 'Draft',
+      isDraft: true,
+      finalSubmission: false,
+      borrowerCustomerId: selectedFacility?.customerId,
+      relationshipToBorrower: isThirdParty ? (relationshipToBorrower || 'Guarantor') : undefined,
+      pledgeAgreementRef: isThirdParty ? (pledgeAgreementRef || undefined) : undefined,
+      consentInfo: isThirdParty ? (consentInfo || undefined) : undefined,
+      thirdPartyPledge: isThirdParty,
+      relationshipContext: isThirdParty ? 'Third-party' : 'Borrower-owned',
+      collateralRank,
+    };
+    setSubmitting(true);
+    const userId = currentUser?.userId || currentUser?.username || 'CRO_OFFICER';
+    try {
+      if (mode === 'edit' && existingLink?.id) {
+        await cimsApi.updateCollateralFacilityLink(existingLink.id, payload, userId);
+      } else {
+        await cimsApi.createCollateralFacilityLink(payload, userId);
+      }
+      setSubmitting(false);
+      onSuccess();
+      onClose();
+    } catch (err: any) {
+      setSubmitting(false);
+      setErrorMsg(err?.message || 'Failed to save draft relationship.');
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1006,6 +1104,11 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
       bankNotedAsSecondMortgagee: collateralRank === '2nd' ? bankNotedAsSecondMortgagee : undefined,
       firstDegreeConfirmationDocId: collateralRank === '2nd' ? firstDegreeConfirmationDocId : undefined,
       firstDegreeExtractDocId: collateralRank === '2nd' ? firstDegreeExtractDocId : undefined,
+      submitWithException,
+      exceptionType: submitWithException ? 'Missing Mandatory Document' : undefined,
+      exceptionReason: submitWithException ? exceptionReason : undefined,
+      exceptionComments: submitWithException ? exceptionComments : undefined,
+      exceptionTargetDate: submitWithException ? exceptionTargetDate : undefined,
     };
 
     setSubmitting(true);
@@ -3098,6 +3201,90 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
                           );
                         })}
                       </div>
+
+                      {/* Missing Mandatory Document Resolution: Upload Inline OR Submit with Exception */}
+                      {validationResult.checks?.some((c) => !c.passed && c.overrideable) && (
+                        <div className="mt-3 p-3.5 rounded-xl border border-amber-300 bg-amber-50/70 space-y-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="text-xs font-bold text-amber-900">
+                              Mandatory Document Missing — Upload Now or Submit with Exception
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setShowExceptionForm((v) => !v)}
+                                className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-amber-600 hover:bg-amber-700 text-white"
+                              >
+                                {showExceptionForm ? 'Hide Exception Form' : 'Submit with Exception'}
+                              </button>
+                            </div>
+                          </div>
+
+                          {/* Inline Missing Document Upload */}
+                          <div className="flex flex-wrap items-center gap-2 text-xs">
+                            <input
+                              type="text"
+                              value={inlineDocType}
+                              onChange={(e) => setInlineDocType(e.target.value)}
+                              placeholder="Document Type (e.g. Title Deed, Pledge Agreement)"
+                              className="px-2.5 py-1.5 rounded-lg border border-amber-300 bg-white text-xs flex-1 min-w-[200px]"
+                            />
+                            <label className="px-3 py-1.5 rounded-lg bg-[#1F4E7A] hover:bg-[#163A5C] text-white font-semibold cursor-pointer">
+                              {inlineDocUploading ? 'Uploading...' : 'Upload Document'}
+                              <input
+                                type="file"
+                                className="hidden"
+                                disabled={inlineDocUploading}
+                                onChange={(e) => {
+                                  const f = e.target.files?.[0];
+                                  if (f) handleInlineDocUpload(f);
+                                }}
+                              />
+                            </label>
+                          </div>
+
+                          {/* Exception Justification Form */}
+                          {showExceptionForm && (
+                            <div className="p-3 rounded-lg bg-white border border-amber-200 space-y-2 text-xs">
+                              <div className="font-bold text-slate-800">Missing Mandatory Document Exception</div>
+                              <input
+                                type="text"
+                                value={exceptionReason}
+                                onChange={(e) => {
+                                  setExceptionReason(e.target.value);
+                                  if (e.target.value.trim()) setSubmitWithException(true);
+                                }}
+                                placeholder="Mandatory Exception Reason / Justification..."
+                                className="w-full px-2.5 py-1.5 rounded border border-slate-300 text-xs"
+                              />
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                <input
+                                  type="text"
+                                  value={exceptionComments}
+                                  onChange={(e) => setExceptionComments(e.target.value)}
+                                  placeholder="Additional comments (optional)"
+                                  className="px-2.5 py-1.5 rounded border border-slate-300 text-xs"
+                                />
+                                <input
+                                  type="date"
+                                  value={exceptionTargetDate}
+                                  onChange={(e) => setExceptionTargetDate(e.target.value)}
+                                  title="Target document submission date"
+                                  className="px-2.5 py-1.5 rounded border border-slate-300 text-xs"
+                                />
+                              </div>
+                              <label className="flex items-center gap-2 text-[11px] font-semibold text-amber-900">
+                                <input
+                                  type="checkbox"
+                                  checked={submitWithException}
+                                  onChange={(e) => setSubmitWithException(e.target.checked)}
+                                />
+                                Confirm submitting linkage with formal Missing Mandatory Document exception
+                              </label>
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </div>
                   )}
 
@@ -3224,6 +3411,16 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
             </div>
 
             <div className="flex items-center gap-2">
+              {selectedLoanAccountId && selectedCollateralId && (
+                <button
+                  type="button"
+                  onClick={handleSaveDraft}
+                  disabled={submitting || loadingInitial}
+                  className="px-4 py-2 text-xs font-bold rounded-xl border border-slate-300 bg-slate-100 hover:bg-slate-200 text-slate-800 transition-colors disabled:opacity-50"
+                >
+                  Save Draft
+                </button>
+              )}
               {selectedCollateral && selectedFacility && wizardViewMode === 'guided' && wizardStep < 8 ? (
                 <button
                   type="button"
