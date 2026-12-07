@@ -3020,6 +3020,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                     const isDistrict = upper === 'DISTDIR';
                     const opBranches = branches.filter((b) => b.type !== 'DistrictOffice' && b.name !== 'Head Office');
                     const distNames = Array.from(new Set([
+                      ...districts.map((d: any) => d.districtName).filter(Boolean),
                       ...orgUnits.filter((o) => o.unitType === 'DISTRICT').map((o) => o.name),
                       ...branches.filter((b) => b.type === 'DistrictOffice').map((b) => b.name),
                       ...branches.map((b) => b.parentDistrictId || b.canonicalDistrictId).filter(Boolean) as string[],
@@ -3066,6 +3067,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
 
                 if (isDistrictRole) {
                   const districtOptions = Array.from(new Set([
+                    ...districts.map((d: any) => d.districtName).filter(Boolean),
                     ...orgUnits.filter((o) => o.unitType === 'DISTRICT').map((o) => o.name),
                     ...branches.filter((b) => b.type === 'DistrictOffice').map((b) => b.name),
                     ...branches.map((b) => b.parentDistrictId || b.canonicalDistrictId).filter(Boolean) as string[],
@@ -3209,6 +3211,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                   const roleUpper = (editingUser.role || 'CRO').toUpperCase();
                   const isBankWideOrDistrict = ['EXEC', 'SRMGMT', 'SYSADMIN', 'AUDITOR', 'RISK', 'COMPLIANCE', 'RDONLY', 'HODEPT', 'DISTDIR'].includes(roleUpper);
                   const districtOptions = Array.from(new Set([
+                    ...districts.map((d: any) => d.districtName).filter(Boolean),
                     ...orgUnits.filter((o) => o.unitType === 'DISTRICT').map((o) => o.name),
                     ...branches.filter((b) => b.type === 'DistrictOffice').map((b) => b.name),
                     ...branches.map((b) => b.parentDistrictId || b.canonicalDistrictId).filter(Boolean) as string[],

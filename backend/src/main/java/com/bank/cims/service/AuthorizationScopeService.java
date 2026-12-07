@@ -28,6 +28,7 @@ public class AuthorizationScopeService {
 
     @Autowired private UserRepository userRepository;
     @Autowired private BranchRepository branchRepository;
+    @Autowired private DistrictHierarchyRepository districtHierarchyRepository;
     @Autowired private UserOrgAssignmentRepository userOrgAssignmentRepository;
     @Autowired private OrganizationalUnitRepository organizationalUnitRepository;
     @Autowired private PortfolioAssignmentRepository portfolioAssignmentRepository;
@@ -334,6 +335,14 @@ public class AuthorizationScopeService {
                         || scope.allowedDistricts.contains(norm(b.getName()))
                         || scope.allowedDistricts.contains(norm(b.getCode()))) {
                     addBranch(scope, b);
+                }
+            }
+            for (DistrictHierarchy dh : districtHierarchyRepository.findAll()) {
+                if (!isBlank(dh.getDistrictName()) && scope.allowedDistricts.contains(norm(dh.getDistrictName()))) {
+                    if (!isBlank(dh.getBranchName())) {
+                        scope.allowedBranches.add(norm(dh.getBranchName()));
+                        resolveBranch(dh.getBranchName()).ifPresent(b -> addBranch(scope, b));
+                    }
                 }
             }
             for (Branch b : resolvedBranches) addBranch(scope, b);
