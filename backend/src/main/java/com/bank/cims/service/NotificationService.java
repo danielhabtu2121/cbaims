@@ -44,6 +44,9 @@ public class NotificationService {
     @Autowired @Lazy
     private CimsService cimsService;
 
+    @Autowired
+    private AuthorizationScopeService authorizationScopeService;
+
     @Transactional
     public Notification sendNotification(
             String channel,
@@ -249,12 +252,18 @@ public class NotificationService {
                 || (n.getTargetSegment() != null && !n.getTargetSegment().isBlank());
 
         if (hasTargeting) {
+            var scope = authorizationScopeService.resolve(u);
             boolean roleMatch = (n.getTargetRole() == null || n.getTargetRole().isBlank()
                     || n.getTargetRole().equalsIgnoreCase(u.getRole()));
-            boolean branchMatch = (n.getTargetBranch() == null || n.getTargetBranch().isBlank()
-                    || n.getTargetBranch().equalsIgnoreCase(u.getBranch()));
-            boolean segmentMatch = (n.getTargetSegment() == null || n.getTargetSegment().isBlank()
-                    || n.getTargetSegment().equalsIgnoreCase(u.getSegment()));
+            boolean branchMatch = scope.isBankWide()
+                    || (n.getTargetBranch() == null || n.getTargetBranch().isBlank())
+                    || n.getTargetBranch().equalsIgnoreCase(u.getBranch())
+                    || (!scope.getAllowedBranches().isEmpty() && scope.branchAllowed(n.getTargetBranch()));
+            boolean segmentMatch = scope.isBankWide()
+                    || scope.getAllowedSegments().isEmpty()
+                    || (n.getTargetSegment() == null || n.getTargetSegment().isBlank())
+                    || n.getTargetSegment().equalsIgnoreCase(u.getSegment())
+                    || scope.segmentAllowed(n.getTargetSegment());
             boolean bankingTypeMatch = (n.getTargetBankingType() == null || n.getTargetBankingType().isBlank()
                     || "ALL".equalsIgnoreCase(u.getBankingType())
                     || n.getTargetBankingType().equalsIgnoreCase(u.getBankingType()));

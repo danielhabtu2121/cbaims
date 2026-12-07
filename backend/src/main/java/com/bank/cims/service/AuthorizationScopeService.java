@@ -287,6 +287,7 @@ public class AuthorizationScopeService {
         if (DISTRICT_SCOPED_ROLES.contains(role)) {
             Set<String> districtRefs = new LinkedHashSet<>();
             if (!isBlank(user.getDistrict())) districtRefs.add(user.getDistrict());
+            if (!isBlank(user.getBranch()) && !isHeadOffice(user.getBranch())) districtRefs.add(user.getBranch());
             for (UserOrgAssignment a : assignments) {
                 if (!isBlank(a.getUnitId())) {
                     organizationalUnitRepository.findById(a.getUnitId())
@@ -297,14 +298,42 @@ public class AuthorizationScopeService {
             Set<OrganizationalUnit> districts = new LinkedHashSet<>();
             for (String ref : districtRefs) {
                 resolveDistrict(ref).ifPresent(districts::add);
+                scope.allowedDistricts.add(norm(ref));
             }
+            List<Branch> allBranches = branchRepository.findAll();
             for (OrganizationalUnit d : districts) {
                 scope.allowedDistricts.add(norm(d.getName()));
                 scope.allowedDistricts.add(norm(d.getCode()));
                 scope.allowedDistricts.add(norm(d.getId()));
-                for (Branch b : branchRepository.findByParentDistrictId(d.getId())) addBranch(scope, b);
-                for (Branch b : branchRepository.findAll()) {
-                    if (d.getId().equalsIgnoreCase(b.getCanonicalDistrictId())) addBranch(scope, b);
+            }
+            for (Branch b : allBranches) {
+                String normId = norm(b.getId());
+                String normName = norm(b.getName());
+                String normCode = norm(b.getCode());
+                String normCanon = norm(b.getCanonicalDistrictId());
+                String normParent = norm(b.getParentDistrictId());
+                if (scope.allowedDistricts.contains(normCanon)
+                        || scope.allowedDistricts.contains(normParent)
+                        || ("DistrictOffice".equalsIgnoreCase(b.getType()) && (
+                                scope.allowedDistricts.contains(normId)
+                                || scope.allowedDistricts.contains(normName)
+                                || scope.allowedDistricts.contains(normCode)))) {
+                    if (!isBlank(normCanon)) scope.allowedDistricts.add(normCanon);
+                    if (!isBlank(normParent)) scope.allowedDistricts.add(normParent);
+                    if ("DistrictOffice".equalsIgnoreCase(b.getType())) {
+                        if (!isBlank(normId)) scope.allowedDistricts.add(normId);
+                        if (!isBlank(normName)) scope.allowedDistricts.add(normName);
+                        if (!isBlank(normCode)) scope.allowedDistricts.add(normCode);
+                    }
+                }
+            }
+            for (Branch b : allBranches) {
+                if (scope.allowedDistricts.contains(norm(b.getCanonicalDistrictId()))
+                        || scope.allowedDistricts.contains(norm(b.getParentDistrictId()))
+                        || scope.allowedDistricts.contains(norm(b.getId()))
+                        || scope.allowedDistricts.contains(norm(b.getName()))
+                        || scope.allowedDistricts.contains(norm(b.getCode()))) {
+                    addBranch(scope, b);
                 }
             }
             for (Branch b : resolvedBranches) addBranch(scope, b);

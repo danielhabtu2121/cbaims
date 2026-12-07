@@ -278,28 +278,48 @@ public class AdminConfigController {
         if (user.getRole() == null || user.getRole().isBlank()) {
             user.setRole("CRO");
         }
-        if (user.getBranch() == null || user.getBranch().isBlank()) {
+        String roleUpper = user.getRole().trim().toUpperCase(java.util.Locale.ROOT);
+        boolean isBankWideOrHoRole = java.util.Set.of(
+                "EXEC", "SRMGMT", "SYSADMIN", "AUDITOR", "AUDIT", "RISK", "COMPLIANCE", "RDONLY", "HODEPT"
+        ).contains(roleUpper)
+                || roleUpper.contains("AUDIT")
+                || roleUpper.contains("RISK")
+                || roleUpper.contains("COMPLIANCE");
+        boolean isDistrictRole = "DISTDIR".equals(roleUpper);
+
+        if (isBankWideOrHoRole) {
+            user.setBranch("Head Office");
+            user.setDistrict(null);
+        } else if (isDistrictRole) {
+            if (user.getBranch() == null || user.getBranch().isBlank()) {
+                user.setBranch("Head Office");
+            } else {
+                user.setBranch(user.getBranch().trim());
+            }
+        } else if (user.getBranch() == null || user.getBranch().isBlank()) {
             user.setBranch("Bole Special Branch");
         } else {
             user.setBranch(user.getBranch().trim());
         }
         String branchRef = user.getBranch();
-        branchRepository.findById(branchRef)
-                .or(() -> branchRepository.findFirstByCodeIgnoreCase(branchRef))
-                .or(() -> branchRepository.findFirstByNameIgnoreCase(branchRef))
-                .or(() -> branchRepository.findAll().stream()
-                        .filter(b -> branchRef.equalsIgnoreCase(b.getCbsBranchCode()))
-                        .findFirst())
-                .ifPresent(b -> {
-                    String resolvedDist = b.getCanonicalDistrictId();
-                    if ((user.getDistrict() == null || user.getDistrict().isBlank()) && resolvedDist != null && !resolvedDist.isBlank()) {
-                        user.setDistrict(resolvedDist);
-                    }
-                    if ((user.getBankingType() == null || user.getBankingType().isBlank())
-                            && "IFB_DEDICATED".equalsIgnoreCase(b.getBankingMode())) {
-                        user.setBankingType("IFB");
-                    }
-                });
+        if (!isBankWideOrHoRole && branchRef != null && !"Head Office".equalsIgnoreCase(branchRef)) {
+            branchRepository.findById(branchRef)
+                    .or(() -> branchRepository.findFirstByCodeIgnoreCase(branchRef))
+                    .or(() -> branchRepository.findFirstByNameIgnoreCase(branchRef))
+                    .or(() -> branchRepository.findAll().stream()
+                            .filter(b -> branchRef.equalsIgnoreCase(b.getCbsBranchCode()))
+                            .findFirst())
+                    .ifPresent(b -> {
+                        String resolvedDist = b.getCanonicalDistrictId();
+                        if ((user.getDistrict() == null || user.getDistrict().isBlank()) && resolvedDist != null && !resolvedDist.isBlank()) {
+                            user.setDistrict(resolvedDist);
+                        }
+                        if ((user.getBankingType() == null || user.getBankingType().isBlank())
+                                && "IFB_DEDICATED".equalsIgnoreCase(b.getBankingMode())) {
+                            user.setBankingType("IFB");
+                        }
+                    });
+        }
         if (user.getDistrict() != null && !user.getDistrict().isBlank()) {
             user.setDistrict(user.getDistrict().trim());
         }

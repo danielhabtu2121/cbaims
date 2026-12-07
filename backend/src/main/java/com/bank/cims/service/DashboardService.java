@@ -340,6 +340,12 @@ public class DashboardService {
         switch (role) {
             case "EXEC":
             case "SRMGMT":
+            case "SYSADMIN":
+            case "AUDITOR":
+            case "AUDIT":
+            case "RISK":
+            case "COMPLIANCE":
+            case "RDONLY":
                 scope.scopeLevel = "BANK_WIDE";
                 scope.isBankWide = true;
                 scope.allowedSegments = allSegments;

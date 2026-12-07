@@ -3013,7 +3013,24 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 <label className="font-semibold text-[#5B6472] block mb-1">Role Persona *</label>
                 <select
                   value={editingUser.role || 'CRO'}
-                  onChange={(e) => setEditingUser({ ...editingUser, role: e.target.value })}
+                  onChange={(e) => {
+                    const nextRole = e.target.value;
+                    const upper = nextRole.toUpperCase();
+                    const isBankWide = ['EXEC', 'SRMGMT', 'SYSADMIN', 'AUDITOR', 'RISK', 'COMPLIANCE', 'RDONLY', 'HODEPT'].includes(upper);
+                    const isDistrict = upper === 'DISTDIR';
+                    const opBranches = branches.filter((b) => b.type !== 'DistrictOffice' && b.name !== 'Head Office');
+                    const distNames = Array.from(new Set([
+                      ...orgUnits.filter((o) => o.unitType === 'DISTRICT').map((o) => o.name),
+                      ...branches.filter((b) => b.type === 'DistrictOffice').map((b) => b.name),
+                      ...branches.map((b) => b.parentDistrictId || b.canonicalDistrictId).filter(Boolean) as string[],
+                    ]));
+                    setEditingUser({
+                      ...editingUser,
+                      role: nextRole,
+                      branch: isBankWide || isDistrict ? 'Head Office' : (editingUser.branch && editingUser.branch !== 'Head Office' ? editingUser.branch : (opBranches[0]?.name || branches[0]?.name || 'Main Branch')),
+                      district: isDistrict ? (editingUser.district || distNames[0] || '') : '',
+                    });
+                  }}
                   className="input-field w-full font-bold text-[#00205B]"
                 >
                   {ALL_ROLES.map((r) => (
@@ -3041,18 +3058,67 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                   className="input-field w-full"
                 />
               </div>
-              <div>
-                <label className="font-semibold text-[#5B6472] block mb-1">Domicile Operating Branch</label>
-                <select
-                  value={editingUser.branch || (branches[0]?.name || 'Main Branch')}
-                  onChange={(e) => setEditingUser({ ...editingUser, branch: e.target.value })}
-                  className="input-field w-full"
-                >
-                  {branches.map((b) => (
-                    <option key={b.id} value={b.name}>{b.name}</option>
-                  ))}
-                </select>
-              </div>
+              {(() => {
+                const roleUpper = (editingUser.role || 'CRO').toUpperCase();
+                const isBankWideRole = ['EXEC', 'SRMGMT', 'SYSADMIN', 'AUDITOR', 'RISK', 'COMPLIANCE', 'RDONLY'].includes(roleUpper);
+                const isHoDeptRole = roleUpper === 'HODEPT';
+                const isDistrictRole = roleUpper === 'DISTDIR';
+
+                if (isDistrictRole) {
+                  const districtOptions = Array.from(new Set([
+                    ...orgUnits.filter((o) => o.unitType === 'DISTRICT').map((o) => o.name),
+                    ...branches.filter((b) => b.type === 'DistrictOffice').map((b) => b.name),
+                    ...branches.map((b) => b.parentDistrictId || b.canonicalDistrictId).filter(Boolean) as string[],
+                  ])).filter(Boolean);
+                  const selectedDistrict = editingUser.district || districtOptions[0] || '';
+                  return (
+                    <div>
+                      <label className="font-semibold text-[#5B6472] block mb-1">Assigned District *</label>
+                      <select
+                        value={selectedDistrict}
+                        onChange={(e) => setEditingUser({ ...editingUser, district: e.target.value, branch: 'Head Office' })}
+                        className="input-field w-full"
+                      >
+                        {districtOptions.length === 0 && <option value="">No districts configured</option>}
+                        {districtOptions.map((d) => (
+                          <option key={d} value={d}>{d}</option>
+                        ))}
+                      </select>
+                      <span className="text-[10px] text-gray-500 mt-0.5 block">
+                        Oversees all branches, customers, workflows & escalations within this district.
+                      </span>
+                    </div>
+                  );
+                }
+
+                if (isBankWideRole || isHoDeptRole) {
+                  return (
+                    <div>
+                      <label className="font-semibold text-[#5B6472] block mb-1">Organizational Scope</label>
+                      <div className="input-field w-full bg-slate-50 text-[#00205B] font-semibold flex items-center">
+                        {isHoDeptRole ? 'Head Office — Segment / Department Scope' : 'Head Office — Bank-Wide (All Districts & Branches)'}
+                      </div>
+                    </div>
+                  );
+                }
+
+                const operatingBranches = branches.filter((b) => b.type !== 'DistrictOffice');
+                const branchList = operatingBranches.length > 0 ? operatingBranches : branches;
+                return (
+                  <div>
+                    <label className="font-semibold text-[#5B6472] block mb-1">Domicile Operating Branch *</label>
+                    <select
+                      value={editingUser.branch && editingUser.branch !== 'Head Office' ? editingUser.branch : (branchList[0]?.name || 'Main Branch')}
+                      onChange={(e) => setEditingUser({ ...editingUser, branch: e.target.value, district: '' })}
+                      className="input-field w-full"
+                    >
+                      {branchList.map((b) => (
+                        <option key={b.id} value={b.name}>{b.name}</option>
+                      ))}
+                    </select>
+                  </div>
+                );
+              })()}
               <div>
                 <label className="font-semibold text-[#5B6472] block mb-1">Primary Business Segment</label>
                 <select
@@ -3140,9 +3206,18 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                       return;
                     }
                   }
+                  const roleUpper = (editingUser.role || 'CRO').toUpperCase();
+                  const isBankWideOrDistrict = ['EXEC', 'SRMGMT', 'SYSADMIN', 'AUDITOR', 'RISK', 'COMPLIANCE', 'RDONLY', 'HODEPT', 'DISTDIR'].includes(roleUpper);
+                  const districtOptions = Array.from(new Set([
+                    ...orgUnits.filter((o) => o.unitType === 'DISTRICT').map((o) => o.name),
+                    ...branches.filter((b) => b.type === 'DistrictOffice').map((b) => b.name),
+                    ...branches.map((b) => b.parentDistrictId || b.canonicalDistrictId).filter(Boolean) as string[],
+                  ])).filter(Boolean);
                   const userPayload = {
                     ...editingUser,
                     fullName: editingUser.fullName || editingUser.name || editingUser.username,
+                    branch: isBankWideOrDistrict ? 'Head Office' : (editingUser.branch || branches.find((b) => b.type !== 'DistrictOffice')?.name || branches[0]?.name || 'Main Branch'),
+                    district: roleUpper === 'DISTDIR' ? (editingUser.district || districtOptions[0] || '') : '',
                     segmentIds: Array.isArray(editingUser.segmentIds)
                       ? editingUser.segmentIds.join(',')
                       : (editingUser.segmentIds || editingUser.segment || 'Corporate Banking'),
