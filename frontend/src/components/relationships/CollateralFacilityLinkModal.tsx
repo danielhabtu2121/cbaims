@@ -137,9 +137,9 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
   const [inlineDocUploading, setInlineDocUploading] = useState<boolean>(false);
   const [docRefreshTick, setDocRefreshTick] = useState<number>(0);
 
-  // Guided 8-Step Wizard State
+  // Guided 8-Step Wizard State (defaults to 'full' single-screen mode for streamlined linking)
   const [wizardStep, setWizardStep] = useState<number>(1);
-  const [wizardViewMode, setWizardViewMode] = useState<'guided' | 'full'>('guided');
+  const [wizardViewMode, setWizardViewMode] = useState<'guided' | 'full'>('full');
   const wizardContainerRef = useRef<HTMLDivElement>(null);
   const allocationFormRef = useRef<HTMLDivElement>(null);
   const [isCandidateListCollapsed, setIsCandidateListCollapsed] = useState<boolean>(false);
@@ -2523,11 +2523,34 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
                             </div>
                           </div>
 
-                          <div className="p-3 bg-white dark:bg-slate-800 border border-amber-200 dark:border-amber-700 rounded-lg text-xs flex items-center justify-between">
-                            <span className="text-amber-900 dark:text-amber-300 font-medium">Single Master Collateral Record Pledged as Third-Party Security</span>
-                            <span className="text-[10px] px-2 py-0.5 rounded font-extrabold bg-amber-100 text-amber-800 dark:bg-amber-900/60 dark:text-amber-200">
-                              NO DUPLICATE ASSET CREATED
-                            </span>
+                          <div className="p-3 bg-white dark:bg-slate-800 border border-amber-200 dark:border-amber-700 rounded-lg text-xs space-y-2">
+                            <div className="flex items-center justify-between">
+                              <span className="text-amber-900 dark:text-amber-300 font-medium">Upload Third-Party Pledge / Consent Document</span>
+                              <span className="text-[10px] px-2 py-0.5 rounded font-extrabold bg-amber-100 text-amber-800 dark:bg-amber-900/60 dark:text-amber-200">
+                                REQUIRED FOR 3RD-PARTY
+                              </span>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <input
+                                type="text"
+                                value={inlineDocType === 'Title Deed / Ownership Certificate' ? 'Third-Party Pledge Agreement' : inlineDocType}
+                                onChange={(e) => setInlineDocType(e.target.value)}
+                                placeholder="e.g. Third-Party Pledge Agreement / Consent Letter"
+                                className="px-2.5 py-1.5 rounded-lg border border-amber-300 bg-white dark:bg-slate-900 text-xs flex-1 min-w-[200px]"
+                              />
+                              <label className="px-3 py-1.5 rounded-lg bg-[#1F4E7A] hover:bg-[#163A5C] text-white font-semibold cursor-pointer">
+                                {inlineDocUploading ? 'Uploading...' : 'Upload Pledge Document'}
+                                <input
+                                  type="file"
+                                  className="hidden"
+                                  disabled={inlineDocUploading}
+                                  onChange={(e) => {
+                                    const f = e.target.files?.[0];
+                                    if (f) handleInlineDocUpload(f);
+                                  }}
+                                />
+                              </label>
+                            </div>
                           </div>
                         </div>
                       )}
@@ -2559,86 +2582,12 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
                         </div>
                       ) : (
                         <div className="space-y-3 text-xs">
-                          <div className="flex items-center justify-between pb-1.5 border-b border-purple-100 dark:border-purple-800">
+                          <div className="pb-1.5 border-b border-purple-100 dark:border-purple-800">
                             <span className="text-[11px] font-bold text-purple-900 dark:text-purple-300 uppercase tracking-wide">
-                              Prior 1st-Degree Charge Source
+                              Existing 1st-Degree Institution / Prior Claim Details
                             </span>
-                            <div className="flex items-center gap-3">
-                              <label className="flex items-center gap-1.5 cursor-pointer font-semibold text-slate-700 dark:text-slate-300">
-                                <input
-                                  type="radio"
-                                  name="modalIsInternalStep"
-                                  checked={isFirstDegreeInternal}
-                                  onChange={() => {
-                                    setIsFirstDegreeInternal(true);
-                                    setFirstDegreeHolderName('Dashen Bank S.C.');
-                                  }}
-                                />
-                                <span>Internal (Dashen Bank)</span>
-                              </label>
-                              <label className="flex items-center gap-1.5 cursor-pointer font-semibold text-slate-700 dark:text-slate-300">
-                                <input
-                                  type="radio"
-                                  name="modalIsInternalStep"
-                                  checked={!isFirstDegreeInternal}
-                                  onChange={() => {
-                                    setIsFirstDegreeInternal(false);
-                                    setFirstDegreeHolderName('');
-                                    setFirstDegreeCollateralId('');
-                                  }}
-                                />
-                                <span>External (Other Bank)</span>
-                              </label>
-                            </div>
                           </div>
 
-                          {isFirstDegreeInternal ? (
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                              <div>
-                                <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                                  Select Internal 1st-Degree Collateral
-                                </label>
-                                <select
-                                  value={firstDegreeCollateralId}
-                                  onChange={(e) => {
-                                    const cId = e.target.value;
-                                    setFirstDegreeCollateralId(cId);
-                                    const parent = collaterals.find((c) => c.id === cId || c.code === cId);
-                                    if (parent) {
-                                      setFirstDegreeHolderName('Dashen Bank S.C.');
-                                      setFirstDegreeFacilityRef(parent.code);
-                                      setFirstDegreeOutstandingBalance(parent.currentAllocation || parent.valuationAmount || 0);
-                                      setFirstDegreeBalanceAsOfDate(new Date().toISOString().substring(0, 10));
-                                      setRegisteredMortgageAmount(parent.valuationAmount || 0);
-                                    }
-                                  }}
-                                  className="w-full p-2 border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white"
-                                >
-                                  <option value="">-- Choose Existing 1st-Degree Collateral --</option>
-                                  {collaterals
-                                    .filter((c) => c.collateralRank !== '2nd' && c.id !== selectedCollateral.id)
-                                    .map((c) => (
-                                      <option key={c.id} value={c.id}>
-                                        {c.code} — {c.description || c.category} (Value: ETB {formatEtbNumber(c.valuationAmount)})
-                                      </option>
-                                    ))}
-                                </select>
-                              </div>
-                              <div>
-                                <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                                  1st-Degree Outstanding Debt (ETB)
-                                </label>
-                                <input
-                                  type="number"
-                                  min="0"
-                                  value={firstDegreeOutstandingBalance ?? ''}
-                                  onChange={(e) => setFirstDegreeOutstandingBalance(e.target.value === '' ? undefined : Number(e.target.value))}
-                                  className="w-full p-2 border border-slate-300 dark:border-slate-600 rounded font-bold font-mono bg-white dark:bg-slate-700 text-slate-900 dark:text-white"
-                                  placeholder="Auto-retrieved from CBS"
-                                />
-                              </div>
-                            </div>
-                          ) : (
                             <div className="space-y-2.5">
                               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                                 <div>
@@ -2729,7 +2678,6 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
                                 </label>
                               </div>
                             </div>
-                          )}
 
                           {/* Rule 2.5 Ceiling Banner */}
                           <div className={`p-2.5 rounded-lg border text-xs ${isSecondDegreeCeilingExceeded

@@ -63,6 +63,34 @@ public class CollateralFacilityRelationshipService {
     @Autowired(required = false)
     private UserRepository userRepository;
 
+    @Autowired(required = false)
+    private BranchRepository branchRepository;
+
+    private List<String> resolveBranchAliases(String branchRef, DashboardService.ResolvedScope effScope) {
+        Set<String> aliases = new LinkedHashSet<>();
+        if (branchRef != null && !branchRef.isBlank() && !"Head Office".equalsIgnoreCase(branchRef.trim())) {
+            String ref = branchRef.trim();
+            aliases.add(ref.toUpperCase(Locale.ROOT));
+            if (branchRepository != null) {
+                branchRepository.findById(ref)
+                        .or(() -> branchRepository.findFirstByCodeIgnoreCase(ref))
+                        .or(() -> branchRepository.findFirstByNameIgnoreCase(ref))
+                        .ifPresent(b -> {
+                            if (b.getId() != null) aliases.add(b.getId().trim().toUpperCase(Locale.ROOT));
+                            if (b.getCode() != null) aliases.add(b.getCode().trim().toUpperCase(Locale.ROOT));
+                            if (b.getName() != null) aliases.add(b.getName().trim().toUpperCase(Locale.ROOT));
+                            if (b.getCbsBranchCode() != null) aliases.add(b.getCbsBranchCode().trim().toUpperCase(Locale.ROOT));
+                        });
+            }
+        }
+        if (aliases.isEmpty() && effScope != null && !effScope.isBankWide() && effScope.allowedBranches != null) {
+            for (String b : effScope.allowedBranches) {
+                if (b != null && !b.isBlank()) aliases.add(b.trim().toUpperCase(Locale.ROOT));
+            }
+        }
+        return new ArrayList<>(aliases);
+    }
+
     @Autowired
     private AuthorizationScopeService authorizationScopeService;
 
@@ -441,8 +469,12 @@ public class CollateralFacilityRelationshipService {
         } else {
             String segFilter = (effScope != null && !effScope.isBankWide()) ? effScope.effectiveSegment : null;
             String btFilter = (effScope != null) ? effScope.effectiveBankingType : null;
+            List<String> branchAliases = resolveBranchAliases(col.getBranch(), effScope);
+            boolean applyBranch = !branchAliases.isEmpty();
             candidateSourceFacilities = loanAccountRepository.findPaged(
-                    null, segFilter, btFilter, false, List.of("__NONE__"), org.springframework.data.domain.PageRequest.of(0, 200)
+                    null, segFilter, btFilter, applyBranch,
+                    applyBranch ? branchAliases : List.of("__NONE__"),
+                    org.springframework.data.domain.PageRequest.of(0, 200)
             ).getContent();
         }
 
@@ -655,8 +687,12 @@ public class CollateralFacilityRelationshipService {
         if (candidateColMap.size() < 100) {
             String segFilter = (effScope != null && !effScope.isBankWide()) ? effScope.effectiveSegment : null;
             String btFilter = (effScope != null) ? effScope.effectiveBankingType : null;
+            List<String> branchAliases = resolveBranchAliases(facility.getBranch(), effScope);
+            boolean applyBranch = !branchAliases.isEmpty();
             for (Collateral c : collateralRepository.findPaged(
-                    null, segFilter, btFilter, null, false, List.of("__NONE__"), org.springframework.data.domain.PageRequest.of(0, 100)
+                    null, segFilter, btFilter, null, applyBranch,
+                    applyBranch ? branchAliases : List.of("__NONE__"),
+                    org.springframework.data.domain.PageRequest.of(0, 200)
             ).getContent()) {
                 candidateColMap.putIfAbsent(c.getId(), c);
             }
