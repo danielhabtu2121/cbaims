@@ -105,6 +105,10 @@ public class HierarchicalDashboardIntegrationTest {
     public void setup() {
         seedUser("usr-exec", "exec_user", "EXECUTIVE", "Head Office", null);
         seedUser("usr-srmgmt", "srmgmt_user", "SRMGMT", "Head Office", null);
+        userRepository.findById("usr-srmgmt").ifPresent(u -> {
+            u.setDistrict("Addis Ababa East District");
+            userRepository.save(u);
+        });
         seedUser("usr-bro", "bro_user", "BRO", "Bole Special Branch", "Corporate Banking");
         seedUser("usr-cro", "cro_user", "CRO", "Bole Special Branch", "Corporate Banking");
         seedUser("usr-brmgr", "brmgr_user", "BRANCH_MANAGER", "Bole Special Branch", "Corporate Banking");
@@ -179,11 +183,15 @@ public class HierarchicalDashboardIntegrationTest {
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> segments = (List<Map<String, Object>>) bankView.get("segments");
         assertNotNull(segments);
-        assertTrue(segments.size() >= 4, "Must contain all active configured business segments (at least 4 canonical)");
+        assertTrue(segments.size() >= 3, "Must contain all active canonical business segments (Corporate, MSME, Retail)");
         assertTrue(segments.stream().anyMatch(m -> "Corporate Banking".equalsIgnoreCase((String) m.get("segmentName"))));
         assertTrue(segments.stream().anyMatch(m -> "Retail Banking".equalsIgnoreCase((String) m.get("segmentName"))));
         assertTrue(segments.stream().anyMatch(m -> "MSME Banking".equalsIgnoreCase((String) m.get("segmentName"))));
-        assertTrue(segments.stream().anyMatch(m -> "Interest-Free Banking (IFB)".equalsIgnoreCase((String) m.get("segmentName"))));
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> bankingTypes = (List<Map<String, Object>>) bankView.get("bankingTypes");
+        assertNotNull(bankingTypes);
+        assertTrue(bankingTypes.stream().anyMatch(m -> "CONVENTIONAL".equalsIgnoreCase((String) m.get("bankingType"))));
+        assertTrue(bankingTypes.stream().anyMatch(m -> "IFB".equalsIgnoreCase((String) m.get("bankingType"))));
 
         assertNotNull(bankView.get("exposureVsProtection"), "Exposure vs protection chart data must be present");
         assertNotNull(bankView.get("sharedCollaterals"), "Shared collaterals list must be present");
@@ -499,11 +507,11 @@ public class HierarchicalDashboardIntegrationTest {
         assertTrue(broScope.allowedSegments.contains("Corporate Banking"));
         assertTrue(broScope.allowedSegments.contains("Retail Banking"));
         assertTrue(broScope.allowedSegments.contains("MSME Banking"));
-        assertTrue(broScope.allowedSegments.contains("Interest-Free Banking (IFB)"));
+        assertTrue(broScope.allowedBankingTypes.containsAll(List.of("CONVENTIONAL", "IFB")));
 
         DashboardService.ResolvedScope croScope = dashboardService.resolveUserScope("usr-cro", null, null, null);
         assertFalse(croScope.lockedSegment, "CRO must not be locked to a single segment");
-        assertTrue(croScope.allowedSegments.size() >= 4);
+        assertTrue(croScope.allowedSegments.size() >= 3);
     }
 
     // =========================================================================
@@ -542,17 +550,22 @@ public class HierarchicalDashboardIntegrationTest {
     // ACCEPTANCE TEST 14: Role-Scope Enforcement — Senior Management
     // =========================================================================
     @Test
-    @DisplayName("AT 14: Senior Management lands on Bank Overview and can select all 4 segments")
+    @DisplayName("AT 14: Senior Management is District-Scoped and locked to assigned District across segments")
     public void test14_roleScope_seniorManagement() {
-        Map<String, Object> bankView = dashboardService.getHierarchyBank("usr-srmgmt");
-        assertNotNull(bankView);
-        assertEquals("BANK", bankView.get("scopeLevel"));
+        IllegalArgumentException bankEx = assertThrows(IllegalArgumentException.class, () -> {
+            dashboardService.getHierarchyBank("usr-srmgmt");
+        });
+        assertTrue(bankEx.getMessage().toLowerCase().contains("access denied"));
+
+        DashboardService.ResolvedScope scope = dashboardService.resolveUserScope("usr-srmgmt", null, null, null);
+        assertEquals("DISTRICT", scope.scopeLevel);
+        assertTrue(scope.lockedDistrict, "Senior Management must be locked to assigned District");
+        assertEquals("Addis Ababa East District", scope.effectiveDistrict);
 
         List<String> canonicalSegments = List.of("Corporate Banking", "Retail Banking", "MSME Banking", "Interest-Free Banking (IFB)");
         for (String seg : canonicalSegments) {
-            Map<String, Object> segView = dashboardService.getHierarchySegment("usr-srmgmt", seg);
-            assertNotNull(segView);
-            assertEquals(seg, segView.get("segmentName"));
+            Map<String, Object> distView = dashboardService.getHierarchyDistrict("usr-srmgmt", "Addis Ababa East District", seg);
+            assertNotNull(distView);
         }
     }
 

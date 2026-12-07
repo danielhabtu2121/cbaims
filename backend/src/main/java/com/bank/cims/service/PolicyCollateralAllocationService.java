@@ -76,6 +76,12 @@ public class PolicyCollateralAllocationService {
                     .or(() -> collateralRepository.findByCode(item.getCollateralId().trim()))
                     .orElseThrow(() -> new IllegalArgumentException("Specified collateral not found: " + item.getCollateralId()));
 
+            if (!CimsService.isApprovedCollateralRecord(col) || "Released".equalsIgnoreCase(col.getStatus())) {
+                throw new IllegalArgumentException("Only fully approved collaterals can be linked to an insurance policy. Collateral "
+                        + (col.getCode() != null ? col.getCode() : col.getId())
+                        + " is currently '" + col.getStatus() + "' (authStat=" + col.getAuthStat() + ").");
+            }
+
             String colBranch = col.getBranch() != null ? col.getBranch().trim() : "";
             if (policyBranch == null) {
                 policyBranch = colBranch;

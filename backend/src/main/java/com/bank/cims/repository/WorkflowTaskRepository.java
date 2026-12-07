@@ -15,4 +15,6 @@ public interface WorkflowTaskRepository extends JpaRepository<WorkflowTask, Stri
     List<WorkflowTask> findByMakerId(String makerId);
     List<WorkflowTask> findByEntityTypeAndEntityId(String entityType, String entityId);
     List<WorkflowTask> findByEntityId(String entityId);
+    List<WorkflowTask> findByParentTaskId(String parentTaskId);
+    List<WorkflowTask> findByStatusIgnoreCase(String status);
 }

@@ -40,6 +40,9 @@ public class User {
 
     @Column(name = "district")
     private String district;
+
+    @Column(name = "district_id")
+    private String districtId;
     
     private boolean active = true;
 
@@ -122,6 +125,8 @@ public class User {
     public void setSegmentIds(String segmentIds) { this.segmentIds = segmentIds; }
     public String getDistrict() { return district; }
     public void setDistrict(String district) { this.district = district; }
+    public String getDistrictId() { return districtId; }
+    public void setDistrictId(String districtId) { this.districtId = districtId; }
 
     public Integer getFailedAttempts() { return failedAttempts != null ? failedAttempts : 0; }
     public void setFailedAttempts(Integer failedAttempts) { this.failedAttempts = failedAttempts; }

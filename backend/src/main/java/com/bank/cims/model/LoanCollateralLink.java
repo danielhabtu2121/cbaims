@@ -142,7 +142,7 @@ public class LoanCollateralLink {
     private String collateralRank = "1st";
 
     @Column(name = "is_first_degree_internal")
-    private boolean isFirstDegreeInternal = true;
+    private boolean isFirstDegreeInternal = false;
 
     @Column(name = "first_degree_collateral_id")
     private String firstDegreeCollateralId;

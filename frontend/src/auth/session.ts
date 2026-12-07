@@ -8,13 +8,39 @@ import { RoleCode, RolePermission, UserSession } from '../types';
  * persisted backend user. There are deliberately no client-side role defaults
  * or persona lookups here.
  */
+function mergePermissionsForScreen(
+  permissions: RolePermission[],
+  role: string,
+  matchesScreen: (screenKeyNormalized: string) => boolean
+): RolePermission | undefined {
+  const matching = permissions.filter(
+    (p) =>
+      (p as any).active !== false &&
+      (!role || String(p.roleCode || '').toUpperCase() === role) &&
+      matchesScreen(screenKey(p.screenName))
+  );
+  if (matching.length === 0) return undefined;
+  return matching.reduce((acc, p) => ({
+    ...acc,
+    canView: acc.canView || p.canView === true,
+    canCreate: acc.canCreate || p.canCreate === true,
+    canEdit: acc.canEdit || p.canEdit === true,
+    canApprove: acc.canApprove || p.canApprove === true,
+    canDelete: acc.canDelete || p.canDelete === true,
+  }));
+}
+
 export function toUserSession(raw: any, fallbackPermissions: RolePermission[] = []): UserSession | null {
   if (!raw) return null;
   const role = String(raw.role || '').trim().toUpperCase() as RoleCode;
   if (!role) return null;
 
   const permissions = normalizePermissions(raw.permissions, fallbackPermissions, role);
-  const approvalPermission = permissions.find((p) => screenKey(p.screenName) === 'approvals');
+  const approvalPermission = mergePermissionsForScreen(
+    permissions,
+    role,
+    (s) => s === 'approvals' || s.includes('approv') || s.includes('workflow')
+  );
   const allowedSegments = stringList(raw.allowedSegments).length
     ? stringList(raw.allowedSegments)
     : (stringList(raw.segmentIds).length ? stringList(raw.segmentIds) : stringList(raw.segment ? [raw.segment] : []));
@@ -73,9 +99,8 @@ export function findScreenPermission(
   page: string
 ): RolePermission | undefined {
   const key = screenKey(page);
-  return permissions.find((p) => {
-    if (String(p.roleCode || '').toUpperCase() !== role) return false;
-    const s = screenKey(p.screenName);
+  const upperRole = String(role || '').trim().toUpperCase();
+  return mergePermissionsForScreen(permissions, upperRole, (s) => {
     if (!s) return false;
     if (s === key || s.includes(key) || key.includes(s)) return true;
     if (key === 'collateral' && s.includes('collat')) return true;

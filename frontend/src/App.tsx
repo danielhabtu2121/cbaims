@@ -49,6 +49,7 @@ import { DashboardContainer } from './components/dashboards/DashboardContainer';
 import { CustomerManager } from './components/customers/CustomerManager';
 import { FacilityManager } from './components/facilities/FacilityManager';
 import { CollateralManager } from './components/collateral/CollateralManager';
+import { CollateralRegistrationWizard } from './components/collateral/wizard/CollateralRegistrationWizard';
 import { PolicyManager } from './components/policies/PolicyManager';
 import { MakerCheckerInbox } from './components/workflow/MakerCheckerInbox';
 import { ExceptionManager } from './components/exceptions/ExceptionManager';
@@ -198,6 +199,11 @@ function AppContent() {
   const [cbsCollaterals, setCbsCollaterals] = useState<CbsCollateral[]>([]);
   const [cbsSyncLogs, setCbsSyncLogs] = useState<CbsSyncLog[]>([]);
   const [allUsersList, setAllUsersList] = useState<UserSession[]>([]);
+  const [mySubmissionTasks, setMySubmissionTasks] = useState<WorkflowTask[]>([]);
+  const [draftCollaterals, setDraftCollaterals] = useState<Collateral[]>([]);
+  const [draftPolicies, setDraftPolicies] = useState<InsurancePolicy[]>([]);
+  const [editingCollateralDraft, setEditingCollateralDraft] = useState<Collateral | null>(null);
+  const [editingPolicyDraft, setEditingPolicyDraft] = useState<InsurancePolicy | null>(null);
   const [dataLoadError, setDataLoadError] = useState<string | null>(null);
   const [loginNotice, setLoginNotice] = useState<string | null>(null);
 
@@ -256,6 +262,8 @@ function AppContent() {
         paramRes,
         cbsLogRes,
         usersRes,
+        mySubRes,
+        userDraftsRes,
       ] = await Promise.all([
         cimsApi.getCustomers(),
         cimsApi.getFacilities(),
@@ -282,7 +290,13 @@ function AppContent() {
         cimsApi.getSystemParameters(),
         cimsApi.getCbsSyncLogs(),
         cimsApi.getUsers(),
+        cimsApi.getMySubmissions(),
+        cimsApi.getUserDrafts(),
       ]);
+
+      setMySubmissionTasks(mySubRes);
+      setDraftCollaterals(userDraftsRes.collaterals);
+      setDraftPolicies(userDraftsRes.policies);
 
       setCustomers(custRes);
       setFacilities(facRes);
@@ -323,8 +337,8 @@ function AppContent() {
       setAllUsersList(
         Array.isArray(usersRes)
           ? usersRes
-              .map((u: any) => toUserSession({ ...u, permissions: effectivePermissions }, effectivePermissions))
-              .filter((u): u is UserSession => u !== null)
+            .map((u: any) => toUserSession({ ...u, permissions: effectivePermissions }, effectivePermissions))
+            .filter((u): u is UserSession => u !== null)
           : []
       );
     } catch (err: any) {
@@ -507,33 +521,38 @@ function AppContent() {
     setTargetCustomerId(null);
     setTargetDocumentId(null);
     setTargetExceptionId(null);
+    setEditingCollateralDraft(null);
+    setEditingPolicyDraft(null);
+    setMySubmissionTasks([]);
+    setDraftCollaterals([]);
+    setDraftPolicies([]);
   };
 
   // CBS Simulator Handlers
-  const handleSyncEntity = async (type: string, id: string) => {
-    const res = await cimsApi.syncCbsEntity(type, id);
+  const handleSyncEntity = async (type: string, id: string, source?: 'SIMULATOR' | 'REAL') => {
+    const res = await cimsApi.syncCbsEntity(type, id, currentUser?.username || 'SYSADMIN', source);
     await loadData();
     return res;
   };
 
-  const handleSyncAll = async () => {
-    const res = await cimsApi.syncAllPending();
+  const handleSyncAll = async (source?: 'SIMULATOR' | 'REAL') => {
+    const res = await cimsApi.syncAllPending(currentUser?.username || 'SYSADMIN', source);
     await loadData();
     return res;
   };
 
-  const handleSaveCbsCustomer = async (cust: Partial<CbsCustomer>) => {
-    await cimsApi.saveCbsCustomer(cust);
+  const handleSaveCbsCustomer = async (cust: Partial<CbsCustomer>, autoSync = false) => {
+    await cimsApi.saveCbsCustomer(cust, autoSync);
     await loadData();
   };
 
-  const handleSaveCbsFacility = async (fac: Partial<CbsFacility>) => {
-    await cimsApi.saveCbsFacility(fac);
+  const handleSaveCbsFacility = async (fac: Partial<CbsFacility>, autoSync = false) => {
+    await cimsApi.saveCbsFacility(fac, autoSync);
     await loadData();
   };
 
-  const handleSaveCbsCollateral = async (col: Partial<CbsCollateral>) => {
-    await cimsApi.saveCbsCollateral(col);
+  const handleSaveCbsCollateral = async (col: Partial<CbsCollateral>, autoSync = false) => {
+    await cimsApi.saveCbsCollateral(col, autoSync);
     await loadData();
   };
 
@@ -593,12 +612,12 @@ function AppContent() {
     await loadData();
   };
 
-  const handleCreatePolicyDraft = async (pol: Partial<InsurancePolicy>, documents?: any[]) => {
+  const handleCreatePolicyDraft = async (pol: Partial<InsurancePolicy>, documents?: any[], isDraft = false) => {
     try {
-      await cimsApi.registerInsurancePolicy(pol, currentUser?.username || 'CRO_USER', documents);
+      await cimsApi.registerInsurancePolicy(pol, currentUser?.username || 'CRO_USER', documents, isDraft);
       await loadData();
     } catch (e: any) {
-      showError(e?.message || 'The policy could not be saved.', 'Policy Registration Failed');
+      showError(e?.message || 'The policy could not be saved.', isDraft ? 'Policy Draft Save Failed' : 'Policy Registration Failed');
       throw e;
     }
   };
@@ -650,17 +669,21 @@ function AppContent() {
 
   const handleApproveTask = async (taskId: string, comments: string) => {
     try {
-      const res = await cimsApi.approveWorkflowTask(taskId, comments, currentUser?.username || 'BRMGR_USER', currentUser?.role || 'BRMGR');
-      // Optimistically update workflow tasks state immediately so the approved task immediately transitions out of the pending queue
+      const res = await cimsApi.approveWorkflowTask(taskId, comments, currentUser?.username || 'RM_USER', currentUser?.role || 'RM');
       setWorkflowTasks((prev) =>
         prev.map((t) =>
           t.id === taskId
             ? {
               ...t,
               status: (res?.workflowStatus || 'Approved') as any,
-              currentStep: res?.action === 'APPROVE_LEVEL1' ? 'Level 2 Review' : 'Completed',
-              candidateRole: res?.action === 'APPROVE_LEVEL1' ? (res?.candidateRole || t.candidateRole) : t.candidateRole,
-              completedAt: new Date().toISOString(),
+              currentStep: res?.workflowStatus === 'Pending'
+                ? `Stage ${res?.currentStageOrder || 2} of ${res?.totalStages || 2}: ${res?.candidateRole || t.candidateRole}`
+                : 'Approved',
+              candidateRole: res?.candidateRole || t.candidateRole,
+              candidateUserId: res?.candidateUserId ?? t.candidateUserId,
+              assignedApproverName: res?.assignedApproverName ?? t.assignedApproverName,
+              currentStageOrder: res?.currentStageOrder ?? t.currentStageOrder,
+              completedAt: res?.workflowStatus === 'Approved' ? new Date().toISOString() : undefined,
               remarks: comments || t.remarks,
             }
             : t
@@ -675,7 +698,7 @@ function AppContent() {
 
   const handleRejectTask = async (taskId: string, comments: string) => {
     try {
-      await cimsApi.rejectWorkflowTask(taskId, comments, currentUser?.username || 'BRMGR_USER', currentUser?.role || 'BRMGR');
+      await cimsApi.rejectWorkflowTask(taskId, comments, currentUser?.username || 'RM_USER', currentUser?.role || 'RM');
       setWorkflowTasks((prev) =>
         prev.map((t) =>
           t.id === taskId
@@ -692,7 +715,7 @@ function AppContent() {
 
   const handleReturnTask = async (taskId: string, note: string) => {
     try {
-      await cimsApi.returnWorkflowTask(taskId, note, currentUser?.username || 'BRMGR_USER', currentUser?.role || 'BRMGR');
+      await cimsApi.returnWorkflowTask(taskId, note, currentUser?.username || 'RM_USER', currentUser?.role || 'RM');
       setWorkflowTasks((prev) =>
         prev.map((t) =>
           t.id === taskId
@@ -708,11 +731,11 @@ function AppContent() {
   };
 
   const handleResubmitTask = async (taskId: string) => {
-    await cimsApi.resubmitWorkflowTask(taskId, currentUser?.username || currentUser?.userId || 'CRO_USER');
+    await cimsApi.resubmitWorkflowTask(taskId, currentUser?.username || currentUser?.userId || 'RO_USER');
     setWorkflowTasks((prev) =>
       prev.map((t) =>
         t.id === taskId
-          ? { ...t, status: 'Pending' as any, currentStep: 'Checker Review' }
+          ? { ...t, status: 'Pending' as any, currentStep: 'Stage 1 (Resubmitted)' }
           : t
       )
     );
@@ -721,7 +744,7 @@ function AppContent() {
 
   const handleBulkApprove = async (taskIds: string[], comments: string) => {
     const idSet = new Set(taskIds);
-    await cimsApi.bulkApproveWorkflowTasks(taskIds, comments, currentUser?.username || 'BRMGR_USER', currentUser?.role || 'BRMGR');
+    await cimsApi.bulkApproveWorkflowTasks(taskIds, comments, currentUser?.username || 'RM_USER', currentUser?.role || 'RM');
     setWorkflowTasks((prev) =>
       prev.map((t) =>
         idSet.has(t.id)
@@ -962,14 +985,29 @@ function AppContent() {
     });
   }, [policies, scopedCollateralIds, scopedCustomerIds, effectiveSegment]);
 
+  const draftCollateralIds = useMemo(
+    () => new Set(draftCollaterals.map((c) => c.id).filter(Boolean)),
+    [draftCollaterals]
+  );
+
+  const draftPolicyIds = useMemo(
+    () => new Set(draftPolicies.map((p) => p.id).filter(Boolean)),
+    [draftPolicies]
+  );
+
   const scopedDocuments = useMemo(() => {
     if (!effectiveSegment || effectiveSegment === 'ALL') return documents;
     return documents.filter(d => {
-      if (d.collateralId && scopedCollateralIds.has(d.collateralId)) return true;
-      if (d.entityId && (scopedCollateralIds.has(d.entityId) || scopedCustomerIds.has(d.entityId))) return true;
+      if (d.collateralId && (scopedCollateralIds.has(d.collateralId) || draftCollateralIds.has(d.collateralId))) return true;
+      if (d.entityId && (
+        scopedCollateralIds.has(d.entityId) ||
+        draftCollateralIds.has(d.entityId) ||
+        draftPolicyIds.has(d.entityId) ||
+        scopedCustomerIds.has(d.entityId)
+      )) return true;
       return false;
     });
-  }, [documents, scopedCollateralIds, scopedCustomerIds, effectiveSegment]);
+  }, [documents, scopedCollateralIds, scopedCustomerIds, draftCollateralIds, draftPolicyIds, effectiveSegment]);
 
   const scopedExceptions = useMemo(() => {
     if (!effectiveSegment || effectiveSegment === 'ALL') return exceptions;
@@ -1089,254 +1127,316 @@ function AppContent() {
 
           {/* Page Routing */}
           <div className="flex-1 pb-10">
-                {visiblePage === 'dashboard' && (
-                  <DashboardContainer
-                    currentUser={effectiveUserSession}
-                    selectedSegment={selectedSegment}
-                    onSelectSegment={setSelectedSegment}
-                    customers={scopedCustomers}
-                    facilities={scopedFacilities}
-                    collaterals={scopedCollaterals}
-                    policies={scopedPolicies}
-                    exceptions={scopedExceptions}
-                    workflowTasks={scopedWorkflowTasks}
-                    documents={scopedDocuments}
-                    links={scopedLinks}
-                    segments={segments}
-                    branches={branches}
-                    systemParameters={systemParameters}
-                    onNavigate={handleNavigate}
-                    onApproveTask={handleApproveTask}
-                    onRejectTask={handleRejectTask}
-                  />
-                )}
+            {visiblePage === 'dashboard' && (
+              <DashboardContainer
+                currentUser={effectiveUserSession}
+                selectedSegment={selectedSegment}
+                onSelectSegment={setSelectedSegment}
+                customers={scopedCustomers}
+                facilities={scopedFacilities}
+                collaterals={scopedCollaterals}
+                policies={scopedPolicies}
+                exceptions={scopedExceptions}
+                workflowTasks={scopedWorkflowTasks}
+                documents={scopedDocuments}
+                links={scopedLinks}
+                segments={segments}
+                branches={branches}
+                systemParameters={systemParameters}
+                onNavigate={handleNavigate}
+                onApproveTask={handleApproveTask}
+                onRejectTask={handleRejectTask}
+              />
+            )}
 
-                {visiblePage === 'customers' && (
-                  <CustomerManager
-                    customers={scopedCustomers}
-                    facilities={scopedFacilities}
-                    collaterals={scopedCollaterals}
-                    policies={scopedPolicies}
-                    documents={scopedDocuments}
-                    segments={segments}
-                    branches={branches}
-                    currentUser={effectiveUserSession}
-                    selectedSegment={effectiveSegment}
-                    initialCustomerId={targetCustomerId}
-                    onNavigate={handleNavigate}
-                    onRegisterManualCustomer={handleRegisterManualCustomer}
-                    onMaintainCustomer={handleMaintainCustomer}
-                  />
-                )}
+            {visiblePage === 'customers' && (
+              <CustomerManager
+                customers={scopedCustomers}
+                facilities={scopedFacilities}
+                collaterals={scopedCollaterals}
+                policies={scopedPolicies}
+                documents={scopedDocuments}
+                segments={segments}
+                branches={branches}
+                currentUser={effectiveUserSession}
+                selectedSegment={effectiveSegment}
+                initialCustomerId={targetCustomerId}
+                onNavigate={handleNavigate}
+                onRegisterManualCustomer={handleRegisterManualCustomer}
+                onMaintainCustomer={handleMaintainCustomer}
+              />
+            )}
 
-                {visiblePage === 'facilities' && (
-                  <FacilityManager
-                    facilities={scopedFacilities}
-                    customers={scopedCustomers}
-                    collaterals={scopedCollaterals}
-                    links={scopedLinks}
-                    policies={scopedPolicies}
-                    initialFacilityId={targetFacilityId}
-                    currentUser={effectiveUserSession}
-                    selectedSegment={effectiveSegment}
-                    onNavigate={handleNavigate}
-                    onRefreshData={loadData}
-                  />
-                )}
+            {visiblePage === 'facilities' && (
+              <FacilityManager
+                facilities={scopedFacilities}
+                customers={scopedCustomers}
+                collaterals={scopedCollaterals}
+                links={scopedLinks}
+                policies={scopedPolicies}
+                initialFacilityId={targetFacilityId}
+                currentUser={effectiveUserSession}
+                selectedSegment={effectiveSegment}
+                onNavigate={handleNavigate}
+                onRefreshData={loadData}
+              />
+            )}
 
-                {visiblePage === 'collateral' && (
-                  <CollateralManager
-                    collaterals={scopedCollaterals}
-                    facilities={scopedFacilities}
-                    links={scopedLinks}
-                    policies={scopedPolicies}
-                    documents={scopedDocuments}
-                    exceptions={scopedExceptions}
-                    taxonomies={taxonomies}
-                    mandatoryDocRules={mandatoryDocRules}
-                    selectedSegment={effectiveSegment}
-                    segments={segments}
-                    branches={branches}
-                    customers={scopedCustomers}
-                    systemParameters={systemParameters}
-                    currentUser={effectiveUserSession}
-                    initialCollateralId={targetCollateralId}
-                    onNavigate={handleNavigate}
-                    onRegisterCollateral={handleRegisterCollateral}
-                    onAddLink={handleAddLink}
-                    onRemoveLink={handleRemoveLink}
-                    onValidateRelease={handleValidateRelease}
-                    onInitiateTransfer={handleInitiateTransfer}
-                    onMaintainCollateral={handleMaintainCollateral}
-                    onRefreshData={loadData}
-                  />
-                )}
+            {visiblePage === 'collateral' && (
+              <CollateralManager
+                collaterals={scopedCollaterals}
+                facilities={scopedFacilities}
+                links={scopedLinks}
+                policies={scopedPolicies}
+                documents={scopedDocuments}
+                exceptions={scopedExceptions}
+                taxonomies={taxonomies}
+                mandatoryDocRules={mandatoryDocRules}
+                selectedSegment={effectiveSegment}
+                segments={segments}
+                branches={branches}
+                customers={scopedCustomers}
+                systemParameters={systemParameters}
+                currentUser={effectiveUserSession}
+                initialCollateralId={targetCollateralId}
+                onNavigate={handleNavigate}
+                onRegisterCollateral={handleRegisterCollateral}
+                onAddLink={handleAddLink}
+                onRemoveLink={handleRemoveLink}
+                onValidateRelease={handleValidateRelease}
+                onInitiateTransfer={handleInitiateTransfer}
+                onMaintainCollateral={handleMaintainCollateral}
+                onRefreshData={loadData}
+              />
+            )}
 
-                {visiblePage === 'insurance' && (
-                  <PolicyManager
-                    policies={scopedPolicies}
-                    endorsements={endorsements}
-                    collaterals={scopedCollaterals}
-                    customers={scopedCustomers}
-                    insurers={insurers}
-                    documents={scopedDocuments}
-                    systemParameters={systemParameters}
-                    taxonomies={taxonomies}
-                    currentUser={effectiveUserSession}
-                    initialPolicyId={targetPolicyId}
-                    onNavigate={handleNavigate}
-                    onCreatePolicyDraft={handleCreatePolicyDraft}
-                    onSubmitPolicy={handleSubmitPolicy}
-                    onAmendPolicy={handleAmendPolicy}
-                    onRenewPolicy={handleRenewPolicy}
-                    onEndorsePolicy={handleEndorsePolicy}
-                    onReplacePolicy={handleReplacePolicy}
-                    onCancelPolicy={handleCancelPolicy}
-                    onClosePolicy={handleClosePolicy}
-                    onReopenPolicy={handleReopenPolicy}
-                    onReload={loadData}
-                  />
-                )}
+            {visiblePage === 'insurance' && (
+              <PolicyManager
+                policies={scopedPolicies}
+                endorsements={endorsements}
+                collaterals={scopedCollaterals}
+                customers={scopedCustomers}
+                insurers={insurers}
+                documents={scopedDocuments}
+                systemParameters={systemParameters}
+                taxonomies={taxonomies}
+                currentUser={effectiveUserSession}
+                initialPolicyId={targetPolicyId}
+                initialDraftPolicy={editingPolicyDraft}
+                onClearDraftPolicy={() => setEditingPolicyDraft(null)}
+                onDraftSaved={async () => { await loadData(); }}
+                onNavigate={handleNavigate}
+                onCreatePolicyDraft={handleCreatePolicyDraft}
+                onSubmitPolicy={handleSubmitPolicy}
+                onAmendPolicy={handleAmendPolicy}
+                onRenewPolicy={handleRenewPolicy}
+                onEndorsePolicy={handleEndorsePolicy}
+                onReplacePolicy={handleReplacePolicy}
+                onCancelPolicy={handleCancelPolicy}
+                onClosePolicy={handleClosePolicy}
+                onReopenPolicy={handleReopenPolicy}
+                onReload={loadData}
+              />
+            )}
 
-                {visiblePage === 'approvals' && (
-                  <MakerCheckerInbox
-                    tasks={scopedWorkflowTasks}
-                    delegations={delegations}
-                    allUsers={allUsersList}
-                    currentUser={effectiveUserSession}
-                    customers={scopedCustomers}
-                    facilities={scopedFacilities}
-                    collaterals={scopedCollaterals}
-                    policies={scopedPolicies}
-                    documents={scopedDocuments}
-                    links={scopedLinks}
-                    exceptions={scopedExceptions}
-                    branches={branches}
-                    insurers={insurers}
-                    onApproveTask={handleApproveTask}
-                    onRejectTask={handleRejectTask}
-                    onReturnTask={handleReturnTask}
-                    onResubmitTask={handleResubmitTask}
-                    onBulkApprove={handleBulkApprove}
-                    onCreateDelegation={handleCreateDelegation}
-                    onRevokeDelegation={handleRevokeDelegation}
-                    onReload={loadData}
-                  />
-                )}
+            {visiblePage === 'approvals' && (
+              <MakerCheckerInbox
+                tasks={scopedWorkflowTasks}
+                mySubmissionTasks={mySubmissionTasks}
+                draftCollaterals={draftCollaterals}
+                draftPolicies={draftPolicies}
+                delegations={delegations}
+                allUsers={allUsersList}
+                currentUser={effectiveUserSession}
+                customers={scopedCustomers}
+                facilities={scopedFacilities}
+                collaterals={scopedCollaterals}
+                policies={scopedPolicies}
+                documents={scopedDocuments}
+                links={scopedLinks}
+                exceptions={scopedExceptions}
+                branches={branches}
+                insurers={insurers}
+                onApproveTask={handleApproveTask}
+                onRejectTask={handleRejectTask}
+                onReturnTask={handleReturnTask}
+                onResubmitTask={handleResubmitTask}
+                onBulkApprove={handleBulkApprove}
+                onCreateDelegation={handleCreateDelegation}
+                onRevokeDelegation={handleRevokeDelegation}
+                onEditCollateralDraft={(col) => setEditingCollateralDraft(col)}
+                onEditPolicyDraft={(pol) => {
+                  setEditingPolicyDraft(pol);
+                  setActivePage('insurance');
+                }}
+                onReload={loadData}
+              />
+            )}
 
-                {visiblePage === 'exceptions' && (
-                  <ExceptionManager
-                    exceptions={scopedExceptions}
-                    currentUser={effectiveUserSession}
-                    collaterals={scopedCollaterals}
-                    facilities={scopedFacilities}
-                    policies={scopedPolicies}
-                    customers={scopedCustomers}
-                    documents={scopedDocuments}
-                    mandatoryDocRules={mandatoryDocRules}
-                    insurers={insurers}
-                    users={allUsersList}
-                    initialExceptionId={targetExceptionId}
-                    onResolveException={handleResolveException}
-                    onEscalateException={handleEscalateException}
-                    onScanNow={handleScanExceptions}
-                    onNavigate={handleNavigate}
-                    onRefreshData={loadData}
-                  />
-                )}
+            {editingCollateralDraft && effectiveUserSession && (() => {
+              const colScreenPerm = findScreenPermission(permissionSource, currentUser?.role || '', 'collateral');
+              const readOnly = isReadOnlyUser(currentUser);
+              const isOwnDraft =
+                !editingCollateralDraft.makerId ||
+                String(editingCollateralDraft.makerId).trim().toLowerCase() === String(currentUser.username || '').trim().toLowerCase() ||
+                String(editingCollateralDraft.makerId).trim().toLowerCase() === String((currentUser as any).id || '').trim().toLowerCase();
+              const wizardSession: UserSession = {
+                ...currentUser,
+                canCreate: readOnly ? false : (isOwnDraft || (colScreenPerm ? colScreenPerm.canCreate : currentUser.canCreate === true)),
+                canEdit: readOnly ? false : (isOwnDraft || (colScreenPerm ? colScreenPerm.canEdit : currentUser.canEdit === true)),
+                canApprove: readOnly || currentUser.isAdmin === true
+                  ? false
+                  : colScreenPerm ? colScreenPerm.canApprove : currentUser.canApprove === true,
+                canDelete: readOnly ? false : colScreenPerm ? colScreenPerm.canDelete : currentUser.canDelete === true,
+              };
+              return (
+                <CollateralRegistrationWizard
+                  currentUser={wizardSession}
+                  customers={customers}
+                  facilities={facilities}
+                  branches={branches}
+                  segments={segments}
+                  taxonomies={taxonomies}
+                  mandatoryDocRules={mandatoryDocRules}
+                  systemParameters={systemParameters}
+                  initialDraft={editingCollateralDraft}
+                  initialLinks={links.filter((l) => l.collateralId === editingCollateralDraft.id)}
+                  initialDocuments={documents.filter(
+                    (d) => d.entityId === editingCollateralDraft.id || d.collateralId === editingCollateralDraft.id
+                  )}
+                  onClose={() => setEditingCollateralDraft(null)}
+                  onDraftSaved={async () => {
+                    await loadData();
+                    setEditingCollateralDraft(null);
+                  }}
+                  onSuccess={async () => {
+                    await loadData();
+                    setEditingCollateralDraft(null);
+                  }}
+                  onNavigate={(page, params) => {
+                    setEditingCollateralDraft(null);
+                    handleNavigate(page as any, params);
+                  }}
+                />
+              );
+            })()}
 
-                {visiblePage === 'documents' && (
-                  <DocumentRepository
-                    documents={scopedDocuments}
-                    collaterals={scopedCollaterals}
-                    mandatoryDocRules={mandatoryDocRules}
-                    currentUser={effectiveUserSession}
-                    initialDocumentId={targetDocumentId}
-                    onUploadDocument={handleUploadDocument}
-                    onRefreshData={loadData}
-                  />
-                )}
+            {visiblePage === 'exceptions' && (
+              <ExceptionManager
+                exceptions={scopedExceptions}
+                currentUser={effectiveUserSession}
+                collaterals={scopedCollaterals}
+                facilities={scopedFacilities}
+                policies={scopedPolicies}
+                customers={scopedCustomers}
+                documents={scopedDocuments}
+                mandatoryDocRules={mandatoryDocRules}
+                insurers={insurers}
+                users={allUsersList}
+                initialExceptionId={targetExceptionId}
+                onResolveException={handleResolveException}
+                onEscalateException={handleEscalateException}
+                onScanNow={handleScanExceptions}
+                onNavigate={handleNavigate}
+                onRefreshData={loadData}
+              />
+            )}
 
-                {visiblePage === 'reports' && (
-                  <ReportCatalog
-                    customers={scopedCustomers}
-                    facilities={scopedFacilities}
-                    collaterals={scopedCollaterals}
-                    policies={scopedPolicies}
-                    exceptions={scopedExceptions}
-                    auditLogs={auditLogs}
-                    scheduledReports={scheduledReports}
-                    currentUser={effectiveUserSession}
-                    onSaveScheduledReport={handleSaveScheduledReport}
-                    documents={documents}
-                    mandatoryDocRules={mandatoryDocRules}
-                    insurers={insurers}
-                    branches={branches}
-                    segments={segments}
-                  />
-                )}
+            {visiblePage === 'documents' && (
+              <DocumentRepository
+                documents={scopedDocuments}
+                collaterals={scopedCollaterals}
+                mandatoryDocRules={mandatoryDocRules}
+                currentUser={effectiveUserSession}
+                initialDocumentId={targetDocumentId}
+                onUploadDocument={handleUploadDocument}
+                onRefreshData={loadData}
+              />
+            )}
 
-                {visiblePage === 'admin' && (
-                  <AdminPortal
-                    segments={segments}
-                    branches={branches}
-                    permissions={permissions}
-                    approvalConfigs={approvalConfigs}
-                    reminderSchedules={reminderSchedules}
-                    scheduledReports={scheduledReports}
-                    insurers={insurers}
-                    taxonomies={taxonomies}
-                    mandatoryDocRules={mandatoryDocRules}
-                    holidayCalendars={holidayCalendars}
-                    systemParameters={systemParameters}
-                    allUsers={allUsersList}
-                    currentUser={effectiveUserSession}
-                    onSaveSegment={handleSaveSegment}
-                    onToggleSegmentStatus={handleToggleSegmentStatus}
-                    onSavePermissionsBatch={handleSavePermissionsBatch}
-                    onSaveUser={handleSaveUser}
-                    onToggleUserStatus={handleToggleUserStatus}
-                    onSaveBranch={handleSaveBranch}
-                    onSaveApprovalConfig={handleSaveApprovalConfig}
-                    onSaveReminderSchedule={handleSaveReminderSchedule}
-                    onSaveParameter={handleSaveParameter}
-                    onSaveInsurer={handleSaveInsurer}
-                    onSaveTaxonomy={handleSaveTaxonomy}
-                    onSaveMandatoryDocRule={handleSaveMandatoryDocRule}
-                    onDeleteMandatoryDocRule={handleDeleteMandatoryDocRule}
-                    onDeleteAllMandatoryDocRules={handleDeleteAllMandatoryDocRules}
-                    onSaveHoliday={handleSaveHoliday}
-                    onDeleteHoliday={handleDeleteHoliday}
-                  />
-                )}
+            {visiblePage === 'reports' && (
+              <ReportCatalog
+                customers={scopedCustomers}
+                facilities={scopedFacilities}
+                collaterals={scopedCollaterals}
+                policies={scopedPolicies}
+                exceptions={scopedExceptions}
+                auditLogs={auditLogs}
+                scheduledReports={scheduledReports}
+                currentUser={effectiveUserSession}
+                onSaveScheduledReport={handleSaveScheduledReport}
+                documents={documents}
+                mandatoryDocRules={mandatoryDocRules}
+                insurers={insurers}
+                branches={branches}
+                segments={segments}
+              />
+            )}
 
-                {visiblePage === 'audit' && (
-                  <AuditTrailViewer auditLogs={auditLogs} currentUser={effectiveUserSession} />
-                )}
+            {visiblePage === 'admin' && (
+              <AdminPortal
+                segments={segments}
+                branches={branches}
+                permissions={permissions}
+                approvalConfigs={approvalConfigs}
+                reminderSchedules={reminderSchedules}
+                scheduledReports={scheduledReports}
+                insurers={insurers}
+                taxonomies={taxonomies}
+                mandatoryDocRules={mandatoryDocRules}
+                holidayCalendars={holidayCalendars}
+                systemParameters={systemParameters}
+                allUsers={allUsersList}
+                currentUser={effectiveUserSession}
+                onSaveSegment={handleSaveSegment}
+                onToggleSegmentStatus={handleToggleSegmentStatus}
+                onSavePermissionsBatch={handleSavePermissionsBatch}
+                onSaveUser={handleSaveUser}
+                onToggleUserStatus={handleToggleUserStatus}
+                onSaveBranch={handleSaveBranch}
+                onSaveApprovalConfig={handleSaveApprovalConfig}
+                onSaveReminderSchedule={handleSaveReminderSchedule}
+                onSaveParameter={handleSaveParameter}
+                onSaveInsurer={handleSaveInsurer}
+                onSaveTaxonomy={handleSaveTaxonomy}
+                onSaveMandatoryDocRule={handleSaveMandatoryDocRule}
+                onDeleteMandatoryDocRule={handleDeleteMandatoryDocRule}
+                onDeleteAllMandatoryDocRules={handleDeleteAllMandatoryDocRules}
+                onSaveHoliday={handleSaveHoliday}
+                onDeleteHoliday={handleDeleteHoliday}
+              />
+            )}
 
-                {visiblePage === 'notifications' && (
-                  <NotificationManager
-                    notifications={notifications}
-                    currentUser={effectiveUserSession}
-                    onTriggerScan={handleScanExceptions}
-                    onResend={handleResendNotification}
-                    onRefresh={loadData}
-                  />
-                )}
+            {visiblePage === 'audit' && (
+              <AuditTrailViewer auditLogs={auditLogs} currentUser={effectiveUserSession} />
+            )}
 
-                {visiblePage === 'cbs-sim' && (
-                  <CbsSimulator
-                    customers={cbsCustomers}
-                    facilities={cbsFacilities}
-                    collaterals={cbsCollaterals}
-                    syncLogs={cbsSyncLogs}
-                    onSyncEntity={handleSyncEntity}
-                    onSyncAll={handleSyncAll}
-                    onSaveCustomer={handleSaveCbsCustomer}
-                    onSaveFacility={handleSaveCbsFacility}
-                    onSaveCollateral={handleSaveCbsCollateral}
-                  />
-                )}
+            {visiblePage === 'notifications' && (
+              <NotificationManager
+                notifications={notifications}
+                currentUser={effectiveUserSession}
+                onTriggerScan={handleScanExceptions}
+                onResend={handleResendNotification}
+                onRefresh={loadData}
+              />
+            )}
+
+            {visiblePage === 'cbs-sim' && (
+              <CbsSimulator
+                customers={cbsCustomers}
+                facilities={cbsFacilities}
+                collaterals={cbsCollaterals}
+                syncLogs={cbsSyncLogs}
+                branches={branches}
+                segments={segments}
+                currentUser={effectiveUserSession}
+                onSyncEntity={handleSyncEntity}
+                onSyncAll={handleSyncAll}
+                onSaveCustomer={handleSaveCbsCustomer}
+                onSaveFacility={handleSaveCbsFacility}
+                onSaveCollateral={handleSaveCbsCollateral}
+              />
+            )}
           </div>
         </main>
       </div>

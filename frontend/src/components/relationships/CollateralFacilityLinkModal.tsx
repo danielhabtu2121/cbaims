@@ -114,9 +114,9 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
   const [reinstateOrder, setReinstateOrder] = useState<number>(1);
   const [changeReason, setChangeReason] = useState<string>('');
 
-  // Link-level Charge Priority & Degree Structure (1st vs 2nd Degree)
+  // Link-level Charge Rank (1st Degree taken by Dashen Bank vs 2nd Degree taken by another bank; secondary always means external)
   const [collateralRank, setCollateralRank] = useState<'1st' | '2nd'>('1st');
-  const [isFirstDegreeInternal, setIsFirstDegreeInternal] = useState<boolean>(true);
+  const isFirstDegreeInternal = false;
   const [firstDegreeCollateralId, setFirstDegreeCollateralId] = useState<string>('');
   const [firstDegreeHolderName, setFirstDegreeHolderName] = useState<string>('');
   const [firstDegreeFacilityRef, setFirstDegreeFacilityRef] = useState<string>('');
@@ -137,9 +137,9 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
   const [inlineDocUploading, setInlineDocUploading] = useState<boolean>(false);
   const [docRefreshTick, setDocRefreshTick] = useState<number>(0);
 
-  // Guided 8-Step Wizard State (defaults to 'full' single-screen mode for streamlined linking)
+  // Guided 8-Step Wizard State
   const [wizardStep, setWizardStep] = useState<number>(1);
-  const [wizardViewMode, setWizardViewMode] = useState<'guided' | 'full'>('full');
+  const [wizardViewMode, setWizardViewMode] = useState<'guided' | 'full'>('guided');
   const wizardContainerRef = useRef<HTMLDivElement>(null);
   const allocationFormRef = useRef<HTMLDivElement>(null);
   const [isCandidateListCollapsed, setIsCandidateListCollapsed] = useState<boolean>(false);
@@ -156,17 +156,7 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
 
   // Load masters on open
   useEffect(() => {
-    if (!isOpen) {
-      setSelectedLoanAccountId('');
-      setSelectedCollateralId('');
-      setSelectedCustomerId('');
-      setAllocatedAmount(0);
-      setFacilitySearchQuery('');
-      setCollateralSearchQuery('');
-      setValidationResult(null);
-      setErrorMsg(null);
-      return;
-    }
+    if (!isOpen) return;
 
     let mounted = true;
     setLoadingInitial(true);
@@ -174,14 +164,6 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
     setEligibleBackendFacilities([]);
     setCandidateFacilities([]);
     setCandidateCollaterals([]);
-    setSelectedLoanAccountId('');
-    setSelectedCollateralId('');
-    setSelectedCustomerId('');
-    setAllocatedAmount(0);
-    setFacilitySearchQuery('');
-    setCollateralSearchQuery('');
-    setValidationResult(null);
-    setFacilityScope('all_bank');
     setWizardStep(1);
 
     Promise.all([
@@ -229,7 +211,6 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
             setCollateralRank((existingLink.collateralRank as any) || '1st');
           }
           if (existingLink.collateralRank === '2nd') {
-            setIsFirstDegreeInternal(existingLink.isFirstDegreeInternal !== false);
             setFirstDegreeCollateralId(existingLink.firstDegreeCollateralId || '');
             setFirstDegreeHolderName(existingLink.firstDegreeHolderName || '');
             setFirstDegreeFacilityRef(existingLink.firstDegreeFacilityRef || '');
@@ -249,7 +230,6 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
             if (c.customerId) setSelectedCustomerId(c.customerId);
             if (c.collateralRank === '2nd') {
               setCollateralRank('2nd');
-              setIsFirstDegreeInternal(c.isFirstDegreeInternal !== false);
               setFirstDegreeCollateralId(c.firstDegreeCollateralId || '');
               setFirstDegreeHolderName(c.firstDegreeHolderName || '');
               setFirstDegreeFacilityRef(c.firstDegreeFacilityRef || '');
@@ -786,7 +766,6 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
     const fullCol = collaterals.find((c) => c.id === candId || c.code === candId);
     if (fullCol?.collateralRank === '2nd') {
       setCollateralRank('2nd');
-      setIsFirstDegreeInternal(fullCol.isFirstDegreeInternal !== false);
       setFirstDegreeCollateralId(fullCol.firstDegreeCollateralId || '');
       setFirstDegreeHolderName(fullCol.firstDegreeHolderName || '');
       setFirstDegreeFacilityRef(fullCol.firstDegreeFacilityRef || '');
@@ -893,9 +872,9 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
       relationshipContext: isThirdParty ? 'Third-party' : 'Borrower-owned',
       finalSubmission: false,
       collateralRank,
-      isFirstDegreeInternal: collateralRank === '2nd' ? isFirstDegreeInternal : undefined,
-      firstDegreeCollateralId: (collateralRank === '2nd' && isFirstDegreeInternal) ? firstDegreeCollateralId : undefined,
-      firstDegreeHolderName: (collateralRank === '2nd' && !isFirstDegreeInternal) ? firstDegreeHolderName : (collateralRank === '2nd' ? 'Dashen Bank S.C.' : undefined),
+      isFirstDegreeInternal: collateralRank === '2nd' ? false : undefined,
+      firstDegreeCollateralId: undefined,
+      firstDegreeHolderName: collateralRank === '2nd' ? firstDegreeHolderName : undefined,
       firstDegreeFacilityRef: collateralRank === '2nd' ? firstDegreeFacilityRef : undefined,
       firstDegreeOutstandingBalance: collateralRank === '2nd' ? firstDegreeOutstandingBalance : undefined,
       firstDegreeBalanceAsOfDate: collateralRank === '2nd' ? firstDegreeBalanceAsOfDate : undefined,
@@ -1076,29 +1055,12 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
       return;
     }
     if (collateralRank === '2nd') {
-      if (!isFirstDegreeInternal) {
-        if (!firstDegreeHolderName.trim()) {
-          setErrorMsg('Please specify the External 1st-Degree Holder Name.');
-          return;
-        }
-        if (!firstDegreeFacilityRef.trim()) {
-          setErrorMsg('Please specify the External 1st-Degree Facility Reference.');
-          return;
-        }
-        if (!firstDegreeOutstandingBalance || firstDegreeOutstandingBalance <= 0) {
-          setErrorMsg('External 1st-Degree Outstanding Balance must be greater than zero.');
-          return;
-        }
-        if (!mortgageRegistrationNumber.trim()) {
-          setErrorMsg('Cadastral / Mortgage Registration Number is mandatory for 2nd-degree charges.');
-          return;
-        }
+      if (!firstDegreeHolderName.trim()) {
+        setErrorMsg('Please specify the 1st-Degree Holding Bank / Institution Name.');
+        return;
       }
-      if (isSecondDegreeCeilingExceeded) {
-        const rankCeiling = Math.max(0, netCollateralValue - priorChargeDeduction);
-        setErrorMsg(
-          `Allocation exceeds 2nd-degree capacity ceiling (ETB ${formatEtbNumber(rankCeiling)}) after deducting 1st-degree prior charge exposure (ETB ${formatEtbNumber(priorChargeDeduction)}).`
-        );
+      if (!firstDegreeOutstandingBalance || firstDegreeOutstandingBalance <= 0) {
+        setErrorMsg('1st-Degree Outstanding Balance must be greater than zero.');
         return;
       }
     }
@@ -1130,9 +1092,9 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
       relationshipContext: isThirdParty ? 'Third-party' : 'Borrower-owned',
       finalSubmission: true,
       collateralRank,
-      isFirstDegreeInternal: collateralRank === '2nd' ? isFirstDegreeInternal : undefined,
-      firstDegreeCollateralId: (collateralRank === '2nd' && isFirstDegreeInternal) ? firstDegreeCollateralId : undefined,
-      firstDegreeHolderName: (collateralRank === '2nd' && !isFirstDegreeInternal) ? firstDegreeHolderName : (collateralRank === '2nd' ? 'Dashen Bank S.C.' : undefined),
+      isFirstDegreeInternal: collateralRank === '2nd' ? false : undefined,
+      firstDegreeCollateralId: undefined,
+      firstDegreeHolderName: collateralRank === '2nd' ? firstDegreeHolderName : undefined,
       firstDegreeFacilityRef: collateralRank === '2nd' ? firstDegreeFacilityRef : undefined,
       firstDegreeOutstandingBalance: collateralRank === '2nd' ? firstDegreeOutstandingBalance : undefined,
       firstDegreeBalanceAsOfDate: collateralRank === '2nd' ? firstDegreeBalanceAsOfDate : undefined,
@@ -1382,8 +1344,8 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
                         type="button"
                         onClick={() => setCollateralStatusFilter('ALL')}
                         className={`px-2 py-0.5 rounded font-medium transition-colors ${collateralStatusFilter === 'ALL'
-                            ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs font-bold'
-                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                          ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs font-bold'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
                           }`}
                       >
                         All ({candidateCollaterals.length})
@@ -1392,8 +1354,8 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
                         type="button"
                         onClick={() => setCollateralStatusFilter('ELIGIBLE')}
                         className={`px-2 py-0.5 rounded font-medium transition-colors ${collateralStatusFilter === 'ELIGIBLE'
-                            ? 'bg-emerald-600 text-white shadow-xs font-bold'
-                            : 'text-emerald-700 dark:text-emerald-400 hover:text-emerald-800'
+                          ? 'bg-emerald-600 text-white shadow-xs font-bold'
+                          : 'text-emerald-700 dark:text-emerald-400 hover:text-emerald-800'
                           }`}
                       >
                         Borrower-Owned ({candidateCollaterals.filter((c) => c.eligible && !c.thirdParty).length})
@@ -1402,8 +1364,8 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
                         type="button"
                         onClick={() => setCollateralStatusFilter('REQUIRES_THIRD_PARTY_INFO')}
                         className={`px-2 py-0.5 rounded font-medium transition-colors ${collateralStatusFilter === 'REQUIRES_THIRD_PARTY_INFO'
-                            ? 'bg-amber-600 text-white shadow-xs font-bold'
-                            : 'text-amber-700 dark:text-amber-400 hover:text-amber-800'
+                          ? 'bg-amber-600 text-white shadow-xs font-bold'
+                          : 'text-amber-700 dark:text-amber-400 hover:text-amber-800'
                           }`}
                       >
                         Third-Party ({candidateCollaterals.filter((c) => c.thirdParty || c.candidateStatus === 'REQUIRES_THIRD_PARTY_INFO').length})
@@ -1412,8 +1374,8 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
                         type="button"
                         onClick={() => setCollateralStatusFilter('DUPLICATE')}
                         className={`px-2 py-0.5 rounded font-medium transition-colors ${collateralStatusFilter === 'DUPLICATE'
-                            ? 'bg-slate-700 text-white shadow-xs font-bold'
-                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                          ? 'bg-slate-700 text-white shadow-xs font-bold'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
                           }`}
                       >
                         Already Linked / Ineligible ({candidateCollaterals.filter((c) => c.alreadyLinked || !c.eligible).length})
@@ -1452,14 +1414,11 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
                         className="w-full px-3 py-2 text-xs rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 focus:ring-2 focus:ring-blue-500 text-slate-900 dark:text-white font-medium"
                       >
                         <option value="">-- Quick Dropdown: Select Candidate Collateral ({filteredCandidateCollaterals.length}) --</option>
-                        {filteredCandidateCollaterals.map((cand) => {
-                          const isFullyAllocated = cand.candidateStatus === 'FULLY_ALLOCATED' || Number(cand.availableCapacity || 0) <= 0.01;
-                          return (
-                            <option key={cand.id} value={cand.id} disabled={!cand.eligible}>
-                              {cand.code} — {cand.type || cand.category} | Owner: {cand.legalOwnerNames || cand.customerName} | {isFullyAllocated ? 'FULLY ALLOCATED (0 ETB avail)' : `Avail: ETB ${formatEtbNumber(Number(cand.availableCapacity || 0))}`} {!cand.eligible && !isFullyAllocated ? `(${cand.ineligibilityReason || 'Ineligible'})` : ''}
-                            </option>
-                          );
-                        })}
+                        {filteredCandidateCollaterals.map((cand) => (
+                          <option key={cand.id} value={cand.id} disabled={!cand.eligible}>
+                            {cand.code} — {cand.type || cand.category} | Owner: {cand.legalOwnerNames || cand.customerName} | Avail: ETB {formatEtbNumber(Number(cand.availableCapacity || 0))} {!cand.eligible ? `(${cand.ineligibilityReason || 'Ineligible'})` : ''}
+                          </option>
+                        ))}
                       </select>
                     </div>
 
@@ -1556,10 +1515,10 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
                                 <tr
                                   key={cand.id}
                                   className={`transition-colors ${isSelected
-                                      ? 'bg-blue-50 dark:bg-blue-950/40 border-l-4 border-blue-600'
-                                      : cand.eligible
-                                        ? 'hover:bg-slate-50 dark:hover:bg-slate-800/50 cursor-pointer'
-                                        : 'opacity-70 bg-slate-50/50 dark:bg-slate-900/50'
+                                    ? 'bg-blue-50 dark:bg-blue-950/40 border-l-4 border-blue-600'
+                                    : cand.eligible
+                                      ? 'hover:bg-slate-50 dark:hover:bg-slate-800/50 cursor-pointer'
+                                      : 'opacity-70 bg-slate-50/50 dark:bg-slate-900/50'
                                     }`}
                                   onClick={() => {
                                     if (cand.eligible) handleSelectCollateral(cand.id);
@@ -1583,8 +1542,8 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
                                     <div className="flex items-center gap-1 mt-0.5">
                                       <span
                                         className={`px-1.5 py-0.2 rounded text-[10px] font-bold ${cand.thirdParty
-                                            ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/60 dark:text-amber-300'
-                                            : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-300'
+                                          ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/60 dark:text-amber-300'
+                                          : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-300'
                                           }`}
                                       >
                                         {cand.thirdParty
@@ -1626,10 +1585,10 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
                                       }}
                                       disabled={!cand.eligible}
                                       className={`px-3 py-1 text-xs font-bold rounded-lg transition-colors ${isSelected
-                                          ? 'bg-emerald-600 text-white shadow-xs'
-                                          : cand.eligible
-                                            ? 'bg-blue-600 hover:bg-blue-700 text-white shadow-xs'
-                                            : 'bg-slate-200 dark:bg-slate-800 text-slate-400 cursor-not-allowed'
+                                        ? 'bg-emerald-600 text-white shadow-xs'
+                                        : cand.eligible
+                                          ? 'bg-blue-600 hover:bg-blue-700 text-white shadow-xs'
+                                          : 'bg-slate-200 dark:bg-slate-800 text-slate-400 cursor-not-allowed'
                                         }`}
                                     >
                                       {isSelected ? '✓ Selected' : cand.eligible ? 'Select' : 'Ineligible'}
@@ -1709,8 +1668,8 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
                           </span>
                           <span
                             className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${selectedCollateral.ownerType === 'Third-party-owned'
-                                ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/60 dark:text-amber-300'
-                                : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-300'
+                              ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/60 dark:text-amber-300'
+                              : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-300'
                               }`}
                           >
                             {selectedCollateral.ownerType || 'Borrower-owned'}
@@ -1812,8 +1771,8 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
                               setSelectedLoanAccountId('');
                             }}
                             className={`px-2 py-0.5 rounded font-medium transition-colors ${facilityScope === 'owner_only'
-                                ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs font-bold'
-                                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                              ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs font-bold'
+                              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
                               }`}
                           >
                             Owner's Loans
@@ -1826,8 +1785,8 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
                               setSelectedLoanAccountId('');
                             }}
                             className={`px-2 py-0.5 rounded font-medium transition-colors ${facilityScope === 'all_bank'
-                                ? 'bg-blue-600 text-white shadow-xs font-bold'
-                                : 'text-slate-600 dark:text-slate-400 hover:text-blue-600'
+                              ? 'bg-blue-600 text-white shadow-xs font-bold'
+                              : 'text-slate-600 dark:text-slate-400 hover:text-blue-600'
                               }`}
                           >
                             ★ All Bank Facilities (Third-Party Pledge)
@@ -1840,8 +1799,8 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
                             type="button"
                             onClick={() => setFacilityStatusFilter('ALL')}
                             className={`px-2 py-0.5 rounded font-medium transition-colors ${facilityStatusFilter === 'ALL'
-                                ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs font-bold'
-                                : 'text-slate-600 dark:text-slate-400'
+                              ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs font-bold'
+                              : 'text-slate-600 dark:text-slate-400'
                               }`}
                           >
                             All ({candidateFacilities.length})
@@ -1850,8 +1809,8 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
                             type="button"
                             onClick={() => setFacilityStatusFilter('ELIGIBLE')}
                             className={`px-2 py-0.5 rounded font-medium transition-colors ${facilityStatusFilter === 'ELIGIBLE'
-                                ? 'bg-emerald-600 text-white shadow-xs font-bold'
-                                : 'text-emerald-700 dark:text-emerald-400 hover:text-emerald-800'
+                              ? 'bg-emerald-600 text-white shadow-xs font-bold'
+                              : 'text-emerald-700 dark:text-emerald-400 hover:text-emerald-800'
                               }`}
                           >
                             Eligible ({candidateFacilities.filter((f) => f.candidateStatus === 'ELIGIBLE').length})
@@ -1860,8 +1819,8 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
                             type="button"
                             onClick={() => setFacilityStatusFilter('REQUIRES_THIRD_PARTY_INFO')}
                             className={`px-2 py-0.5 rounded font-medium transition-colors ${facilityStatusFilter === 'REQUIRES_THIRD_PARTY_INFO'
-                                ? 'bg-amber-600 text-white shadow-xs font-bold'
-                                : 'text-amber-700 dark:text-amber-400 hover:text-amber-800'
+                              ? 'bg-amber-600 text-white shadow-xs font-bold'
+                              : 'text-amber-700 dark:text-amber-400 hover:text-amber-800'
                               }`}
                           >
                             Requires 3rd-Party ({candidateFacilities.filter((f) => f.candidateStatus === 'REQUIRES_THIRD_PARTY_INFO').length})
@@ -1870,8 +1829,8 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
                             type="button"
                             onClick={() => setFacilityStatusFilter('DUPLICATE')}
                             className={`px-2 py-0.5 rounded font-medium transition-colors ${facilityStatusFilter === 'DUPLICATE'
-                                ? 'bg-slate-700 text-white shadow-xs font-bold'
-                                : 'text-slate-600 dark:text-slate-400'
+                              ? 'bg-slate-700 text-white shadow-xs font-bold'
+                              : 'text-slate-600 dark:text-slate-400'
                               }`}
                           >
                             Duplicate/Ineligible ({candidateFacilities.filter((f) => f.candidateStatus === 'DUPLICATE' || !f.eligible).length})
@@ -2012,10 +1971,10 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
                                   <tr
                                     key={cand.id}
                                     className={`transition-colors ${isSelected
-                                        ? 'bg-blue-50 dark:bg-blue-950/40 border-l-4 border-blue-600'
-                                        : isEligible
-                                          ? 'hover:bg-slate-50 dark:hover:bg-slate-800/50 cursor-pointer'
-                                          : 'opacity-70 bg-slate-50/50 dark:bg-slate-900/50'
+                                      ? 'bg-blue-50 dark:bg-blue-950/40 border-l-4 border-blue-600'
+                                      : isEligible
+                                        ? 'hover:bg-slate-50 dark:hover:bg-slate-800/50 cursor-pointer'
+                                        : 'opacity-70 bg-slate-50/50 dark:bg-slate-900/50'
                                       }`}
                                     onClick={() => {
                                       if (isEligible) handleSelectFacility(cand.id);
@@ -2104,10 +2063,10 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
                                         }}
                                         disabled={!isEligible}
                                         className={`px-3 py-1 text-xs font-bold rounded-lg transition-colors ${isSelected
-                                            ? 'bg-emerald-600 text-white shadow-xs'
-                                            : isEligible
-                                              ? 'bg-blue-600 hover:bg-blue-700 text-white shadow-xs'
-                                              : 'bg-slate-200 dark:bg-slate-800 text-slate-400 cursor-not-allowed'
+                                          ? 'bg-emerald-600 text-white shadow-xs'
+                                          : isEligible
+                                            ? 'bg-blue-600 hover:bg-blue-700 text-white shadow-xs'
+                                            : 'bg-slate-200 dark:bg-slate-800 text-slate-400 cursor-not-allowed'
                                           }`}
                                       >
                                         {isSelected ? '✓ Selected' : isEligible ? 'Select' : 'Ineligible'}
@@ -2188,10 +2147,10 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
                             type="button"
                             onClick={() => setWizardStep(s.num)}
                             className={`p-1.5 rounded-lg border text-left transition-all ${isActive
-                                ? 'bg-blue-600 text-white border-blue-400 ring-2 ring-blue-400/30 font-bold shadow-xs'
-                                : isPast
-                                  ? 'bg-white/15 text-blue-100 border-white/20 hover:bg-white/25'
-                                  : 'bg-white/5 text-slate-400 border-white/10 hover:bg-white/10'
+                              ? 'bg-blue-600 text-white border-blue-400 ring-2 ring-blue-400/30 font-bold shadow-xs'
+                              : isPast
+                                ? 'bg-white/15 text-blue-100 border-white/20 hover:bg-white/25'
+                                : 'bg-white/5 text-slate-400 border-white/10 hover:bg-white/10'
                               }`}
                           >
                             <div className="flex items-center justify-between">
@@ -2220,8 +2179,8 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
                       {/* Arrangement Classification Banner */}
                       <div
                         className={`p-3 rounded-xl border flex flex-wrap items-center justify-between gap-3 text-xs ${isThirdParty
-                            ? 'bg-amber-50 dark:bg-amber-950/40 border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-200'
-                            : 'bg-emerald-50 dark:bg-emerald-950/30 border-emerald-300 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200'
+                          ? 'bg-amber-50 dark:bg-amber-950/40 border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-200'
+                          : 'bg-emerald-50 dark:bg-emerald-950/30 border-emerald-300 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200'
                           }`}
                       >
                         <div className="flex items-center gap-2.5">
@@ -2241,8 +2200,8 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
                                 : 'Direct Borrower-Owned Security'}
                               <span
                                 className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${isThirdParty
-                                    ? 'bg-amber-200 text-amber-900 dark:bg-amber-800 dark:text-amber-100'
-                                    : 'bg-emerald-200 text-emerald-900 dark:bg-emerald-800 dark:text-emerald-100'
+                                  ? 'bg-amber-200 text-amber-900 dark:bg-amber-800 dark:text-amber-100'
+                                  : 'bg-emerald-200 text-emerald-900 dark:bg-emerald-800 dark:text-emerald-100'
                                   }`}
                               >
                                 {isThirdParty ? 'THIRD-PARTY PLEDGE' : 'BORROWER ASSET'}
@@ -2274,8 +2233,8 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
                             </span>
                             <span
                               className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${isThirdParty
-                                  ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/60 dark:text-amber-200'
-                                  : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-200'
+                                ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/60 dark:text-amber-200'
+                                : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-200'
                                 }`}
                             >
                               {selectedCollateral.ownerType || 'Borrower-owned'}
@@ -2390,8 +2349,8 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
                           Step 2: Security Arrangement (Charge Priority &amp; Collateral Degree)
                         </span>
                         <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${collateralRank === '2nd'
-                            ? 'bg-purple-100 text-purple-900 border-purple-300 dark:bg-purple-900/60 dark:text-purple-200'
-                            : 'bg-blue-100 text-blue-900 border-blue-300 dark:bg-blue-900/60 dark:text-blue-200'
+                          ? 'bg-purple-100 text-purple-900 border-purple-300 dark:bg-purple-900/60 dark:text-purple-200'
+                          : 'bg-blue-100 text-blue-900 border-blue-300 dark:bg-blue-900/60 dark:text-blue-200'
                           }`}>
                           {collateralRank === '2nd' ? 'Subordinate 2nd-Degree' : 'Senior 1st-Degree'}
                         </span>
@@ -2403,8 +2362,8 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
                           type="button"
                           onClick={() => setCollateralRank('1st')}
                           className={`p-3 rounded-xl border text-left transition-all flex items-start gap-2.5 ${collateralRank !== '2nd'
-                              ? 'bg-white dark:bg-slate-800 border-blue-600 ring-2 ring-blue-500/20 shadow-xs'
-                              : 'bg-white/60 dark:bg-slate-850 border-slate-200 dark:border-slate-700 hover:bg-white'
+                            ? 'bg-white dark:bg-slate-800 border-blue-600 ring-2 ring-blue-500/20 shadow-xs'
+                            : 'bg-white/60 dark:bg-slate-850 border-slate-200 dark:border-slate-700 hover:bg-white'
                             }`}
                         >
                           <input
@@ -2424,8 +2383,8 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
                           type="button"
                           onClick={() => setCollateralRank('2nd')}
                           className={`p-3 rounded-xl border text-left transition-all flex items-start gap-2.5 ${collateralRank === '2nd'
-                              ? 'bg-white dark:bg-slate-800 border-purple-600 ring-2 ring-purple-500/20 shadow-xs'
-                              : 'bg-white/60 dark:bg-slate-850 border-slate-200 dark:border-slate-700 hover:bg-white'
+                            ? 'bg-white dark:bg-slate-800 border-purple-600 ring-2 ring-purple-500/20 shadow-xs'
+                            : 'bg-white/60 dark:bg-slate-850 border-slate-200 dark:border-slate-700 hover:bg-white'
                             }`}
                         >
                           <input
@@ -2454,8 +2413,8 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
                         </span>
                         <span
                           className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${isThirdParty
-                              ? 'bg-amber-200 text-amber-900 dark:bg-amber-800 dark:text-amber-100'
-                              : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900 dark:text-emerald-200'
+                            ? 'bg-amber-200 text-amber-900 dark:bg-amber-800 dark:text-amber-100'
+                            : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900 dark:text-emerald-200'
                             }`}
                         >
                           {isThirdParty ? 'THIRD-PARTY PLEDGE' : 'BORROWER-OWNED (N/A)'}
@@ -2544,34 +2503,11 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
                             </div>
                           </div>
 
-                          <div className="p-3 bg-white dark:bg-slate-800 border border-amber-200 dark:border-amber-700 rounded-lg text-xs space-y-2">
-                            <div className="flex items-center justify-between">
-                              <span className="text-amber-900 dark:text-amber-300 font-medium">Upload Third-Party Pledge / Consent Document</span>
-                              <span className="text-[10px] px-2 py-0.5 rounded font-extrabold bg-amber-100 text-amber-800 dark:bg-amber-900/60 dark:text-amber-200">
-                                REQUIRED FOR 3RD-PARTY
-                              </span>
-                            </div>
-                            <div className="flex flex-wrap items-center gap-2">
-                              <input
-                                type="text"
-                                value={inlineDocType === 'Title Deed / Ownership Certificate' ? 'Third-Party Pledge Agreement' : inlineDocType}
-                                onChange={(e) => setInlineDocType(e.target.value)}
-                                placeholder="e.g. Third-Party Pledge Agreement / Consent Letter"
-                                className="px-2.5 py-1.5 rounded-lg border border-amber-300 bg-white dark:bg-slate-900 text-xs flex-1 min-w-[200px]"
-                              />
-                              <label className="px-3 py-1.5 rounded-lg bg-[#1F4E7A] hover:bg-[#163A5C] text-white font-semibold cursor-pointer">
-                                {inlineDocUploading ? 'Uploading...' : 'Upload Pledge Document'}
-                                <input
-                                  type="file"
-                                  className="hidden"
-                                  disabled={inlineDocUploading}
-                                  onChange={(e) => {
-                                    const f = e.target.files?.[0];
-                                    if (f) handleInlineDocUpload(f);
-                                  }}
-                                />
-                              </label>
-                            </div>
+                          <div className="p-3 bg-white dark:bg-slate-800 border border-amber-200 dark:border-amber-700 rounded-lg text-xs flex items-center justify-between">
+                            <span className="text-amber-900 dark:text-amber-300 font-medium">Single Master Collateral Record Pledged as Third-Party Security</span>
+                            <span className="text-[10px] px-2 py-0.5 rounded font-extrabold bg-amber-100 text-amber-800 dark:bg-amber-900/60 dark:text-amber-200">
+                              NO DUPLICATE ASSET CREATED
+                            </span>
                           </div>
                         </div>
                       )}
@@ -2588,122 +2524,121 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
                         </span>
                         <span
                           className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${collateralRank === '2nd'
-                              ? 'bg-purple-200 text-purple-900 dark:bg-purple-800 dark:text-purple-100'
-                              : 'bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200'
+                            ? 'bg-purple-200 text-purple-900 dark:bg-purple-800 dark:text-purple-100'
+                            : 'bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200'
                             }`}
                         >
-                          {collateralRank === '2nd' ? '2ND-DEGREE CHARGE' : '1ST-DEGREE (N/A)'}
+                          {collateralRank === '2nd' ? '2ND-DEGREE (SECONDARY)' : '1ST-DEGREE (DASHEN BANK)'}
                         </span>
                       </div>
 
                       {collateralRank !== '2nd' ? (
                         <div className="p-3 bg-white dark:bg-slate-800 rounded-lg border border-blue-200 dark:border-blue-800 text-xs text-slate-700 dark:text-slate-300 flex items-center gap-2">
                           <CheckCircle className="w-4 h-4 text-blue-600 shrink-0" />
-                          <span>Senior 1st-Degree Security: Dashen Bank holds senior first-ranking charge over this collateral. No senior charge deductions apply.</span>
+                          <span>First-Degree Security: Collateral is taken first by Dashen Bank.</span>
                         </div>
                       ) : (
                         <div className="space-y-3 text-xs">
                           <div className="pb-1.5 border-b border-purple-100 dark:border-purple-800">
                             <span className="text-[11px] font-bold text-purple-900 dark:text-purple-300 uppercase tracking-wide">
-                              Existing 1st-Degree Institution / Prior Claim Details
+                              1st-Degree External Bank Information (Dashen Bank is Secondary)
                             </span>
                           </div>
-
-                            <div className="space-y-2.5">
-                              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                                <div>
-                                  <label className="block text-[10px] font-semibold text-slate-700 dark:text-slate-300 mb-0.5">
-                                    1st-Degree Holder Name *
-                                  </label>
-                                  <input
-                                    type="text"
-                                    placeholder="e.g. External Financial Institution"
-                                    value={firstDegreeHolderName}
-                                    onChange={(e) => setFirstDegreeHolderName(e.target.value)}
-                                    className="w-full p-1.5 border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white"
-                                  />
-                                </div>
-                                <div>
-                                  <label className="block text-[10px] font-semibold text-slate-700 dark:text-slate-300 mb-0.5">
-                                    Facility Reference *
-                                  </label>
-                                  <input
-                                    type="text"
-                                    placeholder="e.g. EXT-LN-2024-001"
-                                    value={firstDegreeFacilityRef}
-                                    onChange={(e) => setFirstDegreeFacilityRef(e.target.value)}
-                                    className="w-full p-1.5 border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white font-mono"
-                                  />
-                                </div>
-                                <div>
-                                  <label className="block text-[10px] font-semibold text-slate-700 dark:text-slate-300 mb-0.5">
-                                    1st-Degree Outstanding Balance (ETB) *
-                                  </label>
-                                  <AmountInput
-                                    value={firstDegreeOutstandingBalance}
-                                    onChange={(val) => setFirstDegreeOutstandingBalance(val)}
-                                    placeholder="Enter amount"
-                                    required
-                                    className="py-1 px-2 text-xs"
-                                  />
-                                </div>
-                              </div>
-
-                              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                                <div>
-                                  <label className="block text-[10px] font-semibold text-slate-700 dark:text-slate-300 mb-0.5">
-                                    Cadastral / Mortgage Reg No *
-                                  </label>
-                                  <input
-                                    type="text"
-                                    placeholder="e.g. CAD-MORT-88192"
-                                    value={mortgageRegistrationNumber}
-                                    onChange={(e) => setMortgageRegistrationNumber(e.target.value)}
-                                    className="w-full p-1.5 border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white font-mono"
-                                  />
-                                </div>
-                                <div>
-                                  <label className="block text-[10px] font-semibold text-slate-700 dark:text-slate-300 mb-0.5">
-                                    Registered Mortgage Amount (ETB)
-                                  </label>
-                                  <AmountInput
-                                    value={registeredMortgageAmount}
-                                    onChange={(val) => setRegisteredMortgageAmount(val)}
-                                    placeholder="Enter amount"
-                                    className="py-1 px-2 text-xs"
-                                  />
-                                </div>
-                                <div>
-                                  <label className="block text-[10px] font-semibold text-slate-700 dark:text-slate-300 mb-0.5">
-                                    Balance As-Of Date
-                                  </label>
-                                  <input
-                                    type="date"
-                                    value={firstDegreeBalanceAsOfDate}
-                                    onChange={(e) => setFirstDegreeBalanceAsOfDate(e.target.value)}
-                                    className="w-full p-1.5 border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white"
-                                  />
-                                </div>
-                              </div>
-
-                              <div className="flex items-center gap-2 pt-1">
-                                <input
-                                  type="checkbox"
-                                  id="modalBankNotedStep"
-                                  checked={bankNotedAsSecondMortgagee}
-                                  onChange={(e) => setBankNotedAsSecondMortgagee(e.target.checked)}
-                                  className="rounded text-indigo-600"
-                                />
-                                <label htmlFor="modalBankNotedStep" className="text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
-                                  Bank officially noted as Second Mortgagee on Cadastral Registry
+                          <div className="space-y-2.5">
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                              <div>
+                                <label className="block text-[10px] font-semibold text-slate-700 dark:text-slate-300 mb-0.5">
+                                  1st-Degree Holding Bank Name *
                                 </label>
+                                <input
+                                  type="text"
+                                  placeholder="e.g. Another Financial Institution"
+                                  value={firstDegreeHolderName}
+                                  onChange={(e) => setFirstDegreeHolderName(e.target.value)}
+                                  className="w-full p-1.5 border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-[10px] font-semibold text-slate-700 dark:text-slate-300 mb-0.5">
+                                  Facility Reference
+                                </label>
+                                <input
+                                  type="text"
+                                  placeholder="e.g. EXT-LN-2024-001"
+                                  value={firstDegreeFacilityRef}
+                                  onChange={(e) => setFirstDegreeFacilityRef(e.target.value)}
+                                  className="w-full p-1.5 border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white font-mono"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-[10px] font-semibold text-slate-700 dark:text-slate-300 mb-0.5">
+                                  1st-Degree Outstanding Balance (ETB) *
+                                </label>
+                                <AmountInput
+                                  value={firstDegreeOutstandingBalance}
+                                  onChange={(val) => setFirstDegreeOutstandingBalance(val)}
+                                  placeholder="Enter amount"
+                                  required
+                                  className="py-1 px-2 text-xs"
+                                />
                               </div>
                             </div>
 
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                              <div>
+                                <label className="block text-[10px] font-semibold text-slate-700 dark:text-slate-300 mb-0.5">
+                                  Cadastral / Mortgage Reg No
+                                </label>
+                                <input
+                                  type="text"
+                                  placeholder="e.g. CAD-MORT-88192"
+                                  value={mortgageRegistrationNumber}
+                                  onChange={(e) => setMortgageRegistrationNumber(e.target.value)}
+                                  className="w-full p-1.5 border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white font-mono"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-[10px] font-semibold text-slate-700 dark:text-slate-300 mb-0.5">
+                                  Registered Mortgage Amount (ETB)
+                                </label>
+                                <AmountInput
+                                  value={registeredMortgageAmount}
+                                  onChange={(val) => setRegisteredMortgageAmount(val)}
+                                  placeholder="Enter amount"
+                                  className="py-1 px-2 text-xs"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-[10px] font-semibold text-slate-700 dark:text-slate-300 mb-0.5">
+                                  Balance As-Of Date
+                                </label>
+                                <input
+                                  type="date"
+                                  value={firstDegreeBalanceAsOfDate}
+                                  onChange={(e) => setFirstDegreeBalanceAsOfDate(e.target.value)}
+                                  className="w-full p-1.5 border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white"
+                                />
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-2 pt-1">
+                              <input
+                                type="checkbox"
+                                id="modalBankNotedStep"
+                                checked={bankNotedAsSecondMortgagee}
+                                onChange={(e) => setBankNotedAsSecondMortgagee(e.target.checked)}
+                                className="rounded text-indigo-600"
+                              />
+                              <label htmlFor="modalBankNotedStep" className="text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+                                Bank officially noted as Second Mortgagee on Cadastral Registry
+                              </label>
+                            </div>
+                          </div>
+
                           {/* Rule 2.5 Ceiling Banner */}
                           <div className={`p-2.5 rounded-lg border text-xs ${isSecondDegreeCeilingExceeded
-                              ? 'bg-amber-50 dark:bg-amber-950/40 border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-200'
-                              : 'bg-purple-50 dark:bg-purple-950/40 border-purple-200 dark:border-purple-800 text-purple-900 dark:text-purple-200'
+                            ? 'bg-amber-50 dark:bg-amber-950/40 border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-200'
+                            : 'bg-purple-50 dark:bg-purple-950/40 border-purple-200 dark:border-purple-800 text-purple-900 dark:text-purple-200'
                             }`}>
                             <div className="flex items-center justify-between font-bold pb-1 border-b border-black/10">
                               <span>Rule 2.5: 2nd-Degree Available Security Assessment</span>
@@ -2885,10 +2820,10 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
                               <div className="w-full bg-slate-200 dark:bg-slate-700 h-1.5 rounded-full overflow-hidden">
                                 <div
                                   className={`h-full transition-all duration-300 ${collateralAllocationPct > 100
-                                      ? 'bg-red-600'
-                                      : collateralAllocationPct > 80
-                                        ? 'bg-amber-500'
-                                        : 'bg-blue-600'
+                                    ? 'bg-red-600'
+                                    : collateralAllocationPct > 80
+                                      ? 'bg-amber-500'
+                                      : 'bg-blue-600'
                                     }`}
                                   style={{ width: `${Math.min(100, collateralAllocationPct)}%` }}
                                 />
@@ -2904,8 +2839,8 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
                                 <span className="text-slate-500 font-medium">Loan Coverage:</span>
                                 <strong
                                   className={`font-mono ${totalFacilityCoveragePct >= 100
-                                      ? 'text-emerald-700 dark:text-emerald-400'
-                                      : 'text-amber-600'
+                                    ? 'text-emerald-700 dark:text-emerald-400'
+                                    : 'text-amber-600'
                                     }`}
                                 >
                                   {totalFacilityCoveragePct.toFixed(1)}% of Balance
@@ -2914,8 +2849,8 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
                               <div className="w-full bg-slate-200 dark:bg-slate-700 h-1.5 rounded-full overflow-hidden">
                                 <div
                                   className={`h-full transition-all duration-300 ${totalFacilityCoveragePct >= 100
-                                      ? 'bg-emerald-500'
-                                      : 'bg-amber-500'
+                                    ? 'bg-emerald-500'
+                                    : 'bg-amber-500'
                                     }`}
                                   style={{ width: `${Math.min(100, totalFacilityCoveragePct)}%` }}
                                 />
@@ -3098,8 +3033,8 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
                                   </td>
                                   <td className="p-2.5 text-center">
                                     <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${pledgeAgreementRef
-                                        ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-300'
-                                        : 'bg-amber-100 text-amber-800 dark:bg-amber-900/50 dark:text-amber-300'
+                                      ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-300'
+                                      : 'bg-amber-100 text-amber-800 dark:bg-amber-900/50 dark:text-amber-300'
                                       }`}>
                                       {pledgeAgreementRef ? '✓ Documented' : 'Pending in Step 3'}
                                     </span>
@@ -3182,10 +3117,10 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
                         <div className="flex items-center gap-2">
                           <span
                             className={`text-xs font-bold px-3 py-1 rounded-full flex items-center gap-1.5 ${validationResult.overallDecision === 'CAN_PROCEED' || validationResult.canProceed
-                                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800'
-                                : validationResult.overallDecision === 'REQUIRES_CORRECTION'
-                                  ? 'bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800'
-                                  : 'bg-red-50 text-red-700 border border-red-200 dark:bg-red-950/40 dark:text-red-300 dark:border-red-800'
+                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800'
+                              : validationResult.overallDecision === 'REQUIRES_CORRECTION'
+                                ? 'bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800'
+                                : 'bg-red-50 text-red-700 border border-red-200 dark:bg-red-950/40 dark:text-red-300 dark:border-red-800'
                               }`}
                           >
                             {validationResult.overallDecision === 'CAN_PROCEED' || validationResult.canProceed ? (
@@ -3208,8 +3143,8 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
                       {validationResult.summaryMessage && (
                         <div
                           className={`p-2.5 rounded-lg text-xs font-medium flex items-center gap-2 ${validationResult.canProceed
-                              ? 'bg-emerald-50/60 text-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-300'
-                              : 'bg-red-50/60 text-red-800 dark:bg-red-950/30 dark:text-red-300'
+                            ? 'bg-emerald-50/60 text-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-300'
+                            : 'bg-red-50/60 text-red-800 dark:bg-red-950/30 dark:text-red-300'
                             }`}
                         >
                           <Info className="w-4 h-4 shrink-0" />
@@ -3225,10 +3160,10 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
                             <div
                               key={i}
                               className={`p-2.5 rounded-lg text-xs flex flex-wrap items-center justify-between gap-2 ${c.passed
-                                  ? 'bg-emerald-50/40 dark:bg-emerald-950/20 text-emerald-800 dark:text-emerald-300 border border-emerald-100 dark:border-emerald-900/40'
-                                  : severity === 'HARD_STOP'
-                                    ? 'bg-red-50/70 dark:bg-red-950/40 text-red-900 dark:text-red-200 border border-red-200 dark:border-red-900/60'
-                                    : 'bg-amber-50/70 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200 border border-amber-200 dark:border-amber-900/60'
+                                ? 'bg-emerald-50/40 dark:bg-emerald-950/20 text-emerald-800 dark:text-emerald-300 border border-emerald-100 dark:border-emerald-900/40'
+                                : severity === 'HARD_STOP'
+                                  ? 'bg-red-50/70 dark:bg-red-950/40 text-red-900 dark:text-red-200 border border-red-200 dark:border-red-900/60'
+                                  : 'bg-amber-50/70 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200 border border-amber-200 dark:border-amber-900/60'
                                 }`}
                             >
                               <div className="flex items-center gap-2.5">
@@ -3248,10 +3183,10 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
                               <div className="flex items-center gap-2 shrink-0">
                                 <span
                                   className={`text-[10px] px-2 py-0.5 rounded-full font-extrabold uppercase ${severity === 'HARD_STOP'
-                                      ? 'bg-red-200 text-red-900 dark:bg-red-900 dark:text-red-100'
-                                      : severity === 'WARNING'
-                                        ? 'bg-amber-200 text-amber-900 dark:bg-amber-900 dark:text-amber-100'
-                                        : 'bg-blue-100 text-blue-900 dark:bg-blue-900 dark:text-blue-100'
+                                    ? 'bg-red-200 text-red-900 dark:bg-red-900 dark:text-red-100'
+                                    : severity === 'WARNING'
+                                      ? 'bg-amber-200 text-amber-900 dark:bg-amber-900 dark:text-amber-100'
+                                      : 'bg-blue-100 text-blue-900 dark:bg-blue-900 dark:text-blue-100'
                                     }`}
                                 >
                                   {severity === 'HARD_STOP' ? 'HARD STOP' : severity}
@@ -3391,7 +3326,7 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
                               {collateralRank === '2nd' ? '2nd-Degree (Subordinate)' : '1st-Degree (Senior)'}
                             </strong>
                             <span className="text-[10px] text-slate-400">
-                              {collateralRank === '2nd' ? (isFirstDegreeInternal ? 'Internal Senior Debt' : 'External Senior Debt') : 'Primary Charge'}
+                              {collateralRank === '2nd' ? 'Secondary (External 1st Degree)' : 'Primary Charge (Dashen Bank)'}
                             </span>
                           </div>
 

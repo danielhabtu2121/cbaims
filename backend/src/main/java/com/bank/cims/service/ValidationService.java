@@ -522,23 +522,9 @@ public class ValidationService {
                 if (isSecondDegree) {
                     if (cIsSecondDegree) {
                         throw new IllegalArgumentException("A second-degree charge already exists for this property asset: " + c.getCode() + " (" + matchedIdentifier + ").");
-                    } else {
-                        // c is 1st degree. If internal 1st degree, check that this 2nd degree links to c
-                        if (collateral.isFirstDegreeInternal()) {
-                            String parentRef = collateral.getFirstDegreeCollateralId();
-                            boolean matchesParent = parentRef != null && (parentRef.equalsIgnoreCase(c.getId()) || (c.getCode() != null && parentRef.equalsIgnoreCase(c.getCode())));
-                            if (!matchesParent) {
-                                throw new IllegalArgumentException("Collateral with " + matchedIdentifier + " is registered under primary charge " + c.getCode()
-                                        + ". Second-degree charge must reference this primary charge as firstDegreeCollateralId.");
-                            }
-                            // Legitimate link to 1st degree parent charge!
-                            continue;
-                        } else {
-                            // External 1st degree declared, but CIMS has an internal 1st degree on file
-                            throw new IllegalArgumentException("Property with " + matchedIdentifier + " is already registered under Bank primary charge " + c.getCode()
-                                    + ". Cannot register as external first-degree charge.");
-                        }
                     }
+                    // 2nd degree can legally share property identifier with an existing 1st-degree record (secondary means external)
+                    continue;
                 } else {
                     // Current collateral is 1st degree (or unranked)
                     if (!cIsSecondDegree) {
@@ -552,11 +538,8 @@ public class ValidationService {
             // Check Registration Number
             if (collateral.getRegistrationNumber() != null && !collateral.getRegistrationNumber().isBlank()
                     && collateral.getRegistrationNumber().equalsIgnoreCase(c.getRegistrationNumber())) {
-                if (isSecondDegree && !cIsSecondDegree && collateral.isFirstDegreeInternal()) {
-                    String parentRef = collateral.getFirstDegreeCollateralId();
-                    if (parentRef != null && (parentRef.equalsIgnoreCase(c.getId()) || (c.getCode() != null && parentRef.equalsIgnoreCase(c.getCode())))) {
-                        continue;
-                    }
+                if (isSecondDegree && !cIsSecondDegree) {
+                    continue;
                 }
                 throw new IllegalArgumentException("Collateral with Registration/VIN Number '" + collateral.getRegistrationNumber() + "' already exists.");
             }
@@ -564,11 +547,8 @@ public class ValidationService {
             // Check Vehicle Plate
             if (collateral.getVehiclePlateNumber() != null && !collateral.getVehiclePlateNumber().isBlank()
                     && collateral.getVehiclePlateNumber().equalsIgnoreCase(c.getVehiclePlateNumber())) {
-                if (isSecondDegree && !cIsSecondDegree && collateral.isFirstDegreeInternal()) {
-                    String parentRef = collateral.getFirstDegreeCollateralId();
-                    if (parentRef != null && (parentRef.equalsIgnoreCase(c.getId()) || (c.getCode() != null && parentRef.equalsIgnoreCase(c.getCode())))) {
-                        continue;
-                    }
+                if (isSecondDegree && !cIsSecondDegree) {
+                    continue;
                 }
                 throw new IllegalArgumentException("Collateral with Vehicle Plate Number '" + collateral.getVehiclePlateNumber() + "' already exists.");
             }
@@ -576,11 +556,8 @@ public class ValidationService {
             // Check Vehicle Chassis
             if (collateral.getVehicleChassisNumber() != null && !collateral.getVehicleChassisNumber().isBlank()
                     && collateral.getVehicleChassisNumber().equalsIgnoreCase(c.getVehicleChassisNumber())) {
-                if (isSecondDegree && !cIsSecondDegree && collateral.isFirstDegreeInternal()) {
-                    String parentRef = collateral.getFirstDegreeCollateralId();
-                    if (parentRef != null && (parentRef.equalsIgnoreCase(c.getId()) || (c.getCode() != null && parentRef.equalsIgnoreCase(c.getCode())))) {
-                        continue;
-                    }
+                if (isSecondDegree && !cIsSecondDegree) {
+                    continue;
                 }
                 throw new IllegalArgumentException("Collateral with Chassis Number '" + collateral.getVehicleChassisNumber() + "' already exists.");
             }
@@ -1024,11 +1001,6 @@ public class ValidationService {
         if (d == null || collateral == null) return false;
         if (same(collateral.getId(), d.getCollateralId()) || same(collateral.getCode(), d.getCollateralId())) return true;
         if (same(collateral.getId(), d.getEntityId()) || same(collateral.getCode(), d.getEntityId())) return true;
-        if (collateral.isFirstDegreeInternal() && collateral.getFirstDegreeCollateralId() != null) {
-            if (same(collateral.getFirstDegreeCollateralId(), d.getCollateralId()) || same(collateral.getFirstDegreeCollateralId(), d.getEntityId())) {
-                return true;
-            }
-        }
         return false;
     }
 
@@ -1184,24 +1156,44 @@ public class ValidationService {
         String cat = (c.getCategory() == null ? "" : c.getCategory()).toLowerCase().trim();
         String typ = (c.getType() == null ? "" : c.getType()).toLowerCase().trim();
 
-        boolean isCatImmovable = cat.contains("immovable") || cat.contains("real") || cat.contains("building") || cat.contains("land") ||
-                                 typ.contains("immovable") || typ.contains("building") || typ.contains("real") || typ.contains("land");
-        boolean isCatMovable = !isCatImmovable && (cat.contains("movable") || cat.contains("vehicle") || cat.contains("machin") ||
-                               typ.contains("movable") || typ.contains("vehicle") || typ.contains("machin") || cat.contains("business mortgage"));
-        boolean isCatGuarantee = cat.contains("guarantee") || typ.contains("guarantee");
+        boolean isCatBusinessMortgage = cat.contains("business mortgage") || typ.contains("business mortgage");
+        boolean isCatFinancial = !isCatBusinessMortgage && (cat.contains("financial") || typ.contains("financial") || typ.contains("share") || typ.contains("treasury") || typ.contains("deposit") || typ.contains("bill of exchange"));
+        boolean isCatAgricultural = !isCatBusinessMortgage && !isCatFinancial && (cat.contains("agricultural") || cat.contains("livestock") || cat.contains("farm") || cat.contains("warehouse") || cat.contains("intellectual property") || typ.contains("livestock") || typ.contains("farm") || typ.contains("warehouse") || typ.contains("coffee washing") || typ.contains("intellectual property"));
+        boolean isCatGuarantee = !isCatBusinessMortgage && !isCatFinancial && !isCatAgricultural && (cat.contains("guarantee") || typ.contains("guarantee"));
+        boolean isCatImmovable = !isCatBusinessMortgage && !isCatFinancial && !isCatAgricultural && !isCatGuarantee && (
+                cat.contains("immovable") || cat.contains("real") || cat.contains("building") || cat.contains("land") ||
+                typ.contains("immovable") || typ.contains("building") || typ.contains("real") || typ.contains("land"));
+        boolean isCatMovable = !isCatImmovable && !isCatBusinessMortgage && !isCatFinancial && !isCatAgricultural && !isCatGuarantee && (
+                cat.contains("movable") || cat.contains("vehicle") || cat.contains("machin") || cat.contains("equipment") ||
+                typ.contains("movable") || typ.contains("vehicle") || typ.contains("machin") || typ.contains("equipment"));
 
-        if (ruleCategory == null || ruleCategory.isBlank() 
-                || "All".equalsIgnoreCase(ruleCategory.trim()) 
+        if (ruleCategory == null || ruleCategory.isBlank()
+                || "All".equalsIgnoreCase(ruleCategory.trim())
                 || "All Categories".equalsIgnoreCase(ruleCategory.trim())
                 || ruleCategory.toLowerCase().trim().startsWith("all")) {
             return true;
         }
 
         String x = ruleCategory.toLowerCase().trim();
-        boolean isRuleImmovable = x.contains("immovable") || x.contains("real") || x.contains("building") || x.contains("land");
-        boolean isRuleMovable = !isRuleImmovable && (x.contains("movable") || x.contains("vehicle") || x.contains("machin") || x.contains("business mortgage"));
-        boolean isRuleGuarantee = x.contains("guarantee");
+        boolean isRuleBusinessMortgage = x.contains("business mortgage");
+        boolean isRuleFinancial = !isRuleBusinessMortgage && x.contains("financial");
+        boolean isRuleGuarantee = !isRuleBusinessMortgage && !isRuleFinancial && x.contains("guarantee");
+        boolean isRuleAgricultural = !isRuleBusinessMortgage && !isRuleFinancial && !isRuleGuarantee && (x.contains("agricultural") || x.contains("livestock") || x.contains("farm") || x.contains("warehouse") || x.contains("other"));
+        boolean isRuleImmovable = !isRuleBusinessMortgage && !isRuleFinancial && !isRuleGuarantee && !isRuleAgricultural && (x.contains("immovable") || x.contains("real") || x.contains("building") || x.contains("land"));
+        boolean isRuleMovable = !isRuleImmovable && !isRuleBusinessMortgage && !isRuleFinancial && !isRuleGuarantee && !isRuleAgricultural && (x.contains("movable") || x.contains("vehicle") || x.contains("machin") || x.contains("equipment"));
 
+        if (isRuleBusinessMortgage) {
+            return isCatBusinessMortgage;
+        }
+        if (isCatBusinessMortgage) {
+            return false;
+        }
+        if (isRuleFinancial) {
+            return isCatFinancial;
+        }
+        if (isCatFinancial) {
+            return false;
+        }
         if (isRuleImmovable) {
             if (!isCatImmovable) return false;
             if (x.contains("under construction") || x.contains("construction in progress")) {
@@ -1223,8 +1215,8 @@ public class ValidationService {
         if (isRuleGuarantee) {
             return isCatGuarantee;
         }
-        if (x.contains("agricultural") || x.contains("livestock") || x.contains("farm") || x.contains("warehouse") || x.contains("other")) {
-            return cat.contains("agricultural") || cat.contains("other") || cat.contains("livestock") || cat.contains("farm") || cat.contains(x) ||
+        if (isRuleAgricultural) {
+            return isCatAgricultural || cat.contains("agricultural") || cat.contains("other") || cat.contains("livestock") || cat.contains("farm") || cat.contains(x) ||
                    typ.contains("agricultural") || typ.contains("other") || typ.contains("livestock") || typ.contains("farm");
         }
         return same(ruleCategory, c.getCategory()) || same(ruleCategory, c.getType());
@@ -1368,9 +1360,10 @@ public class ValidationService {
         // 1b. Strict category isolation: Immovable assets must NEVER require Movable documents, and Movable assets must NEVER require Immovable documents
         String cat = (collateral.getCategory() == null ? "" : collateral.getCategory()).toLowerCase().trim();
         String typ = (collateral.getType() == null ? "" : collateral.getType()).toLowerCase().trim();
-        boolean isCatImmovable = cat.contains("immovable") || cat.contains("real") || cat.contains("building") || cat.contains("land") ||
-                                 typ.contains("immovable") || typ.contains("building") || typ.contains("real") || typ.contains("land");
-        boolean isCatMovable = !isCatImmovable && (cat.contains("movable") || cat.contains("vehicle") || cat.contains("machin") ||
+        boolean isCatBusinessMortgage = cat.contains("business mortgage") || typ.contains("business mortgage");
+        boolean isCatImmovable = !isCatBusinessMortgage && (cat.contains("immovable") || cat.contains("real") || cat.contains("building") || cat.contains("land") ||
+                                 typ.contains("immovable") || typ.contains("building") || typ.contains("real") || typ.contains("land"));
+        boolean isCatMovable = !isCatImmovable && !isCatBusinessMortgage && (cat.contains("movable") || cat.contains("vehicle") || cat.contains("machin") ||
                                typ.contains("movable") || typ.contains("vehicle") || typ.contains("machin"));
 
         String dt = rule.getDocumentType() != null ? rule.getDocumentType().toLowerCase() : "";
@@ -1391,15 +1384,7 @@ public class ValidationService {
             }
         }
 
-        // 2. Internal 2nd degree collateral exemption (only if this is a 2nd degree collateral linking to an internal 1st degree charge)
-        boolean isSecondDegree = "2nd".equalsIgnoreCase(collateral.getCollateralRank()) || "Second Degree".equalsIgnoreCase(collateral.getCollateralRank()) || collateral.getFirstDegreeCollateralId() != null;
-        if (isSecondDegree && collateral.isFirstDegreeInternal() && collateral.getFirstDegreeCollateralId() != null) {
-            if (dt.contains("title") || dt.contains("deed") || dt.contains("valuation") || dt.contains("ownership cert")) {
-                return false;
-            }
-        }
-
-        // 3. Collateral Subtype match
+        // 2. Collateral Subtype match
         if (rule.getCollateralType() != null && !rule.getCollateralType().isBlank() && !"All".equalsIgnoreCase(rule.getCollateralType().trim())) {
             String cType = collateral.getType() != null ? collateral.getType().trim() : "";
             String rType = rule.getCollateralType().trim();
@@ -2178,7 +2163,7 @@ public class ValidationService {
                                 true, "Missing Mandatory Document", rule.getDocumentType(), "MANDATORY_DOC_EXC_" + rule.getId()));
                     } else {
                         result.addCheck(new ValidationCheckItemDto("Documents", "Mandatory Document: " + rule.getDocumentType(), false,
-                                rule.getDocumentType() + " is required by Admin Policy for this collateral (" + collateral.getCategory() + " / " + (collateral.getType() != null ? collateral.getType() : "Standard") + ") but has not been attached. Exception allowed with authorized justification.",
+                                rule.getDocumentType() + " is required by Admin Policy for this collateral (" + collateral.getCategory() + " / " + (collateral.getType() != null ? collateral.getType() : "Standard") + ") and must be attached or covered by an authorized exception request before submission.",
                                 true, "Missing Mandatory Document", rule.getDocumentType(), "MANDATORY_DOC_" + rule.getId()));
                     }
                 }

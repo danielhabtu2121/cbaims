@@ -63,6 +63,12 @@ public class DashboardService {
     @Autowired
     private DistrictHierarchyRepository districtHierarchyRepository;
 
+    @Autowired(required = false)
+    private OrganizationalUnitRepository organizationalUnitRepository;
+
+    @Autowired(required = false)
+    private UserOrgAssignmentRepository userOrgAssignmentRepository;
+
     @Autowired
     private PolicyEndorsementRepository policyEndorsementRepository;
 
@@ -94,6 +100,7 @@ public class DashboardService {
     private static final DateTimeFormatter DATE_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd");
     private static final DateTimeFormatter DISPLAY_DT_FMT = DateTimeFormatter.ofPattern("dd MMM yyyy HH:mm");
     private static final long DASHBOARD_CACHE_TTL_MS = 300_000L;
+    private volatile boolean dashboardCacheEnabled = true;
 
     private static class CachedValue<T> {
         final T value;
@@ -287,12 +294,7 @@ public class DashboardService {
         ResolvedScope scope = new ResolvedScope();
         scope.user = user;
         String rawRole = user.getRole() == null ? "RDONLY" : user.getRole().trim().toUpperCase();
-        String role = rawRole;
-        if (rawRole.equals("EXECUTIVE") || rawRole.equals("EXEC_MGMT") || rawRole.equals("MANAGEMENT")) role = "EXEC";
-        else if (rawRole.equals("SENIOR_MANAGEMENT") || rawRole.equals("SR_MGMT")) role = "SRMGMT";
-        else if (rawRole.equals("HO_SEGMENT_USER") || rawRole.equals("HO_USER") || rawRole.equals("HODEPT_USER") || rawRole.equals("SEGMENT_USER")) role = "HODEPT";
-        else if (rawRole.equals("BRANCH_MANAGER") || rawRole.equals("BRANCH_MGR")) role = "BRMGR";
-        else if (rawRole.equals("DISTRICT_DIRECTOR") || rawRole.equals("DIST_DIR")) role = "DISTDIR";
+        String role = RoleHierarchyService.canonicalRole(rawRole);
         scope.role = role;
 
         List<String> allSegments = getCanonicalSegments();
@@ -308,19 +310,28 @@ public class DashboardService {
             userAssignedSegments.add(user.getSegment());
         }
 
-        List<Branch> allBranches = branchRepository.findAll();
-        List<String> allBranchNames = allBranches.stream().map(Branch::getName).toList();
-        List<String> allDistrictNames = allBranches.stream()
-                .filter(b -> "DistrictOffice".equalsIgnoreCase(b.getType()) || (b.getCode() != null && b.getCode().startsWith("DIST-")))
-                .map(Branch::getName)
-                .distinct()
+        List<Branch> rawBranches = branchRepository.findAll();
+        List<Branch> allBranches = rawBranches.stream()
+                .filter(b -> !"DistrictOffice".equalsIgnoreCase(b.getType()))
                 .toList();
+        List<String> allBranchNames = allBranches.stream().map(Branch::getName).toList();
+        List<String> allDistrictNames = organizationalUnitRepository != null
+                ? organizationalUnitRepository.findByUnitTypeAndActiveTrue("DISTRICT").stream()
+                        .map(OrganizationalUnit::getName)
+                        .distinct()
+                        .toList()
+                : List.of();
         if (allDistrictNames.isEmpty()) {
-            allDistrictNames = allBranches.stream()
-                    .map(Branch::getParentDistrictId)
+            allDistrictNames = districtHierarchyRepository.findAll().stream()
+                    .map(DistrictHierarchy::getDistrictName)
                     .filter(Objects::nonNull)
-                    .map(id -> branchRepository.findById(id).map(Branch::getName).orElse(null))
-                    .filter(Objects::nonNull)
+                    .distinct()
+                    .toList();
+        }
+        if (allDistrictNames.isEmpty()) {
+            allDistrictNames = rawBranches.stream()
+                    .filter(b -> "DistrictOffice".equalsIgnoreCase(b.getType()) || (b.getCode() != null && b.getCode().startsWith("DIST-")))
+                    .map(Branch::getName)
                     .distinct()
                     .toList();
         }
@@ -414,8 +425,8 @@ public class DashboardService {
                 if (assignedDistrict == null || assignedDistrict.isBlank()) {
                     throw new org.springframework.security.access.AccessDeniedException("Access Denied: no district assignment is configured for user " + user.getUsername());
                 }
-                if (reqDistrict != null && !reqDistrict.equalsIgnoreCase("ALL") && !reqDistrict.equalsIgnoreCase(assignedDistrict)) {
-                    throw new IllegalArgumentException("Access Denied: District Director is locked to district '" + assignedDistrict + "', cannot access district: " + reqDistrict);
+                if (reqDistrict != null && !reqDistrict.equalsIgnoreCase("ALL") && !isSameDistrictName(reqDistrict, assignedDistrict)) {
+                    throw new IllegalArgumentException("Access Denied: District officer is locked to district '" + assignedDistrict + "', cannot access district: " + reqDistrict);
                 }
                 scope.effectiveDistrict = assignedDistrict;
                 scope.lockedSegment = userAssignedSegments.size() == 1;
@@ -565,44 +576,128 @@ public class DashboardService {
         }
         Map<String, Set<String>> distToBranches = new HashMap<>();
         Map<String, String> branchToDist = new HashMap<>();
+        Map<String, String> districtIdToName = new HashMap<>();
+        if (organizationalUnitRepository != null) {
+            for (OrganizationalUnit ou : organizationalUnitRepository.findByUnitType("DISTRICT")) {
+                if (ou.getId() != null && ou.getName() != null && !ou.getName().isBlank()) {
+                    String dName = ou.getName().trim();
+                    districtIdToName.put(ou.getId().toUpperCase(Locale.ROOT), dName);
+                    if (ou.getCode() != null) districtIdToName.put(ou.getCode().toUpperCase(Locale.ROOT), dName);
+                    districtIdToName.put(dName.toUpperCase(Locale.ROOT), dName);
+                    branchToDist.putIfAbsent(ou.getId().toUpperCase(Locale.ROOT), dName);
+                    branchToDist.putIfAbsent(dName.toUpperCase(Locale.ROOT), dName);
+                }
+            }
+        }
         List<DistrictHierarchy> hierarchies = districtHierarchyRepository.findAll();
         List<Branch> allBranches = branchRepository.findAll();
         Map<String, Branch> branchById = new HashMap<>();
         for (Branch b : allBranches) {
             if (b.getId() != null) branchById.put(b.getId().toUpperCase(Locale.ROOT), b);
+            if ("DistrictOffice".equalsIgnoreCase(b.getType()) && b.getName() != null && !b.getName().isBlank()) {
+                String canonical = b.getCanonicalDistrictId() != null
+                        ? districtIdToName.getOrDefault(b.getCanonicalDistrictId().toUpperCase(Locale.ROOT), b.getName().trim())
+                        : b.getName().trim();
+                districtIdToName.putIfAbsent(b.getId().toUpperCase(Locale.ROOT), canonical);
+                if (b.getCode() != null) districtIdToName.putIfAbsent(b.getCode().toUpperCase(Locale.ROOT), canonical);
+                districtIdToName.putIfAbsent(b.getName().trim().toUpperCase(Locale.ROOT), canonical);
+            }
         }
         for (DistrictHierarchy dh : hierarchies) {
             if (dh.getDistrictName() == null || dh.getDistrictName().isBlank()) continue;
-            String dName = dh.getDistrictName().trim();
+            String rawDist = dh.getDistrictName().trim();
+            String dName = districtIdToName.getOrDefault(rawDist.toUpperCase(Locale.ROOT), rawDist);
             String dUpper = dName.toUpperCase(Locale.ROOT);
             if (dh.getBranchName() != null && !dh.getBranchName().isBlank()) {
                 String bUpper = dh.getBranchName().trim().toUpperCase(Locale.ROOT);
                 distToBranches.computeIfAbsent(dUpper, k -> new HashSet<>()).add(bUpper);
+                if (!rawDist.equalsIgnoreCase(dName)) {
+                    distToBranches.computeIfAbsent(rawDist.toUpperCase(Locale.ROOT), k -> new HashSet<>()).add(bUpper);
+                }
                 branchToDist.putIfAbsent(bUpper, dName);
             }
             branchToDist.putIfAbsent(dUpper, dName);
         }
         for (Branch b : allBranches) {
             if (b.getName() == null || b.getName().isBlank()) continue;
+            if ("DistrictOffice".equalsIgnoreCase(b.getType())) continue;
             String bName = b.getName().trim();
             String bUpper = bName.toUpperCase(Locale.ROOT);
-            if ("DistrictOffice".equalsIgnoreCase(b.getType()) || (b.getCode() != null && b.getCode().startsWith("DIST-"))) {
-                distToBranches.computeIfAbsent(bUpper, k -> new HashSet<>()).add(bUpper);
-                branchToDist.putIfAbsent(bUpper, bName);
-            }
-            String parentId = b.getParentDistrictId() != null ? b.getParentDistrictId() : b.getCanonicalDistrictId();
-            if (parentId != null) {
-                Branch dist = branchById.get(parentId.toUpperCase(Locale.ROOT));
-                if (dist != null && dist.getName() != null && !dist.getName().isBlank()) {
-                    String dUpper = dist.getName().trim().toUpperCase(Locale.ROOT);
-                    distToBranches.computeIfAbsent(dUpper, k -> new HashSet<>()).add(bUpper);
-                    branchToDist.putIfAbsent(bUpper, dist.getName().trim());
+            String parentId = b.getCanonicalDistrictId() != null && !b.getCanonicalDistrictId().isBlank()
+                    ? b.getCanonicalDistrictId() : b.getParentDistrictId();
+            if (parentId != null && !parentId.isBlank()) {
+                String pUpper = parentId.trim().toUpperCase(Locale.ROOT);
+                String distName = districtIdToName.get(pUpper);
+                if (distName == null) {
+                    Branch dist = branchById.get(pUpper);
+                    if (dist != null && dist.getName() != null && !dist.getName().isBlank()) {
+                        distName = dist.getName().trim();
+                    }
+                }
+                if (distName != null && !distName.isBlank()) {
+                    distToBranches.computeIfAbsent(distName.toUpperCase(Locale.ROOT), k -> new HashSet<>()).add(bUpper);
+                    distToBranches.computeIfAbsent(pUpper, k -> new HashSet<>()).add(bUpper);
+                    if (b.getId() != null) {
+                        distToBranches.computeIfAbsent(distName.toUpperCase(Locale.ROOT), k -> new HashSet<>()).add(b.getId().trim().toUpperCase(Locale.ROOT));
+                        branchToDist.putIfAbsent(b.getId().trim().toUpperCase(Locale.ROOT), distName);
+                    }
+                    branchToDist.putIfAbsent(bUpper, distName);
                 }
             }
         }
         cachedDistrictBranchesUpper = distToBranches;
         cachedBranchToDistrict = branchToDist;
         orgCacheLoadedAtMs = now;
+    }
+
+    private String resolveUserAssignedDistrict(User user) {
+        if (user == null) return null;
+        if (user.getDistrictId() != null && !user.getDistrictId().isBlank()) {
+            String resolved = resolveCanonicalDistrictName(user.getDistrictId());
+            if (resolved != null) return resolved;
+        }
+        if (user.getDistrict() != null && !user.getDistrict().isBlank()) {
+            String resolved = resolveCanonicalDistrictName(user.getDistrict());
+            return resolved != null ? resolved : user.getDistrict().trim();
+        }
+        if (userOrgAssignmentRepository != null && user.getId() != null) {
+            for (UserOrgAssignment a : userOrgAssignmentRepository.findByUserIdAndActiveTrue(user.getId())) {
+                if (a.getUnitId() != null && !a.getUnitId().isBlank()) {
+                    String resolved = resolveCanonicalDistrictName(a.getUnitId());
+                    if (resolved != null) return resolved;
+                }
+            }
+        }
+        return resolveDistrictForBranch(user.getBranch());
+    }
+
+    private String resolveCanonicalDistrictName(String ref) {
+        if (ref == null || ref.isBlank()) return null;
+        String clean = ref.trim();
+        if (organizationalUnitRepository != null) {
+            String normRef = normalizeDistrictToken(clean);
+            for (OrganizationalUnit ou : organizationalUnitRepository.findByUnitType("DISTRICT")) {
+                if (clean.equalsIgnoreCase(ou.getId()) || clean.equalsIgnoreCase(ou.getCode())
+                        || clean.equalsIgnoreCase(ou.getName())
+                        || (!normRef.isEmpty() && normRef.equals(normalizeDistrictToken(ou.getName())))) {
+                    return ou.getName();
+                }
+            }
+        }
+        return clean;
+    }
+
+    private boolean isSameDistrictName(String a, String b) {
+        if (a == null || b == null) return false;
+        if (a.trim().equalsIgnoreCase(b.trim())) return true;
+        String na = normalizeDistrictToken(a);
+        String nb = normalizeDistrictToken(b);
+        return !na.isEmpty() && na.equals(nb);
+    }
+
+    private static String normalizeDistrictToken(String s) {
+        if (s == null) return "";
+        return s.toLowerCase(Locale.ROOT).replace("district", "").replaceAll("[â€“-]+", " ").replaceAll("\\s+", " ").trim();
     }
 
     private boolean isBranchInDistrict(String branchName, String districtName) {
@@ -810,7 +905,7 @@ public class DashboardService {
                 if (c.getBranch() == null || c.getBranch().isBlank() || !c.getBranch().equalsIgnoreCase(scope.effectiveBranch)) return false;
             }
 
-            // RM/RO/SRM/BRM portfolio scope: check actual portfolio assignment data, DO NOT equate to entire branch (§6)
+            // RM/RO/SRM/BRM portfolio scope: check actual portfolio assignment data, DO NOT equate to entire branch (Â§6)
             if (scope.portfolioOwner != null) {
                 String uId = scope.user != null && scope.user.getId() != null ? scope.user.getId().toLowerCase() : "";
                 String uName = scope.user != null && scope.user.getUsername() != null ? scope.user.getUsername().toLowerCase() : "";
@@ -1039,6 +1134,10 @@ public class DashboardService {
         return ds;
     }
 
+    public EffectiveInsuranceService.CollateralProtectionResult getOrEvaluateCollateral(ScopedDataset ds, Collateral c) {
+        return getOrEvaluateCollateral(c, ds);
+    }
+
     public EffectiveInsuranceService.CollateralProtectionResult getOrEvaluateCollateral(Collateral c, ScopedDataset ds) {
         if (c == null || c.getId() == null) return new EffectiveInsuranceService.CollateralProtectionResult();
         return ds.evaluationsByCollateralId.computeIfAbsent(c.getId(), id -> {
@@ -1075,16 +1174,16 @@ public class DashboardService {
             disp.append("BANK-WIDE");
         } else {
             disp.append(scope.effectiveSegment != null ? scope.effectiveSegment : "Bank-Wide");
-            if (scope.effectiveDistrict != null) disp.append(" → ").append(scope.effectiveDistrict);
-            if (scope.effectiveBranch != null) disp.append(" → ").append(scope.effectiveBranch);
-            if (scope.portfolioOwner != null) disp.append(" → My Portfolio (").append(scope.portfolioOwner).append(")");
+            if (scope.effectiveDistrict != null) disp.append(" â†’ ").append(scope.effectiveDistrict);
+            if (scope.effectiveBranch != null) disp.append(" â†’ ").append(scope.effectiveBranch);
+            if (scope.portfolioOwner != null) disp.append(" â†’ My Portfolio (").append(scope.portfolioOwner).append(")");
         }
         b.setDisplayScope(disp.toString());
         b.setServerDate(getCurrentSystemDate().format(DATE_FMT));
         b.setAsOfDate(getCurrentSystemDate().format(DATE_FMT));
         b.setLastRefresh(LocalDateTime.now().format(DISPLAY_DT_FMT));
 
-        // CBS sync freshness (§6: Never fabricate CBS freshness)
+        // CBS sync freshness (Â§6: Never fabricate CBS freshness)
         Map<String, String> freshness = getCbsDataFreshness();
         b.setCbsSyncStatus(freshness.getOrDefault("status", "Not Available"));
         b.setCbsLastSyncedAt(freshness.get("lastSyncedAt"));
@@ -1128,12 +1227,12 @@ public class DashboardService {
             } else {
                 freshness.put("status", "Not synchronized");
                 freshness.put("lastSyncedAt", null);
-                freshness.put("message", "Not synchronized — CBS data unavailable");
+                freshness.put("message", "Not synchronized â€” CBS data unavailable");
             }
         } catch (Exception e) {
             freshness.put("status", "Not synchronized");
             freshness.put("lastSyncedAt", null);
-            freshness.put("message", "Not synchronized — CBS data unavailable");
+            freshness.put("message", "Not synchronized â€” CBS data unavailable");
         }
         return freshness;
     }
@@ -1144,14 +1243,16 @@ public class DashboardService {
      */
     public DashboardSummaryDto getSummary(String userId, String segment, String district, String branch, String category, String status, String expiry) {
         String key = buildCacheKey(userId, segment, district, branch, category, status, expiry);
-        CachedValue<DashboardSummaryDto> cached = summaryCache.get(key);
+        CachedValue<DashboardSummaryDto> cached = dashboardCacheEnabled ? summaryCache.get(key) : null;
         if (cached != null && cached.isValid()) {
             return cached.value;
         }
         ResolvedScope scope = resolveUserScope(userId, segment, district, branch);
         ScopedDataset ds = loadScopedDataset(scope, category, status, expiry);
         DashboardSummaryDto result = computeSummary(ds, scope);
-        summaryCache.put(key, new CachedValue<>(result, DASHBOARD_CACHE_TTL_MS));
+        if (dashboardCacheEnabled) {
+            summaryCache.put(key, new CachedValue<>(result, DASHBOARD_CACHE_TTL_MS));
+        }
         return result;
     }
 
@@ -1227,7 +1328,7 @@ public class DashboardService {
         dto.setInsuranceRequiredCollateralsCount(insuranceRequiredCollateralsCount);
 
         // Insurance Compliance Rate:
-        // (Number of insurance-required collateral records that are adequately insured ÷ Total number of insurance-required collateral records) × 100
+        // (Number of insurance-required collateral records that are adequately insured Ã· Total number of insurance-required collateral records) Ã— 100
         double complianceRate = insuranceRequiredCollateralsCount > 0
                 ? ((double) adequatelyInsuredCollateralsCount / insuranceRequiredCollateralsCount) * 100.0
                 : 100.0;
@@ -1235,7 +1336,7 @@ public class DashboardService {
         dto.setInsuranceCoveragePct(roundedCompliance);
         dto.setInsuranceComplianceRate(roundedCompliance);
 
-        // Authoritative policy categorization (§3: Replaced policies excluded from expired risks)
+        // Authoritative policy categorization (Â§3: Replaced policies excluded from expired risks)
         EffectiveInsuranceService.PolicyCategorizationResult polCat = effectiveInsuranceService.categorizePolicies(
                 ds.policies, ds.currentDate, configurationService.getPolicyExpiringStatusDays()
         );
@@ -1244,7 +1345,7 @@ public class DashboardService {
         dto.setPoliciesDueWithin7DaysCount(polCat.dueWithin7DaysPolicies.size());
         dto.setPoliciesExpiringWithin30Days(polCat.expiring30DaysPolicies.size());
 
-        // Operational & Governance KPIs (§10 Tier 4)
+        // Operational & Governance KPIs (Â§10 Tier 4)
         long renewalsInProgress = ds.tasks.stream().filter(t -> t.getActionType() != null && t.getActionType().toUpperCase().contains("RENEWAL") && !"Completed".equalsIgnoreCase(t.getStatus()) && !"Approved".equalsIgnoreCase(t.getStatus())).count();
         if (renewalsInProgress == 0) {
             renewalsInProgress = ds.policies.stream().filter(p -> "Renewal In Progress".equalsIgnoreCase(p.getStatus()) || "Pending Renewal".equalsIgnoreCase(p.getStatus())).count();
@@ -1276,7 +1377,7 @@ public class DashboardService {
         dto.setScopedBranchesCount(totalBranches);
         dto.setAuthorizedBranchesCount(scope.allowedBranches.isEmpty() ? branchRepository.count() : scope.allowedBranches.size());
 
-        // Objective Documentation Health metrics via MandatoryDocumentRule evaluation (§33)
+        // Objective Documentation Health metrics via MandatoryDocumentRule evaluation (Â§33)
         long docCompleteCollaterals = 0;
         long docMissingCollaterals = 0;
         long docExpiredCount = 0;
@@ -1328,7 +1429,7 @@ public class DashboardService {
 
         dto.setOverrideCount(ds.tasks.stream().filter(t -> t.getActionType() != null && t.getActionType().contains("OVERRIDE")).count());
 
-        // Actual Insurer Exposure from active valid policies (§14: Separate actual exposure from configured limit)
+        // Actual Insurer Exposure from active valid policies (Â§14: Separate actual exposure from configured limit)
         Map<String, Double> insurerShares = new HashMap<>();
         for (InsurancePolicy p : polCat.activeValidPolicies) {
             String ins = p.getInsurerName() != null && !p.getInsurerName().isBlank() ? p.getInsurerName().trim() : "Other Insurer";
@@ -1375,30 +1476,6 @@ public class DashboardService {
      * Evaluates actual loan booking/maturity dates, policy effective/expiry dates,
      * and monthly protection inflows vs runoff outflows without requiring manual snapshots.
      */
-    private EffectiveInsuranceService.CollateralProtectionResult getOrEvaluateCollateral(ScopedDataset ds, Collateral c) {
-        if (c.getId() != null) {
-            EffectiveInsuranceService.CollateralProtectionResult cached = ds.evaluationsByCollateralId.get(c.getId());
-            if (cached != null) return cached;
-        }
-        List<LoanCollateralLink> links = ds.linksByCollateralId.getOrDefault(c.getId(), Collections.emptyList());
-        List<LoanAccount> linkedFacs = links.stream()
-                .map(l -> ds.facilityById.get(l.getFacilityId() != null ? l.getFacilityId() : l.getLoanAccountId()))
-                .filter(Objects::nonNull)
-                .toList();
-        EffectiveInsuranceService.CollateralProtectionResult eval = effectiveInsuranceService.evaluateCollateral(
-                c,
-                links,
-                linkedFacs,
-                ds.policiesByCollateralId.getOrDefault(c.getId(), Collections.emptyList()),
-                ds.currentDate,
-                ds.linksByFacilityId
-        );
-        if (c.getId() != null) {
-            ds.evaluationsByCollateralId.put(c.getId(), eval);
-        }
-        return eval;
-    }
-
     public List<Map<String, Object>> computePortfolioTimeline(ScopedDataset ds) {
         List<Map<String, Object>> timeline = new ArrayList<>();
         LocalDate baseDate = ds.currentDate != null ? ds.currentDate : getCurrentSystemDate();
@@ -1493,7 +1570,7 @@ public class DashboardService {
 
     public DashboardChartDataDto getCharts(String userId, String segment, String district, String branch, String category, String status, String expiry) {
         String key = buildCacheKey(userId, segment, district, branch, category, status, expiry);
-        CachedValue<DashboardChartDataDto> cached = chartsCache.get(key);
+        CachedValue<DashboardChartDataDto> cached = dashboardCacheEnabled ? chartsCache.get(key) : null;
         if (cached != null && cached.isValid()) {
             return cached.value;
         }
@@ -1507,7 +1584,7 @@ public class DashboardService {
     public DashboardChartDataDto computeCharts(ScopedDataset ds, ResolvedScope scope) {
         DashboardChartDataDto charts = new DashboardChartDataDto();
 
-        // 1. Exposure vs Protection by Segment (§15 Chart 2: Outstanding Exposure, Insurance Requirement, Active Valid Insurance)
+        // 1. Exposure vs Protection by Segment (Â§15 Chart 2: Outstanding Exposure, Insurance Requirement, Active Valid Insurance)
         List<Map<String, Object>> exposureVsProtection = new ArrayList<>();
         List<String> segs = getCanonicalSegments();
 
@@ -1552,7 +1629,7 @@ public class DashboardService {
         }
         charts.setExposureVsProtection(exposureVsProtection);
 
-        // 2. Compliance Donut (§14 Chart 1: Donut with Adequate, Underinsured, Uninsured - Expired NOT in Underinsured)
+        // 2. Compliance Donut (Â§14 Chart 1: Donut with Adequate, Underinsured, Uninsured - Expired NOT in Underinsured)
         long adequate = 0;
         double adequateVal = 0.0;
         long underinsured = 0;
@@ -1579,7 +1656,7 @@ public class DashboardService {
                 Map.of("name", "Uninsured Assets", "value", uninsured, "count", uninsured, "pct", totalMonitored > 0 ? Math.round((double) uninsured / totalMonitored * 1000.0) / 10.0 : 0.0, "marketValue", uninsuredVal, "gap", uninsuredVal, "color", "#DC2626")
         ));
 
-        // 3. Category Distribution (§19 Chart 6: Driven by active CollateralTaxonomy)
+        // 3. Category Distribution (Â§19 Chart 6: Driven by active CollateralTaxonomy)
         Map<String, Double> catVal = new HashMap<>();
         Map<String, Integer> catCount = new HashMap<>();
         Map<String, Double> catExp = new HashMap<>();
@@ -1614,7 +1691,7 @@ public class DashboardService {
         });
         charts.setCollateralCategoryDistribution(catList);
 
-        // 4. Collateral Type Exposure (§20 Chart 7)
+        // 4. Collateral Type Exposure (Â§20 Chart 7)
         Map<String, Double> typeExp = new HashMap<>();
         Map<String, Double> typeVal = new HashMap<>();
         Map<String, Double> typeReq = new HashMap<>();
@@ -1652,7 +1729,7 @@ public class DashboardService {
         typeList.sort((a, b) -> Double.compare(((Number) b.get("exposure")).doubleValue(), ((Number) a.get("exposure")).doubleValue()));
         charts.setCollateralTypeExposure(typeList);
 
-        // 5. Expiry Pipeline (§17 Chart 4: Authoritative policy lifecycle; superseded excluded)
+        // 5. Expiry Pipeline (Â§17 Chart 4: Authoritative policy lifecycle; superseded excluded)
         EffectiveInsuranceService.PolicyCategorizationResult chartPolCat = effectiveInsuranceService.categorizePolicies(
                 ds.policies, ds.currentDate, 90
         );
@@ -1695,7 +1772,7 @@ public class DashboardService {
                 Map.of("bucket", ">90 Days", "range", ">90 Days", "count", expOver90, "amount", amtOver90, "color", "#10B981")
         ));
 
-        // 6. Insurance Company Exposure (§18 Chart 5: Actual Active Insurance by Insurer)
+        // 6. Insurance Company Exposure (Â§18 Chart 5: Actual Active Insurance by Insurer)
         Map<String, Double> insurerAct = new HashMap<>();
         Map<String, Integer> insurerPols = new HashMap<>();
         Map<String, Integer> insurerExpiring = new HashMap<>();
@@ -1734,7 +1811,7 @@ public class DashboardService {
         insurerList.sort((a, b) -> Double.compare(((Number) b.get("activeInsurance")).doubleValue(), ((Number) a.get("activeInsurance")).doubleValue()));
         charts.setInsurerExposure(insurerList);
 
-        // 7. Policy Ageing (§21 Chart 8: currentDate - effectiveDate in days)
+        // 7. Policy Ageing (Â§21 Chart 8: currentDate - effectiveDate in days)
         long ageUnder90 = 0, age90_180 = 0, age180_365 = 0, age1_2y = 0, ageOver2y = 0;
         double amtAgeUnder90 = 0, amtAge90_180 = 0, amtAge180_365 = 0, amtAge1_2y = 0, amtAgeOver2y = 0;
         long totalAgeDays = 0;
@@ -1890,7 +1967,7 @@ public class DashboardService {
         branchRanking.sort((a, b) -> Double.compare(((Number) b.get("insuranceGap")).doubleValue(), ((Number) a.get("insuranceGap")).doubleValue()));
         charts.setBranchRanking(branchRanking);
 
-        // 10. Documentation Health (§33: Rule-based evaluation)
+        // 10. Documentation Health (Â§33: Rule-based evaluation)
         long docCompleteCollaterals = 0;
         long docMissingCollaterals = 0;
         long docExpiredCount = 0;
@@ -1947,7 +2024,7 @@ public class DashboardService {
         }
         charts.setDocumentationHealth(docHealthList);
 
-        // 11. Workflow Funnel / Workload (§24 Chart 11)
+        // 11. Workflow Funnel / Workload (Â§24 Chart 11)
         Map<String, Long> taskStatusCount = ds.tasks.stream().collect(Collectors.groupingBy(WorkflowTask::getStatus, Collectors.counting()));
         List<Map<String, Object>> wfList = new ArrayList<>();
         taskStatusCount.forEach((k, v) -> wfList.add(Map.of("status", k, "count", v)));
@@ -1959,7 +2036,7 @@ public class DashboardService {
         ownerCounts.forEach((k, v) -> ownerList.add(Map.of("ownershipType", k, "count", v)));
         charts.setOwnershipDistribution(ownerList);
 
-        // 13. Top Insurance Gaps (§16 Chart 3: Sorted largest gap first)
+        // 13. Top Insurance Gaps (Â§16 Chart 3: Sorted largest gap first)
         List<EffectiveInsuranceService.CollateralProtectionResult> evals = new ArrayList<>();
         for (Collateral c : ds.collaterals) {
             List<LoanCollateralLink> links = ds.linksByCollateralId.getOrDefault(c.getId(), Collections.emptyList());
@@ -1991,7 +2068,7 @@ public class DashboardService {
         }
         charts.setTopInsuranceGaps(topGaps);
 
-        // 14. RM Compliance Analysis (§23 Chart 10)
+        // 14. RM Compliance Analysis (Â§23 Chart 10)
         Map<String, List<Collateral>> colsByRm = new HashMap<>();
         for (Collateral c : ds.collaterals) {
             String rm = "Unassigned";
@@ -2057,7 +2134,7 @@ public class DashboardService {
         rmList.sort((a, b) -> Double.compare(((Number) b.get("insuranceGap")).doubleValue(), ((Number) a.get("insuranceGap")).doubleValue()));
         charts.setRmCompliance(rmList);
 
-        // 15. Genuine Historical Snapshots Check (§5 & §27: renders ONLY if >= 2 genuine snapshots exist)
+        // 15. Genuine Historical Snapshots Check (Â§5 & Â§27: renders ONLY if >= 2 genuine snapshots exist)
         String scopeLevel = scope.scopeLevel != null ? scope.scopeLevel : "BANK";
         String scopeId = scope.effectiveBranch != null ? scope.effectiveBranch : (scope.effectiveDistrict != null ? scope.effectiveDistrict : (scope.effectiveSegment != null ? scope.effectiveSegment : "ALL"));
         String histUserId = scope.user != null ? scope.user.getUsername() : null;
@@ -2079,7 +2156,7 @@ public class DashboardService {
             charts.setHistoricalDataMessage((String) histResult.get("message"));
         } else {
             charts.setHistoricalSnapshots(Collections.emptyList());
-            charts.setHistoricalDataMessage((String) histResult.getOrDefault("message", "Historical data not yet available — genuine stored snapshots required."));
+            charts.setHistoricalDataMessage((String) histResult.getOrDefault("message", "Historical data not yet available â€” genuine stored snapshots required."));
         }
 
         charts.setPortfolioTimeline(computePortfolioTimeline(ds));
@@ -2375,7 +2452,7 @@ public class DashboardService {
     }
 
     /**
-     * Compute shared collaterals across distinct facilities or business segments without double counting (§26).
+     * Compute shared collaterals across distinct facilities or business segments without double counting (Â§26).
      * Single-counted physical valuation; allocated facility exposure.
      */
     public List<Map<String, Object>> computeSharedCollaterals(ScopedDataset ds) {
@@ -2439,7 +2516,7 @@ public class DashboardService {
                 item.put("collateralType", col.getType() != null && !col.getType().isBlank() ? col.getType() : col.getCategory());
                 item.put("category", col.getCategory());
                 item.put("description", col.getDescription());
-                item.put("marketValue", col.getValuationAmount()); // SINGLE-COUNTED (§26)
+                item.put("marketValue", col.getValuationAmount()); // SINGLE-COUNTED (Â§26)
                 item.put("haircut", col.getHaircut());
                 item.put("netSecurityValue", col.getValuationAmount() * (1.0 - col.getHaircut() / 100.0));
                 item.put("linkedFacilitiesCount", links.size());
@@ -2760,7 +2837,7 @@ public class DashboardService {
             case "COMPLIANCE_RATE":
             case "INSURANCE_COMPLIANCE_RATE":
                 dto.setKpiTitle("Insurance Compliance Rate");
-                dto.setFormula("Insurance Compliance Rate = (Number of insurance-required collateral records that are adequately insured ÷ Total number of insurance-required collateral records) × 100");
+                dto.setFormula("Insurance Compliance Rate = (Number of insurance-required collateral records that are adequately insured Ã· Total number of insurance-required collateral records) Ã— 100");
                 dto.setDefinition("The percentage of insurance-required collateral records within the user's authorized role and scope that possess active and adequate insurance coverage meeting configured credit policy thresholds.");
                 break;
             case "UNINSURED_COLLATERALS":
@@ -3041,7 +3118,7 @@ public class DashboardService {
 
         if (snapshots.size() < 2) {
             result.put("hasSufficientData", false);
-            result.put("message", "Historical data not yet available — genuine stored snapshots required (minimum 2 snapshots required).");
+            result.put("message", "Historical data not yet available â€” genuine stored snapshots required (minimum 2 snapshots required).");
             result.put("snapshots", Collections.emptyList());
             return result;
         }
@@ -3680,7 +3757,7 @@ public class DashboardService {
         return res;
     }
 
-    /** Level 4: Area Dashboard (§11) */
+    /** Level 4: Area Dashboard (Â§11) */
     public Map<String, Object> getHierarchyArea(String userId, String area, String district, String segment) {
         String effSeg = (segment != null && !segment.equalsIgnoreCase("ALL")) ? segment : null;
         ResolvedScope scope = resolveUserScope(userId, effSeg, district, null);
@@ -3814,7 +3891,7 @@ public class DashboardService {
             bMap.put("pendingApprovals", pendingApprovals);
             branchList.add(bMap);
 
-            // Operational Workload per branch (§11.4)
+            // Operational Workload per branch (Â§11.4)
             Map<String, Object> wMap = new LinkedHashMap<>();
             wMap.put("branchName", bName);
             wMap.put("pendingApprovals", pendingApprovals);
@@ -3844,7 +3921,7 @@ public class DashboardService {
                 ? totalAreaAct.divide(totalAreaReq, 4, RoundingMode.HALF_UP).multiply(BigDecimal.valueOf(100)).doubleValue()
                 : 100.0;
 
-        // Area Summary DTO / Map (§11.1)
+        // Area Summary DTO / Map (Â§11.1)
         Map<String, Object> summary = new LinkedHashMap<>();
         summary.put("branchesCount", branchNames.size());
         summary.put("totalBranchesCount", branchNames.size());
@@ -3867,7 +3944,7 @@ public class DashboardService {
         summary.put("missingDocumentsCount", totalAreaMissingDocs);
         summary.put("systemDate", areaDs.currentDate != null ? areaDs.currentDate.toString() : LocalDate.now().toString());
 
-        // Area Charts (§11.3)
+        // Area Charts (Â§11.3)
         Map<String, Object> charts = new LinkedHashMap<>();
         charts.put("branchExposure", branchList.stream().map(b -> Map.of("name", b.get("branchName"), "value", b.get("exposure"))).toList());
         charts.put("branchCoverage", branchList.stream().map(b -> Map.of("name", b.get("branchName"), "value", b.get("coveragePct"))).toList());
@@ -4004,7 +4081,7 @@ public class DashboardService {
         return res;
     }
 
-    /** Level 6: Customer View (Customer 360 - §13) */
+    /** Level 6: Customer View (Customer 360 - Â§13) */
     public Map<String, Object> getHierarchyCustomer(String userId, String cif) {
         ResolvedScope scope = resolveUserScope(userId, null, null, null);
         Customer c = customerRepository.findFirstByCifIgnoreCase(cif)
@@ -4253,7 +4330,7 @@ public class DashboardService {
         return res;
     }
 
-    /** Level 7: Facility View (§14) */
+    /** Level 7: Facility View (Â§14) */
     public Map<String, Object> getHierarchyFacility(String userId, String facilityId) {
         ResolvedScope scope = resolveUserScope(userId, null, null, null);
         LoanAccount facility = loanAccountRepository.findById(facilityId)
@@ -4401,7 +4478,7 @@ public class DashboardService {
         return res;
     }
 
-    /** Level 8: Collateral View (§15) */
+    /** Level 8: Collateral View (Â§15) */
     public Map<String, Object> getHierarchyCollateral(String userId, String collateralId) {
         ResolvedScope scope = resolveUserScope(userId, null, null, null);
         Collateral collateral = collateralRepository.findById(collateralId)
@@ -4598,7 +4675,7 @@ public class DashboardService {
         return res;
     }
 
-    /** Level 9: Policy Lifecycle View (§16) */
+    /** Level 9: Policy Lifecycle View (Â§16) */
     public Map<String, Object> getHierarchyPolicy(String userId, String policyId) {
         ResolvedScope scope = resolveUserScope(userId, null, null, null);
         InsurancePolicy policy = insurancePolicyRepository.findById(policyId)

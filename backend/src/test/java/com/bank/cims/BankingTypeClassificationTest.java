@@ -85,3 +85,4 @@ class BankingTypeClassificationTest {
         assertEquals("Pool collateral", CbsMapper.resolveLinkageType("P"));
     }
 }
+

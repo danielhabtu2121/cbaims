@@ -1229,12 +1229,13 @@ public class CimsPrompt1IntegrityVerificationTest {
         secondDegree.setTitleDeedNumber("TD-CHARGE-001");
         secondDegree.setValuationAmount(25_000_000.0);
         secondDegree.setCollateralRank("2nd");
-        secondDegree.setFirstDegreeInternal(true);
-        secondDegree.setFirstDegreeCollateralId(firstDegree.getId());
+        secondDegree.setFirstDegreeHolderName("Awash Bank S.C.");
+        secondDegree.setFirstDegreeOutstandingBalance(8_000_000.0);
         secondDegree.setStatus("Pending Approval");
 
         SecondDegreeValidationResult res = firstDegreeSecondDegreeService.validateSecondDegreeCollateral(secondDegree, Collections.emptyList());
         assertTrue(res.isValid());
+        assertFalse(secondDegree.isFirstDegreeInternal(), "Whole secondary always means external");
     }
 
     @Test
@@ -1301,8 +1302,8 @@ public class CimsPrompt1IntegrityVerificationTest {
         secondDegree.setValuationAmount(20_000_000.0);
         secondDegree.setCurrency("ETB");
         secondDegree.setCollateralRank("2nd");
-        secondDegree.setFirstDegreeInternal(true);
-        secondDegree.setFirstDegreeCollateralId(firstDegree.getId());
+        secondDegree.setFirstDegreeHolderName("Commercial Bank of Ethiopia");
+        secondDegree.setFirstDegreeOutstandingBalance(5_000_000.0);
 
         // Attach required mandatory documents
         OwnershipDocument planDoc = createDocument(secondDegree.getId(), "Approved Building Plan");
@@ -1475,10 +1476,11 @@ public class CimsPrompt1IntegrityVerificationTest {
         secondDegree.setPromotionStatus("NOT_APPLICABLE");
         collateralRepository.save(secondDegree);
 
-        firstDegreeSecondDegreeService.checkAndFlagSecondDegreePromotion(firstDegree.getId(), "Loan settled", "CHECKER_USER");
+        int flagged = firstDegreeSecondDegreeService.checkAndFlagSecondDegreePromotion(firstDegree.getId(), "Loan settled", "CHECKER_USER");
 
         Collateral updatedSecondDegree = collateralRepository.findById(secondDegree.getId()).orElseThrow();
-        assertEquals("ELIGIBLE", updatedSecondDegree.getPromotionStatus());
+        assertEquals(0, flagged, "Obsolete internal 2nd-degree promotion is retired under simplified 1st/2nd degree logic");
+        assertEquals("NOT_APPLICABLE", updatedSecondDegree.getPromotionStatus());
         assertEquals("2nd", updatedSecondDegree.getCollateralRank()); // Does not auto-promote!
     }
 

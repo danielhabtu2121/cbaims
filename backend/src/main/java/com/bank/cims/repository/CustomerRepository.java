@@ -32,6 +32,15 @@ public interface CustomerRepository extends JpaRepository<Customer, String> {
     @Query("SELECT c FROM Customer c WHERE LOWER(c.name) LIKE LOWER(CONCAT('%', :query, '%')) OR LOWER(c.cif) LIKE LOWER(CONCAT('%', :query, '%')) OR (c.taxIdNo IS NOT NULL AND LOWER(c.taxIdNo) LIKE LOWER(CONCAT('%', :query, '%')))")
     List<Customer> searchCustomers(@Param("query") String query, Pageable pageable);
 
+    default org.springframework.data.domain.Page<Customer> findPaged(
+            String query,
+            String segment,
+            boolean applyBranchFilter,
+            Collection<String> branches,
+            Pageable pageable) {
+        return findPaged(query, segment, null, applyBranchFilter, branches, pageable);
+    }
+
     @Query("SELECT c FROM Customer c WHERE (:segment IS NULL OR :segment = '' OR UPPER(c.segment) = UPPER(:segment)) " +
            "AND (:bankingType IS NULL OR :bankingType = '' OR UPPER(COALESCE(c.bankingType, 'CONVENTIONAL')) = UPPER(:bankingType)) " +
            "AND (:applyBranchFilter = false OR (c.branch IS NOT NULL AND UPPER(TRIM(c.branch)) IN :branches)) " +

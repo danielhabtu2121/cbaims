@@ -37,6 +37,7 @@ import {
   Collateral,
   Customer,
   LoanAccount,
+  LoanCollateralLink,
   OwnershipDocument,
   CollateralTaxonomy,
   MandatoryDocumentRule,
@@ -50,10 +51,15 @@ import {
   EntryTimeExceptionRequest,
 } from '../../../types';
 import { authenticatedFetch, cimsApi } from '../../../api/cimsApi';
-import { canMutate, isReadOnlyUser } from '../../../auth/session';
+import { canMutate, findScreenPermission, isReadOnlyUser } from '../../../auth/session';
 import { formatEtbNumber, parseEtb } from '../../../utils/format';
 import { AmountInput } from '../../common/AmountInput';
 import { dispatchInAppToast } from '../../../context/NotificationContext';
+import {
+  DocumentAttachmentPreviewModal,
+  PendingDocumentAttachment,
+  SUPPORTED_ATTACHMENT_EXTENSIONS,
+} from '../../documents/DocumentAttachmentPreviewModal';
 
 export interface CollateralRegistrationWizardProps {
   currentUser: UserSession;
@@ -64,14 +70,19 @@ export interface CollateralRegistrationWizardProps {
   taxonomies?: CollateralTaxonomy[];
   mandatoryDocRules?: MandatoryDocumentRule[];
   systemParameters?: SystemParameter[];
+  initialDraft?: Collateral | null;
+  initialLinks?: LoanCollateralLink[];
+  initialDocuments?: OwnershipDocument[];
   onClose: () => void;
   /** persisted=true means the wizard has already saved the record via the backend API. */
   onSuccess: (collateral: Collateral, persisted?: boolean) => void;
+  onDraftSaved?: (collateral: Collateral) => void | Promise<void>;
   onNavigate?: (page: string, params?: any) => void;
 }
 
 export interface WizardDocItem {
   id: string;
+  persistedDocId?: string;
   name: string;
   type: string;
   fileName?: string;
@@ -91,6 +102,7 @@ export interface WizardDocItem {
 
 export interface SupportingDocItem {
   id: string;
+  persistedDocId?: string;
   name: string;
   type: string;
   fileName?: string;
@@ -191,19 +203,13 @@ function canonicalDocKey(value?: string): string {
   return v;
 }
 
-const SUPPORTED_DOCUMENT_EXTENSIONS = ['pdf', 'png', 'jpg', 'jpeg', 'tiff'];
-
-interface PendingDocumentUpload {
+interface PendingDocumentUpload extends PendingDocumentAttachment {
   docIndex: number;
-  fileName: string;
-  fileSize: number;
-  fileContent: string;
-  mimeType: string;
 }
 
 function isSupportedDocumentFile(file: File): boolean {
   const ext = String(file.name || '').split('.').pop()?.toLowerCase() || '';
-  return SUPPORTED_DOCUMENT_EXTENSIONS.includes(ext);
+  return (SUPPORTED_ATTACHMENT_EXTENSIONS as readonly string[]).includes(ext);
 }
 
 function isDuplicateUpload(
@@ -218,11 +224,14 @@ function isDuplicateUpload(
   );
 }
 
-function documentPreviewKind(fileName: string, mimeType: string): 'pdf' | 'image' | 'unsupported' {
-  const ext = String(fileName || '').split('.').pop()?.toLowerCase() || '';
-  if (mimeType === 'application/pdf' || ext === 'pdf') return 'pdf';
-  if (['png', 'jpg', 'jpeg'].includes(ext) || mimeType.startsWith('image/')) return 'image';
-  return 'unsupported';
+function parseDraftPayload(raw?: string): Record<string, any> {
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
 }
 
 export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizardProps> = ({
@@ -234,12 +243,29 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
   taxonomies = [],
   mandatoryDocRules = [],
   systemParameters = [],
+  initialDraft = null,
+  initialLinks = [],
+  initialDocuments = [],
   onClose,
   onSuccess,
+  onDraftSaved,
   onNavigate,
 }) => {
+  const draftState = useMemo(() => parseDraftPayload(initialDraft?.draftPayloadJson), [initialDraft?.draftPayloadJson]);
+  const skipNextCategoryResetRef = useRef<boolean>(Boolean(initialDraft));
   const isReadOnly = isReadOnlyUser(currentUser);
-  const isMaker = canMutate(currentUser, 'canCreate');
+  const isOriginalDraftCreator = Boolean(
+    initialDraft && (
+      !initialDraft.makerId ||
+      String(initialDraft.makerId).trim().toLowerCase() === String(currentUser.username || '').trim().toLowerCase() ||
+      String(initialDraft.makerId).trim().toLowerCase() === String((currentUser as any).id || '').trim().toLowerCase()
+    )
+  );
+  const collateralScreenPerm = findScreenPermission(currentUser.permissions || [], currentUser.role || '', 'collateral');
+  const hasCollateralCreateOrEdit = collateralScreenPerm
+    ? Boolean(collateralScreenPerm.canCreate || (initialDraft && collateralScreenPerm.canEdit))
+    : (canMutate(currentUser, 'canCreate') || (Boolean(initialDraft) && canMutate(currentUser, 'canEdit')));
+  const isMaker = isOriginalDraftCreator || hasCollateralCreateOrEdit;
   const canSubmitWizard = isMaker && !isReadOnly;
 
   // Branch and segment are assignment data from the authenticated backend user.
@@ -270,30 +296,33 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
     return scoped.length ? scoped : segments.filter((s) => String(s.name) === currentUser.segment);
   }, [segments, currentUser.allowedSegments, currentUser.bankWide, currentUser.segment]);
 
-  const initialBranch = currentUser.branch || currentUser.branchCode || authorizedBranches[0]?.name || '';
-  const initialSegment = currentUser.segment || authorizedSegments[0]?.name || '';
+  const initialBranch = initialDraft?.branch || draftState.selectedBranch || currentUser.branch || currentUser.branchCode || authorizedBranches[0]?.name || '';
+  const initialSegment = initialDraft?.owningSegment || draftState.selectedSegment || currentUser.segment || authorizedSegments[0]?.name || '';
 
   // 11 Wizard Steps
-  const [currentStep, setCurrentStep] = useState<number>(1);
+  const [currentStep, setCurrentStep] = useState<number>(() => Number(draftState.currentStep) || 1);
 
   // Reference Code & Initiation
-  const [regCode] = useState<string>(() => `COL-${Math.floor(100000 + Math.random() * 900000)}`);
-  const [regDate] = useState<string>(() => new Date().toISOString().substring(0, 10));
+  const [draftCollateralId, setDraftCollateralId] = useState<string>(() => initialDraft?.id || '');
+  const [regCode] = useState<string>(() => initialDraft?.code || draftState.regCode || `COL-${Math.floor(100000 + Math.random() * 900000)}`);
+  const [regDate] = useState<string>(() => draftState.regDate || new Date().toISOString().substring(0, 10));
   const [selectedBranch, setSelectedBranch] = useState<string>(initialBranch);
   const [selectedSegment, setSelectedSegment] = useState<string>(initialSegment);
-  const [selectedCategory, setSelectedCategory] = useState<string>('Immovable Properties');
-  const [selectedSubtype, setSelectedSubtype] = useState<string>('Buildings - Commercial');
-  const [regStatus, setRegStatus] = useState<string>('Pending Approval');
+  const [selectedCategory, setSelectedCategory] = useState<string>(() => initialDraft?.category || draftState.selectedCategory || 'Immovable Properties');
+  const [selectedSubtype, setSelectedSubtype] = useState<string>(() => initialDraft?.type || draftState.selectedSubtype || 'Buildings - Commercial');
+  const [regStatus, setRegStatus] = useState<string>(() => initialDraft?.status || 'Draft');
 
   // Borrower Selection (Page 2)
   const [borrowerSearchQuery, setBorrowerSearchQuery] = useState<string>('');
-  const [selectedBorrowerId, setSelectedBorrowerId] = useState<string>('');
+  const [selectedBorrowerId, setSelectedBorrowerId] = useState<string>(() => initialDraft?.customerId || draftState.selectedBorrowerId || '');
 
   // Legal Collateral Owner (Page 3)
-  const [ownershipType, setOwnershipType] = useState<'Borrower-owned' | 'Third-party-owned' | 'Jointly-owned'>('Borrower-owned');
-  const [tpIsExistingCustomer, setTpIsExistingCustomer] = useState<boolean>(false);
+  const [ownershipType, setOwnershipType] = useState<'Borrower-owned' | 'Third-party-owned' | 'Jointly-owned'>(
+    () => (initialDraft?.ownerType as any) || draftState.ownershipType || 'Borrower-owned'
+  );
+  const [tpIsExistingCustomer, setTpIsExistingCustomer] = useState<boolean>(() => Boolean(draftState.tpIsExistingCustomer));
   const [tpCustomerSearchQuery, setTpCustomerSearchQuery] = useState<string>('');
-  const [tpSelectedCustomerId, setTpSelectedCustomerId] = useState<string>('');
+  const [tpSelectedCustomerId, setTpSelectedCustomerId] = useState<string>(() => draftState.tpSelectedCustomerId || '');
   const [tpOwnerForm, setTpOwnerForm] = useState<{
     ownerType: 'Individual' | 'Business Organization';
     name: string;
@@ -307,7 +336,7 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
     percentage: number;
     relationshipToBorrower: string;
     relationshipDescription: string;
-  }>({
+  }>(() => ({
     ownerType: 'Individual',
     name: '',
     idNumber: '',
@@ -320,10 +349,15 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
     percentage: 100,
     relationshipToBorrower: 'Guarantor',
     relationshipDescription: '',
-  });
+    ...(draftState.tpOwnerForm || {}),
+  }));
 
   // Joint Owners list
-  const [jointOwners, setJointOwners] = useState<CollateralOwner[]>([]);
+  const [jointOwners, setJointOwners] = useState<CollateralOwner[]>(() =>
+    Array.isArray(draftState.jointOwners)
+      ? draftState.jointOwners
+      : (initialDraft?.ownerType === 'Jointly-owned' ? (initialDraft?.owners || []) : [])
+  );
   const [newJointOwner, setNewJointOwner] = useState<Partial<CollateralOwner>>({
     name: '',
     ownerType: 'Individual',
@@ -336,123 +370,127 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
 
   // Asset Details (Page 4) — only identifiers/flags are set here; all descriptive
   // values are either entered by the maker or derived from the selected asset type.
-  const [assetDetails, setAssetDetails] = useState<Partial<Collateral>>({
-    description: '',
-    location: '',
-    locationRegion: '',
-    locationZone: '',
-    locationCity: '',
-    locationSubcity: '',
-    locationWoreda: '',
-    locationKebele: '',
-    locationAddress: '',
-    gpsCoordinates: '',
-    propertyCertNumber: '',
-    titleDeedNumber: '',
-    registrationNumber: '',
-    tinNumber: '',
-    buildingType: '',
-    buildingUse: '',
-    isUnderConstruction: false,
-    constructionCompletionPct: 0,
-    constructionRemainingPct: 0,
-    constructionInspectionDate: '',
-    expectedCompletionDate: '',
-    engineeringReportDocId: '',
+  const [assetDetails, setAssetDetails] = useState<Partial<Collateral>>(() => ({
+    description: initialDraft?.description || '',
+    location: initialDraft?.location || '',
+    locationRegion: initialDraft?.locationRegion || '',
+    locationZone: initialDraft?.locationZone || '',
+    locationCity: initialDraft?.locationCity || '',
+    locationSubcity: initialDraft?.locationSubcity || '',
+    locationWoreda: initialDraft?.locationWoreda || '',
+    locationKebele: initialDraft?.locationKebele || '',
+    locationAddress: initialDraft?.locationAddress || '',
+    gpsCoordinates: initialDraft?.gpsCoordinates || '',
+    propertyCertNumber: initialDraft?.propertyCertNumber || '',
+    titleDeedNumber: initialDraft?.titleDeedNumber || '',
+    registrationNumber: initialDraft?.registrationNumber || '',
+    tinNumber: initialDraft?.tinNumber || '',
+    buildingType: initialDraft?.buildingType || '',
+    buildingUse: initialDraft?.buildingUse || '',
+    isUnderConstruction: initialDraft?.isUnderConstruction || false,
+    constructionCompletionPct: initialDraft?.constructionCompletionPct || 0,
+    constructionRemainingPct: initialDraft?.constructionRemainingPct || 0,
+    constructionInspectionDate: initialDraft?.constructionInspectionDate || '',
+    expectedCompletionDate: initialDraft?.expectedCompletionDate || '',
+    engineeringReportDocId: initialDraft?.engineeringReportDocId || '',
     // Movables & Machineries
-    vehicleType: '',
-    vehicleMake: '',
-    vehicleModel: '',
-    vehicleYear: 0,
-    vehiclePlateNumber: '',
-    vehicleChassisNumber: '',
-    vehicleEngineNumber: '',
-    machineryType: '',
-    machineryManufacturer: '',
-    machineryModel: '',
-    machinerySerialNo: '',
-    machineryPurchaseDate: '',
-    machineryOwnershipCertRef: '',
-    machineryPurchaseDocRef: '',
-    furnitureType: '',
-    furnitureQuantity: 0,
+    vehicleType: initialDraft?.vehicleType || '',
+    vehicleMake: initialDraft?.vehicleMake || '',
+    vehicleModel: initialDraft?.vehicleModel || '',
+    vehicleYear: initialDraft?.vehicleYear || 0,
+    vehiclePlateNumber: initialDraft?.vehiclePlateNumber || '',
+    vehicleChassisNumber: initialDraft?.vehicleChassisNumber || '',
+    vehicleEngineNumber: initialDraft?.vehicleEngineNumber || '',
+    machineryType: initialDraft?.machineryType || '',
+    machineryManufacturer: initialDraft?.machineryManufacturer || '',
+    machineryModel: initialDraft?.machineryModel || '',
+    machinerySerialNo: initialDraft?.machinerySerialNo || '',
+    machineryPurchaseDate: initialDraft?.machineryPurchaseDate || '',
+    machineryOwnershipCertRef: initialDraft?.machineryOwnershipCertRef || '',
+    machineryPurchaseDocRef: initialDraft?.machineryPurchaseDocRef || '',
+    furnitureType: initialDraft?.furnitureType || '',
+    furnitureQuantity: initialDraft?.furnitureQuantity || 0,
     // Financial Assets
-    shareIssuer: '',
-    shareType: '',
-    shareQuantity: 0,
-    shareFaceValue: 0,
-    shareCertRef: '',
-    billDrawer: '',
-    billDrawee: '',
-    billIssueDate: '',
-    billMaturityDate: '',
-    billFaceValue: 0,
-    billReference: '',
-    billPaymentPlace: '',
-    blockedAccountNumber: '',
-    depositAmount: 0,
-    depositCurrency: '',
-    depositMaturityDate: '',
-    pledgeConfirmationRef: '',
-    treasuryBillSeries: '',
-    treasuryBillFaceValue: 0,
-    treasuryBillIssueDate: '',
-    treasuryBillMaturityDate: '',
-    custodyAccountRef: '',
+    shareIssuer: initialDraft?.shareIssuer || '',
+    shareType: initialDraft?.shareType || '',
+    shareQuantity: initialDraft?.shareQuantity || 0,
+    shareFaceValue: initialDraft?.shareFaceValue || 0,
+    shareCertRef: initialDraft?.shareCertRef || '',
+    billDrawer: initialDraft?.billDrawer || '',
+    billDrawee: initialDraft?.billDrawee || '',
+    billIssueDate: initialDraft?.billIssueDate || '',
+    billMaturityDate: initialDraft?.billMaturityDate || '',
+    billFaceValue: initialDraft?.billFaceValue || 0,
+    billReference: initialDraft?.billReference || '',
+    billPaymentPlace: initialDraft?.billPaymentPlace || '',
+    blockedAccountNumber: initialDraft?.blockedAccountNumber || '',
+    depositAmount: initialDraft?.depositAmount || 0,
+    depositCurrency: initialDraft?.depositCurrency || '',
+    depositMaturityDate: initialDraft?.depositMaturityDate || '',
+    pledgeConfirmationRef: initialDraft?.pledgeConfirmationRef || '',
+    treasuryBillSeries: initialDraft?.treasuryBillSeries || '',
+    treasuryBillFaceValue: initialDraft?.treasuryBillFaceValue || 0,
+    treasuryBillIssueDate: initialDraft?.treasuryBillIssueDate || '',
+    treasuryBillMaturityDate: initialDraft?.treasuryBillMaturityDate || '',
+    custodyAccountRef: initialDraft?.custodyAccountRef || '',
     // Agricultural / Other
-    livestockTagNumber: '',
-    livestockBreed: '',
-    livestockQuantity: 0,
-    veterinaryHealthCertDate: '',
-    farmCropType: '',
-    farmLandHoldingCert: '',
-    farmQuantity: 0,
-    farmStorageLocation: '',
-    farmHarvestSeason: '',
-    warehouseReceiptNumber: '',
-    warehouseName: '',
-    warehouseCommodityType: '',
-    warehouseQuantity: 0,
-    warehouseReceiptDate: '',
-    warehouseExpiryDate: '',
-    warehouseInspectionRef: '',
-    ipRegistrationNumber: '',
-    ipTitle: '',
-    ipType: '',
-    ipFilingDate: '',
-    ipRegistrationDate: '',
-    ipExpiryDate: '',
-    ipAuthority: '',
+    livestockTagNumber: initialDraft?.livestockTagNumber || '',
+    livestockBreed: initialDraft?.livestockBreed || '',
+    livestockQuantity: initialDraft?.livestockQuantity || 0,
+    veterinaryHealthCertDate: initialDraft?.veterinaryHealthCertDate || '',
+    farmCropType: initialDraft?.farmCropType || '',
+    farmLandHoldingCert: initialDraft?.farmLandHoldingCert || '',
+    farmQuantity: initialDraft?.farmQuantity || 0,
+    farmStorageLocation: initialDraft?.farmStorageLocation || '',
+    farmHarvestSeason: initialDraft?.farmHarvestSeason || '',
+    warehouseReceiptNumber: initialDraft?.warehouseReceiptNumber || '',
+    warehouseName: initialDraft?.warehouseName || '',
+    warehouseCommodityType: initialDraft?.warehouseCommodityType || '',
+    warehouseQuantity: initialDraft?.warehouseQuantity || 0,
+    warehouseReceiptDate: initialDraft?.warehouseReceiptDate || '',
+    warehouseExpiryDate: initialDraft?.warehouseExpiryDate || '',
+    warehouseInspectionRef: initialDraft?.warehouseInspectionRef || '',
+    ipRegistrationNumber: initialDraft?.ipRegistrationNumber || '',
+    ipTitle: initialDraft?.ipTitle || '',
+    ipType: initialDraft?.ipType || '',
+    ipFilingDate: initialDraft?.ipFilingDate || '',
+    ipRegistrationDate: initialDraft?.ipRegistrationDate || '',
+    ipExpiryDate: initialDraft?.ipExpiryDate || '',
+    ipAuthority: initialDraft?.ipAuthority || '',
     // Guarantees
-    guarantorName: '',
-    guarantorCif: '',
-    guarantorIdNumber: '',
-    guarantorTin: '',
-    guarantorContact: '',
-    guarantorAddress: '',
-    guaranteeAgreementRef: '',
-    guaranteeAmount: 0,
-    guaranteeEffectiveDate: '',
-    guaranteeExpiryDate: '',
-    boardResolutionRef: '',
+    guarantorName: initialDraft?.guarantorName || '',
+    guarantorCif: initialDraft?.guarantorCif || '',
+    guarantorIdNumber: initialDraft?.guarantorIdNumber || '',
+    guarantorTin: initialDraft?.guarantorTin || '',
+    guarantorContact: initialDraft?.guarantorContact || '',
+    guarantorAddress: initialDraft?.guarantorAddress || '',
+    guaranteeAgreementRef: initialDraft?.guaranteeAgreementRef || '',
+    guaranteeAmount: initialDraft?.guaranteeAmount || 0,
+    guaranteeEffectiveDate: initialDraft?.guaranteeEffectiveDate || '',
+    guaranteeExpiryDate: initialDraft?.guaranteeExpiryDate || '',
+    boardResolutionRef: initialDraft?.boardResolutionRef || '',
     // Coffee Sites & Land Use Rights
-    coffeeSiteLocation: '',
-    coffeeSiteCertRef: '',
-    landUseRightCertRef: '',
-  });
+    coffeeSiteLocation: initialDraft?.coffeeSiteLocation || '',
+    coffeeSiteCertRef: initialDraft?.coffeeSiteCertRef || '',
+    landUseRightCertRef: initialDraft?.landUseRightCertRef || '',
+    ...(draftState.assetDetails || {}),
+  }));
 
   // Valuation (Page 5) — all monetary values are entered by the maker.
-  const [estimatedValue, setEstimatedValue] = useState<number>(0);
-  const [estimatedValueSource, setEstimatedValueSource] = useState<string>('');
-  const [bankAssessedValue, setBankAssessedValue] = useState<number>(0);
+  const [estimatedValue, setEstimatedValue] = useState<number>(() => Number(draftState.estimatedValue ?? initialDraft?.estimatedValue ?? 0));
+  const [estimatedValueSource, setEstimatedValueSource] = useState<string>(() => draftState.estimatedValueSource ?? initialDraft?.estimatedValueSource ?? '');
+  const [bankAssessedValue, setBankAssessedValue] = useState<number>(() => Number(draftState.bankAssessedValue ?? initialDraft?.valuationAmount ?? 0));
   // Text state preserves pasted values such as "1,250,000" before parsing to a number.
-  const [landValueInput, setLandValueInput] = useState<string>('');
-  const [insuranceValue, setInsuranceValue] = useState<number>(0);
-  const [haircutPct, setHaircutPct] = useState<number>(0);
-  const [valuationDate, setValuationDate] = useState<string>('');
-  const [valuationReportRef, setValuationReportRef] = useState<string>('');
-  const [valuatorOfficer, setValuatorOfficer] = useState<string>('');
-  const [valuationReviewDate, setValuationReviewDate] = useState<string>('');
+  const [landValueInput, setLandValueInput] = useState<string>(() => {
+    const val = draftState.landValue ?? initialDraft?.landValue;
+    return val ? String(val) : '';
+  });
+  const [insuranceValue, setInsuranceValue] = useState<number>(() => Number(draftState.insuranceValue ?? initialDraft?.insuredAmount ?? 0));
+  const [haircutPct, setHaircutPct] = useState<number>(() => Number(draftState.haircutPct ?? initialDraft?.haircut ?? 0));
+  const [valuationDate, setValuationDate] = useState<string>(() => draftState.valuationDate || initialDraft?.valuationDate || '');
+  const [valuationReportRef, setValuationReportRef] = useState<string>(() => draftState.valuationReportRef || '');
+  const [valuatorOfficer, setValuatorOfficer] = useState<string>(() => draftState.valuatorOfficer || '');
+  const [valuationReviewDate, setValuationReviewDate] = useState<string>(() => draftState.valuationReviewDate || '');
 
   const landValue = useMemo(() => parseEtb(landValueInput), [landValueInput]);
 
@@ -469,26 +507,64 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
     return Math.round((netCollateralValue + locationValue) * 100.0) / 100.0;
   }, [netCollateralValue, locationValue]);
 
-  // Security Rank & Mortgages (Page 6) — no prepopulated rank, holder or mortgage values.
-  const [securityRank, setSecurityRank] = useState<'1st' | '2nd' | ''>('');
-  const [isFirstDegreeInternal, setIsFirstDegreeInternal] = useState<boolean>(false);
-  const [firstDegreeCollateralId, setFirstDegreeCollateralId] = useState<string>('');
-  const [firstDegreeHolderName, setFirstDegreeHolderName] = useState<string>('');
-  const [firstDegreeFacilityRef, setFirstDegreeFacilityRef] = useState<string>('');
-  const [firstDegreeOutstandingBalance, setFirstDegreeOutstandingBalance] = useState<number | undefined>(undefined);
-  const [firstDegreeBalanceAsOfDate, setFirstDegreeBalanceAsOfDate] = useState<string>('');
-  const [registeredMortgageAmount, setRegisteredMortgageAmount] = useState<number | undefined>(undefined);
-  const [mortgageRegistrationNumber, setMortgageRegistrationNumber] = useState<string>('');
-  const [mortgageRegistrationDate, setMortgageRegistrationDate] = useState<string>('');
-  const [firstDegreePolicyNumber, setFirstDegreePolicyNumber] = useState<string>('');
-  const [firstDegreeInsurer, setFirstDegreeInsurer] = useState<string>('');
-  const [firstDegreePolicyExpiry, setFirstDegreePolicyExpiry] = useState<string>('');
-  const [bankNotedAsSecondMortgagee, setBankNotedAsSecondMortgagee] = useState<boolean>(false);
+  // Security Rank (1st Degree taken by Dashen Bank vs 2nd Degree taken by another bank; secondary always means external).
+  const [securityRank, setSecurityRank] = useState<'1st' | '2nd' | ''>(() => (draftState.securityRank as any) || (initialDraft?.collateralRank as any) || '');
+  const isFirstDegreeInternal = false;
+  const [firstDegreeCollateralId] = useState<string>('');
+  const [firstDegreeHolderName, setFirstDegreeHolderName] = useState<string>(() => draftState.firstDegreeHolderName || initialDraft?.firstDegreeHolderName || '');
+  const [firstDegreeFacilityRef, setFirstDegreeFacilityRef] = useState<string>(() => draftState.firstDegreeFacilityRef || initialDraft?.firstDegreeFacilityRef || '');
+  const [firstDegreeOutstandingBalance, setFirstDegreeOutstandingBalance] = useState<number | undefined>(() => draftState.firstDegreeOutstandingBalance ?? initialDraft?.firstDegreeOutstandingBalance);
+  const [firstDegreeBalanceAsOfDate, setFirstDegreeBalanceAsOfDate] = useState<string>(() => draftState.firstDegreeBalanceAsOfDate || initialDraft?.firstDegreeBalanceAsOfDate || '');
+  const [registeredMortgageAmount, setRegisteredMortgageAmount] = useState<number | undefined>(() => draftState.registeredMortgageAmount ?? initialDraft?.registeredMortgageAmount);
+  const [mortgageRegistrationNumber, setMortgageRegistrationNumber] = useState<string>(() => draftState.mortgageRegistrationNumber || initialDraft?.mortgageRegistrationNumber || '');
+  const [mortgageRegistrationDate, setMortgageRegistrationDate] = useState<string>(() => draftState.mortgageRegistrationDate || initialDraft?.mortgageRegistrationDate || '');
+  const [firstDegreePolicyNumber, setFirstDegreePolicyNumber] = useState<string>(() => draftState.firstDegreePolicyNumber || initialDraft?.firstDegreePolicyNumber || '');
+  const [firstDegreeInsurer, setFirstDegreeInsurer] = useState<string>(() => draftState.firstDegreeInsurer || initialDraft?.firstDegreeInsurer || '');
+  const [firstDegreePolicyExpiry, setFirstDegreePolicyExpiry] = useState<string>(() => draftState.firstDegreePolicyExpiry || initialDraft?.firstDegreePolicyExpiry || '');
+  const [bankNotedAsSecondMortgagee, setBankNotedAsSecondMortgagee] = useState<boolean>(() => Boolean(draftState.bankNotedAsSecondMortgagee ?? initialDraft?.bankNotedAsSecondMortgagee));
 
   // Documents (Page 7)
-  const [documentsList, setDocumentsList] = useState<WizardDocItem[]>([]);
-  const [supportingDocumentsList, setSupportingDocumentsList] = useState<SupportingDocItem[]>([]);
+  const [documentsList, setDocumentsList] = useState<WizardDocItem[]>(() => {
+    if (!initialDraft) return [];
+    const draftDocs = (initialDocuments || []).filter((d) => !String(d.remarks || '').includes('Supporting Document'));
+    return draftDocs.map((d) => ({
+      id: d.id,
+      persistedDocId: d.id,
+      name: d.name || d.type,
+      type: d.type,
+      fileName: d.fileName,
+      fileSize: d.fileSize,
+      mimeType: d.contentType,
+      referenceNumber: d.dmsRef,
+      documentDate: d.uploadDate,
+      expiryDate: d.expiryDate,
+      issuingAuthority: '',
+      remarks: d.remarks,
+      verificationStatus: d.verificationStatus || 'Pending Verification',
+      isMandatory: true,
+    }));
+  });
+  const [supportingDocumentsList, setSupportingDocumentsList] = useState<SupportingDocItem[]>(() => {
+    if (!initialDraft) return [];
+    const extraDocs = (initialDocuments || []).filter((d) => String(d.remarks || '').includes('Supporting Document'));
+    return extraDocs.map((d) => ({
+      id: d.id,
+      persistedDocId: d.id,
+      name: d.name || d.type,
+      type: d.type,
+      fileName: d.fileName,
+      fileSize: d.fileSize,
+      mimeType: d.contentType,
+      referenceNumber: d.dmsRef,
+      documentDate: d.uploadDate,
+      expiryDate: d.expiryDate,
+      issuingAuthority: '',
+      remarks: d.remarks,
+      verificationStatus: d.verificationStatus || 'Pending Verification',
+    }));
+  });
   const [pendingUpload, setPendingUpload] = useState<PendingDocumentUpload | null>(null);
+  const [previewExistingAttachment, setPreviewExistingAttachment] = useState<PendingDocumentAttachment | null>(null);
   const [documentUploadError, setDocumentUploadError] = useState<string>('');
   const [supportingDocError, setSupportingDocError] = useState<string>('');
   const [showAddSupportingDocModal, setShowAddSupportingDocModal] = useState<boolean>(false);
@@ -505,9 +581,30 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
 
   // Facility Linkages & Allocations (Page 8)
   const [facilitySearchQuery, setFacilitySearchQuery] = useState<string>('');
-  const [selectedFacilityIds, setSelectedFacilityIds] = useState<string[]>([]);
-  const [facilityAllocations, setFacilityAllocations] = useState<Record<string, number>>({});
-  const [facilityLinkageTypes, setFacilityLinkageTypes] = useState<Record<string, string>>({});
+  const [selectedFacilityIds, setSelectedFacilityIds] = useState<string[]>(() => {
+    if (Array.isArray(draftState.selectedFacilityIds)) return draftState.selectedFacilityIds;
+    return (initialLinks || []).map((l) => l.loanAccountId).filter(Boolean);
+  });
+  const [facilityAllocations, setFacilityAllocations] = useState<Record<string, number>>(() => {
+    if (draftState.facilityAllocations && typeof draftState.facilityAllocations === 'object') {
+      return draftState.facilityAllocations;
+    }
+    const map: Record<string, number> = {};
+    (initialLinks || []).forEach((l) => {
+      if (l.loanAccountId) map[l.loanAccountId] = Number(l.allocatedAmount || 0);
+    });
+    return map;
+  });
+  const [facilityLinkageTypes, setFacilityLinkageTypes] = useState<Record<string, string>>(() => {
+    if (draftState.facilityLinkageTypes && typeof draftState.facilityLinkageTypes === 'object') {
+      return draftState.facilityLinkageTypes;
+    }
+    const map: Record<string, string> = {};
+    (initialLinks || []).forEach((l) => {
+      if (l.loanAccountId) map[l.loanAccountId] = l.linkageType || 'Primary';
+    });
+    return map;
+  });
 
   // Validation Results (Page 9)
   const [preValidationResult, setPreValidationResult] = useState<PolicyPreValidationResultDto | null>(null);
@@ -547,7 +644,7 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
     comments?: string;
     validityDays?: number;
     evidenceDocument?: string;
-  }[]>([]);
+  }[]>(() => (Array.isArray(draftState.collateralExceptions) ? draftState.collateralExceptions : []));
   const [activeModalException, setActiveModalException] = useState<{
     ruleId?: string;
     documentType: string;
@@ -607,6 +704,10 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
   // Derive asset-class values from the selected taxonomy instead of storing
   // unrelated hard-coded defaults for every asset class.
   useEffect(() => {
+    if (skipNextCategoryResetRef.current) {
+      skipNextCategoryResetRef.current = false;
+      return;
+    }
     const immovableKeys: (keyof Collateral)[] = ['buildingType', 'buildingUse'];
     const vehicleKeys: (keyof Collateral)[] = ['vehicleType', 'vehicleMake', 'vehicleModel', 'vehicleYear', 'vehiclePlateNumber', 'vehicleChassisNumber', 'vehicleEngineNumber'];
     const machineryKeys: (keyof Collateral)[] = ['machineryType', 'machineryManufacturer', 'machineryModel', 'machinerySerialNo', 'machineryPurchaseDate', 'machineryOwnershipCertRef', 'machineryPurchaseDocRef'];
@@ -665,11 +766,18 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
     const isTp = ownershipType === 'Third-party-owned';
     const isSecDegree = securityRank === '2nd';
 
-    const isImmovable = cat.includes('immovable') || cat.includes('real estate') || cat.includes('building') || cat.includes('land') ||
-      sub.includes('building') || sub.includes('land') || sub.includes('real estate');
-    const isMovable = !isImmovable && (cat.includes('movable') || cat.includes('vehicle') || cat.includes('machin') || cat.includes('equipment') ||
-      sub.includes('vehicle') || sub.includes('machin') || sub.includes('equipment') || cat.includes('business mortgage'));
-    const isGuarantee = cat.includes('guarantee') || sub.includes('guarantee');
+    const isBusinessMortgage = cat.includes('business mortgage') || sub.includes('business mortgage');
+    const isFinancial = !isBusinessMortgage && (cat.includes('financial') || sub.includes('share') || sub.includes('treasury') || sub.includes('deposit') || sub.includes('bill of exchange'));
+    const isAgricultural = !isBusinessMortgage && !isFinancial && (cat.includes('agricultur') || cat.includes('livestock') || cat.includes('farm') || cat.includes('warehouse') || cat.includes('coffee') || cat.includes('intellectual'));
+    const isGuarantee = !isBusinessMortgage && !isFinancial && !isAgricultural && (cat.includes('guarantee') || sub.includes('guarantee'));
+    const isImmovable = !isBusinessMortgage && !isFinancial && !isAgricultural && !isGuarantee && (
+      cat.includes('immovable') || cat.includes('real estate') || cat.includes('building') || cat.includes('land') ||
+      sub.includes('building') || sub.includes('land') || sub.includes('real estate')
+    );
+    const isMovable = !isImmovable && !isBusinessMortgage && !isFinancial && !isAgricultural && !isGuarantee && (
+      cat.includes('movable') || cat.includes('vehicle') || cat.includes('machin') || cat.includes('equipment') ||
+      sub.includes('vehicle') || sub.includes('machin') || sub.includes('equipment')
+    );
 
     // Only active rules configured in Admin
     const activeRules = mandatoryDocRules.filter((r) => r.mandatory !== false && (r as any).active !== false);
@@ -700,10 +808,18 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
 
       // 1. Category match
       if (rc && rc !== 'all' && rc !== 'all categories') {
-        const ruleIsImmovable = rc.includes('immovable') || rc.includes('real estate') || rc.includes('building') || rc.includes('land');
-        const ruleIsMovable = (rc.includes('movable') || rc.includes('vehicle') || rc.includes('machin') || rc.includes('business mortgage')) && !rc.includes('immovable');
-        const ruleIsGuarantee = rc.includes('guarantee');
+        const ruleIsBusinessMortgage = rc.includes('business mortgage');
+        const ruleIsFinancial = !ruleIsBusinessMortgage && rc.includes('financial');
+        const ruleIsGuarantee = !ruleIsBusinessMortgage && !ruleIsFinancial && rc.includes('guarantee');
+        const ruleIsAgricultural = !ruleIsBusinessMortgage && !ruleIsFinancial && !ruleIsGuarantee && (rc.includes('agricultur') || rc.includes('livestock') || rc.includes('farm') || rc.includes('warehouse') || rc.includes('other'));
+        const ruleIsImmovable = !ruleIsBusinessMortgage && !ruleIsFinancial && !ruleIsGuarantee && !ruleIsAgricultural && (rc.includes('immovable') || rc.includes('real estate') || rc.includes('building') || rc.includes('land'));
+        const ruleIsMovable = !ruleIsImmovable && !ruleIsBusinessMortgage && !ruleIsFinancial && !ruleIsGuarantee && !ruleIsAgricultural && (rc.includes('movable') || rc.includes('vehicle') || rc.includes('machin') || rc.includes('equipment'));
 
+        if (ruleIsBusinessMortgage && !isBusinessMortgage) return false;
+        if (!ruleIsBusinessMortgage && isBusinessMortgage) return false;
+        if (ruleIsFinancial && !isFinancial) return false;
+        if (!ruleIsFinancial && isFinancial) return false;
+        if (ruleIsAgricultural && !isAgricultural) return false;
         if (ruleIsImmovable && !isImmovable) return false;
         if (ruleIsMovable && !isMovable) return false;
         if (ruleIsGuarantee && !isGuarantee) return false;
@@ -809,34 +925,15 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
     });
   }, [dynamicDocumentChecklist, regDate]);
 
-  // Filter CBS loans for borrower (scoped to the selected/authorized branch)
+  // Filter CBS loans for borrower
   const eligibleLoans = useMemo(() => {
     if (!selectedBorrowerId) return [];
-    const activeBranchKey = (selectedBranch || currentUser.branch || currentUser.branchCode || '').trim().toLowerCase();
-    const matchedBranchObj = branches.find((b) =>
-      String(b.name || '').trim().toLowerCase() === activeBranchKey
-      || String(b.code || '').trim().toLowerCase() === activeBranchKey
-      || String(b.id || '').trim().toLowerCase() === activeBranchKey
-    );
-    const branchAliases = new Set<string>();
-    if (activeBranchKey) branchAliases.add(activeBranchKey);
-    if (matchedBranchObj) {
-      if (matchedBranchObj.id) branchAliases.add(String(matchedBranchObj.id).trim().toLowerCase());
-      if (matchedBranchObj.code) branchAliases.add(String(matchedBranchObj.code).trim().toLowerCase());
-      if (matchedBranchObj.name) branchAliases.add(String(matchedBranchObj.name).trim().toLowerCase());
-    }
-    const enforceBranch = currentUser.bankWide !== true && branchAliases.size > 0;
-
     return facilities.filter((l: LoanAccount) => {
       const matchCust =
         l.customerId === selectedBorrowerId ||
         (selectedBorrower && l.customerId === selectedBorrower.cif) ||
         (selectedBorrower && l.customerId === selectedBorrower.id);
       if (!matchCust) return false;
-      if (enforceBranch && l.branch) {
-        const lBranch = l.branch.trim().toLowerCase();
-        if (!branchAliases.has(lBranch)) return false;
-      }
       if (!facilitySearchQuery) return true;
       const q = facilitySearchQuery.toLowerCase();
       return (
@@ -844,7 +941,7 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
         (l.facilityType && l.facilityType.toLowerCase().includes(q))
       );
     });
-  }, [facilities, selectedBorrowerId, selectedBorrower, facilitySearchQuery, selectedBranch, currentUser.bankWide, currentUser.branch, currentUser.branchCode, branches]);
+  }, [facilities, selectedBorrowerId, selectedBorrower, facilitySearchQuery]);
 
   // Total allocated security amount
   const totalAllocated = useMemo(() => {
@@ -928,8 +1025,56 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
       });
     }
 
+    const resolvedCollateralId = draftCollateralId || `col-${regCode.toLowerCase()}`;
+    const draftPayloadJson = statusToSet === 'Draft'
+      ? JSON.stringify({
+        currentStep,
+        regCode,
+        regDate,
+        selectedBranch,
+        selectedSegment,
+        selectedCategory,
+        selectedSubtype,
+        selectedBorrowerId,
+        ownershipType,
+        tpIsExistingCustomer,
+        tpSelectedCustomerId,
+        tpOwnerForm,
+        jointOwners,
+        assetDetails,
+        estimatedValue,
+        estimatedValueSource,
+        bankAssessedValue,
+        landValue,
+        insuranceValue,
+        haircutPct,
+        valuationDate,
+        valuationReportRef,
+        valuatorOfficer,
+        valuationReviewDate,
+        securityRank,
+        isFirstDegreeInternal,
+        firstDegreeCollateralId,
+        firstDegreeHolderName,
+        firstDegreeFacilityRef,
+        firstDegreeOutstandingBalance,
+        firstDegreeBalanceAsOfDate,
+        registeredMortgageAmount,
+        mortgageRegistrationNumber,
+        mortgageRegistrationDate,
+        firstDegreePolicyNumber,
+        firstDegreeInsurer,
+        firstDegreePolicyExpiry,
+        bankNotedAsSecondMortgagee,
+        selectedFacilityIds,
+        facilityAllocations,
+        facilityLinkageTypes,
+        collateralExceptions,
+      })
+      : undefined;
+
     return {
-      id: `col-${regCode.toLowerCase()}`,
+      id: resolvedCollateralId,
       code: regCode,
       category: selectedCategory,
       type: selectedSubtype,
@@ -966,19 +1111,20 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
       locationValue,
       // Security rank fields
       collateralRank: securityRank,
-      isFirstDegreeInternal: securityRank !== '2nd',
-      firstDegreeCollateralId: securityRank === '2nd' ? firstDegreeCollateralId : '',
-      firstDegreeHolderName: securityRank === '2nd' ? firstDegreeHolderName : '',
-      firstDegreeFacilityRef: securityRank === '2nd' ? firstDegreeFacilityRef : '',
-      firstDegreeOutstandingBalance: securityRank === '2nd' ? (firstDegreeOutstandingBalance || 0) : 0,
-      firstDegreeBalanceAsOfDate: securityRank === '2nd' ? firstDegreeBalanceAsOfDate : '',
-      registeredMortgageAmount: securityRank === '2nd' ? (registeredMortgageAmount || 0) : 0,
-      mortgageRegistrationNumber: securityRank === '2nd' ? mortgageRegistrationNumber : '',
-      mortgageRegistrationDate: securityRank === '2nd' ? mortgageRegistrationDate : '',
-      firstDegreePolicyNumber: securityRank === '2nd' ? firstDegreePolicyNumber : '',
-      firstDegreeInsurer: securityRank === '2nd' ? firstDegreeInsurer : '',
-      firstDegreePolicyExpiry: securityRank === '2nd' ? firstDegreePolicyExpiry : '',
-      bankNotedAsSecondMortgagee: securityRank === '2nd' ? bankNotedAsSecondMortgagee : false,
+      isFirstDegreeInternal: isFirstDegreeInternal,
+      firstDegreeCollateralId: firstDegreeCollateralId,
+      firstDegreeHolderName: firstDegreeHolderName,
+      firstDegreeFacilityRef: firstDegreeFacilityRef,
+      firstDegreeOutstandingBalance: firstDegreeOutstandingBalance || 0,
+      firstDegreeBalanceAsOfDate: firstDegreeBalanceAsOfDate,
+      registeredMortgageAmount: registeredMortgageAmount || 0,
+      mortgageRegistrationNumber: mortgageRegistrationNumber,
+      mortgageRegistrationDate: mortgageRegistrationDate,
+      firstDegreePolicyNumber: firstDegreePolicyNumber,
+      firstDegreeInsurer: firstDegreeInsurer,
+      firstDegreePolicyExpiry: firstDegreePolicyExpiry,
+      bankNotedAsSecondMortgagee: bankNotedAsSecondMortgagee,
+      draftPayloadJson,
       // Asset details
       ...assetDetails,
     };
@@ -986,11 +1132,10 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
 
   // Convert wizard documents for backend DMS payload
   const buildDocumentsPayload = () => {
-    // Only real files confirmed by the maker are sent to DMS. Never fabricate
-    // file names or base64 content for documents that were not uploaded.
     const mandatoryPayload = documentsList
-      .filter((d) => !!d.fileContent && !!d.fileName)
+      .filter((d) => (!!d.fileContent || !!d.persistedDocId) && !!d.fileName)
       .map((d) => ({
+        id: d.persistedDocId || undefined,
         name: d.name,
         type: d.type,
         docName: d.name,
@@ -1005,8 +1150,9 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
       }));
 
     const supportingPayload = supportingDocumentsList
-      .filter((d) => !!d.fileContent && !!d.fileName)
+      .filter((d) => (!!d.fileContent || !!d.persistedDocId) && !!d.fileName)
       .map((d) => ({
+        id: d.persistedDocId || undefined,
         name: d.name,
         type: d.type,
         docName: d.name,
@@ -1126,12 +1272,27 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
       };
 
       const response = await cimsApi.submitCollateralExceptionRequest(payload);
+      const savedCol = (response as any)?.collateral || {
+        ...colPayload,
+        id: response?.collateralId || colPayload.id,
+        status: 'Pending Exception Approval',
+      };
+      setRegStatus('Pending Exception Approval');
       setExceptionSubmitted(true);
+      setSubmissionResult(response);
       setExceptionMessage(
         response.workflowTaskId
           ? `Exception requested successfully and routed to the configured approver (Task: ${response.workflowTaskId}).`
           : 'Exception requested successfully and routed to the configured approver.'
       );
+      dispatchInAppToast(
+        response.workflowTaskId
+          ? `Collateral exception submitted for approval (Task: ${response.workflowTaskId}).`
+          : 'Collateral exception submitted for approval.',
+        'success',
+        'Exception Submitted'
+      );
+      onSuccess(savedCol, true);
     } catch (err: any) {
       setExceptionError(err?.message || 'Failed to submit exception request');
       exceptionSubmitLockRef.current = false;
@@ -1144,6 +1305,10 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
   const handleSaveDraft = async () => {
     if (!canSubmitWizard) {
       setErrorMessage('Your account is not authorized to save collateral drafts.');
+      return;
+    }
+    if (submissionResult || exceptionSubmitted || regStatus === 'Pending Exception Approval' || regStatus === 'Pending Approval') {
+      dispatchInAppToast('Records already submitted for approval or exception cannot be saved as drafts.', 'warning', 'Draft Save Not Allowed');
       return;
     }
     try {
@@ -1168,8 +1333,29 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
         throw new Error(data.message || 'Failed to save draft');
       }
 
+      if (data.collateral?.id) {
+        setDraftCollateralId(data.collateral.id);
+      }
+      if (Array.isArray(data.documents)) {
+        const persistedByType = new Map<string, any>();
+        data.documents.forEach((doc: any) => {
+          persistedByType.set(`${String(doc.type || '').toLowerCase()}::${String(doc.fileName || '').toLowerCase()}`, doc);
+        });
+        setDocumentsList((prev) => prev.map((d) => {
+          const hit = persistedByType.get(`${String(d.type || '').toLowerCase()}::${String(d.fileName || '').toLowerCase()}`);
+          return hit ? { ...d, persistedDocId: hit.id, fileContent: undefined } : d;
+        }));
+        setSupportingDocumentsList((prev) => prev.map((d) => {
+          const hit = persistedByType.get(`${String(d.type || '').toLowerCase()}::${String(d.fileName || '').toLowerCase()}`);
+          return hit ? { ...d, persistedDocId: hit.id, fileContent: undefined } : d;
+        }));
+      }
+
       dispatchInAppToast(`Collateral Draft saved successfully with reference: ${colPayload.code}`, 'success', 'Draft Saved');
       setRegStatus('Draft');
+      if (onDraftSaved && data.collateral) {
+        await onDraftSaved(data.collateral);
+      }
     } catch (err: any) {
       dispatchInAppToast(err.message || 'Error saving collateral draft', 'error', 'Draft Save Error');
     }
@@ -1208,6 +1394,7 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
         throw new Error(data.error || data.message || 'Registration failed');
       }
 
+      setRegStatus(targetStatus);
       setSubmissionResult(data);
       setShowConfirmModal(false);
       if (data.collateral) {
@@ -1272,6 +1459,7 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
       if (!copy[docIndex]) return prev;
       copy[docIndex] = {
         ...copy[docIndex],
+        persistedDocId: undefined,
         fileName,
         fileSize,
         fileContent,
@@ -1288,6 +1476,7 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
     setDocumentsList((prev) => prev.map((doc, idx) => idx === docIndex
       ? {
         ...doc,
+        persistedDocId: undefined,
         fileName: undefined,
         fileSize: undefined,
         fileContent: undefined,
@@ -1398,14 +1587,14 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
           )}
 
           {/* =========================================================================
-              PAGE 1: REGISTRATION INITIATION
+              STEP 1A: REGISTRATION INITIATION
               ========================================================================= */}
           {currentStep === 1 && (
             <div className="space-y-4">
               <div className="border-b border-slate-200 pb-3">
                 <h4 className="font-bold text-[#101828] text-sm flex items-center gap-2">
                   <Shield className="w-4 h-4 text-[#00205B]" />
-                  Page 1: Registration Initiation &amp; Asset Classification
+                  Registration Initiation &amp; Asset Classification
                 </h4>
                 <p className="text-[#5B6472] text-[11px]">
                   Initialize the collateral registration session and select the authoritative category and subtype.
@@ -1526,21 +1715,21 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
               <div className="p-3 bg-blue-50/60 border border-blue-100 rounded text-blue-900 text-[11px] flex items-center gap-2">
                 <Info className="w-4 h-4 text-blue-600 shrink-0" />
                 <span>
-                  The registration reference <strong className="font-mono">{regCode}</strong> is generated and locked for this registration. It will remain consistent across all 11 stages.
+                  The registration reference <strong className="font-mono">{regCode}</strong> is generated and locked for this registration. It will remain consistent across all registration steps.
                 </span>
               </div>
             </div>
           )}
 
           {/* =========================================================================
-              PAGE 2: BORROWER INFORMATION
+              STEP 1B: BORROWER INFORMATION
               ========================================================================= */}
           {currentStep === 1 && (
             <div className="space-y-4">
               <div className="border-b border-slate-200 pb-3">
                 <h4 className="font-bold text-[#101828] text-sm flex items-center gap-2">
                   <User className="w-4 h-4 text-[#00205B]" />
-                  Page 2: Borrower Information (Core Banking System)
+                  Borrower Information (Core Banking System)
                 </h4>
                 <p className="text-[#5B6472] text-[11px]">
                   Identify the borrower whose credit facility will be secured by this collateral asset.
@@ -1651,21 +1840,21 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
               <div className="p-3 bg-amber-50 border border-amber-200 rounded text-amber-800 text-[11px] flex items-center gap-2">
                 <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
                 <span>
-                  <strong>Strict Separation:</strong> The borrower is the credit obligor. The legal owner of the collateral will be recorded separately on Page 3.
+                  <strong>Strict Separation:</strong> The borrower is the credit obligor. The legal owner of the collateral is recorded separately below.
                 </span>
               </div>
             </div>
           )}
 
           {/* =========================================================================
-              PAGE 3: LEGAL COLLATERAL OWNER
+              STEP 1C: LEGAL COLLATERAL OWNER
               ========================================================================= */}
           {currentStep === 1 && (
             <div className="space-y-4">
               <div className="border-b border-slate-200 pb-3">
                 <h4 className="font-bold text-[#101828] text-sm flex items-center gap-2">
                   <Users className="w-4 h-4 text-[#00205B]" />
-                  Page 3: Legal Collateral Owner &amp; Ownership Distribution
+                  Legal Collateral Owner &amp; Ownership Distribution
                 </h4>
                 <p className="text-[#5B6472] text-[11px]">
                   Capture who legally owns the asset (Borrower-owned, Third-Party owned, or Jointly owned).
@@ -1717,7 +1906,7 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                       <div><strong>Ownership Percentage:</strong> 100.00%</div>
                     </div>
                   ) : (
-                    <div className="text-amber-700">Please select a borrower on Page 2 first.</div>
+                    <div className="text-amber-700">Please select a borrower above first.</div>
                   )}
                 </div>
               )}
@@ -2061,14 +2250,14 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
           )}
 
           {/* =========================================================================
-              PAGE 4: ASSET-SPECIFIC COLLATERAL DETAILS
+              STEP 1D: ASSET-SPECIFIC COLLATERAL DETAILS
               ========================================================================= */}
           {currentStep === 1 && (
             <div className="space-y-4">
               <div className="border-b border-slate-200 pb-3">
                 <h4 className="font-bold text-[#101828] text-sm flex items-center gap-2">
                   <Layers className="w-4 h-4 text-[#00205B]" />
-                  Page 4: Asset-Specific Details · {selectedCategory} ({selectedSubtype})
+                  Asset-Specific Details · {selectedCategory} ({selectedSubtype})
                 </h4>
                 <p className="text-[#5B6472] text-[11px]">
                   Capture granular technical specifications unique to the selected asset classification.
@@ -2631,14 +2820,14 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
           )}
 
           {/* =========================================================================
-              PAGE 5: VALUATION INFORMATION
+              STEP 1E: VALUATION INFORMATION
               ========================================================================= */}
           {currentStep === 1 && (
             <div className="space-y-4">
               <div className="border-b border-slate-200 pb-3">
                 <h4 className="font-bold text-[#101828] text-sm flex items-center gap-2">
                   <DollarSign className="w-4 h-4 text-[#00205B]" />
-                  Page 5: Valuation Information &amp; Haircut Calculation
+                  Valuation Information &amp; Haircut Calculation
                 </h4>
                 <p className="text-[#5B6472] text-[11px]">
                   Clearly distinguish between Estimated Market Value, Bank-Assessed Insurable Value, and Insurance Coverage.
@@ -2804,17 +2993,17 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
           )}
 
           {/* =========================================================================
-              PAGE 6: SECURITY RANK AND MORTGAGE INFORMATION
+              STEP 1F: SECURITY RANK (1ST DEGREE / 2ND DEGREE)
               ========================================================================= */}
           {currentStep === 1 && (
             <div className="space-y-4">
               <div className="border-b border-slate-200 pb-3">
                 <h4 className="font-bold text-[#101828] text-sm flex items-center gap-2">
                   <Award className="w-4 h-4 text-[#00205B]" />
-                  Page 6: Security Rank &amp; Mortgage Priority
+                  Security Rank (First Degree / Second Degree)
                 </h4>
                 <p className="text-[#5B6472] text-[11px]">
-                  Specify whether Dashen Bank holds a 1st-degree charge or a 2nd-degree charge behind an existing institutional lien.
+                  Specify whether this collateral is taken first by Dashen Bank (1st Degree) or already taken by another bank with Dashen Bank as secondary (2nd Degree).
                 </p>
               </div>
 
@@ -2822,10 +3011,7 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
               <div className="grid grid-cols-2 gap-4">
                 <button
                   type="button"
-                  onClick={() => {
-                    setSecurityRank('1st');
-                    setIsFirstDegreeInternal(true);
-                  }}
+                  onClick={() => setSecurityRank('1st')}
                   className={`p-4 rounded-lg border text-left transition ${securityRank === '1st'
                     ? 'border-[#00205B] bg-slate-50 ring-1 ring-[#00205B]'
                     : 'border-slate-200 bg-white hover:border-slate-300'
@@ -2836,16 +3022,13 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                     <span className="font-bold text-xs text-slate-900">First-Degree Security (1st Degree Charge)</span>
                   </div>
                   <p className="text-[10px] text-slate-500 mt-1">
-                    Dashen Bank holds senior first-degree mortgage priority over the asset. No prior institution form required.
+                    Collateral is taken first by Dashen Bank (senior first-degree charge).
                   </p>
                 </button>
 
                 <button
                   type="button"
-                  onClick={() => {
-                    setSecurityRank('2nd');
-                    setIsFirstDegreeInternal(false);
-                  }}
+                  onClick={() => setSecurityRank('2nd')}
                   className={`p-4 rounded-lg border text-left transition ${securityRank === '2nd'
                     ? 'border-[#00205B] bg-slate-50 ring-1 ring-[#00205B]'
                     : 'border-slate-200 bg-white hover:border-slate-300'
@@ -2856,23 +3039,19 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                     <span className="font-bold text-xs text-slate-900">Second-Degree Security (2nd Degree Charge)</span>
                   </div>
                   <p className="text-[10px] text-slate-500 mt-1">
-                    Another financial institution already holds the 1st-degree claim. Requires prior charge details below.
+                    Collateral is already taken in 1st degree by another bank and Dashen Bank is secondary.
                   </p>
                 </button>
               </div>
 
-              {/* Prior 1st-Degree Charge Form (only required when 2nd Degree is selected) */}
+              {/* External 1st-Degree Details for 2nd-Degree Charge */}
               {securityRank === '2nd' && (
-              <div className="bg-white p-4 border border-slate-200 rounded-lg space-y-4">
-                <div className="border-b border-slate-100 pb-2">
-                  <span className="font-semibold text-slate-800">Existing 1st-Degree Institution / Prior Claim Details</span>
-                </div>
-
+                <div className="bg-white p-4 border border-slate-200 rounded-lg space-y-4">
                   <div className="space-y-3">
                     <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
                       <div>
                         <label className="block font-semibold mb-1">
-                          1st-Degree Institution / Holder <span className="text-red-500">*</span>
+                          1st-Degree Holding Bank / Institution <span className="text-red-500">*</span>
                         </label>
                         <input
                           type="text"
@@ -2975,16 +3154,15 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                           Dashen Bank S.C. is officially noted as Second Mortgagee in Land Registry extract
                         </label>
                       </div>
-                      <span className="text-[10px] text-amber-700 font-medium">Part 7.2 Requirement</span>
                     </div>
                   </div>
-              </div>
+                </div>
               )}
             </div>
           )}
 
           {/* =========================================================================
-              PAGE 7: DOCUMENTS & EXCEPTIONS
+              STEP 2A: DOCUMENTS & EXCEPTIONS
               ========================================================================= */}
           {currentStep === 2 && (
             <div className="space-y-6">
@@ -2992,7 +3170,7 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                 <div>
                   <h4 className="font-bold text-[#101828] text-sm flex items-center gap-2">
                     <FileText className="w-4 h-4 text-[#00205B]" />
-                    Page 7: Documents &amp; Exceptions
+                    Documents &amp; Exceptions
                   </h4>
                   <p className="text-[#5B6472] text-[11px]">
                     Admin-configured mandatory document rules for {selectedCategory} ({selectedSubtype}). Attach supporting documents or request authorized management exceptions with justification.
@@ -3020,8 +3198,8 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                       Single Authoritative Source
                     </span>
                   </div>
-                  <span className="text-[11px] text-slate-500">
-                    Outstanding documents are shown at final review; submission is not blocked by missing documents.
+                  <span className="text-[11px] text-amber-800 font-medium">
+                    Mandatory documents required by Admin Policy must be attached or covered by an authorized exception request before submission.
                   </span>
                 </div>
 
@@ -3122,7 +3300,7 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                             <td className="p-2.5 text-right">
                               <div className="flex items-center justify-end gap-1.5">
                                 {/* Upload / Replace button */}
-                                <label className="cursor-pointer inline-flex items-center gap-1 px-2.5 py-1 bg-[#00205B] text-white rounded text-[11px] font-bold hover:bg-[#00205B] transition shadow-xs">
+                                <label className={`inline-flex items-center gap-1 px-2.5 py-1 bg-[#00205B] text-white rounded text-[11px] font-bold hover:bg-[#00205B] transition shadow-xs ${canSubmitWizard ? 'cursor-pointer' : 'opacity-50 cursor-not-allowed pointer-events-none'}`}>
                                   <Upload className="w-3 h-3" />
                                   <span>{doc.fileName ? 'Replace' : 'Upload'}</span>
                                   <input
@@ -3133,6 +3311,27 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                                     disabled={!canSubmitWizard}
                                   />
                                 </label>
+
+                                {doc.fileName && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setPreviewExistingAttachment({
+                                        fileName: doc.fileName || doc.name,
+                                        fileSize: doc.fileSize || 0,
+                                        fileContent: doc.fileContent || '',
+                                        mimeType: doc.mimeType || 'application/octet-stream',
+                                        requirementName: doc.name,
+                                        documentId: doc.persistedDocId,
+                                      })
+                                    }
+                                    className="inline-flex items-center gap-1 px-2 py-1 border border-blue-300 text-[#00205B] rounded text-[11px] font-semibold hover:bg-blue-50"
+                                    title="Preview attached file"
+                                  >
+                                    <Eye className="w-3 h-3" />
+                                    Preview
+                                  </button>
+                                )}
 
                                 {doc.fileName && (
                                   <button
@@ -3301,15 +3500,36 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                             </span>
                           </td>
                           <td className="p-2.5 text-right">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setSupportingDocumentsList((prev) => prev.filter((_, idx) => idx !== sIdx));
-                              }}
-                              disabled={!canSubmitWizard} className="px-2 py-1 border border-red-300 text-red-700 rounded text-[11px] font-semibold hover:bg-red-50 disabled:opacity-60"
-                            >
-                              Remove
-                            </button>
+                            <div className="flex items-center justify-end gap-1.5">
+                              {sDoc.fileName && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setPreviewExistingAttachment({
+                                      fileName: sDoc.fileName || sDoc.name,
+                                      fileSize: sDoc.fileSize || 0,
+                                      fileContent: sDoc.fileContent || '',
+                                      mimeType: sDoc.mimeType || 'application/octet-stream',
+                                      requirementName: sDoc.name,
+                                      documentId: sDoc.persistedDocId,
+                                    })
+                                  }
+                                  className="inline-flex items-center gap-1 px-2 py-1 border border-blue-300 text-[#00205B] rounded text-[11px] font-semibold hover:bg-blue-50"
+                                >
+                                  <Eye className="w-3 h-3" />
+                                  Preview
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSupportingDocumentsList((prev) => prev.filter((_, idx) => idx !== sIdx));
+                                }}
+                                disabled={!canSubmitWizard} className="px-2 py-1 border border-red-300 text-red-700 rounded text-[11px] font-semibold hover:bg-red-50 disabled:opacity-60"
+                              >
+                                Remove
+                              </button>
+                            </div>
                           </td>
                         </tr>
                       ))}
@@ -3328,7 +3548,7 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
           )}
 
           {/* =========================================================================
-              PAGE 8: FACILITY LINKAGE AND ALLOCATIONS
+              STEP 2B: FACILITY LINKAGE AND ALLOCATIONS
               ========================================================================= */}
           {currentStep === 2 && (
             <div className="space-y-4">
@@ -3336,7 +3556,7 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                 <div>
                   <h4 className="font-bold text-[#101828] text-sm flex items-center gap-2">
                     <Link2 className="w-4 h-4 text-[#00205B]" />
-                    Page 8: Facility Linkage &amp; Cross-Collateralization
+                    Facility Linkage &amp; Cross-Collateralization
                   </h4>
                   <p className="text-[#5B6472] text-[11px]">
                     Link this collateral asset to one or more CBS loan accounts and allocate security coverage.
@@ -3479,7 +3699,7 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
           )}
 
           {/* =========================================================================
-              PAGE 9: VALIDATION RESULTS
+              STEP 3A: VALIDATION RESULTS
               ========================================================================= */}
           {currentStep === 3 && (
             <div className="space-y-4">
@@ -3487,7 +3707,7 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                 <div>
                   <h4 className="font-bold text-[#101828] text-sm flex items-center gap-2">
                     <CheckCircle2 className="w-4 h-4 text-[#00205B]" />
-                    Page 9: Real-Time Registration Validation Results
+                    Real-Time Registration Validation Results
                   </h4>
                   <p className="text-[#5B6472] text-[11px]">
                     Evaluated against internal CIMS policy rules, taxonomy checks, and mandatory document completeness.
@@ -3529,7 +3749,7 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                         onClick={() => setCurrentStep(3)}
                         className="px-3 py-1 bg-amber-600 text-white rounded font-bold hover:bg-amber-700 text-xs shadow-xs"
                       >
-                        Request Exception (Page 10) →
+                        Request Exception →
                       </button>
                     )}
                   </div>
@@ -3588,14 +3808,14 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
           )}
 
           {/* =========================================================================
-              PAGE 10: EXCEPTION REQUEST AND MANAGEMENT
+              STEP 3B: EXCEPTION REQUEST AND MANAGEMENT
               ========================================================================= */}
           {currentStep === 3 && (
             <div className="space-y-4">
               <div className="border-b border-slate-200 pb-3">
                 <h4 className="font-bold text-[#101828] text-sm flex items-center gap-2">
                   <Shield className="w-4 h-4 text-amber-600" />
-                  Page 10: Exception Request &amp; Management
+                  Exception Request &amp; Management
                 </h4>
                 <p className="text-[#5B6472] text-[11px]">
                   Submit an authorized management exception for missing mandatory documents or policy waivers (such as capacity limit adjustments).
@@ -3673,7 +3893,7 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                     onClick={() => setCurrentStep(3)}
                     className="px-4 py-2 bg-[#00205B] text-white rounded font-bold hover:bg-[#00205B] text-xs shadow-xs"
                   >
-                    Proceed to Final Review (Page 11) →
+                    Proceed to Final Review →
                   </button>
                 </div>
               ) : (
@@ -3810,7 +4030,7 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
           )}
 
           {/* =========================================================================
-              PAGE 11: FINAL REVIEW AND SUBMISSION
+              STEP 3C: FINAL REVIEW AND SUBMISSION
               ========================================================================= */}
           {currentStep === 3 && (
             <div className="space-y-4">
@@ -3818,7 +4038,7 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                 <div>
                   <h4 className="font-bold text-[#101828] text-sm flex items-center gap-2">
                     <Award className="w-4 h-4 text-[#00205B]" />
-                    Page 11: Comprehensive Final Review &amp; Maker-Checker Submission
+                    Comprehensive Final Review &amp; Maker-Checker Submission
                   </h4>
                   <p className="text-[#5B6472] text-[11px]">
                     Verify all registration data across classification, borrower, legal ownership, valuation, security rank, facilities, and documents.
@@ -3862,6 +4082,11 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                     const outstandingDocuments = dynamicDocumentChecklist.filter(
                       (item) => item.isMandatory && !documentsList.some((d) => docTypeMatches(item.type, d.type) && (d.fileContent || d.fileName))
                     );
+                    const unhandledMandatoryDocs = outstandingDocuments.filter(
+                      (item) => !collateralExceptions.some(
+                        (e) => (item.ruleId && e.ruleId === item.ruleId) || docTypeMatches(item.type, e.failedRequirement) || docTypeMatches(item.type, e.documentType)
+                      )
+                    );
                     const isCapacityBlocked = isAllocationOverflow && !collateralExceptions.some((e) => e.failedRequirement?.toLowerCase().includes('capacity') || e.exceptionType?.toLowerCase().includes('capacity'));
 
                     if (isCapacityBlocked) {
@@ -3875,12 +4100,34 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                                 Total allocated security (ETB {formatEtbNumber(totalAllocated)}) exceeds available collateral value (net value ETB {formatEtbNumber(netCollateralValue)} + location value ETB {formatEtbNumber(locationValue)} = ETB {formatEtbNumber(collateralValueForAllocation)}) by ETB {formatEtbNumber(totalAllocated - collateralValueForAllocation)}.
                               </p>
                               <p className="text-[10px] text-red-600 mt-1">
-                                Adjust allocations on Page 8 or request a Collateral Capacity Overflow Waiver on Page 10.
+                                Adjust facility allocations in Step 2 or request a Collateral Capacity Overflow Waiver above.
                               </p>
                             </div>
                           </div>
                           <button type="button" onClick={() => setCurrentStep(2)} className="px-3 py-1 bg-red-600 text-white rounded font-bold hover:bg-red-700 text-xs shrink-0 shadow-xs">
-                            Go to Page 8 →
+                            Go to Step 2 →
+                          </button>
+                        </div>
+                      );
+                    }
+
+                    if (unhandledMandatoryDocs.length > 0) {
+                      return (
+                        <div className="p-3 bg-red-50 border border-red-300 rounded-lg flex items-start justify-between gap-3 text-red-900">
+                          <div className="flex items-start gap-2.5">
+                            <XCircle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
+                            <div>
+                              <h5 className="font-bold text-xs">Submission Blocked: Missing Admin-Assigned Mandatory Document(s)</h5>
+                              <p className="text-[11px] text-red-800 mt-0.5">
+                                The following mandatory documents configured by Admin Policy must be attached or covered by an authorized exception request before submission:
+                              </p>
+                              <ul className="list-disc list-inside mt-1 space-y-0.5 text-[11px] font-semibold text-red-800">
+                                {unhandledMandatoryDocs.map((doc, i) => <li key={i}>{doc.name}</li>)}
+                              </ul>
+                            </div>
+                          </div>
+                          <button type="button" onClick={() => setCurrentStep(2)} className="px-3 py-1 bg-red-600 text-white rounded font-bold hover:bg-red-700 text-xs shrink-0 shadow-xs">
+                            Go to Step 2 →
                           </button>
                         </div>
                       );
@@ -3909,28 +4156,6 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                               ))}
                             </div>
                           </div>
-                        </div>
-                      );
-                    }
-
-                    if (outstandingDocuments.length > 0) {
-                      return (
-                        <div className="p-3 bg-amber-50 border border-amber-300 rounded-lg flex items-start justify-between gap-3 text-amber-900">
-                          <div className="flex items-start gap-2.5">
-                            <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
-                            <div>
-                              <h5 className="font-bold text-xs">Outstanding Document Requirements (Informational)</h5>
-                              <p className="text-[11px] text-amber-800 mt-0.5">
-                                The following Admin-configured requirements are not yet attached. Submission is allowed; these remain outstanding for Checker review.
-                              </p>
-                              <ul className="list-disc list-inside mt-1 space-y-0.5 text-[11px] font-semibold text-amber-800">
-                                {outstandingDocuments.map((doc, i) => <li key={i}>{doc.name}</li>)}
-                              </ul>
-                            </div>
-                          </div>
-                          <button type="button" onClick={() => setCurrentStep(2)} className="px-3 py-1 bg-amber-600 text-white rounded font-bold hover:bg-amber-700 text-xs shrink-0 shadow-xs">
-                            Go to Page 7 →
-                          </button>
                         </div>
                       );
                     }
@@ -4017,12 +4242,12 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                     {/* Card 5: Security Rank */}
                     <div className="p-3 bg-white border border-slate-200 rounded-lg shadow-xs">
                       <span className="font-bold text-[#00205B] text-xs flex items-center gap-1 border-b pb-1 mb-2">
-                        <Award className="w-3.5 h-3.5 text-[#00205B]" /> 5. Security Rank &amp; Priority
+                        <Award className="w-3.5 h-3.5 text-[#00205B]" /> 5. Security Rank
                       </span>
                       <div className="text-[11px] text-slate-700 space-y-1">
-                        <div>Rank: <strong className="text-[#00205B]">{securityRank ? `${securityRank} Degree` : 'Not selected'}</strong> ({isFirstDegreeInternal ? 'Internal' : 'External'})</div>
-                        {!isFirstDegreeInternal && (
-                          <div>Senior Holder: <strong>{firstDegreeHolderName}</strong> (Bal: ETB {formatEtbNumber(firstDegreeOutstandingBalance)})</div>
+                        <div>Rank: <strong className="text-[#00205B]">{securityRank ? `${securityRank} Degree${securityRank === '1st' ? ' (Dashen Bank)' : ' (Secondary — External 1st Degree)'}` : 'Not selected'}</strong></div>
+                        {securityRank === '2nd' && firstDegreeHolderName && (
+                          <div>1st-Degree Holding Bank: <strong>{firstDegreeHolderName}</strong> (Bal: ETB {formatEtbNumber(firstDegreeOutstandingBalance)})</div>
                         )}
                         {bankNotedAsSecondMortgagee && (
                           <div className="text-emerald-700 font-bold">✓ Dashen Bank noted as 2nd mortgagee in registry</div>
@@ -4118,7 +4343,7 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
           </div>
 
           <div className="flex items-center gap-2">
-            {!submissionResult && (
+            {!submissionResult && !exceptionSubmitted && regStatus !== 'Pending Exception Approval' && regStatus !== 'Pending Approval' && (
               <button
                 type="button"
                 onClick={handleSaveDraft}
@@ -4137,6 +4362,16 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                     dispatchInAppToast('Please select a borrower before continuing.', 'warning', 'Selection Required');
                     return;
                   }
+                  if (currentStep === 1 && securityRank === '2nd') {
+                    if (!firstDegreeHolderName.trim()) {
+                      dispatchInAppToast('Please enter the 1st-Degree Holding Bank / Institution name.', 'warning', 'Mandatory Field Required');
+                      return;
+                    }
+                    if (!firstDegreeOutstandingBalance || Number(firstDegreeOutstandingBalance) <= 0) {
+                      dispatchInAppToast('Please enter a 1st-Degree Outstanding Balance greater than zero.', 'warning', 'Mandatory Field Required');
+                      return;
+                    }
+                  }
                   setCurrentStep(currentStep + 1);
                 }}
                 className="px-4 py-1.5 bg-[#00205B] text-white rounded font-bold hover:bg-[#00205B] flex items-center gap-1 shadow-xs"
@@ -4146,10 +4381,17 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
             )}
 
             {currentStep === 3 && !submissionResult && (() => {
-              // Outstanding documents are informational only; the maker may submit and
-              // the checker decides whether to accept the risk or require perfection.
+              const outstandingDocuments = dynamicDocumentChecklist.filter(
+                (item) => item.isMandatory && !documentsList.some((d) => docTypeMatches(item.type, d.type) && (d.fileContent || d.fileName))
+              );
+              const unhandledMandatoryDocs = outstandingDocuments.filter(
+                (item) => !collateralExceptions.some(
+                  (e) => (item.ruleId && e.ruleId === item.ruleId) || docTypeMatches(item.type, e.failedRequirement) || docTypeMatches(item.type, e.documentType)
+                )
+              );
+              const isMandatoryDocBlocked = unhandledMandatoryDocs.length > 0;
               const isCapacityBlocked = isAllocationOverflow && !collateralExceptions.some((e) => e.failedRequirement?.toLowerCase().includes('capacity') || e.exceptionType?.toLowerCase().includes('capacity'));
-              const isExcSubmission = !isCapacityBlocked && (collateralExceptions.length > 0 || isAllocationOverflow);
+              const isExcSubmission = !isCapacityBlocked && !isMandatoryDocBlocked && (collateralExceptions.length > 0 || isAllocationOverflow);
 
               if (isCapacityBlocked) {
                 return (
@@ -4161,6 +4403,20 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                   >
                     <XCircle className="w-4 h-4 text-slate-500" />
                     <span>Submission Blocked (Capacity Exception Required)</span>
+                  </button>
+                );
+              }
+
+              if (isMandatoryDocBlocked) {
+                return (
+                  <button
+                    type="button"
+                    disabled
+                    className="px-5 py-1.5 bg-slate-300 text-slate-500 rounded font-bold cursor-not-allowed flex items-center gap-1.5 shadow-none"
+                    title="Submission blocked: attach all required mandatory documents or request an authorized exception"
+                  >
+                    <XCircle className="w-4 h-4 text-slate-500" />
+                    <span>Submission Blocked (Mandatory Document(s) Missing)</span>
                   </button>
                 );
               }
@@ -4217,7 +4473,7 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                     </div>
                   ) : (
                     <p>
-                      Please confirm that you have reviewed the collateral classification, borrower and owner information, asset details, valuation, supporting documents, security information, and linked facilities. Any outstanding document requirements are shown for checker review and do not block submission.
+                      Please confirm that you have reviewed the collateral classification, borrower and owner information, asset details, valuation, mandatory &amp; supporting documents, security rank, and linked facilities before submitting for Checker authorization.
                     </p>
                   )}
                 </div>
@@ -4491,91 +4747,25 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
           </div>
         )}
 
-        {/* Section A: document preview and confirmation before attachment */}
-        {pendingUpload && (() => {
-          const previewKind = documentPreviewKind(pendingUpload.fileName, pendingUpload.mimeType);
-          const dataUrl = `data:${pendingUpload.mimeType || 'application/octet-stream'};base64,${pendingUpload.fileContent}`;
-          const requirement = documentsList[pendingUpload.docIndex];
-          return (
-            <div className="fixed inset-0 bg-black/60 backdrop-blur-xs flex items-center justify-center z-[80] p-4">
-              <div className="bg-white rounded-xl border border-slate-300 shadow-2xl max-w-3xl w-full p-5 space-y-4 text-xs">
-                <div className="flex items-start justify-between border-b pb-3">
-                  <div className="flex items-center gap-2">
-                    <div className="p-1.5 bg-blue-100 rounded-lg text-[#00205B]">
-                      <Eye className="w-5 h-5" />
-                    </div>
-                    <div>
-                      <h4 className="font-bold text-slate-900 text-sm">Confirm Document Attachment</h4>
-                      <p className="text-slate-500 text-[11px]">
-                        Review the file for requirement: <strong>{requirement?.name || 'Mandatory Document'}</strong>
-                      </p>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => { setPendingUpload(null); setDocumentUploadError(''); }}
-                    className="text-slate-400 hover:text-slate-600 font-bold"
-                  >
-                    ✕
-                  </button>
-                </div>
-
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-[11px]">
-                  <div><span className="text-slate-500">File:</span> <strong className="font-mono break-all">{pendingUpload.fileName}</strong></div>
-                  <div><span className="text-slate-500">Size:</span> <strong>{(pendingUpload.fileSize / 1024).toFixed(1)} KB</strong></div>
-                  <div><span className="text-slate-500">Type:</span> <strong>{pendingUpload.mimeType || 'Unknown'}</strong></div>
-                </div>
-
-                <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 min-h-64 flex items-center justify-center overflow-hidden">
-                  {previewKind === 'pdf' && (
-                    <iframe
-                      src={dataUrl}
-                      title="Document preview"
-                      className="w-full h-80 rounded border border-slate-300 bg-white"
-                    />
-                  )}
-                  {previewKind === 'image' && (
-                    <img
-                      src={dataUrl}
-                      alt="Document preview"
-                      className="max-h-80 max-w-full object-contain rounded border border-slate-300 bg-white"
-                    />
-                  )}
-                  {previewKind === 'unsupported' && (
-                    <div className="text-center text-slate-600 space-y-1">
-                      <FileText className="w-10 h-10 text-slate-400 mx-auto" />
-                      <p className="font-semibold">No in-browser preview for this file type</p>
-                      <p className="text-[11px]">TIFF files are accepted; verify the file details above before attaching.</p>
-                    </div>
-                  )}
-                </div>
-
-                {documentUploadError && (
-                  <div className="p-2.5 bg-red-50 border border-red-200 rounded text-red-800 text-[11px]">{documentUploadError}</div>
-                )}
-
-                <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
-                  <button
-                    type="button"
-                    onClick={() => { setPendingUpload(null); setDocumentUploadError(''); }}
-                    className="px-3.5 py-1.5 border border-slate-300 rounded font-semibold text-slate-700 hover:bg-slate-50"
-                  >
-                    Cancel / Remove
-                  </button>
-                  <button
-                    type="button"
-                    onClick={confirmPendingUpload}
-                    disabled={!canSubmitWizard}
-                    className="px-4 py-1.5 bg-[#00205B] text-white rounded font-bold hover:bg-[#0E284E] shadow-xs flex items-center gap-1.5 disabled:opacity-60"
-                  >
-                    <Check className="w-3.5 h-3.5" />
-                    Confirm &amp; Attach
-                  </button>
-                </div>
-              </div>
-            </div>
-          );
-        })()}
+        {/* Section A: reusable document preview and confirmation modal */}
+        <DocumentAttachmentPreviewModal
+          attachment={
+            pendingUpload
+              ? {
+                ...pendingUpload,
+                requirementName: documentsList[pendingUpload.docIndex]?.name || 'Mandatory Document',
+              }
+              : previewExistingAttachment
+          }
+          onCancel={() => {
+            setPendingUpload(null);
+            setPreviewExistingAttachment(null);
+            setDocumentUploadError('');
+          }}
+          onConfirm={pendingUpload ? confirmPendingUpload : undefined}
+          confirmDisabled={!canSubmitWizard}
+          error={pendingUpload ? documentUploadError : ''}
+        />
 
         {/* Per-Requirement Exception Request Modal (Page 7) */}
         {activeModalException && (

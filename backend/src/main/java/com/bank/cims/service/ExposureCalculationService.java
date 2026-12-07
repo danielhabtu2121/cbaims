@@ -110,39 +110,16 @@ public class ExposureCalculationService {
         summary.setTotalOutstandingExposure(totalOutstanding);
         summary.setFacilityBreakdowns(breakdowns);
 
-        // 1st / 2nd Degree Mortgage Priority & Combined Exposure Evaluation
+        // 1st / 2nd Degree Charge Priority & Combined Exposure Evaluation (1st = Dashen Bank, 2nd = External 1st-Degree)
         String rank = collateral.getCollateralRank() != null ? collateral.getCollateralRank() : "1st";
         boolean isSecondDegree = "2nd".equalsIgnoreCase(rank);
         double firstDegreeBal = isSecondDegree ? collateral.getFirstDegreeOutstandingBalance() : 0.0;
-
-        // If internal first-degree balance is 0 or needs CBS refresh, auto-resolve from linked 1st-degree collateral if present
-        if (isSecondDegree && collateral.isFirstDegreeInternal() && firstDegreeBal <= 0 && collateral.getFirstDegreeCollateralId() != null) {
-            final String firstColId = collateral.getFirstDegreeCollateralId();
-            Collateral firstCol = collateralRepository.findById(firstColId)
-                    .or(() -> collateralRepository.findByCode(firstColId)).orElse(null);
-            if (firstCol != null) {
-                List<LoanCollateralLink> firstLinks = loanCollateralLinkRepository.findByCollateralId(firstCol.getId());
-                double resolvedFirstBal = 0;
-                for (LoanCollateralLink fl : firstLinks) {
-                    if ("Active".equalsIgnoreCase(fl.getStatus()) || "Active".equalsIgnoreCase(fl.getRelationshipStatus())) {
-                        String facId = fl.getLoanAccountId() != null ? fl.getLoanAccountId() : fl.getFacilityId();
-                        LoanAccount fac = facId != null ? loanAccountRepository.findById(facId).or(() -> loanAccountRepository.findByLoanReference(facId)).orElse(null) : null;
-                        if (fac != null && fac.getOutstandingBalance() > 0) {
-                            resolvedFirstBal += fac.getOutstandingBalance();
-                        }
-                    }
-                }
-                if (resolvedFirstBal > 0) {
-                    firstDegreeBal = resolvedFirstBal;
-                }
-            }
-        }
 
         double combinedExposure = isSecondDegree ? (firstDegreeBal + totalOutstanding) : totalOutstanding;
         double bankAssessedValue = collateral.getValuationAmount();
 
         summary.setCollateralRank(rank);
-        summary.setFirstDegreeInternal(collateral.isFirstDegreeInternal());
+        summary.setFirstDegreeInternal(!isSecondDegree);
         summary.setFirstDegreeCollateralId(collateral.getFirstDegreeCollateralId());
         summary.setFirstDegreeHolderName(collateral.getFirstDegreeHolderName());
         summary.setFirstDegreeFacilityRef(collateral.getFirstDegreeFacilityRef());

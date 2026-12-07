@@ -98,7 +98,7 @@ export const EnterpriseRiskConcentrationSuite: React.FC<EnterpriseRiskConcentrat
             <span>Total Credit Facilities</span>
             <CreditCard className="w-4 h-4 text-[#1F4E7A]" />
           </div>
-          <div className="mt-2 text-2xl font-black text-[#1F4E7A] tabular-nums truncate">
+          <div className="mt-2 text-2xl font-black text-[#1F4E7A]">
             {formatCompactEtb(data.totalCreditExposure)}
           </div>
           <div className="mt-1 flex items-center gap-1.5 text-[11px] text-slate-500">
@@ -113,10 +113,10 @@ export const EnterpriseRiskConcentrationSuite: React.FC<EnterpriseRiskConcentrat
             <span>Pledged Collateral (Single-Counted)</span>
             <Shield className="w-4 h-4 text-emerald-700" />
           </div>
-          <div className="mt-2 text-2xl font-black text-[#101828] tabular-nums truncate">
+          <div className="mt-2 text-2xl font-black text-[#101828]">
             {formatCompactEtb(data.singleCountedPledgedValue)}
           </div>
-          <div className="mt-1 flex items-center gap-1.5 text-[11px] text-emerald-700 font-semibold tabular-nums truncate">
+          <div className="mt-1 flex items-center gap-1.5 text-[11px] text-emerald-700 font-semibold">
             <span>Net Realizable: {formatCompactEtb(data.netRealizableSecurityValue)}</span>
           </div>
           <div className="absolute top-0 right-0 w-1.5 h-full bg-emerald-600" />
@@ -152,7 +152,7 @@ export const EnterpriseRiskConcentrationSuite: React.FC<EnterpriseRiskConcentrat
             <span>Collateral Deficit (Uncovered)</span>
             <ShieldAlert className={`w-4 h-4 ${data.netUncoveredDeficit > 0 ? 'text-amber-600' : 'text-emerald-600'}`} />
           </div>
-          <div className="mt-2 text-2xl font-black text-[#101828] tabular-nums truncate">
+          <div className="mt-2 text-2xl font-black text-[#101828]">
             {formatCompactEtb(data.netUncoveredDeficit)}
           </div>
           <div className="mt-1 flex items-center gap-1.5 text-[11px] text-slate-500">

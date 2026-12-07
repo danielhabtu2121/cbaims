@@ -36,18 +36,21 @@ public class CimsSchedulerService {
                     ? 60_000L
                     : configurationService.getReminderSchedulerIntervalMinutes()*60_000L;
             if(now-lastReminderRun.get()>=interval){
-                try{ cimsService.runPolicyExpiryReminders(); renewalEscalationService.run(); lastReminderRun.set(now); }
-                catch(Exception e){ cimsService.logAudit("SYSTEM","SYSADMIN","SCHEDULER_REMINDER_ERROR","Scheduler","REMINDERS","Error","",e.getMessage(),"Scheduled reminder/escalation run failed"); }
+                lastReminderRun.set(now);
+                try{ cimsService.runPolicyExpiryReminders(); }
+                catch(Exception e){ cimsService.logAudit("SYSTEM","SYSADMIN","SCHEDULER_REMINDER_ERROR","Scheduler","REMINDERS","Error","",e.getMessage(),"Scheduled expiry reminder run failed"); }
+                try{ renewalEscalationService.run(); }
+                catch(Exception e){ cimsService.logAudit("SYSTEM","SYSADMIN","SCHEDULER_REMINDER_ERROR","Scheduler","REMINDERS","Error","",e.getMessage(),"Scheduled renewal escalation run failed"); }
             }
         }
         if(configurationService.isExceptionScanEnabled()){
             long interval=configurationService.getExceptionScanIntervalMinutes()*60_000L;
             if(now-lastExceptionRun.get()>=interval){
+                lastExceptionRun.set(now);
                 try{
                     cimsService.scanAndGenerateExceptions();
                     cimsService.runAutomaticExceptionEscalation();
                     firstDegreeSecondDegreeService.runPeriodicFirstDegreeBalanceReview("SCHEDULER");
-                    lastExceptionRun.set(now);
                 }
                 catch(Exception e){ cimsService.logAudit("SYSTEM","SYSADMIN","SCHEDULER_EXCEPTION_ERROR","Scheduler","EXCEPTIONS","Error","",e.getMessage(),"Scheduled exception scan and escalation failed"); }
             }
@@ -55,16 +58,17 @@ public class CimsSchedulerService {
         if("Scheduled".equalsIgnoreCase(configurationService.getCbsSyncMode())){
             long interval=configurationService.getCbsSyncIntervalMinutes()*60_000L;
             if(now-lastCbsRun.get()>=interval){
-                try{ cimsService.syncAllPendingCbs("SYSTEM"); lastCbsRun.set(now); }
+                lastCbsRun.set(now);
+                try{ cimsService.syncAllPendingCbs("SYSTEM"); }
                 catch(Exception e){ cimsService.logAudit("SYSTEM","SYSADMIN","SCHEDULER_CBS_SYNC_ERROR","Scheduler","CBS","Error","",e.getMessage(),"Scheduled CBS simulator synchronization failed"); }
             }
         }
 
         // Scheduled report execution lifecycle (Finding 75)
         if (now - lastReportRun.get() >= 300_000L) { // Every 5 minutes
+            lastReportRun.set(now);
             try {
                 cimsService.executeScheduledReports();
-                lastReportRun.set(now);
             } catch (Exception e) {
                 cimsService.logAudit("SYSTEM", "SYSADMIN", "SCHEDULER_REPORT_ERROR", "Scheduler", "REPORTS", "Error", "", e.getMessage(), "Scheduled report execution failed");
             }

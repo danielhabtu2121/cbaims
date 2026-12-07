@@ -104,7 +104,7 @@ export const CustomerManager: React.FC<CustomerManagerProps> = ({
           (c: Customer) => c.id?.toLowerCase() === target || c.cif?.toLowerCase() === target
         ) || res.content[0];
         if (remoteMatch) load360Data(remoteMatch);
-      }).catch(() => {});
+      }).catch(() => { });
     });
     return () => { active = false; };
   }, [initialCustomerId, customers]);
@@ -323,26 +323,6 @@ export const CustomerManager: React.FC<CustomerManagerProps> = ({
           onPageSizeChange: (sz) => { setCustPageSize(sz); setCustPage(1); },
           onSearchChange: (q) => { setCustSearch(q); setCustPage(1); },
         }}
-        actions={
-          isMakerRole ? (
-            <button
-              onClick={() => {
-                setNewCust({
-                  cif: '',
-                  customerType: 'Individual',
-                  segment: 'Corporate Banking',
-                  branch: currentUser.branch || 'Bole Special Branch',
-                  status: 'Active',
-                });
-                setShowManualRegModal(true);
-              }}
-              className="btn-primary py-1.5 px-3 text-xs flex items-center gap-1.5"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              Register Customer Manually
-            </button>
-          ) : undefined
-        }
       />
 
       {/* Customer 360 Modal */}

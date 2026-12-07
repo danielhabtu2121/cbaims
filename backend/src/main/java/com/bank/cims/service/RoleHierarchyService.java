@@ -1,29 +1,17 @@
 package com.bank.cims.service;
 
 import com.bank.cims.model.ApprovalHierarchyConfig;
+import com.bank.cims.model.ApprovalWorkflowStage;
 import com.bank.cims.repository.ApprovalHierarchyConfigRepository;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
-import java.util.Map;
+import java.util.Locale;
 
 /**
- * Single source of truth for "can role X act as checker for a task routed to role Y".
- *
- * Previously this decision was made twice, in two different places, with two different
- * rules:
- *   - WorkflowAuthorizationService.assertCanApprove() allowed a hand-picked list of
- *     "senior" roles to approve on behalf of a junior candidate role.
- *   - CimsService.approveWorkflowTask()/rejectWorkflowTask()/returnWorkflowTask() then
- *     re-checked with STRICT equality (checkerRole must literally equal candidateRole).
- *
- * Because the second check was stricter than the first, any hierarchical approval (e.g. a
- * District Director approving a task routed to Branch Manager) passed the first gate and
- * was then rejected by the second with a confusing "not authorized" error. That
- * inconsistency is almost certainly what surfaced as "approval doesn't work". This class
- * replaces both call sites so there is exactly one rule, driven by configuration instead
- * of a hardcoded list.
+ * Single source of truth for consolidated role normalization, organizational hierarchy levels,
+ * configurable multi-stage Normal/Exception workflow selection, and stage authorization.
  */
 @Service
 public class RoleHierarchyService {
@@ -31,15 +19,6 @@ public class RoleHierarchyService {
     @Autowired
     private ApprovalHierarchyConfigRepository approvalHierarchyConfigRepository;
 
-    /**
-     * Roles that can never act as a checker, regardless of seniority or configuration.
-     *
-     * Functional oversight roles such as RISK and COMPLIANCE are intentionally NOT
-     * listed: they are valid configured approvers (e.g. the "Missing Mandatory
-     * Document" exception is routed to RISK by the Admin Workflow Approval
-     * Hierarchy). Blocking them here made the configured approver unable to act.
-     * Only pure administration / read-only / test-view roles remain barred.
-     */
     private static final List<String> NEVER_APPROVES = List.of(
             "SYSADMIN", "ADMIN", "RDONLY", "AUDITOR", "AUDIT",
             "TEST_AUDIT_VIEW", "TEST_SYSADMIN", "TEST_RISK_VIEW", "TEST_COMPLIANCE_VIEW",
@@ -47,133 +26,131 @@ public class RoleHierarchyService {
     );
 
     /**
-     * Seniority hierarchy among authorized checkers, used as fallback when no explicit
-     * ApprovalHierarchyConfig escalation path is seeded (e.g. in test environments).
+     * Normalizes consolidated legacy roles into canonical CBAIMS roles:
+     *   CRO / BRO / RO -> RO (Branch Maker)
+     *   SRM / BRM / RM -> RM (Branch Checker)
+     *   BRANCH_MANAGER -> BRMGR
+     *   DISTRICT_DIRECTOR -> DISTDIR
+     *   SENIOR_MANAGEMENT -> SRMGMT (District Level)
+     *   HO_SEGMENT_USER / HO_USER -> HODEPT
+     *   EXECUTIVE / EXEC_MGMT -> EXEC
      */
-    private static final Map<String, Integer> CHECKER_SENIORITY = Map.ofEntries(
-            Map.entry("RM", 2),
-            Map.entry("BRM", 2),
-            Map.entry("CRM", 2),
-            Map.entry("SRM", 3),
-            Map.entry("BRMGR", 3),
-            Map.entry("MGRCOLLDOC", 3),
-            Map.entry("RISK", 4),
-            Map.entry("COMPLIANCE", 4),
-            Map.entry("DISTDIR", 4),
-            Map.entry("HODEPT", 5),
-            Map.entry("SRMGMT", 6),
-            Map.entry("EXEC", 7)
-    );
+    public static String canonicalRole(String rawRole) {
+        if (rawRole == null) return "";
+        String r = rawRole.trim().toUpperCase(Locale.ROOT);
+        if (r.endsWith("_USER") && !r.equals("HODEPT_USER") && !r.equals("HO_USER")
+                && !r.equals("SEGMENT_USER") && !r.equals("HO_SEGMENT_USER")) {
+            r = r.substring(0, r.length() - 5);
+        }
+        return switch (r) {
+            case "CRO", "BRO", "RO", "MAKER", "LOAN_OFFICER" -> "RO";
+            case "SRM", "BRM", "RM", "CRM" -> "RM";
+            case "BRANCH_MANAGER", "BRANCH_MGR", "BRMGR" -> "BRMGR";
+            case "SENIOR_MANAGEMENT", "SR_MGMT", "SRMGMT" -> "SRMGMT";
+            case "DISTRICT_DIRECTOR", "DIST_DIR", "DISTDIR" -> "DISTDIR";
+            case "HO_SEGMENT", "HO_SEGMENT_USER", "HO_USER", "HODEPT_USER", "SEGMENT_USER", "HODEPT" -> "HODEPT";
+            case "EXECUTIVE", "EXEC_MGMT", "MANAGEMENT", "EXEC" -> "EXEC";
+            default -> r;
+        };
+    }
 
     /**
-     * True if a user holding {@code actingRole} is entitled to approve/reject/return a
-     * workflow task whose candidate (routed-to) role is {@code candidateRole}.
+     * Organizational level of a canonical role: BRANCH, DISTRICT, or HEAD_OFFICE.
+     */
+    public static String orgLevelForRole(String role) {
+        String c = canonicalRole(role);
+        return switch (c) {
+            case "RO", "RM", "BRMGR", "COLLDOCOFF", "MGRCOLLDOC" -> "BRANCH";
+            case "DISTDIR", "SRMGMT" -> "DISTRICT";
+            default -> "HEAD_OFFICE";
+        };
+    }
+
+    public static boolean isDistrictScopedRole(String role) {
+        String c = canonicalRole(role);
+        return "DISTDIR".equals(c) || "SRMGMT".equals(c);
+    }
+
+    public static boolean isBranchScopedRole(String role) {
+        String c = canonicalRole(role);
+        return "RO".equals(c) || "RM".equals(c) || "BRMGR".equals(c)
+                || "COLLDOCOFF".equals(c) || "MGRCOLLDOC".equals(c);
+    }
+
+    public static boolean isHeadOfficeRole(String role) {
+        String c = canonicalRole(role);
+        return "EXEC".equals(c) || "HODEPT".equals(c) || "RISK".equals(c) || "COMPLIANCE".equals(c);
+    }
+
+    /**
+     * Strict stage authorization: a user can act on a workflow stage only when they are
+     * an approver-capable role and their canonical role matches the stage's configured candidate role.
+     * Consolidated roles map cleanly (SRM/BRM -> RM; CRO/BRO -> RO is blocked from approving).
      */
     public boolean isAuthorizedToActOn(String actingRole, String candidateRole) {
         if (actingRole == null || candidateRole == null) return false;
-        String acting = actingRole.trim().toUpperCase();
-        String candidate = candidateRole.trim().toUpperCase();
+        if (isNeverApprovesRole(actingRole)) return false;
 
-        // Strictly enforce read-only / administrative bounds: NEVER_APPROVES roles cannot approve any transaction
-        if (isNeverApprovesRole(acting)) return false;
+        String acting = canonicalRole(actingRole);
+        String candidate = canonicalRole(candidateRole);
+        if (acting.isEmpty() || candidate.isEmpty()) return false;
 
-        // Exact role match: the task was routed to this role by configuration.
-        if (acting.equals(candidate)) return true;
-
-        // Configured two-level escalation is the primary supported hierarchy.
-        for (ApprovalHierarchyConfig cfg : approvalHierarchyConfigRepository.findAll()) {
-            if (!cfg.isActive()) continue;
-            String lvl1 = cfg.getLevel1Role();
-            String lvl2 = cfg.getLevel2Role();
-            if (lvl1 != null && lvl1.equalsIgnoreCase(candidate) && lvl2 != null && lvl2.equalsIgnoreCase(acting)) {
-                return true;
-            }
-        }
-
-        // Checker seniority escalation fallback: a more senior checker may act on behalf of a junior checker
-        Integer actingRank = CHECKER_SENIORITY.get(acting);
-        Integer candidateRank = CHECKER_SENIORITY.get(candidate);
-        if (actingRank != null && candidateRank != null && actingRank > candidateRank) {
-            return true;
-        }
-
-        return false;
+        return acting.equals(candidate);
     }
 
     public boolean isNeverApprovesRole(String role) {
-        if (role == null) return true;
-        String r = role.trim().toUpperCase();
-        if (NEVER_APPROVES.contains(r)) return true;
-        return r.contains("AUDIT") || r.contains("SYSADMIN") || r.contains("RDONLY")
-                || r.startsWith("TEST_RISK_VIEW") || r.startsWith("TEST_COMPLIANCE_VIEW")
-                || r.startsWith("TEST_AUDIT_VIEW") || r.startsWith("TEST_SYSADMIN");
+        if (role == null || role.isBlank()) return true;
+        String raw = role.trim().toUpperCase(Locale.ROOT);
+        if (NEVER_APPROVES.contains(raw) || NEVER_APPROVES.contains(canonicalRole(raw))) return true;
+        return raw.contains("AUDIT") || raw.contains("SYSADMIN") || raw.contains("RDONLY")
+                || raw.startsWith("TEST_RISK_VIEW") || raw.startsWith("TEST_COMPLIANCE_VIEW")
+                || raw.startsWith("TEST_AUDIT_VIEW") || raw.startsWith("TEST_SYSADMIN");
     }
 
     /**
-     * Resolves the checker role a new transaction of this type should be routed to.
-     * The Admin-page Workflow Approval Hierarchy is the only source of truth. If no
-     * active configuration matches, approval routing fails rather than inventing a role.
+     * Resolves the Stage 1 checker role for a normal transaction using the Admin-configured workflows.
      */
     public String resolveApproverRole(String transactionType, String actionType) {
-        String tt = normalize(transactionType);
-        String act = normalize(actionType);
-        List<ApprovalHierarchyConfig> allConfigs = approvalHierarchyConfigRepository.findAll()
-                .stream()
-                .filter(ApprovalHierarchyConfig::isActive)
-                .toList();
-
-        // 1. Exact case-insensitive match on transactionType or actionType
-        for (ApprovalHierarchyConfig cfg : allConfigs) {
-            String cfgTx = cfg.getTransactionType();
-            if (cfgTx != null) {
-                if (cfgTx.equalsIgnoreCase(transactionType) || (actionType != null && !actionType.isBlank() && cfgTx.equalsIgnoreCase(actionType))) {
-                    if (cfg.getLevel1Role() != null && !cfg.getLevel1Role().isBlank()) return cfg.getLevel1Role();
-                }
+        ApprovalHierarchyConfig cfg = findNormalWorkflowConfig(transactionType, actionType, null, null, null);
+        if (cfg != null) {
+            List<ApprovalWorkflowStage> stages = resolveOrderedStages(cfg);
+            if (!stages.isEmpty()) {
+                return canonicalRole(stages.get(0).getApproverRole());
+            }
+            if (hasText(cfg.getLevel1Role())) {
+                return canonicalRole(cfg.getLevel1Role());
             }
         }
-
-        // 2. Normalized exact match
-        for (ApprovalHierarchyConfig cfg : allConfigs) {
-            String cfgKey = normalize(cfg.getTransactionType());
-            if (!cfgKey.isEmpty() && (cfgKey.equals(tt) || (!act.isEmpty() && cfgKey.equals(act)))) {
-                if (cfg.getLevel1Role() != null && !cfg.getLevel1Role().isBlank()) return cfg.getLevel1Role();
-            }
-        }
-
-        // 3. Most specific prefix match (longest matching key wins)
-        ApprovalHierarchyConfig bestPrefixMatch = null;
-        int maxLen = -1;
-        for (ApprovalHierarchyConfig cfg : allConfigs) {
-            String cfgKey = normalize(cfg.getTransactionType());
-            if (cfgKey.isEmpty()) continue;
-            boolean prefixMatch = (!tt.isEmpty() && tt.startsWith(cfgKey)) || (!act.isEmpty() && act.startsWith(cfgKey));
-            if (prefixMatch && cfgKey.length() > maxLen) {
-                maxLen = cfgKey.length();
-                bestPrefixMatch = cfg;
-            }
-        }
-        if (bestPrefixMatch != null && bestPrefixMatch.getLevel1Role() != null && !bestPrefixMatch.getLevel1Role().isBlank()) {
-            return bestPrefixMatch.getLevel1Role();
-        }
-
-        return "BRMGR";
+        return "RM";
     }
 
-    /** Finds the configured exception hierarchy row closest to the transaction context. */
-    private ApprovalHierarchyConfig findExceptionConfig(String exceptionType, String segment, String branch, String district) {
+    public ApprovalHierarchyConfig findNormalWorkflowConfig(String transactionType, String actionType,
+                                                            String segment, String branch, String district) {
+        List<ApprovalHierarchyConfig> allConfigs = approvalHierarchyConfigRepository.findAll();
+        if (allConfigs.isEmpty()) {
+            return buildDefaultNormalFallback();
+        }
+        List<ApprovalHierarchyConfig> activeNormals = allConfigs.stream()
+                .filter(ApprovalHierarchyConfig::isActive)
+                .filter(c -> !isExceptionConfig(c))
+                .toList();
+
+        if (activeNormals.isEmpty()) {
+            return null;
+        }
+
+        String tt = normalize(transactionType);
+        String act = normalize(actionType);
+
         ApprovalHierarchyConfig best = null;
         int bestScore = -1;
-        for (ApprovalHierarchyConfig cfg : approvalHierarchyConfigRepository.findAll()) {
-            if (!cfg.isActive()) continue;
-            // Explicit exceptionType rows must match exactly / by containment; generic
-            // rows are only a weak fallback. This prevents unrelated exception flows
-            // (e.g. insurance exceptions) from hijacking a collateral document exception.
-            int typeScore = exceptionTypeScore(cfg, exceptionType);
+        for (ApprovalHierarchyConfig cfg : activeNormals) {
+            int typeScore = normalTypeScore(cfg, tt, act);
             if (typeScore < 0) continue;
             int ctxScore = contextScore(cfg, segment, branch, district);
             if (ctxScore < 0) continue;
             int score = typeScore * 100 + ctxScore;
-            if (score > bestScore && cfg.getLevel1Role() != null && !cfg.getLevel1Role().isBlank()) {
+            if (score > bestScore && !resolveOrderedStages(cfg).isEmpty()) {
                 best = cfg;
                 bestScore = score;
             }
@@ -181,77 +158,132 @@ public class RoleHierarchyService {
         return best;
     }
 
-    /**
-     * Resolves the configured exception approver role based on:
-     * Exception Type + Organization / Segment + Branch / District / HO context
-     */
+    public ApprovalHierarchyConfig findExceptionWorkflowConfig(String exceptionType, String segment, String branch, String district) {
+        List<ApprovalHierarchyConfig> allConfigs = approvalHierarchyConfigRepository.findAll();
+        if (allConfigs.isEmpty()) {
+            return buildDefaultExceptionFallback(exceptionType);
+        }
+        List<ApprovalHierarchyConfig> activeExceptions = allConfigs.stream()
+                .filter(ApprovalHierarchyConfig::isActive)
+                .filter(this::isExceptionConfig)
+                .toList();
+
+        ApprovalHierarchyConfig best = null;
+        int bestScore = -1;
+        for (ApprovalHierarchyConfig cfg : activeExceptions) {
+            int typeScore = exceptionTypeScore(cfg, exceptionType);
+            if (typeScore < 0) continue;
+            int ctxScore = contextScore(cfg, segment, branch, district);
+            if (ctxScore < 0) continue;
+            int score = typeScore * 100 + ctxScore;
+            if (score > bestScore && !resolveOrderedStages(cfg).isEmpty()) {
+                best = cfg;
+                bestScore = score;
+            }
+        }
+        if (best == null) {
+            for (ApprovalHierarchyConfig cfg : activeExceptions) {
+                if (!resolveOrderedStages(cfg).isEmpty() && contextScore(cfg, segment, branch, district) >= 0) {
+                    best = cfg;
+                    break;
+                }
+            }
+        }
+        return best;
+    }
+
+    public List<ApprovalWorkflowStage> resolveOrderedStages(ApprovalHierarchyConfig cfg) {
+        if (cfg == null) return List.of();
+        List<ApprovalWorkflowStage> stages = cfg.resolveOrderedActiveStages();
+        for (ApprovalWorkflowStage s : stages) {
+            if (s.getApproverRole() != null) {
+                s.setApproverRole(canonicalRole(s.getApproverRole()));
+            }
+            if (s.getOrgLevel() == null || s.getOrgLevel().isBlank()) {
+                s.setOrgLevel(orgLevelForRole(s.getApproverRole()));
+            }
+        }
+        return stages;
+    }
+
     public String resolveExceptionApproverRole(String exceptionType, String segment, String branch, String district) {
         return resolveConfiguredExceptionRole(exceptionType, segment, branch, district, 1);
     }
 
-    /**
-     * Resolves level 1 or level 2 of the configured exception hierarchy. Used for both
-     * initial routing and operational escalation so no role sequence is hardcoded.
-     */
     public String resolveConfiguredExceptionRole(String exceptionType, String segment, String branch, String district, int level) {
-        ApprovalHierarchyConfig cfg = findExceptionConfig(exceptionType, segment, branch, district);
-        String role = cfg == null ? null : (level <= 1 ? cfg.getLevel1Role() : cfg.getLevel2Role());
-        if (role != null && !role.isBlank()) return role;
-
-        if (segment != null && (segment.toLowerCase().contains("corporate") || segment.toLowerCase().contains("head office"))) {
-            return "HODEPT";
+        ApprovalHierarchyConfig cfg = findExceptionWorkflowConfig(exceptionType, segment, branch, district);
+        if (cfg != null) {
+            List<ApprovalWorkflowStage> stages = resolveOrderedStages(cfg);
+            int idx = Math.max(0, level - 1);
+            if (idx < stages.size()) {
+                return stages.get(idx).getApproverRole();
+            }
         }
-        if (district != null && !district.isBlank()) {
-            return "DISTDIR";
-        }
-        return level <= 1 ? "BRMGR" : "DISTDIR";
+        return level <= 1 ? "BRMGR" : "RISK";
     }
 
-    /**
-     * Returns the configured approver role for the exception context, or null when
-     * no active hierarchy row matches. Unlike {@link #resolveConfiguredExceptionRole}
-     * this never applies a hardcoded fallback, so callers can tell whether an
-     * administrator actually configured an approver for this exception type.
-     */
     public String findConfiguredExceptionRole(String exceptionType, String segment, String branch, String district, int level) {
-        ApprovalHierarchyConfig cfg = findExceptionConfig(exceptionType, segment, branch, district);
+        ApprovalHierarchyConfig cfg = findExceptionWorkflowConfig(exceptionType, segment, branch, district);
         if (cfg == null) return null;
-        String role = level <= 1 ? cfg.getLevel1Role() : cfg.getLevel2Role();
-        return (role == null || role.isBlank()) ? null : role;
+        List<ApprovalWorkflowStage> stages = resolveOrderedStages(cfg);
+        int idx = Math.max(0, level - 1);
+        return idx < stages.size() ? stages.get(idx).getApproverRole() : null;
     }
 
-    /**
-     * Scores how specifically a hierarchy row matches the exception type.
-     * Returns -1 when the row must be excluded.
-     *
-     * Precedence (highest first):
-     *   100  explicit exceptionType equals the requested type
-     *    60  explicit exceptionType contains / is contained by the requested type
-     *    50  transactionType equals / contains the requested type
-     *    20  generic collateral-exception transaction fallback
-     *    10  any other generic exception transaction fallback
-     */
+    private boolean isExceptionConfig(ApprovalHierarchyConfig cfg) {
+        if ("EXCEPTION".equalsIgnoreCase(cfg.getWorkflowKind())) return true;
+        if (hasText(cfg.getExceptionType())) return true;
+        String tx = normalize(cfg.getTransactionType());
+        return tx.contains("exception");
+    }
+
+    private int normalTypeScore(ApprovalHierarchyConfig cfg, String tt, String act) {
+        String reqScope = normalize(cfg.getRequestTypeScope());
+        String cfgTx = normalize(cfg.getTransactionType());
+        String wfName = normalize(cfg.getWorkflowName());
+
+        if (!tt.isEmpty() && (tt.equals(cfgTx) || tt.equals(reqScope))) return 100;
+        if (!act.isEmpty() && (act.equals(cfgTx) || act.equals(reqScope))) return 95;
+        if (!reqScope.isEmpty() && !"all".equals(reqScope)) {
+            if ((!tt.isEmpty() && (tt.contains(reqScope) || reqScope.contains(tt)))
+                    || (!act.isEmpty() && (act.contains(reqScope) || reqScope.contains(act)))) {
+                return 80;
+            }
+            return -1;
+        }
+        if ("all".equals(reqScope) || "normal maker checker".equals(cfgTx) || "normal maker–checker approval".equals(wfName)) {
+            return 50;
+        }
+        if (!cfgTx.isEmpty() && ((!tt.isEmpty() && (tt.startsWith(cfgTx) || tt.contains(cfgTx)))
+                || (!act.isEmpty() && (act.startsWith(cfgTx) || act.contains(cfgTx))))) {
+            return 70;
+        }
+        // Generic fallback for any active normal rule if single rule configured
+        return 20;
+    }
+
     private int exceptionTypeScore(ApprovalHierarchyConfig cfg, String exceptionType) {
         String exc = normalize(exceptionType);
         String cfgType = normalize(cfg.getExceptionType());
         if (!cfgType.isEmpty()) {
+            if ("all".equals(cfgType)) return 30;
             if (cfgType.equals(exc)) return 100;
             if (!exc.isEmpty() && (cfgType.contains(exc) || exc.contains(cfgType))) return 60;
-            // An explicit exception type that does not match must not fall through to a
-            // generic transactionType match, otherwise unrelated flows collide.
             return -1;
         }
         String cfgTx = normalize(cfg.getTransactionType());
         if (cfgTx.isEmpty()) return -1;
         if (!exc.isEmpty() && (cfgTx.equals(exc) || cfgTx.contains(exc) || exc.contains(cfgTx))) return 50;
-        if (cfgTx.contains("collateral") && cfgTx.contains("exception")) return 20;
         if (cfgTx.contains("exception")) return 10;
         return -1;
     }
 
-    /** Returns -1 when a configured context filter excludes this transaction. */
     private int contextScore(ApprovalHierarchyConfig cfg, String segment, String branch, String district) {
         int score = 0;
+        if (hasText(cfg.getSegmentScope()) && !"ALL".equalsIgnoreCase(cfg.getSegmentScope().trim())) {
+            if (!matchesContext(cfg.getSegmentScope(), segment)) return -1;
+            score += 5;
+        }
         if (hasText(cfg.getBranchCode())) {
             if (!matchesContext(cfg.getBranchCode(), branch)) return -1;
             score += 4;
@@ -267,6 +299,46 @@ public class RoleHierarchyService {
         return score;
     }
 
+    private ApprovalHierarchyConfig buildDefaultNormalFallback() {
+        ApprovalHierarchyConfig cfg = new ApprovalHierarchyConfig();
+        cfg.setId("ah-normal-default");
+        cfg.setWorkflowName("Normal Maker–Checker Approval");
+        cfg.setWorkflowKind("NORMAL");
+        cfg.setTransactionType("NORMAL_MAKER_CHECKER");
+        cfg.setRequestTypeScope("ALL");
+        cfg.setSegmentScope("ALL");
+        cfg.setMakerRole("RO");
+        cfg.setApprovalLevels(1);
+        cfg.setLevel1Role("RM");
+        cfg.setBulkApproveAllowed(true);
+        cfg.setSlaHours(24);
+        cfg.setActive(true);
+        cfg.setStages(List.of(new ApprovalWorkflowStage(
+                "st-normal-1", cfg.getId(), 1, "Relationship Manager Checker Review", "RM", "BRANCH", true
+        )));
+        return cfg;
+    }
+
+    private ApprovalHierarchyConfig buildDefaultExceptionFallback(String exceptionType) {
+        ApprovalHierarchyConfig cfg = new ApprovalHierarchyConfig();
+        cfg.setId("ah-exc-fallback");
+        cfg.setWorkflowName("Exception Approval" + (hasText(exceptionType) ? " – " + exceptionType : ""));
+        cfg.setWorkflowKind("EXCEPTION");
+        cfg.setTransactionType("EXCEPTION_APPROVAL");
+        cfg.setExceptionType(exceptionType);
+        cfg.setMakerRole("RO");
+        cfg.setApprovalLevels(2);
+        cfg.setLevel1Role("BRMGR");
+        cfg.setLevel2Role("RISK");
+        cfg.setSlaHours(24);
+        cfg.setActive(true);
+        cfg.setStages(List.of(
+                new ApprovalWorkflowStage("st-exc-fb-1", cfg.getId(), 1, "Branch Manager Exception Review", "BRMGR", "BRANCH", true),
+                new ApprovalWorkflowStage("st-exc-fb-2", cfg.getId(), 2, "Risk Exception Approval", "RISK", "HEAD_OFFICE", true)
+        ));
+        return cfg;
+    }
+
     private boolean matchesContext(String configured, String actual) {
         if (actual == null || actual.isBlank()) return false;
         String a = normalize(actual);
@@ -280,6 +352,6 @@ public class RoleHierarchyService {
 
     private String normalize(String s) {
         if (s == null) return "";
-        return s.toLowerCase().replace("_", " ").replace("proc ", "").trim();
+        return s.toLowerCase(Locale.ROOT).replace("_", " ").replace("proc ", "").replaceAll("[–-]+", " ").replaceAll("\\s+", " ").trim();
     }
 }

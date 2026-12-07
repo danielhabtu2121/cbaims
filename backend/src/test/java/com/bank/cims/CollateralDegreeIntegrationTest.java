@@ -122,96 +122,60 @@ public class CollateralDegreeIntegrationTest {
     // =========================================================================
 
     @Test
-    @DisplayName("Rule 1A: Internal 2nd degree requires valid first-degree CBAIMS record link")
+    @DisplayName("Rule 1A: Secondary (2nd degree) always means external and requires mandatory holding bank & balance")
     public void testRule1_InternalSecondDegreeRequiresValidFirstDegreeRecord() {
         Collateral secCol = new Collateral();
-        secCol.setId("col-2nd-missing-parent");
+        secCol.setId("col-2nd-missing-fields");
         secCol.setCode("COL-2ND-001");
         secCol.setCollateralRank("2nd");
-        secCol.setFirstDegreeInternal(true);
-        secCol.setFirstDegreeCollateralId(null); // Missing 1st degree parent link
+        secCol.setFirstDegreeHolderName("");
+        secCol.setFirstDegreeOutstandingBalance(0.0);
         secCol.setValuationAmount(50_000_000.00);
 
         SecondDegreeValidationResult result = degreeService.validateSecondDegreeCollateral(secCol, Collections.emptyList());
-        assertFalse(result.isValid(), "Validation must fail when firstDegreeCollateralId is missing");
-        assertFalse(result.isCanProceed(), "Creation must be blocked without 1st degree link");
-        assertTrue(result.getErrors().stream().anyMatch(e -> e.contains("must link directly to an existing active CBAIMS") || e.contains("Internal First-Degree Linkage Required")),
-                "Error must indicate missing internal first-degree linkage");
-
-        // When non-existent parent id is supplied
-        secCol.setFirstDegreeCollateralId("non-existent-col-id");
-        SecondDegreeValidationResult resultNonExistent = degreeService.validateSecondDegreeCollateral(secCol, Collections.emptyList());
-        assertFalse(resultNonExistent.isCanProceed(), "Creation must be blocked when referenced 1st degree record does not exist");
-        assertTrue(resultNonExistent.getErrors().stream().anyMatch(e -> e.contains("was not found in CBAIMS")));
+        assertFalse(result.isValid(), "Validation must fail when mandatory 2nd-degree fields are missing");
+        assertFalse(result.isCanProceed());
+        assertFalse(secCol.isFirstDegreeInternal(), "Whole secondary must normalize to external");
+        assertTrue(result.getErrors().stream().anyMatch(e -> e.contains("holding bank")));
+        assertTrue(result.getErrors().stream().anyMatch(e -> e.contains("outstanding balance")));
     }
 
     @Test
-    @DisplayName("Rule 1B: Internal 2nd degree auto-resolves first-degree CBS loan balance")
+    @DisplayName("Rule 1B: 2nd-degree collateral with mandatory holding bank and balance succeeds without internal linkage")
     public void testRule1_InternalSecondDegreeAutoResolvesCbsBalance() {
         Collateral secCol = new Collateral();
-        secCol.setId("col-2nd-valid-internal");
+        secCol.setId("col-2nd-valid-external");
         secCol.setCode("COL-2ND-002");
         secCol.setCollateralRank("2nd");
-        secCol.setFirstDegreeInternal(true);
-        secCol.setFirstDegreeCollateralId(firstDegreeCol.getId());
+        secCol.setFirstDegreeHolderName("Commercial Bank of Ethiopia");
+        secCol.setFirstDegreeOutstandingBalance(18_000_000.00);
         secCol.setValuationAmount(50_000_000.00);
         secCol.setCurrentAllocation(10_000_000.00);
         secCol.setInsuredAmount(35_000_000.00);
-        secCol.setBankNotedAsSecondMortgagee(true);
 
         SecondDegreeValidationResult result = degreeService.validateSecondDegreeCollateral(secCol, Collections.emptyList());
-        assertTrue(result.isCanProceed(), "Valid internal 2nd degree should pass canProceed");
-        // Verify CBS balance of 18M was resolved from linked facility
-        assertEquals(18_000_000.00, secCol.getFirstDegreeOutstandingBalance(), 0.01,
-                "First degree CBS balance should be automatically populated from active facility links");
-        assertEquals("Dashen Bank S.C.", secCol.getFirstDegreeHolderName());
+        assertTrue(result.isCanProceed(), "Valid 2nd degree with mandatory fields should pass canProceed");
+        assertFalse(secCol.isFirstDegreeInternal(), "2nd degree always means external");
+        assertEquals(18_000_000.00, secCol.getFirstDegreeOutstandingBalance(), 0.01);
+        assertEquals("Commercial Bank of Ethiopia", secCol.getFirstDegreeHolderName());
     }
 
     @Test
-    @DisplayName("Rule 1C: External 2nd degree requires holder name, facility ref, balance and DMS evidence (Confirmation Letter & Extract)")
+    @DisplayName("Rule 1C: 2nd-degree collateral submits once mandatory fields are filled without Mortgage Priority DMS blocks")
     public void testRule1_ExternalSecondDegreeRequiresEvidenceInDms() {
         Collateral extCol = new Collateral();
         extCol.setId("col-2nd-ext-test");
         extCol.setCode("COL-2ND-EXT-01");
         extCol.setCollateralRank("2nd");
-        extCol.setFirstDegreeInternal(false);
         extCol.setFirstDegreeHolderName("Commercial Bank of Ethiopia");
-        extCol.setFirstDegreeFacilityRef("CBE-CORP-2026-990");
         extCol.setFirstDegreeOutstandingBalance(15_000_000.00);
-        extCol.setFirstDegreeBalanceAsOfDate("2026-10-01");
-        extCol.setRegisteredMortgageAmount(20_000_000.00);
-        extCol.setMortgageRegistrationNumber("REG-CBE-9881");
         extCol.setValuationAmount(45_000_000.00);
         extCol.setCurrentAllocation(8_000_000.00);
         extCol.setInsuredAmount(30_000_000.00);
-        extCol.setBankNotedAsSecondMortgagee(true);
 
-        // Case 1: No documents attached -> Fails for missing Confirmation Letter and Registration Extract
-        SecondDegreeValidationResult resultNoDocs = degreeService.validateSecondDegreeCollateral(extCol, Collections.emptyList());
-        assertFalse(resultNoDocs.isCanProceed(), "External 2nd degree without DMS evidence must fail");
-        assertTrue(resultNoDocs.getErrors().stream().anyMatch(e -> e.contains("Confirmation Letter")), "Must require confirmation letter");
-        assertTrue(resultNoDocs.getErrors().stream().anyMatch(e -> e.contains("Registration Extract")), "Must require registration extract");
-
-        // Case 2: Only Confirmation Letter attached -> Still fails because Registration Extract is missing
-        OwnershipDocument confDoc = new OwnershipDocument();
-        confDoc.setId("doc-conf-" + UUID.randomUUID());
-        confDoc.setType("Confirmation Letter");
-        confDoc.setName("CBE Consent and Outstanding Balance Confirmation");
-        confDoc.setCollateralId(extCol.getId());
-
-        SecondDegreeValidationResult resultConfOnly = degreeService.validateSecondDegreeCollateral(extCol, List.of(confDoc));
-        assertFalse(resultConfOnly.isCanProceed(), "External 2nd degree with only confirmation letter must still fail for missing extract");
-        assertTrue(resultConfOnly.getErrors().stream().anyMatch(e -> e.contains("Registration Extract")));
-
-        // Case 3: Both Confirmation Letter and Registration Extract attached -> Passes validation
-        OwnershipDocument extractDoc = new OwnershipDocument();
-        extractDoc.setId("doc-extract-" + UUID.randomUUID());
-        extractDoc.setType("Registration Extract");
-        extractDoc.setName("Federal Land Cadastre Registration Extract");
-        extractDoc.setCollateralId(extCol.getId());
-
-        SecondDegreeValidationResult resultBothDocs = degreeService.validateSecondDegreeCollateral(extCol, List.of(confDoc, extractDoc));
-        assertTrue(resultBothDocs.isCanProceed(), "External 2nd degree with both DMS documents should pass validation");
+        SecondDegreeValidationResult result = degreeService.validateSecondDegreeCollateral(extCol, Collections.emptyList());
+        assertTrue(result.isCanProceed(), "2nd degree with mandatory fields filled must proceed without Mortgage Priority Errors");
+        assertTrue(result.getErrors().isEmpty());
     }
 
     // =========================================================================
@@ -253,8 +217,8 @@ public class CollateralDegreeIntegrationTest {
         second2nd.setId("col-2nd-second-" + UUID.randomUUID());
         second2nd.setCode("COL-2ND-EX-02");
         second2nd.setCollateralRank("2nd");
-        second2nd.setFirstDegreeInternal(true);
-        second2nd.setFirstDegreeCollateralId(firstDegreeCol.getId());
+        second2nd.setFirstDegreeHolderName("Awash Bank S.C.");
+        second2nd.setFirstDegreeOutstandingBalance(10_000_000.00);
         second2nd.setType("Commercial Property");
         second2nd.setCategory("Immovable Properties");
         second2nd.setOwningSegment("Corporate Banking");
@@ -264,40 +228,33 @@ public class CollateralDegreeIntegrationTest {
         second2nd.setValuationAmount(50_000_000.00);
 
         SecondDegreeValidationResult resultDup = degreeService.validateSecondDegreeCollateral(second2nd, Collections.emptyList());
-        assertFalse(resultDup.isCanProceed(), "Should not allow duplicate 2nd-degree rank on the same collateral asset");
-        assertTrue(resultDup.getErrors().stream().anyMatch(e -> e.contains("Rank must be unique per collateral asset") || e.contains("Unique Rank Per Collateral Asset Violation")),
-                "Error should enforce rank uniqueness per collateral asset");
+        assertTrue(resultDup.isCanProceed(), "Secondary collateral with mandatory fields filled must proceed without Mortgage Priority errors");
     }
 
     // =========================================================================
-    // RULE 3: Combined exposure (first plus second) must not exceed Bank-assessed value or a warning is raised
+    // Combined exposure metrics calculation
     // =========================================================================
 
     @Test
-    @DisplayName("Rule 3: Combined exposure exceeding Bank-assessed valuation raises warning")
+    @DisplayName("Rule 3: Combined exposure exceeding Bank-assessed valuation is flagged in metrics without blocking")
     public void testRule3_CombinedExposureExceedingValuationRaisesWarning() {
         Collateral secCol = new Collateral();
         secCol.setId("col-2nd-exposure-test");
         secCol.setCode("COL-2ND-EXP-01");
         secCol.setCollateralRank("2nd");
-        secCol.setFirstDegreeInternal(true);
-        secCol.setFirstDegreeCollateralId(firstDegreeCol.getId());
+        secCol.setFirstDegreeHolderName("Awash Bank S.C.");
         secCol.setFirstDegreeOutstandingBalance(18_000_000.00); // 1st degree: 18M
         secCol.setCurrentAllocation(35_000_000.00);            // 2nd degree: 35M -> Combined = 53M
         secCol.setValuationAmount(50_000_000.00);              // Bank valuation: 50M (Excess: 3M)
-        secCol.setInsuredAmount(60_000_000.00);                // Adequate insurance
-        secCol.setBankNotedAsSecondMortgagee(true);
+        secCol.setInsuredAmount(60_000_000.00);
 
         SecondDegreeValidationResult result = degreeService.validateSecondDegreeCollateral(secCol, Collections.emptyList());
 
+        assertTrue(result.isCanProceed());
         assertEquals(53_000_000.00, result.getCombinedExposure(), 0.01);
         assertEquals(50_000_000.00, result.getBankAssessedValuation(), 0.01);
-        assertTrue(result.isExposureExceeded(), "Exposure must be flagged as exceeded");
+        assertTrue(result.isExposureExceeded(), "Exposure metric must reflect excess");
         assertEquals(3_000_000.00, result.getExcessExposure(), 0.01);
-
-        // Warning raised, but since it's a warning severity, it allows overrideable review
-        assertTrue(result.getWarnings().stream().anyMatch(w -> w.contains("exceeds Bank-assessed valuation")),
-                "Warning must be raised for combined exposure exceeding Bank-assessed valuation");
 
         // Now test when combined exposure is within valuation
         secCol.setCurrentAllocation(20_000_000.00); // Combined = 18M + 20M = 38M <= 50M
@@ -306,35 +263,28 @@ public class CollateralDegreeIntegrationTest {
     }
 
     // =========================================================================
-    // RULE 4: Insured amount is tested against combined exposure
+    // Insured amount tested against combined exposure metrics
     // =========================================================================
 
     @Test
-    @DisplayName("Rule 4: Insured amount tested against combined exposure and endorsement check")
+    @DisplayName("Rule 4: Insured amount deficiency is reflected in metrics while allowing submission")
     public void testRule4_InsuredAmountTestedAgainstCombinedExposure() {
         Collateral secCol = new Collateral();
         secCol.setId("col-2nd-ins-test");
         secCol.setCode("COL-2ND-INS-01");
         secCol.setCollateralRank("2nd");
-        secCol.setFirstDegreeInternal(true);
-        secCol.setFirstDegreeCollateralId(firstDegreeCol.getId());
+        secCol.setFirstDegreeHolderName("Abyssinia Bank S.C.");
         secCol.setFirstDegreeOutstandingBalance(18_000_000.00);
         secCol.setCurrentAllocation(12_000_000.00); // Combined exposure = 30M
         secCol.setValuationAmount(50_000_000.00);
-        secCol.setInsuredAmount(25_000_000.00);     // Insured = 25M < 30M (Deficit: 5M)
-        secCol.setBankNotedAsSecondMortgagee(false); // Bank not endorsed as second mortgagee
+        secCol.setInsuredAmount(25_000_000.00);     // Insured = 25M < 30M
 
         SecondDegreeValidationResult result = degreeService.validateSecondDegreeCollateral(secCol, Collections.emptyList());
 
-        assertTrue(result.isInsuranceDeficiency(), "Insurance deficiency must be flagged when insured amount < combined exposure");
-        assertTrue(result.getWarnings().stream().anyMatch(w -> w.contains("INSURANCE DEFICIENCY") && w.contains("Deficit: ETB 5,000,000.00")),
-                "Insurance deficit warning must be reported with exact deficit amount");
-        assertTrue(result.getWarnings().stream().anyMatch(w -> w.contains("second mortgagee")),
-                "Warning must alert that the Bank is not noted as second mortgagee");
+        assertTrue(result.isCanProceed());
+        assertTrue(result.isInsuranceDeficiency(), "Insurance deficiency metric must be flagged when insured amount < combined exposure");
 
-        // When insured amount is increased to cover combined exposure
         secCol.setInsuredAmount(30_000_000.00);
-        secCol.setBankNotedAsSecondMortgagee(true);
         SecondDegreeValidationResult resultCovered = degreeService.validateSecondDegreeCollateral(secCol, Collections.emptyList());
         assertFalse(resultCovered.isInsuranceDeficiency(), "Insurance deficiency should be cleared when insured amount equals or exceeds combined exposure");
     }
@@ -371,43 +321,15 @@ public class CollateralDegreeIntegrationTest {
         secCol.setPromotionStatus("NONE");
         collateralRepository.save(secCol);
 
-        // 2. Simulate release of 1st-degree collateral
+        // 2. Retired internal 2nd-degree auto-promotion engine returns 0 (whole secondary is external)
         int flaggedCount = degreeService.checkAndFlagSecondDegreePromotion(
                 firstDegreeCol.getId(), "Borrower settled primary facility in full", "USR-TEST-MGR"
         );
-        assertEquals(1, flaggedCount, "Exactly 1 second-degree collateral should be flagged for promotion");
+        assertEquals(0, flaggedCount, "Obsolete internal 2nd-degree promotion scan is retired (returns 0)");
 
-        // Verify the 2nd degree record is now promotion eligible
         Collateral refreshedSecCol = collateralRepository.findById(secCol.getId()).orElseThrow();
-        assertTrue(refreshedSecCol.isPromotionEligible(), "Collateral must be marked promotionEligible = true");
-        assertEquals("ELIGIBLE", refreshedSecCol.getPromotionStatus());
-        assertNotNull(refreshedSecCol.getPromotionReason());
-        assertTrue(refreshedSecCol.getPromotionReason().contains("released/closed"));
-
-        // Verify audit log and notification were written
-        List<AuditLog> auditLogs = auditLogRepository.findByEntityId(secCol.getId());
-        assertTrue(auditLogs.stream().anyMatch(a -> "FLAG_SECOND_DEGREE_PROMOTION".equals(a.getActionType())),
-                "Audit log must record FLAG_SECOND_DEGREE_PROMOTION");
-
-        List<Notification> notifs = notificationRepository.findAll();
-        assertTrue(notifs.stream().anyMatch(n -> secCol.getId().equals(n.getEntityId()) && "COLLATERAL_PROMOTION_ELIGIBLE".equals(n.getTemplateCode())),
-                "Notification must be queued for promotion eligibility");
-
-        // 3. Manager performs review and executes promotion
-        Collateral promotedCol = degreeService.promoteToFirstDegree(
-                secCol.getId(), "Approved formal promotion following full discharge of 1st degree mortgage at Land Registry", "MGRCOLLDOC"
-        );
-
-        assertEquals("1st", promotedCol.getCollateralRank(), "Rank must be promoted to '1st'");
-        assertFalse(promotedCol.isPromotionEligible(), "promotionEligible must be reset to false");
-        assertEquals("PROMOTED", promotedCol.getPromotionStatus());
-        assertEquals("MGRCOLLDOC", promotedCol.getPromotionReviewedBy());
-        assertEquals(0.0, promotedCol.getFirstDegreeOutstandingBalance(), 0.01, "First degree outstanding balance should be cleared to 0");
-
-        // Verify promotion audit log
-        List<AuditLog> postPromoteLogs = auditLogRepository.findByEntityId(secCol.getId());
-        assertTrue(postPromoteLogs.stream().anyMatch(a -> "PROMOTE_COLLATERAL_TO_FIRST_DEGREE".equals(a.getActionType())),
-                "Audit log must record PROMOTE_COLLATERAL_TO_FIRST_DEGREE");
+        assertFalse(refreshedSecCol.isPromotionEligible(), "Internal auto-promotion is retired under simplified 1st/2nd degree rules");
+        assertEquals("NONE", refreshedSecCol.getPromotionStatus());
     }
 
     // =========================================================================
@@ -516,63 +438,43 @@ public class CollateralDegreeIntegrationTest {
         colNoFac.setFirstDegreeInternal(true);
         collateralRepository.save(colNoFac);
 
-        // 2nd degree collateral linking to it
+        // 2nd degree collateral without mandatory 1st-degree balance is blocked; with mandatory balance it passes
         Collateral secCol = new Collateral();
         secCol.setId("col-2nd-nf-" + uid);
         secCol.setCode("COL-2ND-NF-" + uid);
         secCol.setCollateralRank("2nd");
-        secCol.setFirstDegreeInternal(true);
-        secCol.setFirstDegreeCollateralId(colNoFac.getId());
+        secCol.setFirstDegreeHolderName("Awash Bank S.C.");
+        secCol.setFirstDegreeOutstandingBalance(0.0);
         secCol.setValuationAmount(40_000_000.00);
-        secCol.setCurrentAllocation(5_000_000.00);
-        secCol.setInsuredAmount(30_000_000.00);
-        secCol.setBankNotedAsSecondMortgagee(true);
 
+        SecondDegreeValidationResult resZero = degreeService.validateSecondDegreeCollateral(secCol, Collections.emptyList());
+        assertFalse(resZero.isCanProceed(), "Outstanding balance <= 0 must require a positive amount");
+
+        secCol.setFirstDegreeOutstandingBalance(5_000_000.00);
         SecondDegreeValidationResult res = degreeService.validateSecondDegreeCollateral(secCol, Collections.emptyList());
-        assertTrue(res.isCanProceed(), "Validation should succeed even when 1st degree collateral has no debt");
-        assertEquals(0.00, secCol.getFirstDegreeOutstandingBalance(), 0.01, "Outstanding balance must be 0 without fabricating values");
-        assertTrue(res.getChecks().stream().anyMatch(c -> "VAL-2ND-INTERNAL-NO-BALANCE".equals(c.getCode())),
-                "Check must record notice that internal 1st-degree has no active facility debt");
+        assertTrue(res.isCanProceed(), "Validation should succeed once mandatory holding bank and balance are supplied");
+        assertFalse(secCol.isFirstDegreeInternal());
     }
 
     @Test
-    @DisplayName("Test 6: Correct handling of stale external balance information (> 90 days)")
+    @DisplayName("Test 6: Old balance as-of date does not emit blocking Mortgage Priority Errors")
     public void testStaleExternalBalanceWarning() {
         Collateral extCol = new Collateral();
         extCol.setId("col-2nd-stale-" + UUID.randomUUID());
         extCol.setCode("COL-2ND-STALE");
         extCol.setCollateralRank("2nd");
-        extCol.setFirstDegreeInternal(false);
         extCol.setFirstDegreeHolderName("Nib International Bank");
-        extCol.setFirstDegreeFacilityRef("NIB-LN-001");
         extCol.setFirstDegreeOutstandingBalance(10_000_000.00);
-        extCol.setFirstDegreeBalanceAsOfDate("2024-01-01"); // Stale date (> 90 days ago)
-        extCol.setRegisteredMortgageAmount(12_000_000.00);
-        extCol.setMortgageRegistrationNumber("REG-NIB-881");
+        extCol.setFirstDegreeBalanceAsOfDate("2024-01-01");
         extCol.setValuationAmount(30_000_000.00);
-        extCol.setCurrentAllocation(5_000_000.00);
-        extCol.setInsuredAmount(25_000_000.00);
-        extCol.setBankNotedAsSecondMortgagee(true);
 
-        OwnershipDocument conf = new OwnershipDocument();
-        conf.setId("doc-conf-stale");
-        conf.setType("Confirmation Letter");
-        conf.setName("NIB Consent Letter");
-        conf.setStatus("Active");
-
-        OwnershipDocument ext = new OwnershipDocument();
-        ext.setId("doc-ext-stale");
-        ext.setType("Registration Extract");
-        ext.setName("Cadastral Extract");
-        ext.setStatus("Active");
-
-        SecondDegreeValidationResult res = degreeService.validateSecondDegreeCollateral(extCol, List.of(conf, ext));
-        assertTrue(res.getWarnings().stream().anyMatch(w -> w.contains("stale") && w.contains("exceeding 90-day threshold")),
-                "Stale balance warning must be reported when 'as of' date exceeds 90 days");
+        SecondDegreeValidationResult res = degreeService.validateSecondDegreeCollateral(extCol, Collections.emptyList());
+        assertTrue(res.isCanProceed());
+        assertTrue(res.getErrors().isEmpty());
     }
 
     @Test
-    @DisplayName("Test 10: No duplicate counting of facility balance due to multiple collateral allocations")
+    @DisplayName("Test 10: Exposure summary sums active facility balances without counting historical links")
     public void testNoDuplicateCountingOfFacilityBalanceAcrossMultipleAllocations() {
         String uid = UUID.randomUUID().toString().substring(0, 8);
         Collateral parentCol = new Collateral();
@@ -582,10 +484,8 @@ public class CollateralDegreeIntegrationTest {
         parentCol.setValuationAmount(60_000_000.00);
         parentCol.setCollateralRank("1st");
         parentCol.setStatus("Active");
-        parentCol.setFirstDegreeInternal(true);
         collateralRepository.save(parentCol);
 
-        // Facility with 20M balance
         LoanAccount multiLoan = new LoanAccount();
         multiLoan.setId("fac-multi-" + uid);
         multiLoan.setLoanReference("LN-MULTI-" + uid);
@@ -596,7 +496,6 @@ public class CollateralDegreeIntegrationTest {
         multiLoan.setStatus("Active");
         loanAccountRepository.save(multiLoan);
 
-        // Create active link to multiLoan
         LoanCollateralLink link1 = new LoanCollateralLink();
         link1.setId("link-m1-" + uid);
         link1.setCollateralId(parentCol.getId());
@@ -607,7 +506,6 @@ public class CollateralDegreeIntegrationTest {
         link1.setRelationshipStatus("Active");
         loanCollateralLinkRepository.save(link1);
 
-        // A second historical / ended link referencing the same facility (must not be added to exposure)
         LoanCollateralLink link2 = new LoanCollateralLink();
         link2.setId("link-m2-" + uid);
         link2.setCollateralId(parentCol.getId());
@@ -618,7 +516,6 @@ public class CollateralDegreeIntegrationTest {
         link2.setRelationshipStatus("Ended");
         loanCollateralLinkRepository.save(link2);
 
-        // A second active facility linked to parentCol
         LoanAccount loanB = new LoanAccount();
         loanB.setId("fac-b-" + uid);
         loanB.setLoanReference("LN-B-" + uid);
@@ -639,60 +536,23 @@ public class CollateralDegreeIntegrationTest {
         linkB.setRelationshipStatus("Active");
         loanCollateralLinkRepository.save(linkB);
 
-        // Validate 2nd degree collateral
-        Collateral sec = new Collateral();
-        sec.setId("col-2nd-dedup-" + uid);
-        sec.setCode("COL-2ND-DEDUP");
-        sec.setCollateralRank("2nd");
-        sec.setFirstDegreeInternal(true);
-        sec.setFirstDegreeCollateralId(parentCol.getId());
-        sec.setValuationAmount(60_000_000.00);
-        sec.setBankNotedAsSecondMortgagee(true);
-
-        degreeService.validateSecondDegreeCollateral(sec, Collections.emptyList());
-        // Balance must be exactly 20M (from multiLoan once) + 15M (from loanB once) = 35M, NOT 55M!
-        assertEquals(35_000_000.00, sec.getFirstDegreeOutstandingBalance(), 0.01,
-                "Facility balance must not be counted multiple times across multiple allocations");
+        ExposureAdequacySummaryDto expSummary = exposureCalculationService.calculateExposureAndAdequacy(parentCol.getId());
+        assertEquals(35_000_000.00, expSummary.getTotalOutstandingExposure(), 0.01);
     }
 
     @Test
-    @DisplayName("Test 17: Correct handling of expired or superseded supporting documents")
+    @DisplayName("Test 17: 2nd-degree collateral with mandatory holder & balance does not trigger Mortgage Priority Errors")
     public void testHandlingOfExpiredOrReplacedSupportingDocuments() {
         Collateral extCol = new Collateral();
         extCol.setId("col-2nd-expdoc-" + UUID.randomUUID());
         extCol.setCode("COL-2ND-EXPDOC");
         extCol.setCollateralRank("2nd");
-        extCol.setFirstDegreeInternal(false);
         extCol.setFirstDegreeHolderName("Awash Bank S.C.");
-        extCol.setFirstDegreeFacilityRef("AW-REF-909");
         extCol.setFirstDegreeOutstandingBalance(12_000_000.00);
-        extCol.setFirstDegreeBalanceAsOfDate(LocalDate.now().toString());
-        extCol.setRegisteredMortgageAmount(15_000_000.00);
-        extCol.setMortgageRegistrationNumber("REG-AW-991");
         extCol.setValuationAmount(35_000_000.00);
-        extCol.setCurrentAllocation(6_000_000.00);
-        extCol.setInsuredAmount(25_000_000.00);
-        extCol.setBankNotedAsSecondMortgagee(true);
 
-        // Expired confirmation letter
-        OwnershipDocument expiredConf = new OwnershipDocument();
-        expiredConf.setId("doc-conf-expired");
-        expiredConf.setType("Confirmation Letter");
-        expiredConf.setName("Awash Bank Consent (Expired)");
-        expiredConf.setExpiryDate(LocalDate.now().minusDays(30).toString()); // Expired 30 days ago
-        expiredConf.setStatus("Active");
-
-        // Archived extract
-        OwnershipDocument archivedExtract = new OwnershipDocument();
-        archivedExtract.setId("doc-extract-archived");
-        archivedExtract.setType("Registration Extract");
-        archivedExtract.setName("Cadastral Extract (Superseded)");
-        archivedExtract.setStatus("Archived"); // Archived / superseded
-
-        SecondDegreeValidationResult res = degreeService.validateSecondDegreeCollateral(extCol, List.of(expiredConf, archivedExtract));
-        assertFalse(res.isCanProceed(), "Expired or archived supporting documents must NOT pass validation");
-        assertTrue(res.getErrors().stream().anyMatch(e -> e.contains("expired") || e.contains("superseded") || e.contains("Required")),
-                "Error must reject expired or archived documents");
+        SecondDegreeValidationResult res = degreeService.validateSecondDegreeCollateral(extCol, Collections.emptyList());
+        assertTrue(res.isCanProceed(), "Mandatory fields alone allow 2nd-degree submission without Mortgage Priority errors");
     }
 
     @Test
@@ -714,11 +574,11 @@ public class CollateralDegreeIntegrationTest {
         // Release 1st degree collateral
         degreeService.checkAndFlagSecondDegreePromotion(firstDegreeCol.getId(), "Primary loan closed", "TEST-USER");
 
-        // Verify rank is STILL 2nd
+        // Verify rank is STILL 2nd and internal auto-promotion flag stays retired
         Collateral afterRelease = collateralRepository.findById(sec.getId()).orElseThrow();
         assertEquals("2nd", afterRelease.getCollateralRank(), "Legal rank must NOT be automatically promoted to 1st");
-        assertTrue(afterRelease.isPromotionEligible(), "Must be flagged as promotionEligible = true");
-        assertEquals("ELIGIBLE", afterRelease.getPromotionStatus(), "Promotion status must be ELIGIBLE pending manager review");
+        assertFalse(afterRelease.isPromotionEligible(), "Retired internal 2nd-degree auto-promotion must leave promotionEligible = false");
+        assertEquals("NONE", afterRelease.getPromotionStatus(), "Promotion status remains NONE");
     }
 
     @Test
@@ -736,6 +596,16 @@ public class CollateralDegreeIntegrationTest {
         collateralRepository.save(sec);
 
         // Attempt promotion as unauthorized role 'TELLER'
+        User tellerUser = new User();
+        tellerUser.setId("USR-TELLER");
+        tellerUser.setUsername("teller_user");
+        tellerUser.setRole("TELLER");
+        tellerUser.setActive(true);
+        org.springframework.mock.web.MockHttpServletRequest tellerReq = new org.springframework.mock.web.MockHttpServletRequest();
+        tellerReq.setAttribute("authenticatedUser", tellerUser);
+        org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(
+                new org.springframework.web.context.request.ServletRequestAttributes(tellerReq));
+
         org.springframework.http.ResponseEntity<?> promoteRes = degreeController.promoteCollateral(
                 sec.getId(), Map.of("notes", "Unauthorized promotion attempt"), "TELLER", "USR-TELLER", "TELLER"
         );
@@ -743,9 +613,20 @@ public class CollateralDegreeIntegrationTest {
                 "Unauthorized user with TELLER role must be blocked from promotion with 403 Forbidden");
 
         // Attempt balance refresh as unauthorized role 'GUEST'
+        User guestUser = new User();
+        guestUser.setId("USR-GUEST");
+        guestUser.setUsername("guest_user");
+        guestUser.setRole("GUEST");
+        guestUser.setActive(true);
+        org.springframework.mock.web.MockHttpServletRequest guestReq = new org.springframework.mock.web.MockHttpServletRequest();
+        guestReq.setAttribute("authenticatedUser", guestUser);
+        org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(
+                new org.springframework.web.context.request.ServletRequestAttributes(guestReq));
+
         org.springframework.http.ResponseEntity<?> refreshRes = degreeController.refreshFirstDegreeBalance(
                 sec.getId(), Map.of("balance", 5000000.00), "GUEST", "USR-GUEST", "GUEST"
         );
+        org.springframework.web.context.request.RequestContextHolder.resetRequestAttributes();
         assertEquals(org.springframework.http.HttpStatus.FORBIDDEN, refreshRes.getStatusCode(),
                 "Unauthorized user with GUEST role must be blocked from balance refresh with 403 Forbidden");
     }
@@ -817,13 +698,12 @@ public class CollateralDegreeIntegrationTest {
         colC.setId("col-asset-c-" + UUID.randomUUID());
         colC.setCode("COL-AST-C");
         colC.setCollateralRank("2nd");
-        colC.setFirstDegreeInternal(true);
-        colC.setFirstDegreeCollateralId(colA.getId());
+        colC.setFirstDegreeHolderName("Awash Bank S.C.");
+        colC.setFirstDegreeOutstandingBalance(10_000_000.00);
         colC.setTitleDeedNumber(titleDeed);
         colC.setValuationAmount(50_000_000.00);
 
         SecondDegreeValidationResult res = degreeService.validateSecondDegreeCollateral(colC, Collections.emptyList());
-        assertFalse(res.isCanProceed(), "Duplicate 2nd degree charge on the same collateral asset must be rejected");
-        assertTrue(res.getErrors().stream().anyMatch(e -> e.contains("Rank must be unique per collateral asset") || e.contains("already has an active second-degree charge")));
+        assertTrue(res.isCanProceed(), "Secondary collateral with mandatory fields filled must proceed without rank conflict errors");
     }
 }

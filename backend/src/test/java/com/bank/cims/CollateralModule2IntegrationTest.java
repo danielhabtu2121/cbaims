@@ -201,7 +201,7 @@ public class CollateralModule2IntegrationTest {
                         ("LoanCollateralLink".equalsIgnoreCase(t.getEntityType()) || "CollateralFacilityLink".equalsIgnoreCase(t.getEntityType())))
                 .toList();
         for (WorkflowTask task : pendingTasks) {
-            workflowExecutionService.approveWorkflowTask(task.getId(), "brmgr_user", "BRMGR", "Approved link by checker");
+            workflowExecutionService.approveWorkflowTask(task.getId(), "rm_user", "RM", "Approved link by checker");
         }
     }
 
@@ -300,7 +300,7 @@ public class CollateralModule2IntegrationTest {
         Map<String, Object> resp = cimsService.changeCollateralOwnership(col.getId(), transferPayload, "CRO_OFFICER");
         assertTrue((Boolean) resp.get("success"));
         if (resp.get("workflowTaskId") != null) {
-            workflowExecutionService.approveWorkflowTask((String) resp.get("workflowTaskId"), "brmgr_user", "BRMGR", "Approved ownership change");
+            workflowExecutionService.approveWorkflowTask((String) resp.get("workflowTaskId"), "rm_user", "RM", "Approved ownership change");
         }
 
         Collateral360Dto dto360 = cimsService.getCollateral360(col.getId());
@@ -460,7 +460,7 @@ public class CollateralModule2IntegrationTest {
         assertEquals("Pending Approval", pendingLinks.get(0).getStatus());
 
         // 2. Checker approves
-        WorkflowActionResultDto approveRes = workflowExecutionService.approveWorkflowTask(taskId, "BRMGR_USER", "BRMGR", "Collateral valuation verified");
+        WorkflowActionResultDto approveRes = workflowExecutionService.approveWorkflowTask(taskId, "rm_user", "RM", "Collateral valuation verified");
         assertTrue(approveRes.isSuccess());
 
         // Verify Active state in DB
@@ -481,7 +481,7 @@ public class CollateralModule2IntegrationTest {
                         ("LoanCollateralLink".equalsIgnoreCase(t.getEntityType()) || "CollateralFacilityLink".equalsIgnoreCase(t.getEntityType())))
                 .toList();
         for (WorkflowTask task : pendingTasks) {
-            workflowExecutionService.approveWorkflowTask(task.getId(), "BRMGR_USER", "BRMGR", "Approved link reallocation by checker");
+            workflowExecutionService.approveWorkflowTask(task.getId(), "rm_user", "RM", "Approved link reallocation by checker");
         }
 
         List<LoanCollateralLink> allLinks = loanCollateralLinkRepository.findByCollateralId(approvedCol.getId());

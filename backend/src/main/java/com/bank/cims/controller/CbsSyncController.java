@@ -63,6 +63,12 @@ public class CbsSyncController {
     @Autowired
     private AuthorizationScopeService authorizationScopeService;
 
+    @Autowired(required = false)
+    private com.bank.cims.service.ConfigurationService configurationService;
+
+    @Autowired(required = false)
+    private com.bank.cims.service.CimsService cimsService;
+
     private String getCurrentUser() {
         User actor = authorizationScopeService.currentUser();
         if (actor == null || !actor.isActive()
@@ -70,6 +76,39 @@ public class CbsSyncController {
             throw new IllegalArgumentException("Authentication required: a valid signed-in user could not be identified.");
         }
         return actor.getUsername();
+    }
+
+    private User requireSysAdminActor() {
+        User actor = authorizationScopeService.currentUser();
+        if (actor == null || !actor.isActive()) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.UNAUTHORIZED, "Authentication required.");
+        }
+        String canonicalRole = com.bank.cims.service.RoleHierarchyService.canonicalRole(actor.getRole());
+        if (!"SYSADMIN".equals(canonicalRole) && !"ADMIN".equals(canonicalRole)) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.FORBIDDEN,
+                    "Access Denied: Only SYSADMIN can switch the CBS integration mode.");
+        }
+        return actor;
+    }
+
+    private void applyPersistedCbsMode(String newMode, User actor) {
+        String normalized = newMode.trim().toUpperCase(Locale.ROOT);
+        String oldMode = cbsGateway.getMode();
+        cbsGateway.setMode(normalized);
+        if (configurationService != null) {
+            configurationService.saveParameter(
+                    new SystemParameter("cbs_integration_mode", normalized,
+                            "Active Core Banking integration mode (REAL or SIMULATOR), switchable by SYSADMIN", "STRING"),
+                    actor.getUsername()
+            );
+        }
+        if (cimsService != null) {
+            cimsService.logAudit(actor.getUsername(), "SYSADMIN", "SWITCH_CBS_MODE",
+                    "SystemParameter", "cbs_integration_mode", "Mode", oldMode, normalized,
+                    "SYSADMIN switched CBS integration mode from " + oldMode + " to " + normalized);
+        }
     }
 
     // =========================================================================
@@ -94,13 +133,14 @@ public class CbsSyncController {
 
     @PostMapping("/mode")
     public ResponseEntity<Map<String, Object>> setCbsMode(@RequestBody Map<String, String> body) {
+        User actor = requireSysAdminActor();
         String newMode = body != null ? body.get("mode") : null;
         if (newMode == null || (!newMode.equalsIgnoreCase("SIMULATOR") && !newMode.equalsIgnoreCase("REAL"))) {
             return ResponseEntity.badRequest().body(Map.of(
                 "error", "Invalid mode. Allowed values are 'SIMULATOR' or 'REAL'."
             ));
         }
-        cbsGateway.setMode(newMode);
+        applyPersistedCbsMode(newMode, actor);
         return ResponseEntity.ok(Map.of(
             "message", "CBS mode updated to " + cbsGateway.getMode(),
             "mode", cbsGateway.getMode()
@@ -131,7 +171,8 @@ public class CbsSyncController {
         if (body != null) {
             String newMode = (String) body.get("mode");
             if (newMode != null && (newMode.equalsIgnoreCase("SIMULATOR") || newMode.equalsIgnoreCase("REAL"))) {
-                cbsGateway.setMode(newMode);
+                User actor = requireSysAdminActor();
+                applyPersistedCbsMode(newMode, actor);
             }
             com.bank.cims.service.cbs.RealCbsAdapter rca = cbsGateway.getRealCbsAdapter();
             if (rca != null) {

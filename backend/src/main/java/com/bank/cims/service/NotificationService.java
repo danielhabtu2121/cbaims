@@ -47,7 +47,7 @@ public class NotificationService {
     @Autowired
     private AuthorizationScopeService authorizationScopeService;
 
-    @Transactional
+    @Transactional(noRollbackFor = {IllegalArgumentException.class, IllegalStateException.class})
     public Notification sendNotification(
             String channel,
             String templateCode,

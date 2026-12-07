@@ -2,10 +2,12 @@ package com.bank.cims.service.cbs;
 
 import com.bank.cims.model.*;
 import com.bank.cims.repository.BranchRepository;
+import com.bank.cims.repository.OrganizationalUnitRepository;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.time.LocalDateTime;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -153,7 +155,6 @@ public class CbsMapper {
             Map.entry("STFL", "Staff Loan"),
             Map.entry("EDFI", "Student Loan"),
             Map.entry("SMAD", "DBE SME- ADELE"),
-            // Additional Confirmed CBS Product Codes
             Map.entry("MRBH", "Murabaha Financing Product"),
             Map.entry("MACD", "MASTERCARD FOUNDATION FOR IFB"),
             Map.entry("DBCI", "Dube Ale-i non staff"),
@@ -261,53 +262,121 @@ public class CbsMapper {
     @Autowired(required = false)
     private BranchRepository branchRepository;
 
+    @Autowired(required = false)
+    private OrganizationalUnitRepository orgUnitRepository;
+
     private final Map<String, String> branchNameByCode = new ConcurrentHashMap<>();
+    private final Map<String, String> districtByBranchKey = new ConcurrentHashMap<>();
 
     public void refreshBranchCache(List<Branch> branches) {
         branchNameByCode.clear();
+        districtByBranchKey.clear();
         if (branches == null) return;
-        for (Branch b : branches) {
+
+        Map<String, String> districtNameById = new HashMap<>();
+        if (orgUnitRepository != null) {
+            for (OrganizationalUnit ou : orgUnitRepository.findAll()) {
+                if (ou.getName() == null || ou.getName().isBlank()) continue;
+                String ouName = ou.getName().trim();
+                if (ou.getId() != null && !ou.getId().isBlank()) {
+                    districtNameById.put(ou.getId().trim().toUpperCase(), ouName);
+                }
+                if (ou.getCode() != null && !ou.getCode().isBlank()) {
+                    districtNameById.put(ou.getCode().trim().toUpperCase(), ouName);
+                }
+            }
+        }
+
+        // Index active operational branches first so canonical names/districts take precedence
+        List<Branch> ordered = branches.stream()
+                .sorted((a, b) -> {
+                    int activeCmp = Boolean.compare(b.isActive(), a.isActive());
+                    if (activeCmp != 0) return activeCmp;
+                    boolean aIsDist = "DistrictOffice".equalsIgnoreCase(a.getType());
+                    boolean bIsDist = "DistrictOffice".equalsIgnoreCase(b.getType());
+                    return Boolean.compare(aIsDist, bIsDist);
+                })
+                .toList();
+
+        for (Branch b : ordered) {
             if (b.getName() == null || b.getName().isBlank()) continue;
             String name = b.getName().trim();
-            indexBranchKey(b.getCbsBranchCode(), name);
-            indexBranchKey(b.getCode(), name);
+            indexKey(branchNameByCode, b.getCbsBranchCode(), name);
+            indexKey(branchNameByCode, b.getCode(), name);
             if (b.getCode() != null && b.getCode().toUpperCase().startsWith("CBS-")) {
-                indexBranchKey(b.getCode().substring(4), name);
+                indexKey(branchNameByCode, b.getCode().substring(4), name);
             }
             branchNameByCode.putIfAbsent(name.toUpperCase(), name);
+
+            String rawDistrictId = b.getCanonicalDistrictId();
+            if (rawDistrictId != null && !rawDistrictId.isBlank()) {
+                String resolvedDistrict = districtNameById.get(rawDistrictId.trim().toUpperCase());
+                if (resolvedDistrict != null && !resolvedDistrict.isBlank()) {
+                    indexKey(districtByBranchKey, b.getCbsBranchCode(), resolvedDistrict);
+                    indexKey(districtByBranchKey, b.getCode(), resolvedDistrict);
+                    if (b.getCode() != null && b.getCode().toUpperCase().startsWith("CBS-")) {
+                        indexKey(districtByBranchKey, b.getCode().substring(4), resolvedDistrict);
+                    }
+                    districtByBranchKey.putIfAbsent(name.toUpperCase(), resolvedDistrict);
+                }
+            }
         }
     }
 
-    private void indexBranchKey(String rawKey, String name) {
-        if (rawKey == null || rawKey.isBlank()) return;
+    private void indexKey(Map<String, String> target, String rawKey, String value) {
+        if (rawKey == null || rawKey.isBlank() || value == null || value.isBlank()) return;
         String key = rawKey.trim().toUpperCase();
-        branchNameByCode.putIfAbsent(key, name);
+        target.putIfAbsent(key, value);
         String stripped = key.replaceFirst("^0+(?!$)", "");
         if (!stripped.isEmpty()) {
-            branchNameByCode.putIfAbsent(stripped, name);
+            target.putIfAbsent(stripped, value);
         }
     }
 
     public String resolveBranchName(String rawBranch) {
+        return lookupBranchValue(branchNameByCode, rawBranch, rawBranch != null && !rawBranch.isBlank() ? rawBranch.trim() : null);
+    }
+
+    public String resolveDistrictForBranch(String rawBranch) {
         if (rawBranch == null || rawBranch.isBlank()) return null;
+        String match = lookupBranchValue(districtByBranchKey, rawBranch, null);
+        if (match != null) return match;
+        String resolvedBranch = resolveBranchName(rawBranch);
+        if (resolvedBranch != null && !resolvedBranch.isBlank() && !resolvedBranch.equalsIgnoreCase(rawBranch.trim())) {
+            return lookupBranchValue(districtByBranchKey, resolvedBranch, null);
+        }
+        return null;
+    }
+
+    private String lookupBranchValue(Map<String, String> cache, String rawBranch, String fallback) {
+        if (rawBranch == null || rawBranch.isBlank()) return fallback;
         if (branchNameByCode.isEmpty() && branchRepository != null) {
             refreshBranchCache(branchRepository.findAll());
         }
-        String trimmed = rawBranch.trim();
-        String upper = trimmed.toUpperCase();
-        String match = branchNameByCode.get(upper);
+        String upper = rawBranch.trim().toUpperCase();
+        String match = cache.get(upper);
         if (match != null) return match;
         String stripped = upper.replaceFirst("^0+(?!$)", "");
-        match = branchNameByCode.get(stripped);
+        match = cache.get(stripped);
         if (match != null) return match;
         if (stripped.matches("\\d{1,3}")) {
             String padded = String.format("%03d", Integer.parseInt(stripped));
-            match = branchNameByCode.get(padded);
+            match = cache.get(padded);
             if (match != null) return match;
-            match = branchNameByCode.get("CBS-" + padded);
+            match = cache.get("CBS-" + padded);
             if (match != null) return match;
         }
-        return trimmed;
+        return fallback;
+    }
+
+    private String pickDistrict(String branch, String rawBranch, String existingDistrict, String customerDistrict) {
+        String resolved = resolveDistrictForBranch(branch);
+        if (resolved != null && !resolved.isBlank()) return resolved;
+        resolved = resolveDistrictForBranch(rawBranch);
+        if (resolved != null && !resolved.isBlank()) return resolved;
+        if (existingDistrict != null && !existingDistrict.isBlank()) return existingDistrict;
+        if (customerDistrict != null && !customerDistrict.isBlank()) return customerDistrict;
+        return null;
     }
 
     public static String resolveFacilityType(String rawType) {
@@ -353,7 +422,7 @@ public class CbsMapper {
         if (trimmed.equalsIgnoreCase("IFB") || trimmed.toUpperCase().contains("INTEREST-FREE") || trimmed.toUpperCase().contains("INTEREST FREE")) {
             return "Corporate Banking";
         }
-        String key = normalizeNumericCode(trimmed);
+        String key = normalizeNumericCode(trimmed).toUpperCase(java.util.Locale.ROOT);
         return BUSINESS_SEGMENT_MAP.getOrDefault(key, trimmed);
     }
 
@@ -447,6 +516,7 @@ public class CbsMapper {
         cust.setBankingType(resolveBankingTypeFromCif(cust.getCif(), cc.getBusinessSegment()));
 
         cust.setBranch(resolveBranchName(cc.getBranch()));
+        cust.setDistrict(pickDistrict(cust.getBranch(), cc.getBranch(), existing != null ? existing.getDistrict() : null, null));
         cust.setRiskRating(cc.getRiskRating() != null && !cc.getRiskRating().isBlank() ? cc.getRiskRating() : "Medium");
         cust.setStatus(cc.getCustomerStatus() != null && !cc.getCustomerStatus().isBlank() ? cc.getCustomerStatus() : "Active");
 
@@ -515,6 +585,11 @@ public class CbsMapper {
         } else {
             la.setBranch("Head Office");
         }
+        la.setDistrict(pickDistrict(
+                la.getBranch(),
+                cf.getBranch(),
+                existing != null ? existing.getDistrict() : null,
+                matchedCustomer != null ? matchedCustomer.getDistrict() : null));
 
         String facType = cf.getFacilityType();
         if (facType != null && !facType.isBlank()) {
@@ -616,6 +691,11 @@ public class CbsMapper {
         } else {
             col.setBranch("Head Office");
         }
+        col.setDistrict(pickDistrict(
+                col.getBranch(),
+                ccol.getBranch(),
+                existing != null ? existing.getDistrict() : null,
+                matchedCustomer != null ? matchedCustomer.getDistrict() : null));
 
         // Safe non-null fallback for status
         if (existing != null && existing.getStatus() != null && !existing.getStatus().isBlank()) {
@@ -740,6 +820,7 @@ public class CbsMapper {
         cust.setSegment(seg != null && !seg.isBlank() ? seg : "General");
         cust.setBankingType(resolveBankingTypeFromCif(cust.getCif(), row.getBusinessSegment()));
         cust.setBranch(resolveBranchName(row.getBranchCode()));
+        cust.setDistrict(pickDistrict(cust.getBranch(), row.getBranchCode(), existing != null ? existing.getDistrict() : null, null));
 
         // Status mapping (O = Open, A = Active, C = Closed)
         if ("O".equalsIgnoreCase(row.getCustomerStatus())) {
@@ -801,6 +882,11 @@ public class CbsMapper {
         String facCif = matchedCustomer != null ? matchedCustomer.getCif() : row.getCustomerId();
         la.setBankingType(resolveBankingTypeFromCif(facCif, row.getBusinessSegment()));
         la.setBranch(resolveBranchName(row.getBranchCode()));
+        la.setDistrict(pickDistrict(
+                la.getBranch(),
+                row.getBranchCode(),
+                existing != null ? existing.getDistrict() : null,
+                matchedCustomer != null ? matchedCustomer.getDistrict() : null));
 
         if (row.getSancationAmount() != null) {
             la.setApprovedLimit(row.getSancationAmount().doubleValue());
@@ -866,6 +952,11 @@ public class CbsMapper {
         col.setOwnerType(row.getOwnerBorrowerRelationship());
         col.setOwningSegment(null); // Explicitly unmapped until organizational routing resolves it
         col.setBranch(resolveBranchName(row.getBranchCode()));
+        col.setDistrict(pickDistrict(
+                col.getBranch(),
+                row.getBranchCode(),
+                existing != null ? existing.getDistrict() : null,
+                matchedCustomer != null ? matchedCustomer.getDistrict() : null));
         if (col.getEnrichmentStatus() == null || col.getEnrichmentStatus().isBlank() || "NOT_APPLICABLE".equalsIgnoreCase(col.getEnrichmentStatus())) {
             col.setEnrichmentStatus("PENDING_ENRICHMENT");
         }

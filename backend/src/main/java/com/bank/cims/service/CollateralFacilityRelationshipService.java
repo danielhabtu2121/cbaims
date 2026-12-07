@@ -63,34 +63,6 @@ public class CollateralFacilityRelationshipService {
     @Autowired(required = false)
     private UserRepository userRepository;
 
-    @Autowired(required = false)
-    private BranchRepository branchRepository;
-
-    private List<String> resolveBranchAliases(String branchRef, DashboardService.ResolvedScope effScope) {
-        Set<String> aliases = new LinkedHashSet<>();
-        if (branchRef != null && !branchRef.isBlank() && !"Head Office".equalsIgnoreCase(branchRef.trim())) {
-            String ref = branchRef.trim();
-            aliases.add(ref.toUpperCase(Locale.ROOT));
-            if (branchRepository != null) {
-                branchRepository.findById(ref)
-                        .or(() -> branchRepository.findFirstByCodeIgnoreCase(ref))
-                        .or(() -> branchRepository.findFirstByNameIgnoreCase(ref))
-                        .ifPresent(b -> {
-                            if (b.getId() != null) aliases.add(b.getId().trim().toUpperCase(Locale.ROOT));
-                            if (b.getCode() != null) aliases.add(b.getCode().trim().toUpperCase(Locale.ROOT));
-                            if (b.getName() != null) aliases.add(b.getName().trim().toUpperCase(Locale.ROOT));
-                            if (b.getCbsBranchCode() != null) aliases.add(b.getCbsBranchCode().trim().toUpperCase(Locale.ROOT));
-                        });
-            }
-        }
-        if (aliases.isEmpty() && effScope != null && !effScope.isBankWide() && effScope.allowedBranches != null) {
-            for (String b : effScope.allowedBranches) {
-                if (b != null && !b.isBlank()) aliases.add(b.trim().toUpperCase(Locale.ROOT));
-            }
-        }
-        return new ArrayList<>(aliases);
-    }
-
     @Autowired
     private AuthorizationScopeService authorizationScopeService;
 
@@ -469,12 +441,8 @@ public class CollateralFacilityRelationshipService {
         } else {
             String segFilter = (effScope != null && !effScope.isBankWide()) ? effScope.effectiveSegment : null;
             String btFilter = (effScope != null) ? effScope.effectiveBankingType : null;
-            List<String> branchAliases = resolveBranchAliases(col.getBranch(), effScope);
-            boolean applyBranch = !branchAliases.isEmpty();
             candidateSourceFacilities = loanAccountRepository.findPaged(
-                    null, segFilter, btFilter, applyBranch,
-                    applyBranch ? branchAliases : List.of("__NONE__"),
-                    org.springframework.data.domain.PageRequest.of(0, 200)
+                    null, segFilter, btFilter, false, List.of("__NONE__"), org.springframework.data.domain.PageRequest.of(0, 200)
             ).getContent();
         }
 
@@ -508,10 +476,10 @@ public class CollateralFacilityRelationshipService {
                 continue;
             }
 
-            // User scope check (branch-matched facilities in the same branch as the collateral are allowed)
-            if (effScope != null && !effScope.isBankWide() && dashboardService != null) {
+            // User scope check
+            if (effScope != null && !effScope.isBankWide()) {
                 try {
-                    dashboardService.checkLeafEntityAccess(effScope, f.getBranch(), null);
+                    dashboardService.checkLeafEntityAccess(effScope, f.getBranch(), f.getSegment());
                 } catch (Exception ex) {
                     continue; // Skip out-of-scope facility
                 }
@@ -687,12 +655,8 @@ public class CollateralFacilityRelationshipService {
         if (candidateColMap.size() < 100) {
             String segFilter = (effScope != null && !effScope.isBankWide()) ? effScope.effectiveSegment : null;
             String btFilter = (effScope != null) ? effScope.effectiveBankingType : null;
-            List<String> branchAliases = resolveBranchAliases(facility.getBranch(), effScope);
-            boolean applyBranch = !branchAliases.isEmpty();
             for (Collateral c : collateralRepository.findPaged(
-                    null, segFilter, btFilter, null, applyBranch,
-                    applyBranch ? branchAliases : List.of("__NONE__"),
-                    org.springframework.data.domain.PageRequest.of(0, 200)
+                    null, segFilter, btFilter, null, false, List.of("__NONE__"), org.springframework.data.domain.PageRequest.of(0, 100)
             ).getContent()) {
                 candidateColMap.putIfAbsent(c.getId(), c);
             }
@@ -713,21 +677,6 @@ public class CollateralFacilityRelationshipService {
         }
 
         List<Collateral> allCollaterals = new ArrayList<>(candidateColMap.values());
-        Set<String> candColIds = allCollaterals.stream()
-                .flatMap(colItem -> Stream.of(colItem.getId(), colItem.getCode()))
-                .filter(Objects::nonNull)
-                .collect(Collectors.toSet());
-        Map<String, Boolean> hasPledgeDocByColId = new HashMap<>();
-        if (ownershipDocumentRepository != null && !candColIds.isEmpty()) {
-            for (OwnershipDocumentSummaryDto docSum : ownershipDocumentRepository.findSummariesByCollateralIdIn(candColIds)) {
-                String dt = ((docSum.getType() != null ? docSum.getType() : "") + " " + (docSum.getName() != null ? docSum.getName() : "")).toLowerCase(Locale.ROOT);
-                if (dt.contains("pledge") || dt.contains("consent") || dt.contains("third-party") || dt.contains("third party")) {
-                    if (docSum.getCollateralId() != null) {
-                        hasPledgeDocByColId.put(docSum.getCollateralId().trim().toLowerCase(Locale.ROOT), Boolean.TRUE);
-                    }
-                }
-            }
-        }
         List<CollateralCandidateDto> candidates = new ArrayList<>();
 
         for (Collateral c : allCollaterals) {
@@ -819,7 +768,7 @@ public class CollateralFacilityRelationshipService {
                 continue;
             }
 
-            // 2. Check Status & Capacity
+            // 2. Check Status
             if (!"Active".equalsIgnoreCase(c.getStatus()) && !"Approved".equalsIgnoreCase(c.getStatus())) {
                 dto.setEligible(false);
                 dto.setCandidateStatus("INELIGIBLE_STATUS");
@@ -827,22 +776,15 @@ public class CollateralFacilityRelationshipService {
                 candidates.add(dto);
                 continue;
             }
-            if (dto.getAvailableCapacity() <= 0.01) {
-                dto.setEligible(false);
-                dto.setCandidateStatus("FULLY_ALLOCATED");
-                dto.setIneligibilityReason("Fully Allocated (100% capacity used)");
-                candidates.add(dto);
-                continue;
-            }
 
-            // 3. User Scope Check (branch-matched collaterals in the same branch as the loan are allowed)
-            if (effScope != null && !effScope.isBankWide() && dashboardService != null) {
+            // 3. User Scope Check
+            if (effScope != null && !effScope.isBankWide()) {
                 try {
-                    dashboardService.checkLeafEntityAccess(effScope, c.getBranch(), null);
+                    dashboardService.checkLeafEntityAccess(effScope, c.getBranch(), c.getOwningSegment());
                 } catch (IllegalArgumentException e) {
                     dto.setEligible(false);
                     dto.setCandidateStatus("INELIGIBLE_STATUS");
-                    dto.setIneligibilityReason("Collateral asset is outside your authorized branch scope.");
+                    dto.setIneligibilityReason("Collateral asset is outside your authorized portfolio scope.");
                     candidates.add(dto);
                     continue;
                 }
@@ -856,8 +798,15 @@ public class CollateralFacilityRelationshipService {
             if (isThirdParty) {
                 // Cross-customer or third-party arrangement: check third-party prerequisites
                 dto.setSatisfiesNormalOwnership(isBorrowerOwner);
-                boolean hasEvidenceInDms = Boolean.TRUE.equals(hasPledgeDocByColId.get(cIdLower))
-                        || (!cCodeLower.isBlank() && Boolean.TRUE.equals(hasPledgeDocByColId.get(cCodeLower)));
+                boolean hasEvidenceInDms = false;
+                if (ownershipDocumentRepository != null) {
+                    List<OwnershipDocument> cdocs = ownershipDocumentRepository.findByCollateralId(c.getId());
+                    hasEvidenceInDms = cdocs.stream().anyMatch(d -> {
+                        String dt = (d.getType() != null ? d.getType().toLowerCase() : "") + " " + (d.getName() != null ? d.getName().toLowerCase() : "");
+                        return (dt.contains("pledge") || dt.contains("consent") || dt.contains("third-party") || dt.contains("third party")) &&
+                               ((d.getFileContent() != null && !d.getFileContent().isBlank()) || (d.getDmsRef() != null && !d.getDmsRef().isBlank()));
+                    });
+                }
                 try {
                     validationService.validateThirdPartyOwnership(c);
                     dto.setThirdPartyValid(true);
@@ -1226,21 +1175,6 @@ public class CollateralFacilityRelationshipService {
                 priorExposure = req.getFirstDegreeOutstandingBalance() > 0 ? req.getFirstDegreeOutstandingBalance() : col.getFirstDegreeOutstandingBalance();
             }
 
-            if (priorExposure <= 0.0 && req.isFirstDegreeInternal()) {
-                String firstColId = req.getFirstDegreeCollateralId() != null ? req.getFirstDegreeCollateralId() : col.getFirstDegreeCollateralId();
-                if (firstColId != null && !firstColId.isBlank()) {
-                    List<LoanCollateralLink> pLinks = loanCollateralLinkRepository.findByCollateralId(firstColId);
-                    for (LoanCollateralLink pl : pLinks) {
-                        if (pl.isEffectiveActive()) {
-                            LoanAccount pFac = resolveFacility(pl.getLoanAccountId() != null ? pl.getLoanAccountId() : pl.getFacilityId());
-                            if (pFac != null) {
-                                priorExposure += pFac.getOutstandingBalance();
-                            }
-                        }
-                    }
-                }
-            }
-
             double secondDegreeAvailableCeiling = Math.max(0, nsv - priorExposure);
             double existingSecondDegreeAllocations = existingActiveLinks.stream()
                     .filter(l -> "2nd".equalsIgnoreCase(l.getCollateralRank()))
@@ -1456,13 +1390,14 @@ public class CollateralFacilityRelationshipService {
                 result.addCheck(check);
             } else if (!hasAuthenticDmsDoc) {
                 boolean hasValidBypass = req.isDraft() || (req.isSubmitWithException() && req.getExceptionReason() != null && !req.getExceptionReason().isBlank());
+                boolean isOverridablePreview = !req.isFinalSubmission() || hasValidBypass;
                 result.setValidationState(hasValidBypass ? "THIRD_PARTY_VALIDATED" : "THIRD_PARTY_INCOMPLETE");
                 result.setHasRequiredPledgeEvidence(hasValidBypass);
                 result.setRelationshipToBorrower(rel);
                 result.setPledgeAgreementRef(pledgeRefUsed);
                 result.setConsentStatus(consentUsed);
                 ValidationCheckItemDto check = new ValidationCheckItemDto(
-                        "VAL-REL-CUST", "Third-Party Document Verification (DMS)", "Third-Party", hasValidBypass, true,
+                        "VAL-REL-CUST", "Third-Party Document Verification (DMS)", "Third-Party", hasValidBypass, isOverridablePreview,
                         hasValidBypass
                                 ? "Third-party DMS document missing; proceeding via " + (req.isDraft() ? "Draft save." : "Exception (" + req.getExceptionReason() + ").")
                                 : "Third-party collateral pledge requires mandatory documents: Third-Party Consent and Pledge Agreement / Letter of Consent in DMS. Upload the document or submit with an Exception.",
@@ -1554,13 +1489,14 @@ public class CollateralFacilityRelationshipService {
                         .toList();
                 if (!missingDocs.isEmpty()) {
                     boolean hasBypass = req.isDraft() || (req.isSubmitWithException() && req.getExceptionReason() != null && !req.getExceptionReason().isBlank());
+                    boolean isOverridablePreview = !req.isFinalSubmission() || hasBypass;
                     String missingList = String.join(", ", missingDocs);
                     ValidationCheckItemDto docCheck = new ValidationCheckItemDto(
                             "VAL-REL-MAND-DOC",
                             "Mandatory Collateral Documents",
                             "Documents",
                             hasBypass,
-                            true,
+                            isOverridablePreview,
                             hasBypass
                                     ? "Missing mandatory document(s) [" + missingList + "] — allowed via " + (req.isDraft() ? "Draft save." : "Exception (" + req.getExceptionReason() + ").")
                                     : "Missing mandatory collateral document(s): " + missingList + ". Upload the missing document(s) or submit with an Exception.",
@@ -1675,20 +1611,6 @@ public class CollateralFacilityRelationshipService {
                 priorExposure = req.getRegisteredMortgageAmount() > 0 ? req.getRegisteredMortgageAmount() : lockedCol.getRegisteredMortgageAmount();
             } else {
                 priorExposure = req.getFirstDegreeOutstandingBalance() > 0 ? req.getFirstDegreeOutstandingBalance() : lockedCol.getFirstDegreeOutstandingBalance();
-            }
-            if (priorExposure <= 0.0 && req.isFirstDegreeInternal()) {
-                String firstColId = req.getFirstDegreeCollateralId() != null ? req.getFirstDegreeCollateralId() : lockedCol.getFirstDegreeCollateralId();
-                if (firstColId != null && !firstColId.isBlank()) {
-                    List<LoanCollateralLink> pLinks = loanCollateralLinkRepository.findByCollateralId(firstColId);
-                    for (LoanCollateralLink pl : pLinks) {
-                        if (pl.isEffectiveActive()) {
-                            LoanAccount pFac = resolveFacility(pl.getLoanAccountId() != null ? pl.getLoanAccountId() : pl.getFacilityId());
-                            if (pFac != null) {
-                                priorExposure += pFac.getOutstandingBalance();
-                            }
-                        }
-                    }
-                }
             }
             double secondDegreeAvailableCeiling = Math.max(0, nsv - priorExposure);
             double existingSecondDegreeAllocations = currentActiveLinks.stream()
@@ -1933,20 +1855,6 @@ public class CollateralFacilityRelationshipService {
             } else {
                 priorExposure = req.getFirstDegreeOutstandingBalance() > 0 ? req.getFirstDegreeOutstandingBalance() : lockedCol.getFirstDegreeOutstandingBalance();
             }
-            if (priorExposure <= 0.0 && req.isFirstDegreeInternal()) {
-                String firstColId = req.getFirstDegreeCollateralId() != null ? req.getFirstDegreeCollateralId() : lockedCol.getFirstDegreeCollateralId();
-                if (firstColId != null && !firstColId.isBlank()) {
-                    List<LoanCollateralLink> pLinks = loanCollateralLinkRepository.findByCollateralId(firstColId);
-                    for (LoanCollateralLink pl : pLinks) {
-                        if (pl.isEffectiveActive()) {
-                            LoanAccount pFac = resolveFacility(pl.getLoanAccountId() != null ? pl.getLoanAccountId() : pl.getFacilityId());
-                            if (pFac != null) {
-                                priorExposure += pFac.getOutstandingBalance();
-                            }
-                        }
-                    }
-                }
-            }
             double secondDegreeAvailableCeiling = Math.max(0, nsv - priorExposure);
             double existingSecondDegreeAllocations = currentActiveLinks.stream()
                     .filter(l -> "2nd".equalsIgnoreCase(l.getCollateralRank()))
@@ -2117,11 +2025,6 @@ public class CollateralFacilityRelationshipService {
 
         // Recalculate downstream exposures
         updateCollateralAndFacilityAggregates(col, loan);
-
-        // Check if internal first-degree charge was released/closed, flag linked 2nd-degree charges for promotion
-        if (firstDegreeSecondDegreeService != null && col != null) {
-            firstDegreeSecondDegreeService.checkAndFlagSecondDegreePromotion(col.getId(), reason, userId);
-        }
 
         // Audit Log (Section 41 & Finding 83)
         logAudit(userId, actorRole, "REMOVE_COLLATERAL_FACILITY_LINK", "LoanCollateralLink", link.getId(),

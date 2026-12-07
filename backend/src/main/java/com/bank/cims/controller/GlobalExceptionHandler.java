@@ -21,6 +21,16 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(IllegalStateException.class)
     public ResponseEntity<Map<String,Object>> conflict(IllegalStateException e){return build(HttpStatus.CONFLICT,e.getMessage());}
 
+    @ExceptionHandler(org.springframework.security.access.AccessDeniedException.class)
+    public ResponseEntity<Map<String,Object>> forbidden(org.springframework.security.access.AccessDeniedException e){
+        return build(HttpStatus.FORBIDDEN, e.getMessage());
+    }
+
+    @ExceptionHandler(org.springframework.web.server.ResponseStatusException.class)
+    public ResponseEntity<Map<String,Object>> responseStatus(org.springframework.web.server.ResponseStatusException e){
+        return build(HttpStatus.valueOf(e.getStatusCode().value()), e.getReason() != null ? e.getReason() : e.getMessage());
+    }
+
     @ExceptionHandler(org.springframework.web.bind.MissingServletRequestParameterException.class)
     public ResponseEntity<Map<String,Object>> missingParameter(org.springframework.web.bind.MissingServletRequestParameterException e){
         return build(HttpStatus.BAD_REQUEST, "Required parameter '" + e.getParameterName() + "' is missing.");

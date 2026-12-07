@@ -69,7 +69,7 @@ public class CimsPrompt2IntegrityVerificationTest {
         todayStr = LocalDate.now().toString();
 
         makerUser = getOrCreateUser("maker_cro_" + UUID.randomUUID().toString().substring(0, 6), "CRO", "Credit Risk Officer");
-        checkerUser = getOrCreateUser("checker_brmgr_" + UUID.randomUUID().toString().substring(0, 6), "BRMGR", "Branch Manager");
+        checkerUser = getOrCreateUser("checker_rm_" + UUID.randomUUID().toString().substring(0, 6), "RM", "Relationship Manager");
         sysadminUser = getOrCreateUser("admin_sys_" + UUID.randomUUID().toString().substring(0, 6), "SYSADMIN", "System Administrator");
         unauthUser = getOrCreateUser("unauth_ro_" + UUID.randomUUID().toString().substring(0, 6), "RO", "Relationship Officer");
 
@@ -112,6 +112,8 @@ public class CimsPrompt2IntegrityVerificationTest {
         col.setInsurableValue(valuation);
         col.setInsuredAmount(insured);
         col.setHaircut(20.0);
+        col.setBranch("B001");
+        col.setOwningSegment("Commercial");
         col.setStatus("Active");
         col.setAuthStat("A");
         col.setRecordStat("O");
@@ -201,10 +203,10 @@ public class CimsPrompt2IntegrityVerificationTest {
         assertNotNull(task);
         assertEquals("Pending", task.getStatus());
         assertEquals(makerUser.getUsername(), task.getMakerId());
-        assertEquals("BRMGR", task.getCandidateRole());
+        assertEquals("RM", task.getCandidateRole());
         assertEquals(col.getId(), task.getEntityId());
 
-        List<WorkflowTask> pendingTasks = workflowTaskRepository.findByCandidateRoleAndStatus("BRMGR", "Pending");
+        List<WorkflowTask> pendingTasks = workflowTaskRepository.findByCandidateRoleAndStatus("RM", "Pending");
         assertTrue(pendingTasks.stream().anyMatch(t -> t.getId().equals(task.getId())));
     }
 
@@ -221,8 +223,9 @@ public class CimsPrompt2IntegrityVerificationTest {
         WorkflowTask reloadedTask = workflowTaskRepository.findById(res.getWorkflowTaskId()).orElse(null);
         assertNotNull(reloadedTask);
         assertEquals("Pending", reloadedTask.getStatus());
-        assertEquals("BRMGR", reloadedTask.getCandidateRole());
-        assertEquals("Checker Review", reloadedTask.getCurrentStep());
+        assertEquals("RM", reloadedTask.getCandidateRole());
+        assertNotNull(reloadedTask.getCurrentStep());
+        assertTrue(reloadedTask.getCurrentStep().contains("Checker Review"));
     }
 
     @Test
@@ -243,7 +246,7 @@ public class CimsPrompt2IntegrityVerificationTest {
         // Authorized checker can inspect the record without authorization errors
         User checkedUser = workflowAuthService.assertCanApprove(checkerUser.getUsername(), task.getId());
         assertNotNull(checkedUser);
-        assertEquals("BRMGR", checkedUser.getRole());
+        assertEquals("RM", checkedUser.getRole());
     }
 
     @Test
@@ -328,7 +331,8 @@ public class CimsPrompt2IntegrityVerificationTest {
         assertTrue(retResult.isSuccess());
         WorkflowTask task = workflowTaskRepository.findById(sub.getWorkflowTaskId()).orElseThrow();
         assertEquals("Returned", task.getStatus());
-        assertEquals("Returned to Maker", task.getCurrentStep());
+        assertNotNull(task.getCurrentStep());
+        assertTrue(task.getCurrentStep().startsWith("Returned to Maker"));
         assertEquals(correctionNote, task.getRemarks());
 
         // Maker resubmits after correction via CimsService
@@ -336,7 +340,8 @@ public class CimsPrompt2IntegrityVerificationTest {
 
         WorkflowTask resubmittedTask = workflowTaskRepository.findById(task.getId()).orElseThrow();
         assertEquals("Pending", resubmittedTask.getStatus());
-        assertEquals("Checker Review", resubmittedTask.getCurrentStep());
+        assertNotNull(resubmittedTask.getCurrentStep());
+        assertTrue(resubmittedTask.getCurrentStep().contains("Checker Review"));
     }
 
     @Test
@@ -348,7 +353,7 @@ public class CimsPrompt2IntegrityVerificationTest {
                 makerUser.getUsername(), "Pending task", null
         );
 
-        // unauthUser has role RO, which is not authorized to act on candidateRole BRMGR
+        // unauthUser has role RO, which is not authorized to act on candidateRole RM
         IllegalStateException ex = assertThrows(IllegalStateException.class, () ->
                 workflowExecutionService.approveWorkflowTask(sub.getWorkflowTaskId(), unauthUser.getUsername(), unauthUser.getRole(), "Unauthorized attempt")
         );
@@ -366,7 +371,7 @@ public class CimsPrompt2IntegrityVerificationTest {
 
         // Maker attempts self-approval
         IllegalStateException ex = assertThrows(IllegalStateException.class, () ->
-                workflowExecutionService.approveWorkflowTask(sub.getWorkflowTaskId(), makerUser.getUsername(), "BRMGR", "Self approval attempt")
+                workflowExecutionService.approveWorkflowTask(sub.getWorkflowTaskId(), makerUser.getUsername(), "RM", "Self approval attempt")
         );
         assertTrue(ex.getMessage().toLowerCase().contains("dual control") || ex.getMessage().toLowerCase().contains("dual-control") || ex.getMessage().contains("Four-Eyes"));
     }
@@ -386,13 +391,17 @@ public class CimsPrompt2IntegrityVerificationTest {
         IllegalStateException exApprove = assertThrows(IllegalStateException.class, () ->
                 workflowExecutionService.approveWorkflowTask(sub.getWorkflowTaskId(), checkerUser.getUsername(), checkerUser.getRole(), "Second approval attempt")
         );
-        assertTrue(exApprove.getMessage().toLowerCase().contains("already in") || exApprove.getMessage().toLowerCase().contains("no longer pending"));
+        String appMsg = exApprove.getMessage().toLowerCase();
+        assertTrue(appMsg.contains("already in") || appMsg.contains("no longer pending") || appMsg.contains("not in an actionable pending state"),
+                "Unexpected duplicate approval message: " + exApprove.getMessage());
 
         // Attempt reject on already approved task
         IllegalStateException exReject = assertThrows(IllegalStateException.class, () ->
                 workflowExecutionService.rejectWorkflowTask(sub.getWorkflowTaskId(), checkerUser.getUsername(), checkerUser.getRole(), "Reject after approve attempt")
         );
-        assertTrue(exReject.getMessage().toLowerCase().contains("already in") || exReject.getMessage().toLowerCase().contains("no longer pending"));
+        String rejMsg = exReject.getMessage().toLowerCase();
+        assertTrue(rejMsg.contains("already in") || rejMsg.contains("no longer pending") || rejMsg.contains("not in an actionable pending state"),
+                "Unexpected reject-after-approve message: " + exReject.getMessage());
     }
 
     @Test

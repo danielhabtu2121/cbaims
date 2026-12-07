@@ -341,7 +341,7 @@ public class CbsThreeViewImportService {
         result.setBatchReference(finalBatchRef);
         result.setStartTime(startTime);
 
-        // Step 1: Bulk Fetch from Adapter (Facilities first: retrieve only customers who have loans)
+        // Step 1: Bulk Fetch from Adapter (Facilities & Collaterals first to isolate required customer CIFs)
         List<CbsFacilityViewRow> facilityRows = cbsGateway.fetchFacilityViewRows();
         List<CbsCollateralViewRow> collateralRows = cbsGateway.fetchCollateralViewRows();
 
@@ -353,6 +353,10 @@ public class CbsThreeViewImportService {
                 neededImportCifs.add(f.getCustomerId().trim());
                 latestFacilityByCif.merge(cifKey, f, this::pickMoreRecentFacilityRow);
             }
+        }
+        for (CbsCollateralViewRow c : collateralRows) {
+            if (c.getCollateralOwnerCif() != null && !c.getCollateralOwnerCif().isBlank()) neededImportCifs.add(c.getCollateralOwnerCif().trim());
+            if (c.getBorrowerCif() != null && !c.getBorrowerCif().isBlank()) neededImportCifs.add(c.getBorrowerCif().trim());
         }
 
         List<CbsCustomerViewRow> customerRows = ("REAL".equalsIgnoreCase(cbsGateway.getMode()) && !neededImportCifs.isEmpty())
@@ -396,7 +400,9 @@ public class CbsThreeViewImportService {
             if (dh.getBranchName() != null) districtByBranch.put(dh.getBranchName().trim().toUpperCase(), dh.getDistrictName());
         }
 
-        List<User> activeCros = userRepository.findByRoleIgnoreCaseAndActiveTrue("CRO");
+        List<User> activeCros = new ArrayList<>();
+        activeCros.addAll(userRepository.findByRoleIgnoreCaseAndActiveTrue("RO"));
+        activeCros.addAll(userRepository.findByRoleIgnoreCaseAndActiveTrue("CRO"));
 
         // Load custom code mappings
         Map<String, String> customCodeMap = new HashMap<>();
@@ -461,7 +467,7 @@ public class CbsThreeViewImportService {
                 cust.setImportBatchId(batchId);
                 cust.setImportDate(startTime);
 
-                // Organizational Routing: Branch, BankingType, Loan-Driven Segment, District, CRO
+                // Organizational Routing: Branch, BankingType, Loan-Driven Segment, District, RO/CRO
                 resolveCustomerOrg(cust, crow, latestFacilityByCif.get(cifKey), branchMap, segmentMap, districtByBranch, activeCros, customCodeMap, batchId);
 
                 customersToSave.add(cust);
@@ -908,7 +914,7 @@ public class CbsThreeViewImportService {
             }
         }
 
-        // CRO Assignment (scoped by branch/district + bankingType + segment)
+        // RO/CRO Assignment
         User assignedCro = findMatchingCro(cust.getBranch(), cust.getDistrict(), cust.getBankingType(), cust.getSegment(), activeCros);
         if (assignedCro != null) {
             cust.setAssignedCro(assignedCro.getUsername());
@@ -951,7 +957,7 @@ public class CbsThreeViewImportService {
             }
         }
 
-        // CRO Assignment
+        // RO/CRO Assignment
         User assignedCro = findMatchingCro(fac.getBranch(), fac.getDistrict(), fac.getBankingType(), fac.getSegment(), activeCros);
         if (assignedCro != null) {
             fac.setAssignedCro(assignedCro.getUsername());
@@ -1009,7 +1015,7 @@ public class CbsThreeViewImportService {
             col.setOwningSegment("Corporate Banking");
         }
 
-        // 3. CRO Assignment
+        // 3. RO/CRO Assignment
         User assignedCro = findMatchingCro(col.getBranch(), col.getDistrict(), col.getBankingType(), col.getOwningSegment(), activeCros);
         if (assignedCro != null) {
             col.setAssignedCro(assignedCro.getUsername());

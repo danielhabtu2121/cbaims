@@ -30,6 +30,15 @@ public interface LoanAccountRepository extends JpaRepository<LoanAccount, String
     @Query("SELECT l FROM LoanAccount l ORDER BY l.outstandingBalance DESC")
     List<LoanAccount> findTopByOutstandingBalance(Pageable pageable);
 
+    default org.springframework.data.domain.Page<LoanAccount> findPaged(
+            String query,
+            String segment,
+            boolean applyBranchFilter,
+            Collection<String> branches,
+            Pageable pageable) {
+        return findPaged(query, segment, null, applyBranchFilter, branches, pageable);
+    }
+
     @Query("SELECT l FROM LoanAccount l WHERE (:segment IS NULL OR :segment = '' OR UPPER(l.segment) = UPPER(:segment)) " +
            "AND (:bankingType IS NULL OR :bankingType = '' OR UPPER(COALESCE(l.bankingType, 'CONVENTIONAL')) = UPPER(:bankingType)) " +
            "AND (:applyBranchFilter = false OR (l.branch IS NOT NULL AND UPPER(TRIM(l.branch)) IN :branches)) " +

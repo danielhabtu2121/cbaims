@@ -330,10 +330,10 @@ export const NotificationManager: React.FC<NotificationManagerProps> = ({
             <div className="flex items-center gap-2">
               <span
                 className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-bold ${emailGateway?.connected
-                    ? 'bg-emerald-100 text-emerald-800'
-                    : emailGateway?.enabled
-                      ? 'bg-amber-100 text-amber-800'
-                      : 'bg-slate-100 text-slate-600'
+                  ? 'bg-emerald-100 text-emerald-800'
+                  : emailGateway?.enabled
+                    ? 'bg-amber-100 text-amber-800'
+                    : 'bg-slate-100 text-slate-600'
                   }`}
               >
                 <Activity className="w-3 h-3" />
@@ -412,10 +412,10 @@ export const NotificationManager: React.FC<NotificationManagerProps> = ({
             <div className="flex items-center gap-2">
               <span
                 className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-bold ${smsGateway?.connected
-                    ? 'bg-emerald-100 text-emerald-800'
-                    : smsGateway?.enabled
-                      ? 'bg-amber-100 text-amber-800'
-                      : 'bg-slate-100 text-slate-600'
+                  ? 'bg-emerald-100 text-emerald-800'
+                  : smsGateway?.enabled
+                    ? 'bg-amber-100 text-amber-800'
+                    : 'bg-slate-100 text-slate-600'
                   }`}
               >
                 <Activity className="w-3 h-3" />
@@ -721,8 +721,8 @@ export const NotificationManager: React.FC<NotificationManagerProps> = ({
             {modalFeedback && (
               <div
                 className={`p-3 rounded-lg text-xs flex items-center gap-2 ${modalFeedback.type === 'success'
-                    ? 'bg-emerald-50 border border-emerald-200 text-emerald-800'
-                    : 'bg-rose-50 border border-rose-200 text-rose-800'
+                  ? 'bg-emerald-50 border border-emerald-200 text-emerald-800'
+                  : 'bg-rose-50 border border-rose-200 text-rose-800'
                   }`}
               >
                 {modalFeedback.type === 'success' ? <Check className="w-4 h-4 text-emerald-600" /> : <AlertCircle className="w-4 h-4 text-rose-600" />}
@@ -920,8 +920,8 @@ export const NotificationManager: React.FC<NotificationManagerProps> = ({
             {modalFeedback && (
               <div
                 className={`p-3 rounded-lg text-xs flex items-start gap-2 ${modalFeedback.type === 'success'
-                    ? 'bg-emerald-50 border border-emerald-200 text-emerald-800'
-                    : 'bg-rose-50 border border-rose-200 text-rose-800'
+                  ? 'bg-emerald-50 border border-emerald-200 text-emerald-800'
+                  : 'bg-rose-50 border border-rose-200 text-rose-800'
                   }`}
               >
                 {modalFeedback.type === 'success' ? (

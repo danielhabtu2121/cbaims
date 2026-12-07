@@ -393,25 +393,28 @@ export const cimsApi = {
     return state.links || [];
   },
 
-  async getPagedCustomers(page = 0, size = 25, search = '', segment = ''): Promise<{ content: Customer[]; totalElements: number; totalPages: number; number: number; size: number }> {
+  async getPagedCustomers(page = 0, size = 25, search = '', segment = '', bankingType = ''): Promise<{ content: Customer[]; totalElements: number; totalPages: number; number: number; size: number }> {
     const params = new URLSearchParams({ page: String(page), size: String(size) });
     if (search.trim()) params.set('search', search.trim());
     if (segment && segment !== 'ALL') params.set('segment', segment);
+    if (bankingType && bankingType !== 'ALL') params.set('bankingType', bankingType);
     return requestJson(`${API_BASE}/customers/paged?${params.toString()}`);
   },
 
-  async getPagedFacilities(page = 0, size = 25, search = '', segment = ''): Promise<{ content: LoanAccount[]; totalElements: number; totalPages: number; number: number; size: number }> {
+  async getPagedFacilities(page = 0, size = 25, search = '', segment = '', bankingType = ''): Promise<{ content: LoanAccount[]; totalElements: number; totalPages: number; number: number; size: number }> {
     const params = new URLSearchParams({ page: String(page), size: String(size) });
     if (search.trim()) params.set('search', search.trim());
     if (segment && segment !== 'ALL') params.set('segment', segment);
+    if (bankingType && bankingType !== 'ALL') params.set('bankingType', bankingType);
     return requestJson(`${API_BASE}/facilities/paged?${params.toString()}`);
   },
 
-  async getPagedCollaterals(page = 0, size = 25, search = '', segment = '', origin = ''): Promise<{ content: Collateral[]; totalElements: number; totalPages: number; number: number; size: number }> {
+  async getPagedCollaterals(page = 0, size = 25, search = '', segment = '', origin = '', bankingType = ''): Promise<{ content: Collateral[]; totalElements: number; totalPages: number; number: number; size: number }> {
     const params = new URLSearchParams({ page: String(page), size: String(size) });
     if (search.trim()) params.set('search', search.trim());
     if (segment && segment !== 'ALL') params.set('segment', segment);
     if (origin && origin !== 'ALL') params.set('origin', origin);
+    if (bankingType && bankingType !== 'ALL') params.set('bankingType', bankingType);
     return requestJson(`${API_BASE}/collaterals/paged?${params.toString()}`);
   },
 
@@ -473,6 +476,38 @@ export const cimsApi = {
     } catch {
       return [];
     }
+  },
+
+  async getMySubmissions(): Promise<WorkflowTask[]> {
+    try {
+      const res = await authenticatedFetch(`${API_BASE}/workflow/my-submissions`, { headers: authHeaders() });
+      if (!res.ok) return [];
+      const payload = await res.json();
+      return Array.isArray(payload) ? payload : [];
+    } catch {
+      return [];
+    }
+  },
+
+  async getUserDrafts(): Promise<{ collaterals: Collateral[]; policies: InsurancePolicy[] }> {
+    try {
+      const res = await authenticatedFetch(`${API_BASE}/workflow/drafts`, { headers: authHeaders() });
+      if (!res.ok) return { collaterals: [], policies: [] };
+      const payload = await res.json();
+      return {
+        collaterals: Array.isArray(payload?.collaterals) ? payload.collaterals : [],
+        policies: Array.isArray(payload?.policies) ? payload.policies : [],
+      };
+    } catch {
+      return { collaterals: [], policies: [] };
+    }
+  },
+
+  async getApprovedCollateralsForInsurance(): Promise<Collateral[]> {
+    const res = await authenticatedFetch(`${API_BASE}/insurance/eligible-collaterals`, { headers: authHeaders() });
+    const payload = await res.json();
+    if (!res.ok) throw new Error(payload?.message || 'Unable to load approved collaterals.');
+    return Array.isArray(payload) ? payload : [];
   },
 
   async getDelegations(): Promise<Delegation[]> {
@@ -600,8 +635,14 @@ export const cimsApi = {
     return res.ok ? res.json() : [];
   },
 
-  async saveCbsCustomer(cust: Partial<CbsCustomer>): Promise<CbsCustomer> {
-    const res = await authenticatedFetch(`${API_BASE}/cbs-sim/customers`, {
+  async getSimulatorBranches(): Promise<Branch[]> {
+    const res = await authenticatedFetch(`${API_BASE}/cbs-sim/branches`);
+    return res.ok ? res.json() : [];
+  },
+
+  async saveCbsCustomer(cust: Partial<CbsCustomer>, autoSync = false): Promise<CbsCustomer> {
+    const query = autoSync ? '?autoSync=true' : '';
+    const res = await authenticatedFetch(`${API_BASE}/cbs-sim/customers${query}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(cust),
@@ -619,8 +660,9 @@ export const cimsApi = {
     return res.ok ? res.json() : [];
   },
 
-  async saveCbsFacility(fac: Partial<CbsFacility>): Promise<CbsFacility> {
-    const res = await authenticatedFetch(`${API_BASE}/cbs-sim/facilities`, {
+  async saveCbsFacility(fac: Partial<CbsFacility>, autoSync = false): Promise<CbsFacility> {
+    const query = autoSync ? '?autoSync=true' : '';
+    const res = await authenticatedFetch(`${API_BASE}/cbs-sim/facilities${query}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(fac),
@@ -638,8 +680,9 @@ export const cimsApi = {
     return res.ok ? res.json() : [];
   },
 
-  async saveCbsCollateral(col: Partial<CbsCollateral>): Promise<CbsCollateral> {
-    const res = await authenticatedFetch(`${API_BASE}/cbs-sim/collaterals`, {
+  async saveCbsCollateral(col: Partial<CbsCollateral>, autoSync = false): Promise<CbsCollateral> {
+    const query = autoSync ? '?autoSync=true' : '';
+    const res = await authenticatedFetch(`${API_BASE}/cbs-sim/collaterals${query}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(col),
@@ -652,10 +695,17 @@ export const cimsApi = {
     return res.json();
   },
 
-  async syncCbsEntity(entityType: string, id: string, userId = 'SYSADMIN'): Promise<{ success: boolean; message: string; errorCategory?: string; failingView?: string; status?: number }> {
-    const res = await authenticatedFetch(`${API_BASE}/cbs-integration/sync/${entityType}/${id}?userId=${userId}`, {
-      method: 'POST',
-    });
+  async syncCbsEntity(
+    entityType: string,
+    id: string,
+    userId = 'SYSADMIN',
+    source?: 'SIMULATOR' | 'REAL'
+  ): Promise<{ success: boolean; message: string; errorCategory?: string; failingView?: string; status?: number }> {
+    const sourceParam = source ? `&source=${encodeURIComponent(source)}` : '';
+    const res = await authenticatedFetch(
+      `${API_BASE}/cbs-integration/sync/${encodeURIComponent(entityType)}/${encodeURIComponent(id)}?userId=${encodeURIComponent(userId)}${sourceParam}`,
+      { method: 'POST' }
+    );
     invalidateStateCache();
     const payload = await res.json().catch(() => null);
     if (!res.ok) {
@@ -671,10 +721,15 @@ export const cimsApi = {
     return payload || { success: true, message: 'Sync completed' };
   },
 
-  async syncAllPending(userId = 'SYSADMIN'): Promise<{ success: boolean; message: string; errorCategory?: string; failingView?: string; status?: number }> {
-    const res = await authenticatedFetch(`${API_BASE}/cbs-integration/sync-all?userId=${userId}`, {
-      method: 'POST',
-    });
+  async syncAllPending(
+    userId = 'SYSADMIN',
+    source?: 'SIMULATOR' | 'REAL'
+  ): Promise<{ success: boolean; message: string; errorCategory?: string; failingView?: string; status?: number }> {
+    const sourceParam = source ? `&source=${encodeURIComponent(source)}` : '';
+    const res = await authenticatedFetch(
+      `${API_BASE}/cbs-integration/sync-all?userId=${encodeURIComponent(userId)}${sourceParam}`,
+      { method: 'POST' }
+    );
     invalidateStateCache();
     const payload = await res.json().catch(() => null);
     if (!res.ok) {
@@ -1343,6 +1398,8 @@ export const cimsApi = {
   },
   async saveBranch(branch: Partial<Branch>, adminUserId = 'SYSADMIN'): Promise<any> { return requestJson<any>(`${API_BASE}/admin/branches/save?adminUserId=${encodeURIComponent(adminUserId)}`, { method: 'POST', body: JSON.stringify(branch) }); },
   async saveApprovalConfig(config: Partial<ApprovalHierarchyConfig>, adminUserId = 'SYSADMIN'): Promise<any> { return requestJson<any>(`${API_BASE}/admin/approval-configs/save?adminUserId=${encodeURIComponent(adminUserId)}`, { method: 'POST', body: JSON.stringify(config) }); },
+  async deactivateApprovalConfig(id: string, adminUserId = 'SYSADMIN'): Promise<any> { return requestJson<any>(`${API_BASE}/admin/approval-configs/${encodeURIComponent(id)}?adminUserId=${encodeURIComponent(adminUserId)}`, { method: 'DELETE' }); },
+  async getOrgDistricts(): Promise<any[]> { return requestJson<any[]>(`${API_BASE}/admin/org-districts`); },
   async saveReminderSchedule(schedule: Partial<ReminderSchedule>, adminUserId = 'SYSADMIN'): Promise<ReminderSchedule> { return requestJson<ReminderSchedule>(`${API_BASE}/admin/reminder-schedules/save?adminUserId=${encodeURIComponent(adminUserId)}`, { method: 'POST', body: JSON.stringify(schedule) }); },
   async saveScheduledReport(report: Partial<ScheduledReport>, adminUserId = 'SYSADMIN'): Promise<any> { return requestJson<any>(`${API_BASE}/admin/scheduled-reports/save?adminUserId=${encodeURIComponent(adminUserId)}`, { method: 'POST', body: JSON.stringify(report) }); },
   async saveSystemParameter(param: Partial<SystemParameter>, adminUserId = 'SYSADMIN'): Promise<SystemParameter> { return requestJson<SystemParameter>(`${API_BASE}/admin/parameters/save?userId=${encodeURIComponent(adminUserId)}`, { method: 'POST', body: JSON.stringify(param) }); },
@@ -1484,10 +1541,10 @@ export const cimsApi = {
   },
 
   // --- Insurance Lifecycle API ---
-  async registerInsurancePolicy(policy: any, userId = 'CRO_USER', documents?: any[]): Promise<any> {
+  async registerInsurancePolicy(policy: any, userId = 'CRO_USER', documents?: any[], isDraft = false): Promise<any> {
     const res = await requestJson<any>(`${API_BASE}/policies/register?userId=${encodeURIComponent(userId)}`, {
       method: 'POST',
-      body: JSON.stringify({ policy, documents }),
+      body: JSON.stringify({ policy, documents, isDraft }),
     });
     invalidateStateCache();
     return res;

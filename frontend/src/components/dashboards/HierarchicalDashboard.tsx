@@ -87,16 +87,16 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
   const initialSetup = useMemo(() => {
     const role = currentUser.role;
     const defaultSegment = propSelectedSegment || currentUser.segment || (segments[0]?.name || '');
-    const defaultDistrict = currentUser.branch || (branches[0]?.parentDistrictId || '');
+    const defaultDistrict = currentUser.district || currentUser.branch || (branches[0]?.parentDistrictId || '');
     const defaultBranch = currentUser.branch || (branches[0]?.name || '');
 
     if (role === 'HODEPT') {
       return { level: 'SEGMENT' as DrillLevel, segment: defaultSegment };
     }
-    if (role === 'DISTDIR') {
+    if (role === 'DISTDIR' || role === 'SRMGMT') {
       return { level: 'DISTRICT' as DrillLevel, district: defaultDistrict, segment: defaultSegment };
     }
-    if (role === 'BRMGR' || ['RM', 'SRM', 'BRM', 'RO', 'CRO', 'BRO'].includes(role)) {
+    if (role === 'BRMGR' || ['RM', 'RO', 'SRM', 'BRM', 'CRO', 'BRO'].includes(role)) {
       return { level: 'BRANCH' as DrillLevel, branch: defaultBranch, segment: 'ALL' };
     }
     return { level: 'BANK' as DrillLevel, segment: 'ALL' };
@@ -294,13 +294,12 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
             return (
               <div
                 key={bt.bankingType}
-                className={`bg-white border-2 rounded-xl p-5 shadow-xs transition-all space-y-4 ${
-                  isSelected
+                className={`bg-white border-2 rounded-xl p-5 shadow-xs transition-all space-y-4 ${isSelected
                     ? isIfb
                       ? 'border-emerald-500 ring-2 ring-emerald-100'
                       : 'border-[#2C6295] ring-2 ring-blue-100'
                     : 'border-[#E2E8F0]'
-                }`}
+                  }`}
               >
                 <div
                   onClick={() => {
@@ -311,9 +310,8 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
                   className="cursor-pointer"
                 >
                   <div className="flex items-center justify-between mb-2">
-                    <span className={`text-xs font-extrabold uppercase tracking-wider px-2.5 py-1 rounded-full ${
-                      isIfb ? 'bg-emerald-100 text-emerald-800' : 'bg-[#EFF5FB] text-[#1F4E7A]'
-                    }`}>
+                    <span className={`text-xs font-extrabold uppercase tracking-wider px-2.5 py-1 rounded-full ${isIfb ? 'bg-emerald-100 text-emerald-800' : 'bg-[#EFF5FB] text-[#1F4E7A]'
+                      }`}>
                       {bt.bankingType}
                     </span>
                     <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-800 border border-slate-200">
@@ -425,7 +423,7 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
     const crumbs = [];
 
     // Bank Crumb (if user has bank-wide view)
-    const isBankRole = ['EXEC', 'SRMGMT', 'SYSADMIN', 'AUDITOR', 'COMPLIANCE', 'RISK', 'MGRCOLLDOC'].includes(currentUser.role);
+    const isBankRole = ['EXEC', 'SYSADMIN', 'AUDITOR', 'COMPLIANCE', 'RISK', 'MGRCOLLDOC'].includes(currentUser.role);
     if (isBankRole || currentLevel === 'BANK') {
       crumbs.push({ label: 'Bank Overview', level: 'BANK' as DrillLevel });
     }
@@ -799,8 +797,8 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
                   onClick={() => !isLast && handleCrumbClick(crumb.level)}
                   disabled={isLast}
                   className={`font-semibold transition-colors px-1.5 py-0.5 rounded ${isLast
-                      ? 'text-[#1F4E7A] bg-[#EFF5FB] cursor-default font-bold'
-                      : 'text-[#5B6472] hover:text-[#2C6295] hover:bg-slate-100 cursor-pointer'
+                    ? 'text-[#1F4E7A] bg-[#EFF5FB] cursor-default font-bold'
+                    : 'text-[#5B6472] hover:text-[#2C6295] hover:bg-slate-100 cursor-pointer'
                     }`}
                 >
                   {crumb.label}
@@ -900,12 +898,12 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
                 onDrillToCollateral={drillToCollateral}
               />
 
-              {/* Conventional vs IFB Top-Level Classification Cards (with 3 Segments each) */}
+              {/* Conventional vs IFB Top-Level Classification Cards (with Segments) */}
               {renderBankingTypeCards(data.bankingTypes, 'BANK')}
 
               {/* SECTION 4 & 5: Portfolio & Insurance Overview + Adequacy Distribution */}
               <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-                {/* Chart 1: Insurance Adequacy Distribution Donut (§14: Adequate, Underinsured, Uninsured) */}
+                {/* Chart 1: Insurance Adequacy Distribution Donut */}
                 <div className="bg-white border border-[#E2E8F0] rounded-xl p-5 shadow-xs flex flex-col justify-between">
                   <div className="flex items-center justify-between mb-2">
                     <div className="flex items-center gap-2">
@@ -2315,10 +2313,10 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
                             <td className="p-3 font-bold text-slate-800">ETB {((c.collateralValue ?? 0) / 1e6).toFixed(2)}M</td>
                             <td className="p-3">
                               <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${c.complianceStatus === 'Adequate' || c.complianceStatus === 'Compliant'
-                                  ? 'bg-emerald-100 text-emerald-800'
-                                  : c.complianceStatus === 'Underinsured'
-                                    ? 'bg-amber-100 text-amber-800'
-                                    : 'bg-red-100 text-red-800'
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : c.complianceStatus === 'Underinsured'
+                                  ? 'bg-amber-100 text-amber-800'
+                                  : 'bg-red-100 text-red-800'
                                 }`}>
                                 {c.complianceStatus}
                               </span>
@@ -2380,8 +2378,8 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
                         {data.customer?.customerType}
                       </span>
                       <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full border ${data.summary?.insuranceStatus === 'Adequate' || data.summary?.insuranceStatus === 'Compliant'
-                          ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
-                          : 'bg-red-50 text-red-800 border-red-300'
+                        ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                        : 'bg-red-50 text-red-800 border-red-300'
                         }`}>
                         {data.summary?.insuranceStatus || 'Under Evaluation'}
                       </span>
@@ -2619,10 +2617,10 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
                             </td>
                             <td className="p-3 whitespace-nowrap">
                               <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${c.adequacyStatus === 'Adequate' || c.adequacyStatus === 'Compliant'
-                                  ? 'bg-emerald-100 text-emerald-800'
-                                  : c.adequacyStatus === 'Underinsured'
-                                    ? 'bg-amber-100 text-amber-800'
-                                    : 'bg-red-100 text-red-800'
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : c.adequacyStatus === 'Underinsured'
+                                  ? 'bg-amber-100 text-amber-800'
+                                  : 'bg-red-100 text-red-800'
                                 }`}>
                                 {c.adequacyStatus || c.status || 'Active'}
                               </span>
@@ -2733,8 +2731,8 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
 
                 <div className="flex items-center gap-2">
                   <span className={`px-3 py-1 rounded-full text-xs font-extrabold border ${data.financialKpis?.insuranceCoverageRatio >= 100
-                      ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
-                      : 'bg-red-50 text-red-800 border-red-300'
+                    ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                    : 'bg-red-50 text-red-800 border-red-300'
                     }`}>
                     {data.financialKpis?.insuranceCoverageRatio >= 100 ? 'Fully Insured' : 'Insurance Deficit'}
                   </span>
@@ -2857,10 +2855,10 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
                           </td>
                           <td className="p-3">
                             <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${col.status === 'Adequate' || col.status === 'Compliant'
-                                ? 'bg-emerald-100 text-emerald-800'
-                                : col.status === 'Underinsured'
-                                  ? 'bg-amber-100 text-amber-800'
-                                  : 'bg-red-100 text-red-800'
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : col.status === 'Underinsured'
+                                ? 'bg-amber-100 text-amber-800'
+                                : 'bg-red-100 text-red-800'
                               }`}>
                               {col.status || col.insuranceStatus || 'Active'}
                             </span>
@@ -2917,8 +2915,8 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
                       {data.collateral?.category}
                     </span>
                     <span className={`px-2.5 py-0.5 rounded-full text-xs font-bold border ${data.insuranceProtection?.adequacyStatus === 'Adequate' || data.insuranceProtection?.adequacyStatus === 'Compliant'
-                        ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
-                        : 'bg-red-50 text-red-800 border-red-300'
+                      ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                      : 'bg-red-50 text-red-800 border-red-300'
                       }`}>
                       {data.insuranceProtection?.adequacyStatus || 'Under Evaluation'}
                     </span>
@@ -2962,8 +2960,8 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
                       <h4 className="font-bold text-sm text-[#101828]">Valuation & Net Security Panel</h4>
                     </div>
                     <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${data.valuationPanel?.valuationDocumentStatus === 'Current'
-                        ? 'bg-emerald-100 text-emerald-800'
-                        : 'bg-amber-100 text-amber-800'
+                      ? 'bg-emerald-100 text-emerald-800'
+                      : 'bg-amber-100 text-amber-800'
                       }`}>
                       Doc: {data.valuationPanel?.valuationDocumentStatus || 'Current'}
                     </span>
@@ -3185,12 +3183,12 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
                       <div
                         key={item.ruleId || item.documentType}
                         className={`p-3 rounded-lg border flex items-center justify-between text-xs ${isPresent && !isExpired
-                            ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
-                            : isExpired
-                              ? 'bg-red-50 border-red-200 text-red-900'
-                              : isExpSoon
-                                ? 'bg-amber-50 border-amber-200 text-amber-900'
-                                : 'bg-red-50 border-red-200 text-red-900'
+                          ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                          : isExpired
+                            ? 'bg-red-50 border-red-200 text-red-900'
+                            : isExpSoon
+                              ? 'bg-amber-50 border-amber-200 text-amber-900'
+                              : 'bg-red-50 border-red-200 text-red-900'
                           }`}
                       >
                         <div className="flex items-center gap-2.5">
@@ -3213,10 +3211,10 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
                           </div>
                         </div>
                         <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${isPresent && !isExpired
-                            ? 'bg-emerald-200 text-emerald-800'
-                            : isExpSoon
-                              ? 'bg-amber-200 text-amber-800'
-                              : 'bg-red-200 text-red-800'
+                          ? 'bg-emerald-200 text-emerald-800'
+                          : isExpSoon
+                            ? 'bg-amber-200 text-amber-800'
+                            : 'bg-red-200 text-red-800'
                           }`}>
                           {item.status || (isPresent ? 'Present' : 'Missing')}
                         </span>
@@ -3256,8 +3254,8 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
                       {data.policy?.coverageType}
                     </span>
                     <span className={`px-2.5 py-0.5 rounded-full text-xs font-bold border ${data.policy?.status === 'Active'
-                        ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
-                        : 'bg-red-50 text-red-800 border-red-300'
+                      ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                      : 'bg-red-50 text-red-800 border-red-300'
                       }`}>
                       {data.policy?.status}
                     </span>
@@ -3376,10 +3374,10 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
                         <span className="font-mono text-[11px] text-[#5B6472]">{t.date}</span>
                       </div>
                       <span className={`inline-block mt-1 px-2 py-0.5 rounded text-[10px] font-bold ${t.status === 'Completed' || t.status === 'Active' || t.status === 'A'
-                          ? 'bg-emerald-100 text-emerald-800'
-                          : t.status === 'Expired'
-                            ? 'bg-red-100 text-red-800'
-                            : 'bg-slate-100 text-slate-800'
+                        ? 'bg-emerald-100 text-emerald-800'
+                        : t.status === 'Expired'
+                          ? 'bg-red-100 text-red-800'
+                          : 'bg-slate-100 text-slate-800'
                         }`}>
                         {t.status === 'A' ? 'Authorized' : t.status}
                       </span>

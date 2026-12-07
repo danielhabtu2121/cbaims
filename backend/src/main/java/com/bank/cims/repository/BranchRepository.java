@@ -14,6 +14,7 @@ public interface BranchRepository extends JpaRepository<Branch, String> {
     List<Branch> findByNameIgnoreCase(String name);
     List<Branch> findByCodeIgnoreCase(String code);
     List<Branch> findByParentDistrictId(String parentDistrictId);
+    List<Branch> findByTypeNotIgnoreCase(String type);
 
     default Optional<Branch> findByName(String name) {
         return findFirstByNameIgnoreCase(name);

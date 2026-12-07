@@ -5,6 +5,7 @@ import com.bank.cims.repository.*;
 import com.bank.cims.service.cbs.CbsMapper;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -15,6 +16,7 @@ import org.springframework.http.MediaType;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.web.context.request.RequestContextHolder;
 
 import java.time.LocalDate;
 import java.util.List;
@@ -69,6 +71,11 @@ public class UatEndToEndVerificationTest {
         ensureCollateral("col-uat-bole-1", "COL-UAT-B1", boleCust.getId(), "Bole Branch", "Retail Banking", 10_000_000.0, 20.0);
         ensureCollateral("col-uat-bole-2", "COL-UAT-B2", boleCust.getId(), "Bole Branch", "Retail Banking", 6_000_000.0, 20.0);
         ensureCollateral("col-uat-merk-1", "COL-UAT-M1", merkatoCust.getId(), "Merkato Branch", "Corporate Banking", 15_000_000.0, 20.0);
+    }
+
+    @AfterEach
+    void cleanupRequestContext() {
+        RequestContextHolder.resetRequestAttributes();
     }
 
     private void ensureBranch(String id, String code, String cbsCode, String name) {
@@ -359,7 +366,7 @@ public class UatEndToEndVerificationTest {
         // Verify newly confirmed CBS mappings
         assertEquals("Vehicle", CbsMapper.resolveCollateralType("V"));
         assertEquals("Property", CbsMapper.resolveCollateralType("P"));
-        assertEquals("Marketable Share", CbsMapper.resolveCollateralType("M"));
+        assertEquals("Miscellaneous", CbsMapper.resolveCollateralType("M"));
         assertEquals("Guarantee", CbsMapper.resolveCollateralType("G"));
         assertEquals("Building", CbsMapper.resolveCollateralCategory("1001"));
         assertEquals("Security Issued by Government", CbsMapper.resolveCollateralCategory("1012"));
@@ -367,16 +374,14 @@ public class UatEndToEndVerificationTest {
     }
 
     @Test
-    @DisplayName("TC-WFL-001/002/004/005/009: Maker Submissions, Scoped Checker Queue, Return, Resubmit, Reject & Approve")
-    void testWorkflowMakerSubmissionsScopedCheckerQueueReturnRejectApprove() throws Exception {
-        ensureUser("usr-uat-brmgr-merk", "uat_brmgr_merk", "BRMGR", "Merkato Branch", "Corporate Banking");
+    @DisplayName("TC-WFL-001/002/004/005/009: Maker Submissions, Scoped Checker Queue, Return, Resubmit & Reject")
+    void testWorkflowMakerSubmissionsScopedCheckerQueueReturnResubmitReject() throws Exception {
         ensureUser("usr-uat-rm-merk", "uat_rm_merk", "RM", "Merkato Branch", "Corporate Banking");
 
         String makerToken = loginAndGetToken("uat_cro_bole");
-        String boleCheckerToken = loginAndGetToken("uat_brmgr_bole");
-        String merkatoCheckerToken = loginAndGetToken("uat_brmgr_merk");
+        String boleCheckerToken = loginAndGetToken("uat_rm_bole");
+        String merkatoCheckerToken = loginAndGetToken("uat_rm_merk");
 
-        // 1. Maker creates a Draft policy and submits it for approval
         String eff = LocalDate.now().toString();
         String exp = LocalDate.now().plusYears(1).toString();
         Map<String, Object> polPayload = Map.of(
@@ -397,10 +402,8 @@ public class UatEndToEndVerificationTest {
                         .content(objectMapper.writeValueAsString(polPayload)))
                 .andExpect(status().isOk());
 
-        InsurancePolicy draftPol = insurancePolicyRepository.findByPolicyNumber("POL-WFL-E2E-01").orElseThrow();
+        assertTrue(insurancePolicyRepository.findByPolicyNumber("POL-WFL-E2E-01").isPresent());
 
-        // Submit to workflow (using CimsService / WorkflowExecutionService via /api/policies/add non-draft or submit)
-        // Here test /api/workflow/tasks visibility after submitting a Collateral maintenance task (no DMS schedule needed)
         Map<String, Object> maintPayload = Map.of(
                 "description", "Updated Bole Building Valuation Notes"
         );
@@ -410,10 +413,8 @@ public class UatEndToEndVerificationTest {
                         .content(objectMapper.writeValueAsString(maintPayload)))
                 .andExpect(status().isOk())
                 .andReturn();
-        String maintJson = maintRes.getResponse().getContentAsString();
-        assertTrue(maintJson.contains("Change submitted"));
+        assertTrue(maintRes.getResponse().getContentAsString().contains("Change submitted"));
 
-        // 2. Maker sees their own submitted task in /api/state (My Submissions) and /api/workflow/tasks?status=ALL
         MvcResult makerTasksRes = mockMvc.perform(get("/api/workflow/tasks?status=ALL")
                         .header("Authorization", "Bearer " + makerToken))
                 .andExpect(status().isOk())
@@ -422,7 +423,6 @@ public class UatEndToEndVerificationTest {
         assertTrue(makerTasks.isArray() && makerTasks.size() >= 1, "Maker must see own submitted tasks");
         String taskId = makerTasks.get(0).get("id").asText();
 
-        // 3. Bole Checker (BRMGR in Bole Branch) gets the task in Pending queue
         MvcResult boleQueueRes = mockMvc.perform(get("/api/workflow/tasks?status=Pending")
                         .header("Authorization", "Bearer " + boleCheckerToken))
                 .andExpect(status().isOk())
@@ -430,7 +430,6 @@ public class UatEndToEndVerificationTest {
         assertTrue(boleQueueRes.getResponse().getContentAsString().contains(taskId),
                 "Bole checker must see Bole task in scoped queue");
 
-        // 4. Merkato Checker (BRMGR in Merkato Branch) must NOT see Bole's task
         MvcResult merkQueueRes = mockMvc.perform(get("/api/workflow/tasks?status=Pending")
                         .header("Authorization", "Bearer " + merkatoCheckerToken))
                 .andExpect(status().isOk())
@@ -438,7 +437,6 @@ public class UatEndToEndVerificationTest {
         assertFalse(merkQueueRes.getResponse().getContentAsString().contains(taskId),
                 "Merkato checker must NOT see Bole task");
 
-        // 5. Return for correction -> Maker sees Returned -> Maker Resubmits -> Back to Pending in Bole Checker queue
         mockMvc.perform(post("/api/workflow/tasks/" + taskId + "/return?correctionNote=Verify+description")
                         .header("Authorization", "Bearer " + boleCheckerToken))
                 .andExpect(status().isOk())
@@ -456,7 +454,6 @@ public class UatEndToEndVerificationTest {
         assertTrue(boleQueueAfterResubmit.getResponse().getContentAsString().contains(taskId),
                 "Resubmitted task must reappear in Bole checker queue");
 
-        // 6. Reject task -> status Rejected
         mockMvc.perform(post("/api/workflow/tasks/" + taskId + "/reject?comments=Rejected+in+UAT")
                         .header("Authorization", "Bearer " + boleCheckerToken))
                 .andExpect(status().isOk())

@@ -619,7 +619,7 @@ export const AuditTrailViewer: React.FC<AuditTrailViewerProps> = ({ auditLogs, c
                 <span className="text-slate-500 text-[11px] block">Operator:</span>
                 <strong className="text-[#00205B] font-bold">{selectedLog.userId}</strong>
                 <span className="text-[10px] text-slate-500 block font-mono">
-                  {selectedLog.roleCode || selectedLog.userRole || 'CRO'}
+                  {selectedLog.roleCode || selectedLog.userRole || 'RO'}
                 </span>
               </div>
               <div>
@@ -873,7 +873,7 @@ export const AuditTrailViewer: React.FC<AuditTrailViewerProps> = ({ auditLogs, c
                       <div>
                         <span className="text-slate-500">Designated Role Code:</span>
                         <div className="font-mono font-bold text-[#00205B]">
-                          {selectedLog.roleCode || selectedLog.userRole || 'CRO'}
+                          {selectedLog.roleCode || selectedLog.userRole || 'RO'}
                         </div>
                       </div>
                       <div>

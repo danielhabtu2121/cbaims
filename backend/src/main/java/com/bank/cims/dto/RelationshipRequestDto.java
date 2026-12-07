@@ -27,7 +27,7 @@ public class RelationshipRequestDto {
 
     // Link-Level Charge Rank & Degree Priority
     private String collateralRank = "1st";
-    private boolean isFirstDegreeInternal = true;
+    private boolean isFirstDegreeInternal = false;
     private String firstDegreeCollateralId;
     private String firstDegreeHolderName;
     private String firstDegreeFacilityRef;

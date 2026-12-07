@@ -106,27 +106,45 @@ public class RenewalEscalationService {
 
             Map<String, Object> templateContext = new HashMap<>();
             templateContext.put("districtName", districtName);
+            templateContext.put("District Name", districtName);
+            templateContext.put("district name", districtName);
+            templateContext.put("district", districtName);
             templateContext.put("overdueCount", overdueList.size());
+            templateContext.put("Overdue Count", overdueList.size());
+            templateContext.put("overdue count", overdueList.size());
             templateContext.put("totalExposure", String.format(Locale.ROOT, "%,.2f", totalExposure));
+            templateContext.put("Total Exposure", String.format(Locale.ROOT, "%,.2f", totalExposure));
+            templateContext.put("total exposure", String.format(Locale.ROOT, "%,.2f", totalExposure));
             templateContext.put("reportDate", today.toString());
+            templateContext.put("Report Date", today.toString());
+            templateContext.put("report date", today.toString());
             templateContext.put("remarks", reportText);
+            templateContext.put("Remarks", reportText);
 
-            List<User> scopedDirectors = districtDirectors.stream()
-                    .filter(dd -> districtName.equalsIgnoreCase(dd.getDistrict())
-                            || districtName.equalsIgnoreCase(resolveDistrictForBranch(dd.getBranch()))
-                            || (dd.getDistrict() == null && (dd.getBranch() == null || dd.getBranch().isBlank())))
-                    .toList();
-            for (User dd : (scopedDirectors.isEmpty() ? districtDirectors : scopedDirectors)) {
-                String recipient = dd.getEmail() != null && !dd.getEmail().isBlank() ? dd.getEmail() : dd.getPhone();
-                if (recipient == null || recipient.isBlank()) continue;
-                String channel = dd.getEmail() != null && !dd.getEmail().isBlank() ? "Email" : "SMS";
-                cimsService.sendNotification(channel, "POST_EXPIRY_ESCALATION_15_CONSOLIDATED", recipient, dd.getFullName(), reportSubject, reportText, "DistrictHierarchy", districtName, Map.of("recipientUserId", dd.getId(), "targetRole", "DISTDIR"));
+            try {
+                List<User> scopedDirectors = districtDirectors.stream()
+                        .filter(dd -> districtName.equalsIgnoreCase(dd.getDistrict())
+                                || districtName.equalsIgnoreCase(resolveDistrictForBranch(dd.getBranch()))
+                                || (dd.getDistrict() == null && (dd.getBranch() == null || dd.getBranch().isBlank())))
+                        .toList();
+                for (User dd : (scopedDirectors.isEmpty() ? districtDirectors : scopedDirectors)) {
+                    String recipient = dd.getEmail() != null && !dd.getEmail().isBlank() ? dd.getEmail() : dd.getPhone();
+                    if (recipient == null || recipient.isBlank()) continue;
+                    String channel = dd.getEmail() != null && !dd.getEmail().isBlank() ? "Email" : "SMS";
+                    Map<String, Object> perDirectorContext = new HashMap<>(templateContext);
+                    perDirectorContext.put("recipientUserId", dd.getId());
+                    perDirectorContext.put("targetRole", "DISTDIR");
+                    cimsService.sendNotification(channel, "POST_EXPIRY_ESCALATION_15_CONSOLIDATED", recipient, dd.getFullName(), reportSubject, reportText, "DistrictHierarchy", districtName, perDirectorContext);
+                }
+
+                cimsService.logAudit("SYSTEM", "SYSADMIN", "DISTRICT_CONSOLIDATED_OVERDUE_REPORT", "DistrictHierarchy",
+                        districtName, "OverdueCount", "0", String.valueOf(overdueList.size()),
+                        "Dispatched 15-day consolidated overdue report for " + districtName + " with " + overdueList.size() + " policies totaling ETB " + totalExposure);
+                consolidatedReportsSent++;
+            } catch (Exception e) {
+                cimsService.logAudit("SYSTEM", "SYSADMIN", "RENEWAL_ESCALATION_ERROR", "DistrictHierarchy",
+                        districtName, "Error", "", e.getMessage(), "Consolidated district overdue report dispatch failed");
             }
-
-            cimsService.logAudit("SYSTEM", "SYSADMIN", "DISTRICT_CONSOLIDATED_OVERDUE_REPORT", "DistrictHierarchy",
-                    districtName, "OverdueCount", "0", String.valueOf(overdueList.size()),
-                    "Dispatched 15-day consolidated overdue report for " + districtName + " with " + overdueList.size() + " policies totaling ETB " + totalExposure);
-            consolidatedReportsSent++;
         }
 
         return Map.of(

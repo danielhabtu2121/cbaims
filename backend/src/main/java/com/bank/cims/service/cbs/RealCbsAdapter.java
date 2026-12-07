@@ -37,7 +37,7 @@ public class RealCbsAdapter implements CbsAdapter {
 
     private static final Logger log = LoggerFactory.getLogger(RealCbsAdapter.class);
 
-    @Value("${cims.cbs.mode:SIMULATOR}")
+    @Value("${cims.cbs.mode:REAL}")
     private String mode;
 
     @Value("${cims.cbs.oracle.jdbc-url:jdbc:oracle:thin:@//10.41.30.114:1521/FCUBUAT}")

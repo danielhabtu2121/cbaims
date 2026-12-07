@@ -45,10 +45,10 @@ public class CollateralDegreeController {
     );
 
     private static final java.util.Set<String> BALANCE_REFRESH_ROLES = java.util.Set.of(
-            "CRO", "MGRCOLLDOC", "COLLDOCOFF", "BRMGR", "DISTDIR", "SYSADMIN", "ADMIN"
+            "RO", "CRO", "MGRCOLLDOC", "COLLDOCOFF", "BRMGR", "DISTDIR", "SYSADMIN", "ADMIN"
     );
 
-    // --- Promote Second-Degree Collateral to First-Degree Priority ---
+    // --- Retired Internal Second-Degree Auto-Promotion Endpoints ---
     @PostMapping({"/collaterals/{id}/promote", "/collateral/{id}/promote"})
     public ResponseEntity<?> promoteCollateral(
             @PathVariable String id,
@@ -56,32 +56,21 @@ public class CollateralDegreeController {
             @RequestParam(required = false) String role,
             @RequestParam(required = false) String userId,
             @RequestHeader(value = "X-User-Role", required = false) String roleHeader) {
-        try {
-            User actor = currentActor();
-            userId = actor.getUsername();
-            String effRole = actor.getRole().trim().toUpperCase(Locale.ROOT);
-            if (!PROMOTION_ROLES.contains(effRole.trim().toUpperCase())) {
-                return ResponseEntity.status(403).body(Map.of(
-                        "success", false,
-                        "message", "Access Denied: Promoting a collateral rank requires Manager role authorization (MGRCOLLDOC / BRMGR)."
-                ));
-            }
-
-            String notes = payload != null && payload.containsKey("reviewNotes")
-                    ? payload.get("reviewNotes")
-                    : (payload != null && payload.containsKey("notes") ? payload.get("notes") : "Promoted to first-degree priority upon discharge/release of prior charge.");
-            Collateral promoted = degreeService.promoteToFirstDegree(id, notes, userId);
-            return ResponseEntity.ok(Map.of(
-                    "success", true,
-                    "message", "Collateral " + promoted.getCode() + " successfully promoted to First-Degree Priority.",
-                    "collateral", promoted
+        User actor = currentActor();
+        String effRole = com.bank.cims.service.RoleHierarchyService.canonicalRole(actor.getRole());
+        if (!PROMOTION_ROLES.contains(effRole)) {
+            return ResponseEntity.status(403).body(Map.of(
+                    "success", false,
+                    "message", "Access Denied: Promoting a collateral rank requires Manager role authorization (MGRCOLLDOC / BRMGR)."
             ));
-        } catch (IllegalArgumentException | IllegalStateException e) {
-            return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage()));
         }
+        return ResponseEntity.badRequest().body(Map.of(
+                "success", false,
+                "message", "Internal second-degree collateral promotion is retired: all 1st-degree collateral is held by Dashen Bank and all 2nd-degree collateral is external."
+        ));
     }
 
-    // --- Refresh First-Degree Balance (Periodic for External, CBS Sync for Internal) ---
+    // --- Refresh First-Degree Balance (External 1st-Degree Senior Charge Balance) ---
     @PostMapping({"/collaterals/{id}/refresh-first-degree-balance", "/collateral/{id}/refresh-first-degree-balance"})
     public ResponseEntity<?> refreshFirstDegreeBalance(
             @PathVariable String id,
@@ -92,11 +81,11 @@ public class CollateralDegreeController {
         try {
             User actor = currentActor();
             userId = actor.getUsername();
-            String effRole = actor.getRole().trim().toUpperCase(Locale.ROOT);
-            if (!BALANCE_REFRESH_ROLES.contains(effRole.trim().toUpperCase())) {
+            String effRole = com.bank.cims.service.RoleHierarchyService.canonicalRole(actor.getRole());
+            if (!BALANCE_REFRESH_ROLES.contains(effRole)) {
                 return ResponseEntity.status(403).body(Map.of(
                         "success", false,
-                        "message", "Access Denied: Updating first-degree balance requires authorized role (CRO / MGRCOLLDOC / COLLDOCOFF)."
+                        "message", "Access Denied: Updating first-degree balance requires authorized role (RO / MGRCOLLDOC / COLLDOCOFF)."
                 ));
             }
 
@@ -133,7 +122,7 @@ public class CollateralDegreeController {
         }
     }
 
-    // --- Promote Second-Degree Link to First-Degree Priority ---
+    // --- Retired Second-Degree Link Auto-Promotion Endpoint ---
     @PostMapping({"/relationships/{linkId}/promote", "/collateral-facility-links/{linkId}/promote"})
     public ResponseEntity<?> promoteLink(
             @PathVariable String linkId,
@@ -141,34 +130,23 @@ public class CollateralDegreeController {
             @RequestParam(required = false) String role,
             @RequestParam(required = false) String userId,
             @RequestHeader(value = "X-User-Role", required = false) String roleHeader) {
-        try {
-            User actor = currentActor();
-            userId = actor.getUsername();
-            String effRole = actor.getRole().trim().toUpperCase(Locale.ROOT);
-            if (!PROMOTION_ROLES.contains(effRole.trim().toUpperCase())) {
-                return ResponseEntity.status(403).body(Map.of(
-                        "success", false,
-                        "message", "Access Denied: Promoting a relationship link rank requires Manager role authorization (MGRCOLLDOC / BRMGR)."
-                ));
-            }
-
-            String notes = payload != null && payload.containsKey("reviewNotes")
-                    ? payload.get("reviewNotes")
-                    : (payload != null && payload.containsKey("notes") ? payload.get("notes") : "Promoted to first-degree priority upon discharge/release of prior charge.");
-            com.bank.cims.model.LoanCollateralLink promoted = degreeService.promoteLinkToFirstDegree(linkId, notes, userId);
-            return ResponseEntity.ok(Map.of(
-                    "success", true,
-                    "message", "Relationship link " + promoted.getId() + " successfully promoted to First-Degree Priority.",
-                    "link", promoted
+        User actor = currentActor();
+        String effRole = com.bank.cims.service.RoleHierarchyService.canonicalRole(actor.getRole());
+        if (!PROMOTION_ROLES.contains(effRole)) {
+            return ResponseEntity.status(403).body(Map.of(
+                    "success", false,
+                    "message", "Access Denied: Promoting a relationship link rank requires Manager role authorization (MGRCOLLDOC / BRMGR)."
             ));
-        } catch (IllegalArgumentException | IllegalStateException e) {
-            return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage()));
         }
+        return ResponseEntity.badRequest().body(Map.of(
+                "success", false,
+                "message", "Internal second-degree relationship promotion is retired: secondary charges are always external."
+        ));
     }
 
-    // --- List Collaterals Eligible for Promotion ---
+    // --- List Collaterals Eligible for Promotion (retired; returns empty list) ---
     @GetMapping({"/collaterals/promotion-eligible", "/collateral/promotion-eligible"})
     public ResponseEntity<List<Collateral>> getPromotionEligibleCollaterals() {
-        return ResponseEntity.ok(degreeService.getPromotionEligibleCollaterals());
+        return ResponseEntity.ok(List.of());
     }
 }

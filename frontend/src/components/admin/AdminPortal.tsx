@@ -32,6 +32,7 @@ import {
   Layers,
   MapPin,
   RefreshCw,
+  Database,
 } from 'lucide-react';
 import {
   BusinessSegment,
@@ -92,9 +93,45 @@ interface AdminPortalProps {
 
 const ALL_ROLES = [
   'EXEC', 'SYSADMIN', 'SRMGMT', 'HODEPT', 'DISTDIR', 'BRMGR',
-  'SRM', 'BRM', 'CRO', 'BRO', 'MGRCOLLDOC', 'COLLDOCOFF',
+  'RM', 'RO', 'MGRCOLLDOC', 'COLLDOCOFF',
   'COMPLIANCE', 'RISK', 'AUDITOR', 'RDONLY'
 ];
+
+const ROLE_LABELS: Record<string, string> = {
+  EXEC: 'EXEC â€” Executive Management (Head Office)',
+  SYSADMIN: 'SYSADMIN â€” System Administrator',
+  SRMGMT: 'SRMGMT â€” Senior Management (District Level)',
+  HODEPT: 'HODEPT â€” Head Office Department',
+  DISTDIR: 'DISTDIR â€” District Director (District Level)',
+  BRMGR: 'BRMGR â€” Branch Manager (Branch Level)',
+  RM: 'RM â€” Relationship Manager (Checker)',
+  RO: 'RO â€” Relationship Officer (Maker)',
+  MGRCOLLDOC: 'MGRCOLLDOC â€” Collateral Documentation Manager',
+  COLLDOCOFF: 'COLLDOCOFF â€” Collateral Documentation Officer',
+  COMPLIANCE: 'COMPLIANCE â€” Compliance Officer',
+  RISK: 'RISK â€” Risk Officer',
+  AUDITOR: 'AUDITOR â€” Internal Auditor',
+  RDONLY: 'RDONLY â€” Read-Only Inspector',
+};
+
+const EXCEPTION_TYPE_OPTIONS = [
+  'Missing Mandatory Document',
+  'Missing Insurance',
+  'Expired Policy',
+  'Underinsured Collateral',
+  'Renewal Delay',
+  'Stale Valuation',
+  'Policy Inconsistency',
+  'Document Nearing Expiry',
+  'All',
+];
+
+const inferOrgLevelFromRole = (role: string): 'BRANCH' | 'DISTRICT' | 'HEAD_OFFICE' => {
+  const r = (role || '').toUpperCase();
+  if (['DISTDIR', 'SRMGMT'].includes(r)) return 'DISTRICT';
+  if (['EXEC', 'HODEPT', 'RISK', 'COMPLIANCE'].includes(r)) return 'HEAD_OFFICE';
+  return 'BRANCH';
+};
 
 export const AdminPortal: React.FC<AdminPortalProps> = ({
   segments = [],
@@ -271,6 +308,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   const [usageMap, setUsageMap] = useState<Record<string, string>>({});
   const [dependencyHealth, setDependencyHealth] = useState<any>(null);
   const [districts, setDistricts] = useState<any[]>([]);
+  const [orgDistricts, setOrgDistricts] = useState<any[]>([]);
   const [runningEscalations, setRunningEscalations] = useState(false);
   const [scanningExceptions, setScanningExceptions] = useState(false);
   const [modalError, setModalError] = useState<string | null>(null);
@@ -281,18 +319,20 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   const loadRuntimeData = React.useCallback(async () => {
     setRuntimeLoading(true);
     try {
-      const [runtime, templateRows, usage, dependencies, districtRows] = await Promise.all([
+      const [runtime, templateRows, usage, dependencies, districtRows, orgDistrictRows] = await Promise.all([
         cimsApi.getAdminRuntimeConfiguration(),
         cimsApi.getNotificationTemplates(),
         cimsApi.getConfigurationUsage(),
         cimsApi.getDependencyHealth(),
         cimsApi.getDistricts().catch(() => []),
+        cimsApi.getOrgDistricts().catch(() => []),
       ]);
       setRuntimeData(runtime);
       setTemplates(templateRows || []);
       setUsageMap(usage || {});
       setDependencyHealth(dependencies || null);
       if (districtRows && districtRows.length > 0) setDistricts(districtRows);
+      if (orgDistrictRows && orgDistrictRows.length > 0) setOrgDistricts(orgDistrictRows);
     } catch (error: any) {
       showToast(error?.message || 'Unable to load runtime configuration.');
     } finally {
@@ -402,6 +442,39 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   // --- System Parameters State ---
   const [showParamModal, setShowParamModal] = useState(false);
   const [editingParam, setEditingParam] = useState<Partial<SystemParameter> | null>(null);
+  const [cbsMode, setCbsMode] = useState<'REAL' | 'SIMULATOR'>('REAL');
+  const [cbsModeSwitching, setCbsModeSwitching] = useState(false);
+
+  const loadCbsMode = async () => {
+    try {
+      const st = await cimsApi.fetchCbsSyncStatus();
+      const m = (st?.cbsMode || 'REAL').toUpperCase();
+      setCbsMode(m === 'SIMULATOR' ? 'SIMULATOR' : 'REAL');
+    } catch {
+      const paramMode = systemParameters.find((p) => p.paramKey === 'cbs_integration_mode')?.paramValue?.toUpperCase();
+      if (paramMode === 'SIMULATOR' || paramMode === 'REAL') {
+        setCbsMode(paramMode);
+      }
+    }
+  };
+
+  useEffect(() => {
+    loadCbsMode();
+  }, [systemParameters]);
+
+  const handleSwitchCbsMode = async (targetMode: 'REAL' | 'SIMULATOR') => {
+    if (currentUser?.role !== 'SYSADMIN' || cbsMode === targetMode) return;
+    setCbsModeSwitching(true);
+    setModalError(null);
+    try {
+      await cimsApi.setCbsMode(targetMode);
+      setCbsMode(targetMode);
+    } catch (err: any) {
+      setModalError(err?.message || 'Failed to switch CBS integration mode.');
+    } finally {
+      setCbsModeSwitching(false);
+    }
+  };
 
   // --- Holidays State ---
   const [showHolidayModal, setShowHolidayModal] = useState(false);
@@ -435,9 +508,9 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
             roleCode: role as any,
             screenName: screen,
             canView: role === 'SYSADMIN' || (screen !== 'Administration' && screen !== 'CBS Simulator'),
-            canCreate: role === 'SYSADMIN' || ['CRO', 'BRO', 'SRM', 'BRM', 'MGRCOLLDOC', 'COLLDOCOFF'].includes(role),
-            canEdit: role === 'SYSADMIN' || ['CRO', 'BRO', 'SRM', 'BRM', 'BRMGR', 'HODEPT', 'DISTDIR', 'MGRCOLLDOC', 'COLLDOCOFF'].includes(role),
-            canApprove: ['BRMGR', 'EXEC', 'SRMGMT', 'HODEPT', 'DISTDIR', 'MGRCOLLDOC'].includes(role),
+            canCreate: role === 'SYSADMIN' || ['RO', 'MGRCOLLDOC', 'COLLDOCOFF'].includes(role),
+            canEdit: role === 'SYSADMIN' || ['RO', 'RM', 'BRMGR', 'HODEPT', 'DISTDIR', 'SRMGMT', 'MGRCOLLDOC', 'COLLDOCOFF'].includes(role),
+            canApprove: ['RM', 'BRMGR', 'EXEC', 'SRMGMT', 'HODEPT', 'DISTDIR', 'RISK', 'MGRCOLLDOC'].includes(role),
             canDelete: role === 'SYSADMIN' || ['BRMGR', 'MGRCOLLDOC'].includes(role),
           });
         }
@@ -498,7 +571,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
           className={`pb-3 px-3 text-xs font-semibold border-b-2 whitespace-nowrap ${activeTab === 'overview' ? 'border-[#00205B] text-[#00205B]' : 'border-transparent text-[#5B6472] hover:text-[#101828]'
             }`}
         >
-          ⚡ Control Center
+          âš¡ Control Center
         </button>
         <button
           onClick={() => setActiveTab('runtime')}
@@ -512,21 +585,21 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
           className={`pb-3 px-3 text-xs font-semibold border-b-2 whitespace-nowrap ${activeTab === 'org-hierarchy' ? 'border-[#00205B] text-[#00205B]' : 'border-transparent text-[#5B6472] hover:text-[#101828]'
             }`}
         >
-          🏛️ 14 Districts & Areas ({orgUnits.length})
+          ðŸ›ï¸ 14 Districts & Areas ({orgUnits.length})
         </button>
         <button
           onClick={() => setActiveTab('cbs-mappings')}
           className={`pb-3 px-3 text-xs font-semibold border-b-2 whitespace-nowrap ${activeTab === 'cbs-mappings' ? 'border-[#00205B] text-[#00205B]' : 'border-transparent text-[#5B6472] hover:text-[#101828]'
             }`}
         >
-          🔗 CBS Mappings ({cbsBranchMappings.length})
+          ðŸ”— CBS Mappings ({cbsBranchMappings.length})
         </button>
         <button
           onClick={() => setActiveTab('portfolio-matrix')}
           className={`pb-3 px-3 text-xs font-semibold border-b-2 whitespace-nowrap ${activeTab === 'portfolio-matrix' ? 'border-[#00205B] text-[#00205B]' : 'border-transparent text-[#5B6472] hover:text-[#101828]'
             }`}
         >
-          📊 Portfolio Matrix ({portfolioAssignments.length})
+          ðŸ“Š Portfolio Matrix ({portfolioAssignments.length})
         </button>
         <button
           onClick={() => setActiveTab('segments')}
@@ -628,9 +701,9 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
       {activeTab === 'overview' && (
         <div className="space-y-6">
           <div className="flex flex-wrap gap-2 justify-end">
-            <button onClick={handleRunRemindersNow} disabled={runningReminders} className="px-3 py-2 rounded-lg bg-[#00205B] text-white text-xs font-bold disabled:opacity-50">{runningReminders ? 'Running reminders…' : 'Run reminders now'}</button>
-            <button onClick={handleRunEscalations} disabled={runningEscalations} className="px-3 py-2 rounded-lg border border-[#E2E8F0] bg-white text-xs font-bold disabled:opacity-50">{runningEscalations ? 'Escalating…' : 'Run renewal escalations'}</button>
-            <button onClick={handleScanExceptions} disabled={scanningExceptions} className="px-3 py-2 rounded-lg border border-[#E2E8F0] bg-white text-xs font-bold disabled:opacity-50">{scanningExceptions ? 'Scanning…' : 'Scan exceptions now'}</button>
+            <button onClick={handleRunRemindersNow} disabled={runningReminders} className="px-3 py-2 rounded-lg bg-[#00205B] text-white text-xs font-bold disabled:opacity-50">{runningReminders ? 'Running remindersâ€¦' : 'Run reminders now'}</button>
+            <button onClick={handleRunEscalations} disabled={runningEscalations} className="px-3 py-2 rounded-lg border border-[#E2E8F0] bg-white text-xs font-bold disabled:opacity-50">{runningEscalations ? 'Escalatingâ€¦' : 'Run renewal escalations'}</button>
+            <button onClick={handleScanExceptions} disabled={scanningExceptions} className="px-3 py-2 rounded-lg border border-[#E2E8F0] bg-white text-xs font-bold disabled:opacity-50">{scanningExceptions ? 'Scanningâ€¦' : 'Scan exceptions now'}</button>
           </div>
           {/* Health & Diagnostic Banner */}
           <div className={`p-5 rounded-lg border flex flex-col md:flex-row justify-between items-start md:items-center gap-4 ${healthData?.status === 'HEALTHY' ? 'bg-emerald-50 border-emerald-200 text-emerald-900' : 'bg-amber-50 border-amber-200 text-amber-900'
@@ -644,7 +717,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 <h3 className="text-base font-bold">Runtime Configuration Health & System Diagnostics</h3>
               </div>
               <p className="text-xs mt-1 opacity-90">
-                {healthData?.healthyChecks?.join(' • ') || 'All critical parameters active and synchronized.'}
+                {healthData?.healthyChecks?.join(' â€¢ ') || 'All critical parameters active and synchronized.'}
               </p>
             </div>
             <div className="flex items-center gap-3">
@@ -654,7 +727,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 className="px-4 py-2 bg-[#00205B] hover:bg-[#173F63] text-white text-xs font-bold rounded-lg shadow transition flex items-center gap-2"
               >
                 <Clock className="w-4 h-4" />
-                {runningReminders ? 'Evaluating Schedules...' : '⚡ Trigger Expiry Reminders'}
+                {runningReminders ? 'Evaluating Schedules...' : 'âš¡ Trigger Expiry Reminders'}
               </button>
             </div>
           </div>
@@ -671,7 +744,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 <p className="text-[11px] text-[#5B6472] mt-1">Live runtime thresholds & rules</p>
               </div>
               <button onClick={() => setActiveTab('parameters')} className="mt-3 text-xs font-bold text-[#00205B] hover:underline text-left">
-                Configure Parameters →
+                Configure Parameters â†’
               </button>
             </div>
 
@@ -685,7 +758,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 <p className="text-[11px] text-[#5B6472] mt-1">Underwriters & concentration caps</p>
               </div>
               <button onClick={() => setActiveTab('insurers')} className="mt-3 text-xs font-bold text-[#00205B] hover:underline text-left">
-                Manage Insurers →
+                Manage Insurers â†’
               </button>
             </div>
 
@@ -699,7 +772,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 <p className="text-[11px] text-[#5B6472] mt-1">Maker-Checker SLA hierarchies</p>
               </div>
               <button onClick={() => setActiveTab('approval-configs')} className="mt-3 text-xs font-bold text-[#00205B] hover:underline text-left">
-                Configure Workflows →
+                Configure Workflows â†’
               </button>
             </div>
 
@@ -713,7 +786,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 <p className="text-[11px] text-[#5B6472] mt-1">Working-day pre-expiry alerts</p>
               </div>
               <button onClick={() => setActiveTab('reminders')} className="mt-3 text-xs font-bold text-[#00205B] hover:underline text-left">
-                Configure Reminders →
+                Configure Reminders â†’
               </button>
             </div>
 
@@ -727,7 +800,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 <p className="text-[11px] text-[#5B6472] mt-1">Asset categories & valuation rules</p>
               </div>
               <button onClick={() => setActiveTab('taxonomy')} className="mt-3 text-xs font-bold text-[#00205B] hover:underline text-left">
-                Configure Taxonomy →
+                Configure Taxonomy â†’
               </button>
             </div>
 
@@ -741,7 +814,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 <p className="text-[11px] text-[#5B6472] mt-1">Bank holidays & working days</p>
               </div>
               <button onClick={() => setActiveTab('holidays')} className="mt-3 text-xs font-bold text-[#00205B] hover:underline text-left">
-                Configure Holidays →
+                Configure Holidays â†’
               </button>
             </div>
 
@@ -755,7 +828,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 <p className="text-[11px] text-[#5B6472] mt-1">Required compliance documents</p>
               </div>
               <button onClick={() => setActiveTab('doc-rules')} className="mt-3 text-xs font-bold text-[#00205B] hover:underline text-left">
-                Configure Rules →
+                Configure Rules â†’
               </button>
             </div>
 
@@ -769,7 +842,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 <p className="text-[11px] text-[#5B6472] mt-1">Bank personnel & matrix permissions</p>
               </div>
               <button onClick={() => setActiveTab('users')} className="mt-3 text-xs font-bold text-[#00205B] hover:underline text-left">
-                Manage Users →
+                Manage Users â†’
               </button>
             </div>
           </div>
@@ -785,25 +858,25 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
               <p className="text-xs text-[#5B6472] mt-1">Active configuration values currently applied across the system.</p>
             </div>
             <button onClick={loadRuntimeData} disabled={runtimeLoading} className="btn-secondary text-xs">
-              {runtimeLoading ? 'Refreshing…' : 'Refresh Runtime State'}
+              {runtimeLoading ? 'Refreshingâ€¦' : 'Refresh Runtime State'}
             </button>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
             {[
-              ['Coverage adequacy', `${runtimeData?.effectiveConfiguration?.minCoverageAdequacyPct ?? '—'}%`, 'Used by insurance/coverage validation'],
-              ['Insurer concentration', `${runtimeData?.effectiveConfiguration?.maxInsurerConcentrationPct ?? '—'}%`, 'Used by portfolio concentration checks'],
-              ['Expiry grace period', `${runtimeData?.effectiveConfiguration?.policyExpiryGracePeriodDays ?? '—'} days`, 'Runtime policy configuration'],
+              ['Coverage adequacy', `${runtimeData?.effectiveConfiguration?.minCoverageAdequacyPct ?? 'â€”'}%`, 'Used by insurance/coverage validation'],
+              ['Insurer concentration', `${runtimeData?.effectiveConfiguration?.maxInsurerConcentrationPct ?? 'â€”'}%`, 'Used by portfolio concentration checks'],
+              ['Expiry grace period', `${runtimeData?.effectiveConfiguration?.policyExpiryGracePeriodDays ?? 'â€”'} days`, 'Runtime policy configuration'],
               ['Dual control', runtimeData?.effectiveConfiguration?.dualControlStrictMode ? 'ENABLED' : 'DISABLED', 'Maker-checker runtime mode'],
-              ['Default currency', runtimeData?.effectiveConfiguration?.defaultCurrency ?? '—', 'Runtime default currency'],
-              ['CBS sync', runtimeData?.effectiveConfiguration?.cbsSyncMode ?? '—', `${runtimeData?.effectiveConfiguration?.cbsSyncIntervalMinutes ?? '—'} minute interval`],
+              ['Default currency', runtimeData?.effectiveConfiguration?.defaultCurrency ?? 'â€”', 'Runtime default currency'],
+              ['CBS sync', runtimeData?.effectiveConfiguration?.cbsSyncMode ?? 'â€”', `${runtimeData?.effectiveConfiguration?.cbsSyncIntervalMinutes ?? 'â€”'} minute interval`],
               ['Holidays', String(runtimeData?.holidayCount ?? holidayCalendars.length), 'Loaded into business calendar'],
               ['Templates', String(runtimeData?.templateCount ?? templates.length), 'Available notification templates'],
-              ['Minimum policy validity', `${runtimeData?.effectiveConfiguration?.minimumPolicyValidityDays ?? '—'} days`, 'Activation validation'],
-              ['Document warning', `${runtimeData?.effectiveConfiguration?.documentExpiryWarningDays ?? '—'} days`, 'Ownership document monitoring'],
-              ['Reminder throttle', String(runtimeData?.effectiveConfiguration?.maxReminderNotificationsPerRecipientPerDay ?? '—'), 'Maximum reminder notifications per recipient/day'],
-              ['Customer frequency', `${runtimeData?.effectiveConfiguration?.customerNotificationFrequencyDays ?? '—'} days`, 'Customer renewal notification cadence'],
-              ['Escalation', `${runtimeData?.effectiveConfiguration?.escalationFirstDaysBeforeExpiry ?? '—'} / ${runtimeData?.effectiveConfiguration?.escalationSecondDaysBeforeExpiry ?? '—'} days`, 'First and second escalation thresholds'],
+              ['Minimum policy validity', `${runtimeData?.effectiveConfiguration?.minimumPolicyValidityDays ?? 'â€”'} days`, 'Activation validation'],
+              ['Document warning', `${runtimeData?.effectiveConfiguration?.documentExpiryWarningDays ?? 'â€”'} days`, 'Ownership document monitoring'],
+              ['Reminder throttle', String(runtimeData?.effectiveConfiguration?.maxReminderNotificationsPerRecipientPerDay ?? 'â€”'), 'Maximum reminder notifications per recipient/day'],
+              ['Customer frequency', `${runtimeData?.effectiveConfiguration?.customerNotificationFrequencyDays ?? 'â€”'} days`, 'Customer renewal notification cadence'],
+              ['Escalation', `${runtimeData?.effectiveConfiguration?.escalationFirstDaysBeforeExpiry ?? 'â€”'} / ${runtimeData?.effectiveConfiguration?.escalationSecondDaysBeforeExpiry ?? 'â€”'} days`, 'First and second escalation thresholds'],
             ].map(([label, value, hint]) => (
               <div key={label} className="cims-card p-4">
                 <div className="text-[10px] font-bold uppercase tracking-wider text-[#5B6472]">{label}</div>
@@ -834,11 +907,11 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
               <h4 className="font-bold text-sm text-[#00205B]">Configuration Health</h4>
               <div className="mt-3 flex items-center gap-2">
                 <span className={`px-2 py-1 rounded text-xs font-bold ${runtimeData?.health?.status === 'HEALTHY' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>{runtimeData?.health?.status || 'CHECKING'}</span>
-                <span className="text-xs text-[#5B6472]">{runtimeData?.health?.healthyCount ?? 0} healthy checks · {runtimeData?.health?.warningCount ?? 0} warnings</span>
+                <span className="text-xs text-[#5B6472]">{runtimeData?.health?.healthyCount ?? 0} healthy checks Â· {runtimeData?.health?.warningCount ?? 0} warnings</span>
               </div>
               <div className="mt-4 space-y-2 text-xs">
-                {(runtimeData?.health?.warnings || []).map((w: string) => <div key={w} className="p-2 rounded bg-amber-50 text-amber-900 border border-amber-200">⚠ {w}</div>)}
-                {(runtimeData?.health?.healthyChecks || []).map((h: string) => <div key={h} className="p-2 rounded bg-emerald-50 text-emerald-900 border border-emerald-200">✓ {h}</div>)}
+                {(runtimeData?.health?.warnings || []).map((w: string) => <div key={w} className="p-2 rounded bg-amber-50 text-amber-900 border border-amber-200">âš  {w}</div>)}
+                {(runtimeData?.health?.healthyChecks || []).map((h: string) => <div key={h} className="p-2 rounded bg-emerald-50 text-emerald-900 border border-emerald-200">âœ“ {h}</div>)}
               </div>
             </div>
           </div>
@@ -1158,7 +1231,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                           </div>
                         </div>
                         <p className="text-[11px] text-[#5B6472] italic">
-                          ✓ Trigger timing ({currentSched.offsetDays || currentSched.daysBeforeExpiry} days) and event type are automatically synchronized from this schedule.
+                          âœ“ Trigger timing ({currentSched.offsetDays || currentSched.daysBeforeExpiry} days) and event type are automatically synchronized from this schedule.
                         </p>
                       </div>
                     )}
@@ -1335,8 +1408,8 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                             StaffName: 'Alemayehu Tadesse',
                             'Total Policies': '3',
                             'Expiring Count': '3',
-                            'Policy Details': '• POL-001 | Collateral: COL-00045 | Expiry: 2026-12-15',
-                            'Summary': '• POL-001 | Collateral: COL-00045 | Expiry: 2026-12-15',
+                            'Policy Details': 'â€¢ POL-001 | Collateral: COL-00045 | Expiry: 2026-12-15',
+                            'Summary': 'â€¢ POL-001 | Collateral: COL-00045 | Expiry: 2026-12-15',
                             'Policy Number': 'POL-2026-001',
                             PolicyNumber: 'POL-2026-001',
                             'Collateral ID': 'COL-00045',
@@ -1434,7 +1507,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
           <div className="flex justify-between items-center bg-white p-4 rounded-lg border border-[#E2E8F0]">
             <div>
               <h3 className="text-sm font-bold text-[#101828]">Bank Organizational Hierarchy & 14 Canonical Districts</h3>
-              <p className="text-xs text-[#5B6472]">Two-dimensional structure: Geographic (HO → District → Area Office → Area → Branch) & Business Hierarchy</p>
+              <p className="text-xs text-[#5B6472]">Two-dimensional structure: Geographic (HO â†’ District â†’ Area Office â†’ Area â†’ Branch) & Business Hierarchy</p>
             </div>
             <button
               onClick={() => loadOrgAndMappingData()}
@@ -1565,13 +1638,13 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                   {cbsSegmentMappings.map((sm) => (
                     <tr key={sm.id} className="hover:bg-[#EFF5FB]">
                       <td className="p-2.5 font-mono font-bold text-purple-900">{sm.sourceValue}</td>
-                      <td className="p-2.5 font-semibold text-[#00205B]">{sm.canonicalSegment || '—'}</td>
+                      <td className="p-2.5 font-semibold text-[#00205B]">{sm.canonicalSegment || 'â€”'}</td>
                       <td className="p-2.5">
                         <span className={`px-2 py-0.5 rounded text-[10px] font-semibold ${sm.mappingStatus === 'ACTIVE' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
                           {sm.mappingStatus}
                         </span>
                       </td>
-                      <td className="p-2.5 text-[11px] text-slate-500 max-w-[150px] truncate" title={sm.reason}>{sm.reason || '—'}</td>
+                      <td className="p-2.5 text-[11px] text-slate-500 max-w-[150px] truncate" title={sm.reason}>{sm.reason || 'â€”'}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -1704,8 +1777,8 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                     <tr key={ur.id} className="hover:bg-amber-100/40">
                       <td className="p-2.5 font-bold text-amber-900">{ur.entityType}</td>
                       <td className="p-2.5 font-mono">{ur.entityId}</td>
-                      <td className="p-2.5 font-mono">{ur.sourceBranchCode || '—'}</td>
-                      <td className="p-2.5 font-mono">{ur.sourceSegment || '—'}</td>
+                      <td className="p-2.5 font-mono">{ur.sourceBranchCode || 'â€”'}</td>
+                      <td className="p-2.5 font-mono">{ur.sourceSegment || 'â€”'}</td>
                       <td className="p-2.5 text-red-700 font-medium">{ur.reason}</td>
                       <td className="p-2.5"><span className="px-2 py-0.5 rounded bg-amber-200 text-amber-900 font-bold text-[10px]">{ur.status}</span></td>
                     </tr>
@@ -1742,8 +1815,8 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                     <tr key={pa.id} className="hover:bg-[#EFF5FB]">
                       <td className="p-2.5 font-bold text-blue-900">{pa.entityType}</td>
                       <td className="p-2.5 font-mono font-semibold">{pa.entityId}</td>
-                      <td className="p-2.5">{pa.segmentId || '—'}</td>
-                      <td className="p-2.5">{pa.branchId || '—'}</td>
+                      <td className="p-2.5">{pa.segmentId || 'â€”'}</td>
+                      <td className="p-2.5">{pa.branchId || 'â€”'}</td>
                       <td className="p-2.5 font-semibold text-emerald-800">{pa.makerUserId || 'UNASSIGNED'}</td>
                       <td className="p-2.5 font-semibold text-blue-800">{pa.checkerUserId || 'UNASSIGNED'}</td>
                       <td className="p-2.5 text-[10px] font-mono text-slate-500">{pa.assignmentSource}</td>
@@ -2056,7 +2129,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
         <div className="space-y-4">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 bg-white p-4 rounded-lg border border-[#E2E8F0]">
             <div>
-              <h3 className="text-sm font-bold text-[#101828]">Role × Screen Access Permission Matrix (§2.1)</h3>
+              <h3 className="text-sm font-bold text-[#101828]">Role Ã— Screen Access Permission Matrix (Â§2.1)</h3>
               <p className="text-xs text-[#5B6472]">Granular permissions governing screen visibility, creation, editing, checker approval, and deletion</p>
             </div>
             <div className="flex items-center gap-3">
@@ -2067,9 +2140,9 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                   onChange={(e) => setSelectedRoleFilter(e.target.value)}
                   className="input-field text-xs py-1 px-2 font-semibold text-[#00205B]"
                 >
-                  <option value="ALL">All Roles (16)</option>
+                  <option value="ALL">All Roles ({ALL_ROLES.length})</option>
                   {ALL_ROLES.map((r) => (
-                    <option key={r} value={r}>{r}</option>
+                    <option key={r} value={r}>{ROLE_LABELS[r] || r}</option>
                   ))}
                 </select>
               </div>
@@ -2161,16 +2234,23 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
       )}
 
       {/* --- Tab 4: Branch Hierarchy --- */}
-      {activeTab === 'branches' && (
+      {activeTab === 'branches' && (() => {
+        const operationalBranches = branches.filter((b) => (b.type || '').toLowerCase() !== 'districtoffice');
+        const districtNameFor = (b: Branch) => {
+          const ref = b.canonicalDistrictId || b.parentDistrictId || 'Head Office';
+          const matched = orgDistricts.find((d: any) => d.id === ref || d.code === ref || d.name === ref);
+          return matched ? matched.name : ref;
+        };
+        return (
         <div className="space-y-4">
           <div className="flex justify-between items-center bg-white p-4 rounded-lg border border-[#E2E8F0]">
             <div>
-              <h3 className="text-sm font-bold text-[#101828]">Branch Network & District Hierarchy</h3>
-              <p className="text-xs text-[#5B6472]">Head Office, District Directorates, and Operating Branches</p>
+              <h3 className="text-sm font-bold text-[#101828]">Operating Branch Directory & District Assignment</h3>
+              <p className="text-xs text-[#5B6472]">Customer-serving branches mapped cleanly to their parent District Office ({orgDistricts.length || 14} canonical districts)</p>
             </div>
             <button
               onClick={() => {
-                setEditingBranch({ code: '', name: '', type: 'Branch', parentDistrictId: 'Head Office', active: true });
+                setEditingBranch({ code: '', name: '', type: 'Branch', parentDistrictId: orgDistricts[0]?.id || 'Head Office', canonicalDistrictId: orgDistricts[0]?.id, active: true });
                 setShowBranchModal(true);
               }}
               className="btn-primary py-1.5 px-3 text-xs"
@@ -2193,12 +2273,12 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E2E8F0]">
-                {branches.map((b) => (
+                {operationalBranches.map((b) => (
                   <tr key={b.id} className="hover:bg-[#EFF5FB]">
                     <td className="p-3 font-semibold text-[#00205B]">{b.code}</td>
                     <td className="p-3">{b.name}</td>
                     <td className="p-3 font-medium text-[#00205B]">{b.type}</td>
-                    <td className="p-3">{b.parentDistrictId || 'Head Office'}</td>
+                    <td className="p-3">{districtNameFor(b)}</td>
                     <td className="p-3"><StatusChip label={b.active !== false ? 'Active' : 'Inactive'} /></td>
                     <td className="p-3 text-right space-x-3">
                       <button
@@ -2226,34 +2306,43 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
             </table>
           </div>
         </div>
-      )}
+        );
+      })()}
 
-      {/* --- Tab 5: Approval Workflows --- */}
+      {/* --- Tab 5: Approval Workflows (Single Source of Truth) --- */}
       {activeTab === 'approval-configs' && (
         <div className="space-y-4">
           <div className="flex justify-between items-center bg-white p-4 rounded-lg border border-[#E2E8F0]">
             <div>
-              <h3 className="text-sm font-bold text-[#101828]">Approval Hierarchy Mapping (§14.4)</h3>
-              <p className="text-xs text-[#5B6472]">Dual control levels (1 or 2 stages), candidate roles, bulk approval rules, and SLA hours</p>
+              <h3 className="text-sm font-bold text-[#101828]">Configurable Multi-Stage Approval Workflows</h3>
+              <p className="text-xs text-[#5B6472]">Single source of truth for Normal Makerâ€“Checker and per-Exception-Type approval chains (dynamically add, remove, and reorder stages)</p>
             </div>
             <button
               onClick={() => {
                 setModalError(null);
                 setEditingApproval({
+                  workflowName: '',
+                  workflowKind: 'NORMAL',
                   transactionType: '',
+                  requestTypeScope: 'ALL',
+                  segmentScope: 'ALL',
+                  makerRole: 'RO',
                   approvalLevels: 1,
-                  level1Role: 'BRMGR',
+                  level1Role: 'RM',
                   level2Role: '',
                   bulkApproveAllowed: false,
                   slaHours: 24,
                   active: true,
+                  stages: [
+                    { stageOrder: 1, stageName: 'Relationship Manager Checker Review', approverRole: 'RM', orgLevel: 'BRANCH', active: true },
+                  ],
                 });
                 setShowApprovalModal(true);
               }}
               className="btn-primary py-1.5 px-3 text-xs"
             >
               <Plus className="w-3.5 h-3.5" />
-              + Add Workflow Configuration
+              + Add Approval Workflow
             </button>
           </div>
 
@@ -2261,54 +2350,97 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
             <table className="w-full text-left text-xs">
               <thead className="bg-[#EFF5FB] border-b border-[#E2E8F0] text-[#5B6472] font-semibold">
                 <tr>
-                  <th className="p-3">Transaction Type</th>
-                  <th className="p-3">Hierarchy / Scope</th>
+                  <th className="p-3">Workflow Name & Scope</th>
+                  <th className="p-3">Kind</th>
                   <th className="p-3">Maker Role</th>
-                  <th className="p-3">Approval Levels</th>
-                  <th className="p-3">Level 1 Checker</th>
-                  <th className="p-3">Level 2 Escalation</th>
+                  <th className="p-3">Configured Approval Stages Chain</th>
                   <th className="p-3 text-center">Bulk</th>
-                  <th className="p-3 text-right">SLA Hours</th>
+                  <th className="p-3 text-right">SLA</th>
                   <th className="p-3">Status</th>
-                  <th className="p-3 text-right">Action</th>
+                  <th className="p-3 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E2E8F0]">
-                {approvalConfigs.map((cfg) => (
-                  <tr key={cfg.id} className="hover:bg-[#EFF5FB]">
-                    <td className="p-3 font-semibold text-[#00205B]">
-                      <div>{cfg.transactionType}</div>
-                      {cfg.exceptionType && cfg.exceptionType !== 'All' && (
-                        <div className="text-[10px] text-amber-700 font-medium">{cfg.exceptionType}</div>
-                      )}
-                    </td>
-                    <td className="p-3">
-                      <span className="font-semibold text-[#00205B]">{cfg.hierarchyLevel || 'Branch'}</span>
-                      {(cfg.branchCode || cfg.districtName || cfg.hoDepartment) && (
-                        <div className="text-[10px] text-[#5B6472]">{cfg.branchCode || cfg.districtName || cfg.hoDepartment}</div>
-                      )}
-                    </td>
-                    <td className="p-3 font-mono">{cfg.makerRole || 'Any'}</td>
-                    <td className="p-3">{cfg.approvalLevels} Stage(s)</td>
-                    <td className="p-3 font-bold text-[#00205B]">{cfg.level1Role}</td>
-                    <td className="p-3">{cfg.level2Role || '—'}</td>
-                    <td className="p-3 text-center">{cfg.bulkApproveAllowed ? 'Yes' : 'No'}</td>
-                    <td className="p-3 text-right tabular-nums font-semibold">{cfg.slaHours} hrs</td>
-                    <td className="p-3"><StatusChip label={cfg.active ? 'Active' : 'Disabled'} /></td>
-                    <td className="p-3 text-right">
-                      <button
-                        onClick={() => {
-                          setModalError(null);
-                          setEditingApproval(cfg);
-                          setShowApprovalModal(true);
-                        }}
-                        className="text-[#00205B] hover:underline font-semibold"
-                      >
-                        Edit SLA / Roles
-                      </button>
-                    </td>
-                  </tr>
-                ))}
+                {[...approvalConfigs]
+                  .sort((a, b) => Number(b.active) - Number(a.active))
+                  .map((cfg) => {
+                    const orderedStages = (cfg.stages && cfg.stages.length > 0
+                      ? [...cfg.stages].filter(s => s.active !== false).sort((a, b) => a.stageOrder - b.stageOrder)
+                      : [
+                          { stageOrder: 1, stageName: 'Stage 1', approverRole: cfg.level1Role, orgLevel: inferOrgLevelFromRole(cfg.level1Role), active: true },
+                          ...(cfg.approvalLevels >= 2 && cfg.level2Role
+                            ? [{ stageOrder: 2, stageName: 'Stage 2', approverRole: cfg.level2Role, orgLevel: inferOrgLevelFromRole(cfg.level2Role), active: true }]
+                            : []),
+                        ]);
+                    const isExc = cfg.workflowKind === 'EXCEPTION' || Boolean(cfg.exceptionType);
+                    return (
+                      <tr key={cfg.id} className={`hover:bg-[#EFF5FB] ${!cfg.active ? 'opacity-55 bg-slate-50/70' : ''}`}>
+                        <td className="p-3">
+                          <div className="font-bold text-[#00205B]">{cfg.workflowName || cfg.transactionType}</div>
+                          <div className="text-[10px] text-[#5B6472] font-mono">{cfg.transactionType}</div>
+                          {cfg.exceptionType && (
+                            <div className="text-[10px] text-amber-700 font-semibold mt-0.5">Exception: {cfg.exceptionType}</div>
+                          )}
+                          {cfg.segmentScope && cfg.segmentScope !== 'ALL' && (
+                            <div className="text-[10px] text-blue-700">Segment: {cfg.segmentScope}</div>
+                          )}
+                        </td>
+                        <td className="p-3">
+                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${isExc ? 'bg-amber-50 text-amber-800 border-amber-200' : 'bg-blue-50 text-blue-800 border-blue-200'}`}>
+                            {isExc ? 'EXCEPTION' : 'NORMAL'}
+                          </span>
+                        </td>
+                        <td className="p-3 font-mono font-semibold text-slate-700">{cfg.makerRole || 'RO'}</td>
+                        <td className="p-3">
+                          <div className="flex flex-wrap items-center gap-1">
+                            {orderedStages.map((st, idx) => (
+                              <React.Fragment key={st.id || idx}>
+                                <span className="px-2 py-0.5 rounded bg-slate-100 border border-slate-300 text-[10px] font-bold text-[#00205B]">
+                                  {idx + 1}. {st.approverRole} <span className="text-slate-500 font-normal">({st.orgLevel})</span>
+                                </span>
+                                {idx < orderedStages.length - 1 && <span className="text-slate-400">â†’</span>}
+                              </React.Fragment>
+                            ))}
+                            <span className="text-slate-400">â†’</span>
+                            <span className="px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-[10px] font-bold text-emerald-800">
+                              {isExc ? 'Resume Normal' : 'Approved'}
+                            </span>
+                          </div>
+                        </td>
+                        <td className="p-3 text-center">{cfg.bulkApproveAllowed ? 'Yes' : 'No'}</td>
+                        <td className="p-3 text-right tabular-nums font-semibold">{cfg.slaHours}h</td>
+                        <td className="p-3"><StatusChip label={cfg.active ? 'Active' : 'Disabled'} /></td>
+                        <td className="p-3 text-right space-x-2 whitespace-nowrap">
+                          <button
+                            onClick={() => {
+                              setModalError(null);
+                              setEditingApproval({
+                                ...cfg,
+                                workflowName: cfg.workflowName || cfg.transactionType,
+                                workflowKind: isExc ? 'EXCEPTION' : 'NORMAL',
+                                stages: orderedStages,
+                              });
+                              setShowApprovalModal(true);
+                            }}
+                            className="text-[#00205B] hover:underline font-semibold"
+                          >
+                            Edit Stages
+                          </button>
+                          {cfg.active && (
+                            <button
+                              onClick={async () => {
+                                await onSaveApprovalConfig({ ...cfg, active: false, stages: orderedStages });
+                                showToast(`Workflow '${cfg.workflowName || cfg.transactionType}' deactivated.`);
+                              }}
+                              className="text-rose-700 hover:underline font-semibold"
+                            >
+                              Disable
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
               </tbody>
             </table>
           </div>
@@ -2377,7 +2509,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                       <div className="font-semibold text-[#101828]">{r.recurrence || 'One-time'}</div>
                       {r.recurrenceUnit === 'MINUTES' && (
                         <span className="inline-block px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300">
-                          ⚠️ Testing ({r.recurrenceInterval || 1} min)
+                          âš ï¸ Testing ({r.recurrenceInterval || 1} min)
                         </span>
                       )}
                       <div className="text-[10px] text-[#5B6472]">Until: {r.continueUntil || 'Renewed'}</div>
@@ -2645,6 +2777,56 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
       {/* --- Tab 10: System Parameters --- */}
       {activeTab === 'parameters' && (
         <div className="space-y-4">
+          {/* SYSADMIN-only Persisted CBS Integration Mode Switcher */}
+          <div className="bg-white p-4 rounded-lg border border-[#E2E8F0] flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+            <div className="flex items-start gap-3">
+              <div className={`p-2 rounded-lg border ${cbsMode === 'REAL' ? 'bg-emerald-50 border-emerald-200 text-emerald-700' : 'bg-amber-50 border-amber-200 text-amber-700'}`}>
+                <Database className="w-5 h-5" />
+              </div>
+              <div>
+                <div className="flex items-center gap-2">
+                  <h4 className="text-sm font-bold text-[#101828]">Core Banking (CBS) Integration Mode</h4>
+                  <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                    cbsMode === 'REAL'
+                      ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                      : 'bg-amber-100 text-amber-800 border-amber-300'
+                  }`}>
+                    {cbsMode === 'REAL' ? 'REAL CBS (DEFAULT)' : 'CBS SIMULATOR'}
+                  </span>
+                </div>
+                <p className="text-xs text-[#5B6472] mt-0.5">
+                  Persisted in <code>cbs_integration_mode</code> and active across restarts. Only <strong>SYSADMIN</strong> may switch active CBS adapters.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                disabled={currentUser?.role !== 'SYSADMIN' || cbsModeSwitching || cbsMode === 'REAL'}
+                onClick={() => handleSwitchCbsMode('REAL')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition ${
+                  cbsMode === 'REAL'
+                    ? 'bg-emerald-700 text-white border-emerald-700'
+                    : 'bg-white text-emerald-800 border-emerald-300 hover:bg-emerald-50 disabled:opacity-50'
+                }`}
+              >
+                Real CBS (Default)
+              </button>
+              <button
+                type="button"
+                disabled={currentUser?.role !== 'SYSADMIN' || cbsModeSwitching || cbsMode === 'SIMULATOR'}
+                onClick={() => handleSwitchCbsMode('SIMULATOR')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition ${
+                  cbsMode === 'SIMULATOR'
+                    ? 'bg-amber-600 text-white border-amber-600'
+                    : 'bg-white text-amber-800 border-amber-300 hover:bg-amber-50 disabled:opacity-50'
+                }`}
+              >
+                CBS Simulator
+              </button>
+            </div>
+          </div>
+
           <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center bg-white p-4 rounded-lg border border-[#E2E8F0] gap-4">
             <div>
               <h3 className="text-sm font-bold text-[#101828]">System Global Configuration Parameters</h3>
@@ -2827,7 +3009,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
 
           <div className="cims-card overflow-x-auto">
             {loadingCoverageRules ? (
-              <div className="p-8 text-center text-xs text-[#5B6472]">Loading Credit Policy coverage rules…</div>
+              <div className="p-8 text-center text-xs text-[#5B6472]">Loading Credit Policy coverage rulesâ€¦</div>
             ) : coverageRules.length === 0 ? (
               <div className="p-8 text-center text-xs text-[#5B6472] space-y-2">
                 <p>No insurance coverage rules defined.</p>
@@ -2980,7 +3162,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
           <div className="bg-white rounded-lg p-6 max-w-lg w-full shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
             <h3 className="text-base font-bold text-[#00205B]">
-              {editingUser.id ? `Edit User — ${editingUser.username}` : 'Create Staff User Account'}
+              {editingUser.id ? `Edit User â€” ${editingUser.username}` : 'Create Staff User Account'}
             </h3>
             {modalError && (
               <div className="p-2.5 bg-red-50 border border-red-200 text-red-700 text-xs rounded flex items-start gap-1.5">
@@ -3035,7 +3217,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                   className="input-field w-full font-bold text-[#00205B]"
                 >
                   {ALL_ROLES.map((r) => (
-                    <option key={r} value={r}>{r}</option>
+                    <option key={r} value={r}>{ROLE_LABELS[r] || r}</option>
                   ))}
                 </select>
               </div>
@@ -3098,7 +3280,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                     <div>
                       <label className="font-semibold text-[#5B6472] block mb-1">Organizational Scope</label>
                       <div className="input-field w-full bg-slate-50 text-[#00205B] font-semibold flex items-center">
-                        {isHoDeptRole ? 'Head Office — Segment / Department Scope' : 'Head Office — Bank-Wide (All Districts & Branches)'}
+                        {isHoDeptRole ? 'Head Office â€” Segment / Department Scope' : 'Head Office â€” Bank-Wide (All Districts & Branches)'}
                       </div>
                     </div>
                   );
@@ -3245,7 +3427,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
               <div className="flex items-center gap-2">
                 <Mail className="w-5 h-5 text-[#00205B]" />
                 <h3 className="text-base font-bold text-[#00205B]">
-                  Send Email — {selectedEmailUser.name || selectedEmailUser.fullName || selectedEmailUser.username}
+                  Send Email â€” {selectedEmailUser.name || selectedEmailUser.fullName || selectedEmailUser.username}
                 </h3>
               </div>
               <button
@@ -3453,21 +3635,16 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 />
               </div>
               <div>
-                <label className="font-semibold text-[#5B6472] block mb-1">Parent District Directorate</label>
+                <label className="font-semibold text-[#5B6472] block mb-1">Parent District Office</label>
                 <select
-                  value={editingBranch.parentDistrictId || (districts[0]?.districtName || 'Head Office')}
-                  onChange={(e) => setEditingBranch({ ...editingBranch, parentDistrictId: e.target.value })}
+                  value={editingBranch.canonicalDistrictId || editingBranch.parentDistrictId || 'Head Office'}
+                  onChange={(e) => setEditingBranch({ ...editingBranch, parentDistrictId: e.target.value, canonicalDistrictId: e.target.value })}
                   className="input-field w-full"
                 >
                   <option value="Head Office">Head Office Directorate</option>
-                  {Array.from(new Set(districts.map((d: any) => d.districtName))).map((dName) => {
-                    const match = districts.find((d: any) => d.districtName === dName);
-                    return (
-                      <option key={dName} value={dName}>
-                        {dName} {match?.areaOffice ? `(${match.areaOffice})` : ''}
-                      </option>
-                    );
-                  })}
+                  {orgDistricts.map((d: any) => (
+                    <option key={d.id} value={d.id}>{d.name} ({d.code})</option>
+                  ))}
                 </select>
               </div>
               <div>
@@ -3483,13 +3660,12 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
               <div>
                 <label className="font-semibold text-[#5B6472] block mb-1">Branch Tier / Type</label>
                 <select
-                  value={editingBranch.type || 'Branch'}
+                  value={editingBranch.type === 'DistrictOffice' ? 'Branch' : (editingBranch.type || 'Branch')}
                   onChange={(e) => setEditingBranch({ ...editingBranch, type: e.target.value as any })}
                   className="input-field w-full"
                 >
                   <option value="Branch">Standard Operating Branch</option>
                   <option value="CorporateCenter">Corporate Banking Center</option>
-                  <option value="DistrictOffice">District Office Directorate</option>
                   <option value="HeadOffice">Head Office Executive Division</option>
                 </select>
               </div>
@@ -3520,7 +3696,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                           : 'bg-white text-[#5B6472] border-[#E2E8F0] hover:bg-slate-100'
                           }`}
                       >
-                        {isSelected ? '✓ ' : '+ '}{seg.name}
+                        {isSelected ? 'âœ“ ' : '+ '}{seg.name}
                       </button>
                     );
                   })}
@@ -3553,12 +3729,28 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
         </div>
       )}
 
-      {/* Approval Config Modal */}
-      {showApprovalModal && editingApproval && (
+      {/* Approval Config Modal (Dynamic N-Stage Normal & Exception Builder) */}
+      {showApprovalModal && editingApproval && (() => {
+        const currentStages = (editingApproval.stages && editingApproval.stages.length > 0)
+          ? editingApproval.stages
+          : [{ stageOrder: 1, stageName: 'Stage 1 Checker Review', approverRole: editingApproval.level1Role || 'RM', orgLevel: inferOrgLevelFromRole(editingApproval.level1Role || 'RM'), active: true }];
+        const checkerRoles = ALL_ROLES.filter(r => !['SYSADMIN', 'RDONLY', 'AUDITOR', 'RO'].includes(r));
+        const isExceptionKind = editingApproval.workflowKind === 'EXCEPTION';
+        const updateStages = (nextStages: any[]) => {
+          const reordered = nextStages.map((s, idx) => ({ ...s, stageOrder: idx + 1 }));
+          setEditingApproval({
+            ...editingApproval,
+            stages: reordered,
+            approvalLevels: reordered.filter(s => s.active !== false).length,
+            level1Role: reordered[0]?.approverRole || 'RM',
+            level2Role: reordered[1]?.approverRole || '',
+          });
+        };
+        return (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-lg p-6 max-w-xl w-full shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
+          <div className="bg-white rounded-lg p-6 max-w-2xl w-full shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
             <h3 className="text-base font-bold text-[#00205B]">
-              {editingApproval.id ? `Configure Workflow: ${editingApproval.transactionType}` : 'Add New Approval Workflow Configuration'}
+              {editingApproval.id ? `Edit Approval Workflow: ${editingApproval.workflowName || editingApproval.transactionType}` : 'Create Multi-Stage Approval Workflow'}
             </h3>
             {modalError && (
               <div className="p-2.5 bg-red-50 border border-red-200 text-red-700 text-xs rounded flex items-start gap-1.5">
@@ -3566,150 +3758,110 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 <span>{modalError}</span>
               </div>
             )}
-            <div className="space-y-3 text-xs">
+            <div className="grid grid-cols-2 gap-3 text-xs">
               <div>
-                <label className="font-semibold text-[#5B6472] block mb-1">Transaction / Action Type *</label>
+                <label className="font-semibold text-[#5B6472] block mb-1">Workflow Kind *</label>
                 <select
-                  value={editingApproval.transactionType || 'Register Collateral'}
-                  onChange={(e) => setEditingApproval({ ...editingApproval, transactionType: e.target.value })}
+                  value={editingApproval.workflowKind || 'NORMAL'}
+                  onChange={(e) => {
+                    const kind = e.target.value;
+                    setEditingApproval({
+                      ...editingApproval,
+                      workflowKind: kind,
+                      exceptionType: kind === 'EXCEPTION' ? (editingApproval.exceptionType || 'Missing Mandatory Document') : undefined,
+                      stages: kind === 'EXCEPTION' && currentStages.length === 1 && currentStages[0].approverRole === 'RM'
+                        ? [
+                            { stageOrder: 1, stageName: 'Branch Manager Exception Review', approverRole: 'BRMGR', orgLevel: 'BRANCH', active: true },
+                            { stageOrder: 2, stageName: 'Risk Exception Approval', approverRole: 'RISK', orgLevel: 'HEAD_OFFICE', active: true },
+                          ]
+                        : currentStages,
+                    });
+                  }}
                   className="input-field w-full font-bold text-[#00205B]"
                   disabled={Boolean(editingApproval.id)}
                 >
-                  <option value="Register Collateral">Register Collateral</option>
-                  <option value="Release Collateral">Release Collateral</option>
-                  <option value="Register Policy">Register Policy</option>
-                  <option value="Policy Endorsement">Policy Endorsement</option>
-                  <option value="Policy Cancellation / Closure">Policy Cancellation / Closure</option>
-                  <option value="Valuation Update">Valuation Update</option>
-                  <option value="Exception Resolution">Exception Resolution</option>
+                  <option value="NORMAL">Normal Approval Workflow</option>
+                  <option value="EXCEPTION">Exception Approval Workflow</option>
                 </select>
-                <p className="text-[10px] text-[#5B6472] mt-0.5">Matched dynamically against task actions (Document verification uses document status)</p>
               </div>
-              {editingApproval.transactionType === 'Exception Resolution' && (
+              <div>
+                <label className="font-semibold text-[#5B6472] block mb-1">Workflow Name *</label>
+                <input
+                  type="text"
+                  value={editingApproval.workflowName || ''}
+                  onChange={(e) => setEditingApproval({
+                    ...editingApproval,
+                    workflowName: e.target.value,
+                    transactionType: editingApproval.id ? editingApproval.transactionType : e.target.value.trim().toUpperCase().replace(/[^A-Z0-9]+/g, '_'),
+                  })}
+                  placeholder="e.g. Normal Makerâ€“Checker Approval"
+                  className="input-field w-full font-semibold"
+                />
+              </div>
+
+              {isExceptionKind ? (
                 <div>
-                  <label className="font-semibold text-[#5B6472] block mb-1">Exception Type (Action Scope)</label>
+                  <label className="font-semibold text-[#5B6472] block mb-1">Exception Type *</label>
                   <select
-                    value={editingApproval.exceptionType || 'All'}
-                    onChange={(e) => setEditingApproval({ ...editingApproval, exceptionType: e.target.value })}
+                    value={editingApproval.exceptionType || 'Missing Mandatory Document'}
+                    onChange={(e) => setEditingApproval({
+                      ...editingApproval,
+                      exceptionType: e.target.value,
+                      requestTypeScope: e.target.value,
+                    })}
+                    className="input-field w-full font-semibold text-amber-900"
+                  >
+                    {EXCEPTION_TYPE_OPTIONS.map((t) => (
+                      <option key={t} value={t}>{t}</option>
+                    ))}
+                  </select>
+                </div>
+              ) : (
+                <div>
+                  <label className="font-semibold text-[#5B6472] block mb-1">Request Type Scope</label>
+                  <select
+                    value={editingApproval.requestTypeScope || 'ALL'}
+                    onChange={(e) => setEditingApproval({ ...editingApproval, requestTypeScope: e.target.value })}
                     className="input-field w-full font-medium"
                   >
-                    <option value="All">All Exception Types</option>
-                    <option value="Overdue Valuation">Overdue Valuation</option>
-                    <option value="Expired Insurance Policy">Expired Insurance Policy</option>
-                    <option value="Missing Mandatory Document">Missing Mandatory Document</option>
-                    <option value="Insufficient Insurance Coverage">Insufficient Insurance Coverage</option>
-                    <option value="Under-Valued Collateral">Under-Valued Collateral</option>
+                    <option value="ALL">All Standard Transactions</option>
+                    <option value="COLLATERAL_REGISTRATION">Collateral Registration</option>
+                    <option value="POLICY_REGISTRATION">Policy Registration / Endorsement</option>
+                    <option value="COLLATERAL_RELEASE">Collateral Release</option>
+                    <option value="LINK_CREATION">Collateralâ€“Facility Linkage</option>
+                    <option value="CUSTOMER_REGISTRATION">Customer Registration / Maintenance</option>
                   </select>
                 </div>
               )}
+
               <div>
-                <label className="font-semibold text-[#5B6472] block mb-1">Applicable Hierarchy Level</label>
+                <label className="font-semibold text-[#5B6472] block mb-1">Segment Scope</label>
                 <select
-                  value={editingApproval.hierarchyLevel || 'Branch'}
-                  onChange={(e) => setEditingApproval({ ...editingApproval, hierarchyLevel: e.target.value })}
-                  className="input-field w-full font-semibold"
+                  value={editingApproval.segmentScope || 'ALL'}
+                  onChange={(e) => setEditingApproval({ ...editingApproval, segmentScope: e.target.value })}
+                  className="input-field w-full"
                 >
-                  <option value="Global">Global (All Organizational Units)</option>
-                  <option value="Branch">Branch Level</option>
-                  <option value="District">District Directorate Level</option>
-                  <option value="HeadOffice">Head Office Executive Level</option>
+                  <option value="ALL">All Business Segments</option>
+                  {segments.map((s) => (
+                    <option key={s.id} value={s.name}>{s.name}</option>
+                  ))}
                 </select>
               </div>
-              {editingApproval.hierarchyLevel === 'Branch' && (
-                <div>
-                  <label className="font-semibold text-[#5B6472] block mb-1">Specific Branch Scope</label>
-                  <select
-                    value={editingApproval.branchCode || ''}
-                    onChange={(e) => setEditingApproval({ ...editingApproval, branchCode: e.target.value })}
-                    className="input-field w-full"
-                  >
-                    <option value="">All Branches</option>
-                    {branches.map(b => (
-                      <option key={b.code} value={b.code}>{b.code} - {b.name}</option>
-                    ))}
-                  </select>
-                </div>
-              )}
-              {editingApproval.hierarchyLevel === 'District' && (
-                <div>
-                  <label className="font-semibold text-[#5B6472] block mb-1">Specific District Scope</label>
-                  <select
-                    value={editingApproval.districtName || ''}
-                    onChange={(e) => setEditingApproval({ ...editingApproval, districtName: e.target.value })}
-                    className="input-field w-full"
-                  >
-                    <option value="">All Districts</option>
-                    {Array.from(new Set(districts.map((d: any) => d.districtName))).map((dName) => (
-                      <option key={dName} value={dName}>{dName}</option>
-                    ))}
-                  </select>
-                </div>
-              )}
-              {editingApproval.hierarchyLevel === 'HeadOffice' && (
-                <div>
-                  <label className="font-semibold text-[#5B6472] block mb-1">Head Office Department</label>
-                  <select
-                    value={editingApproval.hoDepartment || 'Credit Administration'}
-                    onChange={(e) => setEditingApproval({ ...editingApproval, hoDepartment: e.target.value })}
-                    className="input-field w-full"
-                  >
-                    <option value="Credit Administration">Credit Administration Department</option>
-                    <option value="Risk Management">Risk Management Directorate</option>
-                    <option value="Legal & Recovery">Legal & Recovery Directorate</option>
-                    <option value="Operations">Operations Division</option>
-                  </select>
-                </div>
-              )}
+
               <div>
-                <label className="font-semibold text-[#5B6472] block mb-1">Maker Initiator Role</label>
+                <label className="font-semibold text-[#5B6472] block mb-1">Initiator / Maker Role</label>
                 <select
-                  value={editingApproval.makerRole || 'Any'}
+                  value={editingApproval.makerRole || 'RO'}
                   onChange={(e) => setEditingApproval({ ...editingApproval, makerRole: e.target.value })}
                   className="input-field w-full font-medium"
                 >
-                  <option value="Any">Any Maker Role</option>
-                  {ALL_ROLES.filter(r => !['SYSADMIN', 'AUDITOR', 'RDONLY'].includes(r)).map((r) => (
+                  <option value="RO">RO (Relationship Officer - Maker)</option>
+                  {ALL_ROLES.filter(r => !['SYSADMIN', 'AUDITOR', 'RDONLY', 'RO'].includes(r)).map((r) => (
                     <option key={r} value={r}>{r}</option>
                   ))}
                 </select>
               </div>
-              <div>
-                <label className="font-semibold text-[#5B6472] block mb-1">Dual-Control Stages</label>
-                <select
-                  value={editingApproval.approvalLevels || 1}
-                  onChange={(e) => setEditingApproval({ ...editingApproval, approvalLevels: Number(e.target.value) })}
-                  className="input-field w-full"
-                >
-                  <option value={1}>1 Stage (Level 1 Primary Checker)</option>
-                  <option value={2}>2 Stages (Level 1 Checker + Level 2 Directorate Escalation)</option>
-                </select>
-              </div>
-              <div>
-                <label className="font-semibold text-[#5B6472] block mb-1">Level 1 Candidate Checker Role *</label>
-                <select
-                  value={editingApproval.level1Role || 'BRMGR'}
-                  onChange={(e) => setEditingApproval({ ...editingApproval, level1Role: e.target.value })}
-                  className="input-field w-full font-bold text-[#00205B]"
-                >
-                  {ALL_ROLES.filter(r => r !== 'SYSADMIN' && r !== 'RDONLY' && r !== 'AUDITOR').map((r) => (
-                    <option key={r} value={r}>{r}</option>
-                  ))}
-                </select>
-              </div>
-              {Number(editingApproval.approvalLevels) === 2 && (
-                <div>
-                  <label className="font-semibold text-[#5B6472] block mb-1">Level 2 Escalation Checker Role *</label>
-                  <select
-                    value={editingApproval.level2Role || 'HODEPT'}
-                    onChange={(e) => setEditingApproval({ ...editingApproval, level2Role: e.target.value })}
-                    className="input-field w-full font-bold text-amber-900"
-                  >
-                    {ALL_ROLES.filter(r => ['HODEPT', 'DISTDIR', 'SRMGMT', 'EXEC', 'RISK', 'COMPLIANCE'].includes(r)).map((r) => (
-                      <option key={r} value={r}>{r}</option>
-                    ))}
-                  </select>
-                </div>
-              )}
+
               <div>
                 <label className="font-semibold text-[#5B6472] block mb-1">SLA Target Resolution (Hours) *</label>
                 <input
@@ -3721,52 +3873,165 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                   className="input-field w-full"
                 />
               </div>
-              <div className="flex items-center gap-2 pt-1">
+            </div>
+
+            {/* Dynamic Ordered N-Stage Checker Builder */}
+            <div className="border border-[#E2E8F0] rounded-lg p-3 bg-slate-50/70 space-y-2.5 text-xs">
+              <div className="flex justify-between items-center">
+                <div>
+                  <h4 className="font-bold text-[#00205B]">Ordered Checker Approval Stages ({currentStages.length})</h4>
+                  <p className="text-[10px] text-[#5B6472]">Items progress strictly in stage order. District roles strictly route within the branch's District Office.</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => updateStages([
+                    ...currentStages,
+                    { stageOrder: currentStages.length + 1, stageName: `Stage ${currentStages.length + 1} Approval`, approverRole: 'BRMGR', orgLevel: 'BRANCH', active: true },
+                  ])}
+                  className="btn-secondary py-1 px-2.5 text-xs font-semibold text-[#00205B]"
+                >
+                  + Add Stage
+                </button>
+              </div>
+
+              <div className="space-y-2">
+                {currentStages.map((stage, idx) => (
+                  <div key={idx} className="grid grid-cols-12 gap-2 items-center bg-white p-2 rounded border border-[#E2E8F0]">
+                    <div className="col-span-1 font-mono font-bold text-[#00205B] text-center">#{idx + 1}</div>
+                    <div className="col-span-4">
+                      <input
+                        type="text"
+                        value={stage.stageName}
+                        onChange={(e) => {
+                          const next = [...currentStages];
+                          next[idx] = { ...stage, stageName: e.target.value };
+                          updateStages(next);
+                        }}
+                        placeholder="Stage Name"
+                        className="input-field w-full text-xs"
+                      />
+                    </div>
+                    <div className="col-span-3">
+                      <select
+                        value={stage.approverRole}
+                        onChange={(e) => {
+                          const nextRole = e.target.value;
+                          const next = [...currentStages];
+                          next[idx] = { ...stage, approverRole: nextRole, orgLevel: inferOrgLevelFromRole(nextRole) };
+                          updateStages(next);
+                        }}
+                        className="input-field w-full text-xs font-bold text-[#00205B]"
+                      >
+                        {checkerRoles.map((r) => (
+                          <option key={r} value={r}>{r}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="col-span-2">
+                      <select
+                        value={stage.orgLevel}
+                        onChange={(e) => {
+                          const next = [...currentStages];
+                          next[idx] = { ...stage, orgLevel: e.target.value };
+                          updateStages(next);
+                        }}
+                        className="input-field w-full text-[11px]"
+                      >
+                        <option value="BRANCH">BRANCH</option>
+                        <option value="DISTRICT">DISTRICT</option>
+                        <option value="HEAD_OFFICE">HEAD_OFFICE</option>
+                      </select>
+                    </div>
+                    <div className="col-span-2 flex items-center justify-end gap-1">
+                      <button
+                        type="button"
+                        disabled={idx === 0}
+                        onClick={() => {
+                          const next = [...currentStages];
+                          [next[idx - 1], next[idx]] = [next[idx], next[idx - 1]];
+                          updateStages(next);
+                        }}
+                        className="px-1.5 py-0.5 rounded border border-slate-200 hover:bg-slate-100 disabled:opacity-30"
+                        title="Move Up"
+                      >â†‘</button>
+                      <button
+                        type="button"
+                        disabled={idx === currentStages.length - 1}
+                        onClick={() => {
+                          const next = [...currentStages];
+                          [next[idx + 1], next[idx]] = [next[idx], next[idx + 1]];
+                          updateStages(next);
+                        }}
+                        className="px-1.5 py-0.5 rounded border border-slate-200 hover:bg-slate-100 disabled:opacity-30"
+                        title="Move Down"
+                      >â†“</button>
+                      <button
+                        type="button"
+                        disabled={currentStages.length <= 1}
+                        onClick={() => updateStages(currentStages.filter((_, i) => i !== idx))}
+                        className="px-1.5 py-0.5 rounded border border-rose-200 text-rose-700 hover:bg-rose-50 disabled:opacity-30"
+                        title="Remove Stage"
+                      >âœ•</button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex items-center gap-6 text-xs pt-1">
+              <label className="flex items-center gap-2 font-semibold text-[#101828] cursor-pointer">
                 <input
                   type="checkbox"
-                  id="bulkApprove"
                   checked={editingApproval.bulkApproveAllowed || false}
                   onChange={(e) => setEditingApproval({ ...editingApproval, bulkApproveAllowed: e.target.checked })}
                   className="w-4 h-4 text-[#00205B] rounded border-[#E2E8F0]"
                 />
-                <label htmlFor="bulkApprove" className="font-semibold text-[#101828]">Allow 1-Click Dual-Control Bulk Approval</label>
-              </div>
-              <div className="flex items-center gap-2">
+                Allow Bulk Approval
+              </label>
+              <label className="flex items-center gap-2 font-semibold text-[#101828] cursor-pointer">
                 <input
                   type="checkbox"
-                  id="activeConfig"
                   checked={editingApproval.active !== false}
                   onChange={(e) => setEditingApproval({ ...editingApproval, active: e.target.checked })}
                   className="w-4 h-4 text-[#00205B] rounded border-[#E2E8F0]"
                 />
-                <label htmlFor="activeConfig" className="font-semibold text-[#101828]">Active Workflow Routing Rule</label>
-              </div>
+                Active Workflow Rule
+              </label>
             </div>
+
             <div className="flex justify-end gap-3 pt-3 border-t border-[#E2E8F0]">
               <button onClick={() => setShowApprovalModal(false)} className="btn-secondary text-xs" disabled={modalSaving}>
                 Cancel
               </button>
               <button
                 onClick={() => {
-                  if (!editingApproval.transactionType || !editingApproval.transactionType.trim()) {
-                    setModalError('Transaction type is mandatory.');
+                  const wfName = (editingApproval.workflowName || editingApproval.transactionType || '').trim();
+                  if (!wfName) {
+                    setModalError('Workflow name / transaction type is mandatory.');
                     return;
                   }
                   if (!editingApproval.slaHours || editingApproval.slaHours <= 0) {
                     setModalError('Approval SLA hours must be greater than zero.');
                     return;
                   }
-                  executeModalSave(() => onSaveApprovalConfig(editingApproval), 'Approval workflow configuration updated!', () => setShowApprovalModal(false));
+                  const payload = {
+                    ...editingApproval,
+                    workflowName: wfName,
+                    transactionType: editingApproval.transactionType || wfName.toUpperCase().replace(/[^A-Z0-9]+/g, '_'),
+                    stages: currentStages,
+                  };
+                  executeModalSave(() => onSaveApprovalConfig(payload), 'Approval workflow configuration saved!', () => setShowApprovalModal(false));
                 }}
                 disabled={modalSaving}
                 className="btn-primary text-xs"
               >
-                {modalSaving ? 'Saving...' : 'Save Configuration'}
+                {modalSaving ? 'Saving...' : 'Save Workflow'}
               </button>
             </div>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* Reminder Modal */}
       {showReminderModal && editingReminder && (
@@ -3914,7 +4179,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 <div className="p-2.5 bg-amber-50 border border-amber-300 rounded-lg text-amber-900 text-xs flex items-start gap-2 animate-fadeIn">
                   <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                   <div>
-                    <span className="font-bold">⚠️ Testing Option Active: </span>
+                    <span className="font-bold">âš ï¸ Testing Option Active: </span>
                     <span>This reminder schedule evaluates and triggers every <strong>{editingReminder.recurrenceInterval || 1} minute(s)</strong> at runtime for testing notification workflows.</span>
                   </div>
                 </div>
@@ -3950,7 +4215,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                         }}
                         className={`py-1.5 px-3 rounded text-xs font-semibold border transition-all ${active ? 'bg-[#00205B] text-white border-[#00205B] shadow-sm' : 'bg-white text-[#5B6472] border-[#E2E8F0]'}`}
                       >
-                        {active ? '✓ ' : '+ '}{ch}
+                        {active ? 'âœ“ ' : '+ '}{ch}
                       </button>
                     );
                   })}
@@ -3975,7 +4240,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                           }}
                           className={`py-1 px-2.5 rounded text-xs font-semibold border transition-all ${active ? 'bg-[#00205B] text-white border-[#00205B] shadow-sm' : 'bg-slate-50 text-[#5B6472] border-[#E2E8F0]'}`}
                         >
-                          {active ? '✓ ' : '+ '}{role}
+                          {active ? 'âœ“ ' : '+ '}{role}
                         </button>
                       );
                     })}
@@ -4549,7 +4814,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 onClick={() => setShowCoverageRuleModal(false)}
                 className="text-slate-400 hover:text-slate-600 text-lg font-bold"
               >
-                ✕
+                âœ•
               </button>
             </div>
 
@@ -4591,7 +4856,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                     onChange={(e) => setEditingCoverageRule({ ...editingCoverageRule, customerSegment: e.target.value })}
                     className="input-field w-full"
                   >
-                    <option value="ALL">ALL — Universal Application</option>
+                    <option value="ALL">ALL â€” Universal Application</option>
                     {segments.map((s) => (
                       <option key={s.id} value={s.name}>
                         {s.name}
@@ -4702,7 +4967,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 disabled={coverageRuleSaving}
                 className="btn-primary text-xs flex items-center gap-1.5"
               >
-                {coverageRuleSaving ? 'Saving Rule…' : 'Save Coverage Rule'}
+                {coverageRuleSaving ? 'Saving Ruleâ€¦' : 'Save Coverage Rule'}
               </button>
             </div>
           </div>

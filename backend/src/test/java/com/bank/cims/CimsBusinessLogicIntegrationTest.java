@@ -297,7 +297,7 @@ public class CimsBusinessLogicIntegrationTest {
 
         // maker_john attempting to approve their own task
         assertThrows(IllegalStateException.class, () -> {
-            workflowExecutionService.approveWorkflowTask(taskId, "maker_john", "BRMGR", "Self approval attempt");
+            workflowExecutionService.approveWorkflowTask(taskId, "maker_john", "RM", "Self approval attempt");
         });
     }
 
@@ -328,7 +328,7 @@ public class CimsBusinessLogicIntegrationTest {
         String taskId = (String) result.get("workflowTaskId");
 
         // Checker authorizes transaction
-        WorkflowActionResultDto actionResult = workflowExecutionService.approveWorkflowTask(taskId, "brmgr_user", "BRMGR", "Collateral verified & accepted");
+        WorkflowActionResultDto actionResult = workflowExecutionService.approveWorkflowTask(taskId, "rm_user", "RM", "Collateral verified & accepted");
         assertTrue(actionResult.isSuccess());
         assertEquals("Active", actionResult.getEntityStatus());
 
@@ -367,7 +367,7 @@ public class CimsBusinessLogicIntegrationTest {
         String taskId = (String) result.get("workflowTaskId");
 
         // Checker returns task for correction
-        WorkflowActionResultDto returnResult = workflowExecutionService.returnWorkflowTask(taskId, "brmgr_user", "BRMGR", "Title deed copy is blurred; please re-upload.");
+        WorkflowActionResultDto returnResult = workflowExecutionService.returnWorkflowTask(taskId, "rm_user", "RM", "Title deed copy is blurred; please re-upload.");
         assertTrue(returnResult.isSuccess());
         assertEquals("Draft", returnResult.getEntityStatus());
         assertEquals("Returned", returnResult.getWorkflowStatus());
@@ -436,7 +436,7 @@ public class CimsBusinessLogicIntegrationTest {
 
         // Checker authorizes policy
         String polTaskId = (String) polReg.get("workflowTaskId");
-        workflowExecutionService.approveWorkflowTask(polTaskId, "brmgr_user", "BRMGR", "Approved insurance cover");
+        workflowExecutionService.approveWorkflowTask(polTaskId, "rm_user", "RM", "Approved insurance cover");
 
         InsurancePolicy activePol = insurancePolicyRepository.findById("pol-life-001").orElseThrow();
         assertEquals("Active", activePol.getStatus());
@@ -449,7 +449,7 @@ public class CimsBusinessLogicIntegrationTest {
         assertTrue((Boolean) amendRes.get("success"));
         String amendTaskId = (String) amendRes.get("workflowTaskId");
         if (amendTaskId != null) {
-            workflowExecutionService.approveWorkflowTask(amendTaskId, "brmgr_user", "BRMGR", "Approved policy amendment");
+            workflowExecutionService.approveWorkflowTask(amendTaskId, "rm_user", "RM", "Approved policy amendment");
         }
 
         // 4. Endorse Policy
@@ -457,7 +457,7 @@ public class CimsBusinessLogicIntegrationTest {
         assertTrue((Boolean) endorseRes.get("success"));
         String endorseTaskId = (String) endorseRes.get("workflowTaskId");
         if (endorseTaskId != null) {
-            workflowExecutionService.approveWorkflowTask(endorseTaskId, "brmgr_user", "BRMGR", "Approved endorsement");
+            workflowExecutionService.approveWorkflowTask(endorseTaskId, "rm_user", "RM", "Approved endorsement");
         }
 
         // 5. Close Policy
@@ -465,7 +465,7 @@ public class CimsBusinessLogicIntegrationTest {
         assertTrue((Boolean) closeRes.get("success"));
         String closeTaskId = (String) closeRes.get("workflowTaskId");
         if (closeTaskId != null) {
-            workflowExecutionService.approveWorkflowTask(closeTaskId, "brmgr_user", "BRMGR", "Approved closure");
+            workflowExecutionService.approveWorkflowTask(closeTaskId, "rm_user", "RM", "Approved closure");
         }
         assertEquals("Closed", insurancePolicyRepository.findById("pol-life-001").orElseThrow().getStatus());
 
@@ -474,7 +474,7 @@ public class CimsBusinessLogicIntegrationTest {
         assertTrue((Boolean) reopenRes.get("success"));
         String reopenTaskId = (String) reopenRes.get("workflowTaskId");
         if (reopenTaskId != null) {
-            workflowExecutionService.approveWorkflowTask(reopenTaskId, "brmgr_user", "BRMGR", "Approved reopening");
+            workflowExecutionService.approveWorkflowTask(reopenTaskId, "rm_user", "RM", "Approved reopening");
         }
         assertEquals("Active", insurancePolicyRepository.findById("pol-life-001").orElseThrow().getStatus());
     }
@@ -525,7 +525,7 @@ public class CimsBusinessLogicIntegrationTest {
 
         // 1. Current Phase: Checker authorizes the registration task directly without blocking on external verification
         WorkflowActionResultDto approveResult = workflowExecutionService.approveWorkflowTask(
-            taskId, "brmgr_user", "BRMGR", "Approved after Maker registration"
+            taskId, "rm_user", "RM", "Approved after Maker registration"
         );
         assertTrue(approveResult.isSuccess());
         assertEquals("Active", approveResult.getEntityStatus());
@@ -562,7 +562,7 @@ public class CimsBusinessLogicIntegrationTest {
         String polTaskId = (String) polRegResult.get("workflowTaskId");
 
         WorkflowActionResultDto polApproveResult = workflowExecutionService.approveWorkflowTask(
-            polTaskId, "brmgr_user", "BRMGR", "Approved insurance cover"
+            polTaskId, "rm_user", "RM", "Approved insurance cover"
         );
         assertTrue(polApproveResult.isSuccess());
         assertEquals("Active", polApproveResult.getEntityStatus());
@@ -657,7 +657,7 @@ public class CimsBusinessLogicIntegrationTest {
         initial.setExpiryDate("2027-01-01");
         Map<String, Object> regRes = cimsService.registerInsurancePolicy(initial, "cro_user");
         if (regRes != null && regRes.get("workflowTaskId") != null) {
-            workflowExecutionService.approveWorkflowTask((String) regRes.get("workflowTaskId"), "brmgr_user", "BRMGR", "Approved initial policy");
+            workflowExecutionService.approveWorkflowTask((String) regRes.get("workflowTaskId"), "rm_user", "RM", "Approved initial policy");
         }
 
         // Renew policy

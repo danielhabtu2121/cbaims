@@ -56,6 +56,45 @@ public class WorkflowTask {
     @Column(name = "is_escalated")
     private boolean isEscalated = false;
 
+    @Column(name = "workflow_config_id")
+    private String workflowConfigId;
+
+    @Column(name = "workflow_kind")
+    private String workflowKind = "NORMAL";
+
+    @Column(name = "current_stage_order")
+    private Integer currentStageOrder = 1;
+
+    @Column(name = "total_stages")
+    private Integer totalStages = 1;
+
+    @Column(name = "current_stage_name")
+    private String currentStageName;
+
+    @Column(name = "origin_branch")
+    private String originBranch;
+
+    @Column(name = "origin_district")
+    private String originDistrict;
+
+    @Column(name = "origin_segment")
+    private String originSegment;
+
+    @Column(name = "assigned_approver_name")
+    private String assignedApproverName;
+
+    @Column(name = "parent_task_id")
+    private String parentTaskId;
+
+    @Column(name = "resume_stage_order")
+    private Integer resumeStageOrder;
+
+    @Transient
+    private java.util.List<String> actorIds = new java.util.ArrayList<>();
+
+    @Transient
+    private java.util.List<ApprovalHistory> approvalHistory = new java.util.ArrayList<>();
+
     public WorkflowTask() {}
 
     public String getId() { return id; }
@@ -92,4 +131,30 @@ public class WorkflowTask {
     public void setSlaDueAt(String slaDueAt) { this.slaDueAt = slaDueAt; }
     public boolean isEscalated() { return isEscalated; }
     public void setEscalated(boolean isEscalated) { this.isEscalated = isEscalated; }
+    public String getWorkflowConfigId() { return workflowConfigId; }
+    public void setWorkflowConfigId(String workflowConfigId) { this.workflowConfigId = workflowConfigId; }
+    public String getWorkflowKind() { return workflowKind; }
+    public void setWorkflowKind(String workflowKind) { this.workflowKind = workflowKind; }
+    public Integer getCurrentStageOrder() { return currentStageOrder != null ? currentStageOrder : 1; }
+    public void setCurrentStageOrder(Integer currentStageOrder) { this.currentStageOrder = currentStageOrder; }
+    public Integer getTotalStages() { return totalStages != null ? totalStages : 1; }
+    public void setTotalStages(Integer totalStages) { this.totalStages = totalStages; }
+    public String getCurrentStageName() { return currentStageName; }
+    public void setCurrentStageName(String currentStageName) { this.currentStageName = currentStageName; }
+    public String getOriginBranch() { return originBranch; }
+    public void setOriginBranch(String originBranch) { this.originBranch = originBranch; }
+    public String getOriginDistrict() { return originDistrict; }
+    public void setOriginDistrict(String originDistrict) { this.originDistrict = originDistrict; }
+    public String getOriginSegment() { return originSegment; }
+    public void setOriginSegment(String originSegment) { this.originSegment = originSegment; }
+    public String getAssignedApproverName() { return assignedApproverName; }
+    public void setAssignedApproverName(String assignedApproverName) { this.assignedApproverName = assignedApproverName; }
+    public String getParentTaskId() { return parentTaskId; }
+    public void setParentTaskId(String parentTaskId) { this.parentTaskId = parentTaskId; }
+    public Integer getResumeStageOrder() { return resumeStageOrder; }
+    public void setResumeStageOrder(Integer resumeStageOrder) { this.resumeStageOrder = resumeStageOrder; }
+    public java.util.List<String> getActorIds() { return actorIds; }
+    public void setActorIds(java.util.List<String> actorIds) { this.actorIds = actorIds; }
+    public java.util.List<ApprovalHistory> getApprovalHistory() { return approvalHistory; }
+    public void setApprovalHistory(java.util.List<ApprovalHistory> approvalHistory) { this.approvalHistory = approvalHistory; }
 }
