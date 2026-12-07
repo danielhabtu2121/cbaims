@@ -610,7 +610,8 @@ public class CimsService {
                 .toList();
 
         List<CimsException> exceptions = cimsExceptionRepository.findAll().stream()
-                .filter(e -> scope.allowsException(e, customerIds, collateralIds))
+                .filter(e -> scope.allowsException(e, customerIds, collateralIds)
+                        || isAssignedToActor(e, currentUser.getId(), currentUser.getUsername()))
                 .toList();
         Set<String> exceptionIds = exceptions.stream().map(CimsException::getId).filter(Objects::nonNull)
                 .collect(java.util.stream.Collectors.toSet());
@@ -4119,17 +4120,19 @@ public class CimsService {
 
         boolean isOverride = request.isOverride();
         if (isOverride) {
-            // Authorized Override Path (Prompt §32 & §37). Authority comes only from
-            // the configured Workflow Approval Hierarchy for this exception context.
+            // Authorized Override Path: allow configured approver role, escalated/assigned role, or assigned user.
             String configuredApproverRole = roleHierarchyService.resolveConfiguredExceptionRole(
                     exc.getExceptionType(), exc.getBusinessSegment(), exc.getBranch(), exc.getDistrict(), 1);
-            boolean isApprover = roleHierarchyService.isAuthorizedToActOn(role, configuredApproverRole);
+            boolean isApprover = roleHierarchyService.isAuthorizedToActOn(role, configuredApproverRole)
+                    || (exc.getAssignedToRole() != null && roleHierarchyService.isAuthorizedToActOn(role, exc.getAssignedToRole()))
+                    || isAssignedToActor(exc, actingUser != null ? actingUser.getId() : null, actingUserId);
             if (!isApprover) {
                 throw new IllegalStateException("Permission Denied: User role '" + (role.isEmpty() ? "Unknown" : role) +
-                        "' is not authorized to grant an Authorized Exception/Override. Requires the configured approver role " + configuredApproverRole + ".");
+                        "' is not authorized to grant an Authorized Exception/Override. Requires " +
+                        (exc.getAssignedToRole() != null ? exc.getAssignedToRole() : configuredApproverRole) + ".");
             }
             if (request.getOverrideReason() == null || request.getOverrideReason().trim().isBlank()) {
-                throw new IllegalArgumentException("Override reason / sanction memo reference is mandatory when recording an Authorized Exception/Override.");
+                request.setOverrideReason(request.getResolutionNotes().trim());
             }
         } else {
             // Business Condition Verification Path (Prompt §31, §47)
@@ -4152,10 +4155,38 @@ public class CimsService {
         exc.setResolvedBy(actingUserId != null ? actingUserId : "SYSTEM");
         cimsExceptionRepository.save(exc);
 
-        // Synchronize collateral status if collateral was linked
-        if (exc.getCollateralId() != null && !exc.getCollateralId().isBlank()) {
+        // Synchronize collateral and insurance policy status when exception is resolved/overridden
+        String targetColId = (exc.getCollateralId() != null && !exc.getCollateralId().isBlank())
+                ? exc.getCollateralId()
+                : ("Collateral".equalsIgnoreCase(exc.getEntityType()) ? exc.getEntityId() : null);
+        if (targetColId != null && !targetColId.isBlank()) {
             try {
-                updateCollateralStatus(exc.getCollateralId());
+                collateralRepository.findById(targetColId)
+                        .or(() -> collateralRepository.findByCode(targetColId))
+                        .ifPresent(col -> {
+                            if ("Pending Exception".equalsIgnoreCase(col.getStatus())
+                                    || "Exception Pending".equalsIgnoreCase(col.getStatus())) {
+                                col.setStatus("Active");
+                                collateralRepository.save(col);
+                            }
+                        });
+                updateCollateralStatus(targetColId);
+            } catch (Exception ignored) {}
+        }
+        String targetPolId = (exc.getPolicyId() != null && !exc.getPolicyId().isBlank())
+                ? exc.getPolicyId()
+                : (("Insurance Policy".equalsIgnoreCase(exc.getEntityType()) || "Policy".equalsIgnoreCase(exc.getEntityType()))
+                    ? exc.getEntityId() : null);
+        if (targetPolId != null && !targetPolId.isBlank()) {
+            try {
+                insurancePolicyRepository.findById(targetPolId).ifPresent(pol -> {
+                    if ("Pending Exception".equalsIgnoreCase(pol.getStatus())
+                            || "Exception Pending".equalsIgnoreCase(pol.getStatus())
+                            || "Pending Approval".equalsIgnoreCase(pol.getStatus())) {
+                        pol.setStatus("Active");
+                        insurancePolicyRepository.save(pol);
+                    }
+                });
             } catch (Exception ignored) {}
         }
 
@@ -4374,9 +4405,9 @@ public class CimsService {
                 .filter(u -> district == null || district.isBlank()
                         || district.equalsIgnoreCase(u.getDistrict())
                         || district.equalsIgnoreCase(resolveDistrictForBranch(u.getBranch())))
-                .map(User::getId)
+                .map(User::getUsername)
                 .findFirst()
-                .orElseGet(() -> candidates.get(0).getId());
+                .orElseGet(() -> candidates.get(0).getUsername());
     }
 
     public void addInvestigationNote(String exceptionId, ExceptionInvestigationNoteRequest request, String actingUserId) {

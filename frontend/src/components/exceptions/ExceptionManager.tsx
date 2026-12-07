@@ -186,6 +186,8 @@ export const ExceptionManager: React.FC<ExceptionManagerProps> = ({
   const [assigningLoading, setAssigningLoading] = useState(false);
   const [escalatingLoading, setEscalatingLoading] = useState(false);
   const [addingNoteLoading, setAddingNoteLoading] = useState(false);
+  const [docUploading, setDocUploading] = useState(false);
+  const [uploadDocType, setUploadDocType] = useState('Mandatory Supporting Document');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
@@ -314,42 +316,82 @@ export const ExceptionManager: React.FC<ExceptionManagerProps> = ({
     }
   };
 
+  const handleUploadMissingDoc = async (file: File) => {
+    if (!selectedExc) return;
+    const entityType = selectedExc.collateralId
+      ? 'Collateral'
+      : selectedExc.policyId
+        ? 'Insurance Policy'
+        : (selectedExc.entityType || 'Collateral');
+    const entityId = selectedExc.collateralId || selectedExc.policyId || selectedExc.entityId || '';
+    if (!entityId) {
+      setErrorMessage('Cannot attach document: no target Collateral or Policy ID found on this exception.');
+      return;
+    }
+    setDocUploading(true);
+    setErrorMessage(null);
+    try {
+      const reader = new FileReader();
+      const base64: string = await new Promise((resolve, reject) => {
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => reject(new Error('Failed to read selected file'));
+        reader.readAsDataURL(file);
+      });
+      await cimsApi.uploadDocument(
+        entityType,
+        entityId,
+        file.name,
+        uploadDocType || 'Mandatory Supporting Document',
+        undefined,
+        currentUser.userId || currentUser.username,
+        {
+          fileName: file.name,
+          fileSize: file.size,
+          contentType: file.type || 'application/octet-stream',
+          fileContent: base64,
+        }
+      );
+      setEvidenceDocument(`${uploadDocType}: ${file.name}`);
+      setCorrectiveAction('Upload Missing Mandatory Document');
+      setSuccessMessage(`Document "${file.name}" uploaded and attached to ${entityType} (${entityId}). Enter justification below and click Resolve.`);
+      if (onRefreshData) await onRefreshData();
+    } catch (e: any) {
+      setErrorMessage(`Document upload failed: ${e?.message || e}`);
+    } finally {
+      setDocUploading(false);
+    }
+  };
+
   const handleResolve = async () => {
     if (!selectedExc) return;
     if (!resolutionNotes.trim()) {
-      setErrorMessage('Investigation and resolution notes are mandatory before an exception can be resolved.');
+      setErrorMessage('Justification / resolution notes are mandatory before an exception can be resolved.');
       return;
     }
-    if (!correctiveAction.trim()) {
-      setErrorMessage('Corrective action selection is mandatory.');
-      return;
-    }
-    if (isOverride && !overrideReason.trim()) {
-      setErrorMessage('Sanction memo reference is mandatory when recording an Authorized Management Override.');
-      return;
-    }
+    const effectiveAction = correctiveAction.trim() || 'Authorized Exception / Management Override';
+    const effectiveOverrideReason = isOverride ? (overrideReason.trim() || resolutionNotes.trim()) : '';
 
     setActionLoading(true);
     setErrorMessage(null);
     try {
       await cimsApi.resolveException(
         selectedExc.id,
-        correctiveAction.trim(),
+        effectiveAction,
         resolutionNotes.trim(),
         evidenceDocument.trim() || undefined,
         currentUser.userId || currentUser.username,
         isOverride,
-        overrideReason.trim()
+        effectiveOverrideReason
       );
-      setSuccessMessage(`Exception ${selectedExc.id} resolved successfully.`);
+      setSuccessMessage(`Exception ${selectedExc.id} resolved and saved.`);
       if (onRefreshData) await onRefreshData();
       await refreshSummary();
       await loadExceptionHistory(selectedExc.id);
       setSelectedExc({
         ...selectedExc,
         status: 'Resolved',
-        correctiveAction,
-        resolutionNotes: isOverride ? `[AUTHORIZED OVERRIDE: ${overrideReason.trim()}] ${resolutionNotes}` : resolutionNotes,
+        correctiveAction: effectiveAction,
+        resolutionNotes: isOverride ? `[AUTHORIZED OVERRIDE: ${effectiveOverrideReason}] ${resolutionNotes}` : resolutionNotes,
         evidenceDocument: evidenceDocument || undefined,
         resolvedAt: new Date().toISOString(),
         resolvedBy: currentUser.name || currentUser.username,
@@ -366,22 +408,26 @@ export const ExceptionManager: React.FC<ExceptionManagerProps> = ({
     setEscalatingLoading(true);
     setErrorMessage(null);
     try {
-      await cimsApi.escalateException(
+      const res: any = await cimsApi.escalateException(
         selectedExc.id,
         escalationRole,
         escalationReason.trim() || `Operational escalation to ${escalationRole}`,
         undefined,
         currentUser.userId || currentUser.username
       );
-      setSuccessMessage(`Exception ${selectedExc.id} escalated to ${escalationRole}.`);
+      const updatedExc = res?.exception;
+      const targetUser = updatedExc?.assignedToUserId || updatedExc?.assignedToUser;
+      const targetRole = updatedExc?.assignedToRole || escalationRole;
+      setSuccessMessage(`Exception ${selectedExc.id} escalated to ${targetRole}${targetUser ? ` (${targetUser})` : ''}.`);
       setEscalationReason('');
       if (onRefreshData) await onRefreshData();
       await refreshSummary();
       await loadExceptionHistory(selectedExc.id);
-      setSelectedExc({
+      setSelectedExc(updatedExc || {
         ...selectedExc,
         status: 'Escalated',
-        assignedToRole: escalationRole,
+        assignedToRole: targetRole,
+        assignedToUserId: targetUser,
         escalationLevel: (selectedExc.escalationLevel || 0) + 1,
       });
     } catch (e: any) {
@@ -1420,12 +1466,11 @@ export const ExceptionManager: React.FC<ExceptionManagerProps> = ({
                       {isOverride && (
                         <div className="space-y-1.5 pt-1">
                           <label className="block text-[11px] font-bold text-amber-900">
-                            Sanction Memo / Board Waiver Reference <span className="text-red-600">*</span>
+                            Sanction Memo / Waiver Reference (Optional — defaults to your final justification below)
                           </label>
                           <input
                             type="text"
-                            required
-                            placeholder="e.g. Credit Committee Sanction Memo CC-2026-0914 / Board Waiver 42..."
+                            placeholder="e.g. Credit Committee Sanction Memo CC-2026-0914 (optional)"
                             value={overrideReason}
                             onChange={(e) => setOverrideReason(e.target.value)}
                             className="w-full p-2 border border-amber-300 rounded text-xs bg-white focus:ring-1 focus:ring-amber-600 font-medium"
@@ -1440,12 +1485,38 @@ export const ExceptionManager: React.FC<ExceptionManagerProps> = ({
                 </div>
               ) : null}
 
-              {/* SECTION 7: SUPPORTING EVIDENCE (Requirement §20) */}
+              {/* SECTION 7: SUPPORTING EVIDENCE & DIRECT DOCUMENT UPLOAD */}
               {selectedExc.status !== 'Resolved' && !isReadOnly ? (
                 <div className="cims-card p-4 border-[#E2E8F0] space-y-3">
                   <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase text-[#00205B] tracking-wider">
                     <Paperclip className="w-4 h-4 text-[#00205B]" />
-                    Section 7: Supporting Evidence Document
+                    Upload Missing Document or Attach Evidence
+                  </div>
+                  <div className="p-2.5 bg-blue-50/70 border border-blue-200 rounded space-y-2">
+                    <div className="text-[11px] font-semibold text-[#00205B]">
+                      Upload Missing Document Directly to Collateral / Policy
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        type="text"
+                        value={uploadDocType}
+                        onChange={(e) => setUploadDocType(e.target.value)}
+                        placeholder="Document Type (e.g. Title Deed, Insurance Policy)"
+                        className="px-2.5 py-1.5 border border-blue-300 rounded text-xs bg-white flex-1 min-w-[180px]"
+                      />
+                      <label className="px-3 py-1.5 rounded bg-[#00205B] hover:bg-[#001540] text-white text-xs font-semibold cursor-pointer">
+                        {docUploading ? 'Uploading...' : 'Upload Document'}
+                        <input
+                          type="file"
+                          className="hidden"
+                          disabled={docUploading}
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            if (f) handleUploadMissingDoc(f);
+                          }}
+                        />
+                      </label>
+                    </div>
                   </div>
                   <div className="space-y-2">
                     <div>

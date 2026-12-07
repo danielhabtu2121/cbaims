@@ -175,11 +175,13 @@ public class ExceptionController {
 
         try {
             cimsService.escalateException(id, req, currentActorUsername());
-            return ResponseEntity.ok(Map.of(
-                    "success", true,
-                    "message", "Exception " + id + " has been escalated successfully.",
-                    "exceptionId", id
-            ));
+            CimsException updated = cimsExceptionRepository.findById(id).orElse(null);
+            Map<String, Object> resp = new HashMap<>();
+            resp.put("success", true);
+            resp.put("message", "Exception " + id + " has been escalated successfully.");
+            resp.put("exceptionId", id);
+            if (updated != null) resp.put("exception", updated);
+            return ResponseEntity.ok(resp);
         } catch (IllegalArgumentException | IllegalStateException e) {
             return ResponseEntity.badRequest().body(Map.of(
                     "success", false,
