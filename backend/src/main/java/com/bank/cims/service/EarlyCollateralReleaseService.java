@@ -300,19 +300,19 @@ public class EarlyCollateralReleaseService {
         }
 
         // Condition E — Release Documents Filed in DMS
-        List<OwnershipDocument> docs = ownershipDocumentRepository.findAll();
+        List<String> colKeys = new ArrayList<>();
+        if (collateral.getId() != null) colKeys.add(collateral.getId());
+        if (collateral.getCode() != null && !collateral.getCode().equals(collateral.getId())) colKeys.add(collateral.getCode());
+        List<com.bank.cims.dto.OwnershipDocumentSummaryDto> docs = colKeys.isEmpty()
+                ? List.of()
+                : ownershipDocumentRepository.findSummariesByCollateralIdIn(colKeys);
         List<String> filedDocIds = new ArrayList<>();
         boolean hasReleaseDoc = false;
         assessment.getRequiredDocumentTypes().add("Collateral Release Authorization / Credit Approval");
 
-        for (OwnershipDocument d : docs) {
-            boolean belongs = (d.getCollateralId() != null && (d.getCollateralId().equalsIgnoreCase(collateral.getId()) || d.getCollateralId().equalsIgnoreCase(collateral.getCode())));
-            if (belongs && !"Archived".equalsIgnoreCase(d.getStatus()) && "Verified".equalsIgnoreCase(d.getVerificationStatus())) {
-                boolean hasContent = (d.getFileContent() != null && !d.getFileContent().isBlank())
-                        || (d.getDmsRef() != null && !d.getDmsRef().isBlank())
-                        || (d.getStoragePath() != null && !d.getStoragePath().isBlank())
-                        || (d.getId() != null && !d.getId().isBlank());
-                if (!hasContent) continue;
+        for (com.bank.cims.dto.OwnershipDocumentSummaryDto d : docs) {
+            if (!"Archived".equalsIgnoreCase(d.getStatus()) && "Verified".equalsIgnoreCase(d.getVerificationStatus())) {
+                if (d.getId() == null || d.getId().isBlank()) continue;
                 String dType = d.getType() != null ? d.getType().toLowerCase() : "";
                 String dName = d.getName() != null ? d.getName().toLowerCase() : "";
                 if (dType.contains("release") || dName.contains("release") || dType.contains("discharge") || dName.contains("discharge")) {

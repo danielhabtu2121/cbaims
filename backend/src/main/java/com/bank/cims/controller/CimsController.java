@@ -540,22 +540,17 @@ public class CimsController {
 
     // --- Collateral Master & 360 Endpoints ---
     @GetMapping({"/collateral", "/collaterals"})
-    public ResponseEntity<List<Collateral>> getAllCollateral(@RequestParam(required = false) String origin) {
-        com.bank.cims.service.AuthorizationScopeService.Scope scope = authorizationScopeService.currentScope();
-        List<Collateral> source = (origin != null && !origin.isBlank() && !"ALL".equalsIgnoreCase(origin))
-                ? collateralRepository.findByOriginType(origin.toUpperCase())
-                : collateralRepository.findAll();
-        if (scope == null || scope.isBankWide()) {
-            return ResponseEntity.ok(source);
-        }
-        Set<String> customerIds = customerRepository.findAll().stream()
-                .filter(scope::allowsCustomer)
-                .flatMap(c -> java.util.stream.Stream.of(c.getId(), c.getCif()))
-                .filter(Objects::nonNull)
-                .collect(java.util.stream.Collectors.toSet());
-        return ResponseEntity.ok(source.stream()
-                .filter(c -> scope.allowsCollateral(c, customerIds))
-                .toList());
+    public ResponseEntity<List<Collateral>> getAllCollateral(
+            @RequestParam(required = false) String origin,
+            jakarta.servlet.http.HttpServletRequest request) {
+        PagedScope pScope = resolvePagedScope(request, null);
+        String orig = (origin != null && !origin.isBlank() && !"ALL".equalsIgnoreCase(origin))
+                ? origin.trim().toUpperCase(java.util.Locale.ROOT)
+                : null;
+        return ResponseEntity.ok(collateralRepository.findPaged(
+                null, pScope.segment(), pScope.bankingType(), orig,
+                pScope.applyBranchFilter(), pScope.branches(),
+                PageRequest.of(0, 500)).getContent());
     }
 
     @GetMapping("/collateral/{id}")

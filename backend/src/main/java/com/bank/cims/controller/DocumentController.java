@@ -66,10 +66,11 @@ public class DocumentController {
         return ownershipDocumentRepository.findById(id).filter(this::isDocumentVisible).isPresent();
     }
 
-    private boolean isDocumentVisible(OwnershipDocument doc) {
-        if (doc == null) return false;
+    private java.util.function.Predicate<OwnershipDocument> buildDocumentVisibilityFilter() {
         com.bank.cims.service.AuthorizationScopeService.Scope scope = authorizationScopeService.currentScope();
-        if (scope.isBankWide()) return true;
+        if (scope == null || scope.isBankWide()) {
+            return doc -> doc != null;
+        }
         Set<String> customerIds = customerRepository.findAll().stream()
                 .filter(scope::allowsCustomer)
                 .flatMap(c -> java.util.stream.Stream.of(c.getId(), c.getCif()))
@@ -92,12 +93,37 @@ public class DocumentController {
                 .filter(Objects::nonNull)
                 .collect(java.util.stream.Collectors.toSet());
 
-        if (doc.getCollateralId() != null && collateralIds.contains(doc.getCollateralId())) return true;
-        if (doc.getEntityId() == null) return false;
-        return collateralIds.contains(doc.getEntityId())
-                || customerIds.contains(doc.getEntityId())
-                || policyIds.contains(doc.getEntityId())
-                || facilityIds.contains(doc.getEntityId());
+        return doc -> {
+            if (doc == null) return false;
+            if (doc.getCollateralId() != null && collateralIds.contains(doc.getCollateralId())) return true;
+            if (doc.getEntityId() == null) return false;
+            return collateralIds.contains(doc.getEntityId())
+                    || customerIds.contains(doc.getEntityId())
+                    || policyIds.contains(doc.getEntityId())
+                    || facilityIds.contains(doc.getEntityId());
+        };
+    }
+
+    private List<OwnershipDocument> loadDocumentSummaries() {
+        return ownershipDocumentRepository.findAllSummaries().stream().map(s -> {
+            OwnershipDocument d = new OwnershipDocument();
+            d.setId(s.getId());
+            d.setEntityType(s.getEntityType());
+            d.setEntityId(s.getEntityId());
+            d.setCollateralId(s.getCollateralId());
+            d.setName(s.getName());
+            d.setType(s.getType());
+            d.setVerificationStatus(s.getVerificationStatus());
+            d.setStatus(s.getStatus());
+            d.setExpiryDate(s.getExpiryDate());
+            d.setVersion(s.getVersion());
+            d.setLatest(s.isLatest());
+            return d;
+        }).toList();
+    }
+
+    private boolean isDocumentVisible(OwnershipDocument doc) {
+        return buildDocumentVisibilityFilter().test(doc);
     }
 
     @GetMapping("/search")
@@ -118,8 +144,9 @@ public class DocumentController {
             @RequestParam(required = false) String expiryDate,
             @RequestParam(required = false) String uploadDate) {
 
-        List<OwnershipDocument> allDocs = ownershipDocumentRepository.findAll().stream()
-                .filter(this::isDocumentVisible)
+        java.util.function.Predicate<OwnershipDocument> visibilityFilter = buildDocumentVisibilityFilter();
+        List<OwnershipDocument> allDocs = loadDocumentSummaries().stream()
+                .filter(visibilityFilter)
                 .toList();
 
         Set<String> matchingCustomerIds = new HashSet<>();
@@ -279,9 +306,9 @@ public class DocumentController {
         if (entityType != null && entityId != null) {
             docs = ownershipDocumentRepository.findByEntityTypeAndEntityId(entityType, entityId);
         } else {
-            docs = ownershipDocumentRepository.findAll();
+            docs = loadDocumentSummaries();
         }
-        docs = docs.stream().filter(this::isDocumentVisible).toList();
+        docs = docs.stream().filter(buildDocumentVisibilityFilter()).toList();
 
         if (status != null && !status.isBlank() && !"All".equalsIgnoreCase(status)) {
             docs = docs.stream()

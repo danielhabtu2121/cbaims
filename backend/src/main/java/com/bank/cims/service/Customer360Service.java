@@ -161,8 +161,20 @@ public class Customer360Service {
                 docMap.put(doc.getId(), doc);
             }
         }
-        for (OwnershipDocument doc : ownershipDocumentRepository.findAll()) {
-            if (doc.getEntityId() != null && entityIdsForDocs.contains(doc.getEntityId().trim().toLowerCase())) {
+        for (com.bank.cims.dto.OwnershipDocumentSummaryDto s : ownershipDocumentRepository.findAllSummaries()) {
+            if (s.getEntityId() != null && entityIdsForDocs.contains(s.getEntityId().trim().toLowerCase())) {
+                OwnershipDocument doc = new OwnershipDocument();
+                doc.setId(s.getId());
+                doc.setEntityType(s.getEntityType());
+                doc.setEntityId(s.getEntityId());
+                doc.setCollateralId(s.getCollateralId());
+                doc.setName(s.getName());
+                doc.setType(s.getType());
+                doc.setVerificationStatus(s.getVerificationStatus());
+                doc.setStatus(s.getStatus());
+                doc.setExpiryDate(s.getExpiryDate());
+                doc.setVersion(s.getVersion());
+                doc.setLatest(s.isLatest());
                 docMap.put(doc.getId(), doc);
             }
         }

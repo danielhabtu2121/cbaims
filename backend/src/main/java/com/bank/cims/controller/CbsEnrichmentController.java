@@ -74,6 +74,28 @@ public class CbsEnrichmentController {
             @RequestParam(required = false) String assignedCro,
             @RequestParam(required = false) String insuranceStatus) {
 
+        boolean hasExtraFilters = (district != null && !district.isBlank() && !"ALL".equalsIgnoreCase(district))
+                || (branch != null && !branch.isBlank() && !"ALL".equalsIgnoreCase(branch))
+                || (collateralType != null && !collateralType.isBlank() && !"ALL".equalsIgnoreCase(collateralType))
+                || (dataQualityStatus != null && !dataQualityStatus.isBlank() && !"ALL".equalsIgnoreCase(dataQualityStatus))
+                || (assignedCro != null && !assignedCro.isBlank() && !"ALL".equalsIgnoreCase(assignedCro))
+                || (insuranceStatus != null && !insuranceStatus.isBlank() && !"ALL".equalsIgnoreCase(insuranceStatus));
+
+        if (!hasExtraFilters) {
+            String seg = (segment != null && !segment.isBlank() && !"ALL".equalsIgnoreCase(segment)) ? segment.trim() : null;
+            String q = (search != null && !search.isBlank()) ? search.trim() : null;
+            Page<Collateral> paged = collateralRepository.findPaged(
+                    q, seg, null, "CBS_IMPORTED", false, List.of("__NONE__"),
+                    PageRequest.of(Math.max(page, 0), Math.min(Math.max(size, 1), 200)));
+            Map<String, Object> response = new HashMap<>();
+            response.put("content", paged.getContent());
+            response.put("totalElements", paged.getTotalElements());
+            response.put("totalPages", paged.getTotalPages());
+            response.put("currentPage", paged.getNumber());
+            response.put("pageSize", paged.getSize());
+            return ResponseEntity.ok(response);
+        }
+
         List<Collateral> allCbs = collateralRepository.findByOriginType("CBS_IMPORTED");
 
         // Filter in memory for maximum search flexibility
@@ -129,6 +151,25 @@ public class CbsEnrichmentController {
             @RequestParam(required = false) String segment,
             @RequestParam(required = false) String branch,
             @RequestParam(required = false) String dataQualityStatus) {
+
+        boolean hasExtraFilters = (branch != null && !branch.isBlank() && !"ALL".equalsIgnoreCase(branch))
+                || (dataQualityStatus != null && !dataQualityStatus.isBlank() && !"ALL".equalsIgnoreCase(dataQualityStatus));
+
+        if (!hasExtraFilters) {
+            String orig = (originType != null && !originType.isBlank() && !"ALL".equalsIgnoreCase(originType)) ? originType.trim() : null;
+            String seg = (segment != null && !segment.isBlank() && !"ALL".equalsIgnoreCase(segment)) ? segment.trim() : null;
+            String q = (search != null && !search.isBlank()) ? search.trim() : null;
+            Page<Collateral> paged = collateralRepository.findPaged(
+                    q, seg, null, orig, false, List.of("__NONE__"),
+                    PageRequest.of(Math.max(page, 0), Math.min(Math.max(size, 1), 200)));
+            Map<String, Object> response = new HashMap<>();
+            response.put("content", paged.getContent());
+            response.put("totalElements", paged.getTotalElements());
+            response.put("totalPages", paged.getTotalPages());
+            response.put("currentPage", paged.getNumber());
+            response.put("pageSize", paged.getSize());
+            return ResponseEntity.ok(response);
+        }
 
         List<Collateral> all = collateralRepository.findAll();
 
