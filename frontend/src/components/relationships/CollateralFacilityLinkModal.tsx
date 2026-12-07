@@ -156,7 +156,17 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
 
   // Load masters on open
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      setSelectedLoanAccountId('');
+      setSelectedCollateralId('');
+      setSelectedCustomerId('');
+      setAllocatedAmount(0);
+      setFacilitySearchQuery('');
+      setCollateralSearchQuery('');
+      setValidationResult(null);
+      setErrorMsg(null);
+      return;
+    }
 
     let mounted = true;
     setLoadingInitial(true);
@@ -164,6 +174,14 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
     setEligibleBackendFacilities([]);
     setCandidateFacilities([]);
     setCandidateCollaterals([]);
+    setSelectedLoanAccountId('');
+    setSelectedCollateralId('');
+    setSelectedCustomerId('');
+    setAllocatedAmount(0);
+    setFacilitySearchQuery('');
+    setCollateralSearchQuery('');
+    setValidationResult(null);
+    setFacilityScope('all_bank');
     setWizardStep(1);
 
     Promise.all([
@@ -1434,11 +1452,14 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
                         className="w-full px-3 py-2 text-xs rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 focus:ring-2 focus:ring-blue-500 text-slate-900 dark:text-white font-medium"
                       >
                         <option value="">-- Quick Dropdown: Select Candidate Collateral ({filteredCandidateCollaterals.length}) --</option>
-                        {filteredCandidateCollaterals.map((cand) => (
-                          <option key={cand.id} value={cand.id} disabled={!cand.eligible}>
-                            {cand.code} — {cand.type || cand.category} | Owner: {cand.legalOwnerNames || cand.customerName} | Avail: ETB {formatEtbNumber(Number(cand.availableCapacity || 0))} {!cand.eligible ? `(${cand.ineligibilityReason || 'Ineligible'})` : ''}
-                          </option>
-                        ))}
+                        {filteredCandidateCollaterals.map((cand) => {
+                          const isFullyAllocated = cand.candidateStatus === 'FULLY_ALLOCATED' || Number(cand.availableCapacity || 0) <= 0.01;
+                          return (
+                            <option key={cand.id} value={cand.id} disabled={!cand.eligible}>
+                              {cand.code} — {cand.type || cand.category} | Owner: {cand.legalOwnerNames || cand.customerName} | {isFullyAllocated ? 'FULLY ALLOCATED (0 ETB avail)' : `Avail: ETB ${formatEtbNumber(Number(cand.availableCapacity || 0))}`} {!cand.eligible && !isFullyAllocated ? `(${cand.ineligibilityReason || 'Ineligible'})` : ''}
+                            </option>
+                          );
+                        })}
                       </select>
                     </div>
 

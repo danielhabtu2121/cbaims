@@ -508,10 +508,10 @@ public class CollateralFacilityRelationshipService {
                 continue;
             }
 
-            // User scope check
-            if (effScope != null && !effScope.isBankWide()) {
+            // User scope check (branch-matched facilities in the same branch as the collateral are allowed)
+            if (effScope != null && !effScope.isBankWide() && dashboardService != null) {
                 try {
-                    dashboardService.checkLeafEntityAccess(effScope, f.getBranch(), f.getSegment());
+                    dashboardService.checkLeafEntityAccess(effScope, f.getBranch(), null);
                 } catch (Exception ex) {
                     continue; // Skip out-of-scope facility
                 }
@@ -713,6 +713,21 @@ public class CollateralFacilityRelationshipService {
         }
 
         List<Collateral> allCollaterals = new ArrayList<>(candidateColMap.values());
+        Set<String> candColIds = allCollaterals.stream()
+                .flatMap(colItem -> Stream.of(colItem.getId(), colItem.getCode()))
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        Map<String, Boolean> hasPledgeDocByColId = new HashMap<>();
+        if (ownershipDocumentRepository != null && !candColIds.isEmpty()) {
+            for (OwnershipDocumentSummaryDto docSum : ownershipDocumentRepository.findSummariesByCollateralIdIn(candColIds)) {
+                String dt = ((docSum.getType() != null ? docSum.getType() : "") + " " + (docSum.getName() != null ? docSum.getName() : "")).toLowerCase(Locale.ROOT);
+                if (dt.contains("pledge") || dt.contains("consent") || dt.contains("third-party") || dt.contains("third party")) {
+                    if (docSum.getCollateralId() != null) {
+                        hasPledgeDocByColId.put(docSum.getCollateralId().trim().toLowerCase(Locale.ROOT), Boolean.TRUE);
+                    }
+                }
+            }
+        }
         List<CollateralCandidateDto> candidates = new ArrayList<>();
 
         for (Collateral c : allCollaterals) {
@@ -804,7 +819,7 @@ public class CollateralFacilityRelationshipService {
                 continue;
             }
 
-            // 2. Check Status
+            // 2. Check Status & Capacity
             if (!"Active".equalsIgnoreCase(c.getStatus()) && !"Approved".equalsIgnoreCase(c.getStatus())) {
                 dto.setEligible(false);
                 dto.setCandidateStatus("INELIGIBLE_STATUS");
@@ -812,15 +827,22 @@ public class CollateralFacilityRelationshipService {
                 candidates.add(dto);
                 continue;
             }
+            if (dto.getAvailableCapacity() <= 0.01) {
+                dto.setEligible(false);
+                dto.setCandidateStatus("FULLY_ALLOCATED");
+                dto.setIneligibilityReason("Fully Allocated (100% capacity used)");
+                candidates.add(dto);
+                continue;
+            }
 
-            // 3. User Scope Check
-            if (effScope != null && !effScope.isBankWide()) {
+            // 3. User Scope Check (branch-matched collaterals in the same branch as the loan are allowed)
+            if (effScope != null && !effScope.isBankWide() && dashboardService != null) {
                 try {
-                    dashboardService.checkLeafEntityAccess(effScope, c.getBranch(), c.getOwningSegment());
+                    dashboardService.checkLeafEntityAccess(effScope, c.getBranch(), null);
                 } catch (IllegalArgumentException e) {
                     dto.setEligible(false);
                     dto.setCandidateStatus("INELIGIBLE_STATUS");
-                    dto.setIneligibilityReason("Collateral asset is outside your authorized portfolio scope.");
+                    dto.setIneligibilityReason("Collateral asset is outside your authorized branch scope.");
                     candidates.add(dto);
                     continue;
                 }
@@ -834,15 +856,8 @@ public class CollateralFacilityRelationshipService {
             if (isThirdParty) {
                 // Cross-customer or third-party arrangement: check third-party prerequisites
                 dto.setSatisfiesNormalOwnership(isBorrowerOwner);
-                boolean hasEvidenceInDms = false;
-                if (ownershipDocumentRepository != null) {
-                    List<OwnershipDocument> cdocs = ownershipDocumentRepository.findByCollateralId(c.getId());
-                    hasEvidenceInDms = cdocs.stream().anyMatch(d -> {
-                        String dt = (d.getType() != null ? d.getType().toLowerCase() : "") + " " + (d.getName() != null ? d.getName().toLowerCase() : "");
-                        return (dt.contains("pledge") || dt.contains("consent") || dt.contains("third-party") || dt.contains("third party")) &&
-                               ((d.getFileContent() != null && !d.getFileContent().isBlank()) || (d.getDmsRef() != null && !d.getDmsRef().isBlank()));
-                    });
-                }
+                boolean hasEvidenceInDms = Boolean.TRUE.equals(hasPledgeDocByColId.get(cIdLower))
+                        || (!cCodeLower.isBlank() && Boolean.TRUE.equals(hasPledgeDocByColId.get(cCodeLower)));
                 try {
                     validationService.validateThirdPartyOwnership(c);
                     dto.setThirdPartyValid(true);
