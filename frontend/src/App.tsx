@@ -254,9 +254,6 @@ function AppContent() {
         mandRes,
         holRes,
         paramRes,
-        cbsCustRes,
-        cbsFacRes,
-        cbsColRes,
         cbsLogRes,
         usersRes,
       ] = await Promise.all([
@@ -283,9 +280,6 @@ function AppContent() {
         cimsApi.getMandatoryDocRules(),
         cimsApi.getHolidayCalendars(),
         cimsApi.getSystemParameters(),
-        cimsApi.getCbsCustomers(),
-        cimsApi.getCbsFacilities(),
-        cimsApi.getCbsCollaterals(),
         cimsApi.getCbsSyncLogs(),
         cimsApi.getUsers(),
       ]);
@@ -312,9 +306,6 @@ function AppContent() {
       setMandatoryDocRules(mandRes);
       setHolidayCalendars(holRes);
       setSystemParameters(paramRes);
-      setCbsCustomers(cbsCustRes);
-      setCbsFacilities(cbsFacRes);
-      setCbsCollaterals(cbsColRes);
       setCbsSyncLogs(cbsLogRes);
 
       const effectivePermissions = normalizePermissions(
@@ -358,7 +349,22 @@ function AppContent() {
       setSessionVerified(true);
     }
     // Reload when the authenticated identity changes, not when its permissions object is refreshed.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentUser?.userId]);
+
+  useEffect(() => {
+    if (currentUser && activePage === 'cbs-sim') {
+      Promise.all([
+        cimsApi.getCbsCustomers().catch(() => []),
+        cimsApi.getCbsFacilities().catch(() => []),
+        cimsApi.getCbsCollaterals().catch(() => []),
+      ]).then(([custs, facs, cols]) => {
+        setCbsCustomers(custs);
+        setCbsFacilities(facs);
+        setCbsCollaterals(cols);
+      });
+    }
+  }, [currentUser?.userId, activePage]);
 
   // Session Inactivity Timeout Tracking (Default 15 minutes or from backend policy)
   const [sessionTimeoutMinutes, setSessionTimeoutMinutes] = useState(15);

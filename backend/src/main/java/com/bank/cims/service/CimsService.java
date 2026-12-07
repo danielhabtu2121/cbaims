@@ -425,6 +425,24 @@ public class CimsService {
         return findUser(value);
     }
 
+    private List<OwnershipDocument> loadDocumentSummaries() {
+        return ownershipDocumentRepository.findAllSummaries().stream().map(s -> {
+            OwnershipDocument d = new OwnershipDocument();
+            d.setId(s.getId());
+            d.setEntityType(s.getEntityType());
+            d.setEntityId(s.getEntityId());
+            d.setCollateralId(s.getCollateralId());
+            d.setName(s.getName());
+            d.setType(s.getType());
+            d.setVerificationStatus(s.getVerificationStatus());
+            d.setStatus(s.getStatus());
+            d.setExpiryDate(s.getExpiryDate());
+            d.setVersion(s.getVersion());
+            d.setLatest(s.isLatest());
+            return d;
+        }).toList();
+    }
+
     private OwnershipDocument stripDocumentContent(OwnershipDocument d) {
         if (d == null) return null;
         OwnershipDocument copy = new OwnershipDocument();
@@ -481,7 +499,7 @@ public class CimsService {
         }
         state.put("policies", allPolicies);
         state.put("endorsements", policyEndorsementRepository.findAll());
-        state.put("documents", ownershipDocumentRepository.findAll().stream().map(this::stripDocumentContent).toList());
+        state.put("documents", loadDocumentSummaries());
         state.put("templates", notificationTemplateRepository.findAll());
 
         User currentUser = resolveCurrentUser();
@@ -585,8 +603,7 @@ public class CimsService {
                 .filter(e -> e.getPolicyId() == null || policyIds.contains(e.getPolicyId()))
                 .toList();
 
-        List<OwnershipDocument> documents = ownershipDocumentRepository.findAll().stream()
-                .map(this::stripDocumentContent)
+        List<OwnershipDocument> documents = loadDocumentSummaries().stream()
                 .filter(d -> (d.getCollateralId() != null && collateralIds.contains(d.getCollateralId()))
                         || (d.getEntityId() != null && (collateralIds.contains(d.getEntityId())
                         || customerIds.contains(d.getEntityId()) || policyIds.contains(d.getEntityId()))))
@@ -605,16 +622,23 @@ public class CimsService {
         Set<String> policyNumbers = policies.stream().map(InsurancePolicy::getPolicyNumber).filter(Objects::nonNull)
                 .collect(java.util.stream.Collectors.toSet());
 
-        List<WorkflowTask> tasks = getWorkflowTasksForActor(currentUser, null);
+        List<WorkflowTask> tasks = filterWorkflowTasksForActor(currentUser, null, scope,
+                customerIds, collateralIds, collateralCodes, policyIds, policyNumbers,
+                facilityIds, linkIds, exceptionIds);
         Set<String> taskIds = tasks.stream().map(WorkflowTask::getId).filter(Objects::nonNull)
                 .collect(java.util.stream.Collectors.toSet());
 
         Map<String, Object> state = new HashMap<>();
-        state.put("customers", customers);
-        state.put("facilities", facilities);
-        state.put("loans", facilities);
-        state.put("collaterals", collaterals);
-        state.put("links", links);
+        state.put("customers", customers.size() > 500 ? customers.subList(0, 500) : customers);
+        List<LoanAccount> cappedFacilities = facilities.size() > 500 ? facilities.subList(0, 500) : facilities;
+        state.put("facilities", cappedFacilities);
+        state.put("loans", cappedFacilities);
+        state.put("collaterals", collaterals.size() > 500 ? collaterals.subList(0, 500) : collaterals);
+        state.put("links", links.size() > 500 ? links.subList(0, 500) : links);
+        state.put("totalCustomersCount", (long) customers.size());
+        state.put("totalFacilitiesCount", (long) facilities.size());
+        state.put("totalCollateralsCount", (long) collaterals.size());
+        state.put("totalLinksCount", (long) links.size());
         state.put("policies", policies);
         state.put("endorsements", endorsements);
         state.put("documents", documents);
@@ -714,6 +738,33 @@ public class CimsService {
         String effectiveStatus = (status == null || status.isBlank()) ? "ALL" : status.trim();
         String effectiveRole = actor.getRole();
 
+        List<WorkflowTask> allTasks = workflowTaskRepository.findAll();
+        boolean needsRestrictedScopeLookup = false;
+        if (scope.isRestricted() && effectiveRole != null && !effectiveRole.isBlank()
+                && !roleHierarchyService.isNeverApprovesRole(effectiveRole)) {
+            for (WorkflowTask t : allTasks) {
+                if (!"ALL".equalsIgnoreCase(effectiveStatus) && !effectiveStatus.equalsIgnoreCase(t.getStatus())) {
+                    continue;
+                }
+                boolean isOwnSubmission = t.getMakerId() != null && (
+                        normalizeActorIdentity(t.getMakerId()).equalsIgnoreCase(normalizeActorIdentity(actor.getUsername()))
+                        || normalizeActorIdentity(t.getMakerId()).equalsIgnoreCase(normalizeActorIdentity(actor.getId())));
+                if (isOwnSubmission) {
+                    continue;
+                }
+                if (effectiveRole.equalsIgnoreCase(t.getCandidateRole())
+                        || roleHierarchyService.isAuthorizedToActOn(effectiveRole, t.getCandidateRole())) {
+                    needsRestrictedScopeLookup = true;
+                    break;
+                }
+            }
+        }
+
+        if (!needsRestrictedScopeLookup) {
+            return filterWorkflowTasksForActor(actor, status, scope,
+                    Set.of(), Set.of(), Set.of(), Set.of(), Set.of(), Set.of(), Set.of(), Set.of(), allTasks);
+        }
+
         List<Customer> customers = customerRepository.findAll().stream()
                 .filter(scope::allowsCustomer)
                 .toList();
@@ -757,8 +808,36 @@ public class CimsService {
                 .filter(Objects::nonNull)
                 .collect(java.util.stream.Collectors.toSet());
 
+        return filterWorkflowTasksForActor(actor, status, scope,
+                customerIds, collateralIds, collateralCodes, policyIds, policyNumbers,
+                facilityIds, linkIds, exceptionIds, allTasks);
+    }
+
+    private List<WorkflowTask> filterWorkflowTasksForActor(
+            User actor,
+            String status,
+            AuthorizationScopeService.Scope scope,
+            Set<String> customerIds, Set<String> collateralIds, Set<String> collateralCodes,
+            Set<String> policyIds, Set<String> policyNumbers, Set<String> facilityIds,
+            Set<String> linkIds, Set<String> exceptionIds) {
+        return filterWorkflowTasksForActor(actor, status, scope,
+                customerIds, collateralIds, collateralCodes, policyIds, policyNumbers,
+                facilityIds, linkIds, exceptionIds, workflowTaskRepository.findAll());
+    }
+
+    private List<WorkflowTask> filterWorkflowTasksForActor(
+            User actor,
+            String status,
+            AuthorizationScopeService.Scope scope,
+            Set<String> customerIds, Set<String> collateralIds, Set<String> collateralCodes,
+            Set<String> policyIds, Set<String> policyNumbers, Set<String> facilityIds,
+            Set<String> linkIds, Set<String> exceptionIds,
+            List<WorkflowTask> allTasks) {
+        String effectiveStatus = (status == null || status.isBlank()) ? "ALL" : status.trim();
+        String effectiveRole = actor.getRole();
+
         LinkedHashMap<String, WorkflowTask> result = new LinkedHashMap<>();
-        for (WorkflowTask t : workflowTaskRepository.findAll()) {
+        for (WorkflowTask t : allTasks) {
             if (!"ALL".equalsIgnoreCase(effectiveStatus) && !effectiveStatus.equalsIgnoreCase(t.getStatus())) {
                 continue;
             }
