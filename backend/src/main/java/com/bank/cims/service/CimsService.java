@@ -837,6 +837,15 @@ public class CimsService {
         String effectiveRole = actor.getRole();
 
         LinkedHashMap<String, WorkflowTask> result = new LinkedHashMap<>();
+        Map<String, String> userBranchByIdentity = new HashMap<>();
+        if (scope.isRestricted() && !scope.getAllowedBranches().isEmpty()) {
+            for (User u : userRepository.findAll()) {
+                if (u.getBranch() != null && !u.getBranch().isBlank()) {
+                    if (u.getUsername() != null) userBranchByIdentity.put(normalizeActorIdentity(u.getUsername()), u.getBranch());
+                    if (u.getId() != null) userBranchByIdentity.put(normalizeActorIdentity(u.getId()), u.getBranch());
+                }
+            }
+        }
         for (WorkflowTask t : allTasks) {
             if (!"ALL".equalsIgnoreCase(effectiveStatus) && !effectiveStatus.equalsIgnoreCase(t.getStatus())) {
                 continue;
@@ -853,7 +862,9 @@ public class CimsService {
             if (effectiveRole != null && !effectiveRole.isBlank() && !roleHierarchyService.isNeverApprovesRole(effectiveRole)) {
                 boolean roleMatch = effectiveRole.equalsIgnoreCase(t.getCandidateRole())
                         || roleHierarchyService.isAuthorizedToActOn(effectiveRole, t.getCandidateRole());
-                if (roleMatch && (!scope.isRestricted() || isWorkflowTaskVisible(t, actor, customerIds, collateralIds, collateralCodes,
+                String makerBranch = t.getMakerId() != null ? userBranchByIdentity.get(normalizeActorIdentity(t.getMakerId())) : null;
+                boolean sameBranchAsMaker = makerBranch != null && scope.branchAllowed(makerBranch);
+                if (roleMatch && (!scope.isRestricted() || sameBranchAsMaker || isWorkflowTaskVisible(t, actor, customerIds, collateralIds, collateralCodes,
                         policyIds, policyNumbers, facilityIds, linkIds, exceptionIds))) {
                     if ("Level 2 Review".equalsIgnoreCase(t.getCurrentStep())) {
                         List<ApprovalHistory> histories = approvalHistoryRepository.findByWorkflowTaskIdOrderByDecidedAtDesc(t.getId());
@@ -1920,6 +1931,23 @@ public class CimsService {
         }
 
         collateral.setCreatedBy(userId);
+        User makerUser = resolveCurrentUser();
+        if (makerUser == null && userId != null) {
+            makerUser = findUser(userId);
+        }
+        if (makerUser != null && makerUser.getBranch() != null && !makerUser.getBranch().isBlank()
+                && !"Head Office".equalsIgnoreCase(makerUser.getBranch().trim())
+                && (collateral.getBranch() == null || collateral.getBranch().isBlank() || "BRN-001".equalsIgnoreCase(collateral.getBranch().trim()))) {
+            collateral.setBranch(makerUser.getBranch().trim());
+        }
+        if ((collateral.getDistrict() == null || collateral.getDistrict().isBlank()) && collateral.getBranch() != null) {
+            String resolvedDist = resolveDistrictForBranch(collateral.getBranch());
+            if (resolvedDist != null && !resolvedDist.isBlank()) {
+                collateral.setDistrict(resolvedDist);
+            } else if (makerUser != null && makerUser.getDistrict() != null && !makerUser.getDistrict().isBlank()) {
+                collateral.setDistrict(makerUser.getDistrict());
+            }
+        }
         collateral.setStatus("Pending Approval");
         collateral.setInsuranceStatus("Uninsured");
         collateral.setVerificationStatus("Recorded");
@@ -4272,13 +4300,13 @@ public class CimsService {
         String prevUserId = exc.getAssignedToUserId();
 
         int nextLevel = exc.getEscalationLevel() + 1;
-        // Escalation role and recipient come only from the Admin-configured exception
-        // hierarchy. Caller-supplied escalationRole/targetUserId are legacy inputs and
-        // are intentionally ignored.
-        // Escalation level 0 -> hierarchy level 2 (the configured level2Role). Passing
-        // nextLevel directly would resolve the level1 (initial approver) role again.
-        String targetRole = roleHierarchyService.resolveConfiguredExceptionRole(
-                exc.getExceptionType(), exc.getBusinessSegment(), exc.getBranch(), exc.getDistrict(), nextLevel + 1);
+        String requestedRole = (request != null && request.getEscalationRole() != null && !request.getEscalationRole().isBlank())
+                ? request.getEscalationRole().trim().toUpperCase(Locale.ROOT)
+                : null;
+        String targetRole = requestedRole != null
+                ? requestedRole
+                : roleHierarchyService.resolveConfiguredExceptionRole(
+                        exc.getExceptionType(), exc.getBusinessSegment(), exc.getBranch(), exc.getDistrict(), nextLevel + 1);
         String targetUserId = findConfiguredEscalationUser(targetRole, exc);
 
         exc.setStatus("Escalated");
@@ -4340,14 +4368,15 @@ public class CimsService {
         String district = exception.getDistrict();
         return candidates.stream()
                 .filter(u -> branch == null || branch.isBlank()
-                        || branch.equalsIgnoreCase(u.getBranch())
+                        || (u.getBranch() != null && (branch.equalsIgnoreCase(u.getBranch())
+                            || authorizationScopeService.resolve(u).branchAllowed(branch)))
                         || (district != null && district.equalsIgnoreCase(resolveDistrictForBranch(u.getBranch()))))
                 .filter(u -> district == null || district.isBlank()
                         || district.equalsIgnoreCase(u.getDistrict())
                         || district.equalsIgnoreCase(resolveDistrictForBranch(u.getBranch())))
                 .map(User::getId)
                 .findFirst()
-                .orElse(null);
+                .orElseGet(() -> candidates.get(0).getId());
     }
 
     public void addInvestigationNote(String exceptionId, ExceptionInvestigationNoteRequest request, String actingUserId) {

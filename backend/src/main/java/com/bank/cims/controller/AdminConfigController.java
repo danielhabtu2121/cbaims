@@ -283,15 +283,32 @@ public class AdminConfigController {
         } else {
             user.setBranch(user.getBranch().trim());
         }
+        String branchRef = user.getBranch();
+        branchRepository.findById(branchRef)
+                .or(() -> branchRepository.findFirstByCodeIgnoreCase(branchRef))
+                .or(() -> branchRepository.findFirstByNameIgnoreCase(branchRef))
+                .or(() -> branchRepository.findAll().stream()
+                        .filter(b -> branchRef.equalsIgnoreCase(b.getCbsBranchCode()))
+                        .findFirst())
+                .ifPresent(b -> {
+                    String resolvedDist = b.getCanonicalDistrictId();
+                    if ((user.getDistrict() == null || user.getDistrict().isBlank()) && resolvedDist != null && !resolvedDist.isBlank()) {
+                        user.setDistrict(resolvedDist);
+                    }
+                    if ((user.getBankingType() == null || user.getBankingType().isBlank())
+                            && "IFB_DEDICATED".equalsIgnoreCase(b.getBankingMode())) {
+                        user.setBankingType("IFB");
+                    }
+                });
         if (user.getDistrict() != null && !user.getDistrict().isBlank()) {
             user.setDistrict(user.getDistrict().trim());
         }
-        if (user.getSegment() == null || user.getSegment().isBlank()) {
-            user.setSegment("Corporate Banking");
-        } else {
+        if (user.getSegment() != null && !user.getSegment().isBlank()) {
             user.setSegment(com.bank.cims.service.cbs.CbsMapper.resolveBusinessSegment(user.getSegment()));
+        } else {
+            user.setSegment(null);
         }
-        if (user.getSegmentIds() == null || user.getSegmentIds().isBlank()) {
+        if ((user.getSegmentIds() == null || user.getSegmentIds().isBlank()) && user.getSegment() != null) {
             user.setSegmentIds(user.getSegment());
         }
         User saved = userRepository.save(user);

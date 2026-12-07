@@ -809,15 +809,34 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
     });
   }, [dynamicDocumentChecklist, regDate]);
 
-  // Filter CBS loans for borrower
+  // Filter CBS loans for borrower (scoped to the selected/authorized branch)
   const eligibleLoans = useMemo(() => {
     if (!selectedBorrowerId) return [];
+    const activeBranchKey = (selectedBranch || currentUser.branch || currentUser.branchCode || '').trim().toLowerCase();
+    const matchedBranchObj = branches.find((b) =>
+      String(b.name || '').trim().toLowerCase() === activeBranchKey
+      || String(b.code || '').trim().toLowerCase() === activeBranchKey
+      || String(b.id || '').trim().toLowerCase() === activeBranchKey
+    );
+    const branchAliases = new Set<string>();
+    if (activeBranchKey) branchAliases.add(activeBranchKey);
+    if (matchedBranchObj) {
+      if (matchedBranchObj.id) branchAliases.add(String(matchedBranchObj.id).trim().toLowerCase());
+      if (matchedBranchObj.code) branchAliases.add(String(matchedBranchObj.code).trim().toLowerCase());
+      if (matchedBranchObj.name) branchAliases.add(String(matchedBranchObj.name).trim().toLowerCase());
+    }
+    const enforceBranch = currentUser.bankWide !== true && branchAliases.size > 0;
+
     return facilities.filter((l: LoanAccount) => {
       const matchCust =
         l.customerId === selectedBorrowerId ||
         (selectedBorrower && l.customerId === selectedBorrower.cif) ||
         (selectedBorrower && l.customerId === selectedBorrower.id);
       if (!matchCust) return false;
+      if (enforceBranch && l.branch) {
+        const lBranch = l.branch.trim().toLowerCase();
+        if (!branchAliases.has(lBranch)) return false;
+      }
       if (!facilitySearchQuery) return true;
       const q = facilitySearchQuery.toLowerCase();
       return (
@@ -825,7 +844,7 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
         (l.facilityType && l.facilityType.toLowerCase().includes(q))
       );
     });
-  }, [facilities, selectedBorrowerId, selectedBorrower, facilitySearchQuery]);
+  }, [facilities, selectedBorrowerId, selectedBorrower, facilitySearchQuery, selectedBranch, currentUser.bankWide, currentUser.branch, currentUser.branchCode, branches]);
 
   // Total allocated security amount
   const totalAllocated = useMemo(() => {
@@ -947,19 +966,19 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
       locationValue,
       // Security rank fields
       collateralRank: securityRank,
-      isFirstDegreeInternal: isFirstDegreeInternal,
-      firstDegreeCollateralId: firstDegreeCollateralId,
-      firstDegreeHolderName: firstDegreeHolderName,
-      firstDegreeFacilityRef: firstDegreeFacilityRef,
-      firstDegreeOutstandingBalance: firstDegreeOutstandingBalance || 0,
-      firstDegreeBalanceAsOfDate: firstDegreeBalanceAsOfDate,
-      registeredMortgageAmount: registeredMortgageAmount || 0,
-      mortgageRegistrationNumber: mortgageRegistrationNumber,
-      mortgageRegistrationDate: mortgageRegistrationDate,
-      firstDegreePolicyNumber: firstDegreePolicyNumber,
-      firstDegreeInsurer: firstDegreeInsurer,
-      firstDegreePolicyExpiry: firstDegreePolicyExpiry,
-      bankNotedAsSecondMortgagee: bankNotedAsSecondMortgagee,
+      isFirstDegreeInternal: securityRank !== '2nd',
+      firstDegreeCollateralId: securityRank === '2nd' ? firstDegreeCollateralId : '',
+      firstDegreeHolderName: securityRank === '2nd' ? firstDegreeHolderName : '',
+      firstDegreeFacilityRef: securityRank === '2nd' ? firstDegreeFacilityRef : '',
+      firstDegreeOutstandingBalance: securityRank === '2nd' ? (firstDegreeOutstandingBalance || 0) : 0,
+      firstDegreeBalanceAsOfDate: securityRank === '2nd' ? firstDegreeBalanceAsOfDate : '',
+      registeredMortgageAmount: securityRank === '2nd' ? (registeredMortgageAmount || 0) : 0,
+      mortgageRegistrationNumber: securityRank === '2nd' ? mortgageRegistrationNumber : '',
+      mortgageRegistrationDate: securityRank === '2nd' ? mortgageRegistrationDate : '',
+      firstDegreePolicyNumber: securityRank === '2nd' ? firstDegreePolicyNumber : '',
+      firstDegreeInsurer: securityRank === '2nd' ? firstDegreeInsurer : '',
+      firstDegreePolicyExpiry: securityRank === '2nd' ? firstDegreePolicyExpiry : '',
+      bankNotedAsSecondMortgagee: securityRank === '2nd' ? bankNotedAsSecondMortgagee : false,
       // Asset details
       ...assetDetails,
     };
@@ -2803,7 +2822,10 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
               <div className="grid grid-cols-2 gap-4">
                 <button
                   type="button"
-                  onClick={() => setSecurityRank('1st')}
+                  onClick={() => {
+                    setSecurityRank('1st');
+                    setIsFirstDegreeInternal(true);
+                  }}
                   className={`p-4 rounded-lg border text-left transition ${securityRank === '1st'
                     ? 'border-[#00205B] bg-slate-50 ring-1 ring-[#00205B]'
                     : 'border-slate-200 bg-white hover:border-slate-300'
@@ -2814,13 +2836,16 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                     <span className="font-bold text-xs text-slate-900">First-Degree Security (1st Degree Charge)</span>
                   </div>
                   <p className="text-[10px] text-slate-500 mt-1">
-                    Dashen Bank holds senior first-degree mortgage priority over the asset.
+                    Dashen Bank holds senior first-degree mortgage priority over the asset. No prior institution form required.
                   </p>
                 </button>
 
                 <button
                   type="button"
-                  onClick={() => setSecurityRank('2nd')}
+                  onClick={() => {
+                    setSecurityRank('2nd');
+                    setIsFirstDegreeInternal(false);
+                  }}
                   className={`p-4 rounded-lg border text-left transition ${securityRank === '2nd'
                     ? 'border-[#00205B] bg-slate-50 ring-1 ring-[#00205B]'
                     : 'border-slate-200 bg-white hover:border-slate-300'
@@ -2831,34 +2856,18 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                     <span className="font-bold text-xs text-slate-900">Second-Degree Security (2nd Degree Charge)</span>
                   </div>
                   <p className="text-[10px] text-slate-500 mt-1">
-                    Asset has an existing 1st-degree mortgage. Requires complete first-degree mortgage details.
+                    Another financial institution already holds the 1st-degree claim. Requires prior charge details below.
                   </p>
                 </button>
               </div>
 
-              {/* Internal vs External First-Degree Selector */}
+              {/* Prior 1st-Degree Charge Form (only required when 2nd Degree is selected) */}
+              {securityRank === '2nd' && (
               <div className="bg-white p-4 border border-slate-200 rounded-lg space-y-4">
-                <div className="flex items-center gap-6 border-b border-slate-100 pb-3">
-                  <span className="font-semibold text-slate-700">1st-Degree Charge Holder Type:</span>
-                  <label className="flex items-center gap-1.5 cursor-pointer font-medium">
-                    <input
-                      type="radio"
-                      checked={isFirstDegreeInternal}
-                      onChange={() => setIsFirstDegreeInternal(true)}
-                    />
-                    Internal (Held by Dashen Bank S.C.)
-                  </label>
-                  <label className="flex items-center gap-1.5 cursor-pointer font-medium">
-                    <input
-                      type="radio"
-                      checked={!isFirstDegreeInternal}
-                      onChange={() => setIsFirstDegreeInternal(false)}
-                    />
-                    External (Held by Another Financial Institution)
-                  </label>
+                <div className="border-b border-slate-100 pb-2">
+                  <span className="font-semibold text-slate-800">Existing 1st-Degree Institution / Prior Claim Details</span>
                 </div>
 
-                {!isFirstDegreeInternal || securityRank === '2nd' ? (
                   <div className="space-y-3">
                     <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
                       <div>
@@ -2969,12 +2978,8 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                       <span className="text-[10px] text-amber-700 font-medium">Part 7.2 Requirement</span>
                     </div>
                   </div>
-                ) : (
-                  <div className="p-3 bg-slate-50 rounded text-slate-600 text-xs">
-                    Senior first-degree charge is held internally by Dashen Bank S.C. No external charge clearance required.
-                  </div>
-                )}
               </div>
+              )}
             </div>
           )}
 

@@ -130,6 +130,12 @@ public class AuthorizationScopeService {
             if (c == null) return true;
             if (!bankingTypeAllowed(c.getBankingType(), c.getCustomerId())) return false;
             if (bankWide) return true;
+            if (!allowedBranches.isEmpty() && !isBlank(c.getBranch())) {
+                if (!branchAllowed(c.getBranch())) return false;
+            }
+            if (!allowedDistricts.isEmpty() && !isBlank(c.getDistrict())) {
+                if (!districtAllowed(c.getDistrict())) return false;
+            }
             if (c.getCustomerId() != null && visibleCustomerIds != null
                     && visibleCustomerIds.contains(c.getCustomerId())) return true;
             if (!segmentAllowed(c.getOwningSegment())) return false;
@@ -142,6 +148,12 @@ public class AuthorizationScopeService {
             if (f == null) return true;
             if (!bankingTypeAllowed(f.getBankingType(), f.getCustomerId())) return false;
             if (bankWide) return true;
+            if (!allowedBranches.isEmpty() && !isBlank(f.getBranch())) {
+                if (!branchAllowed(f.getBranch())) return false;
+            }
+            if (!allowedDistricts.isEmpty() && !isBlank(f.getDistrict())) {
+                if (!districtAllowed(f.getDistrict())) return false;
+            }
             if (f.getCustomerId() != null && visibleCustomerIds != null
                     && visibleCustomerIds.contains(f.getCustomerId())) return true;
             if (!segmentAllowed(f.getSegment())) return false;

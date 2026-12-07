@@ -326,7 +326,7 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
   const [maintainSubmitting, setMaintainSubmitting] = useState(false);
 
   // 1st / 2nd Degree Collateral Priority & Promotion States
-  const [filterRank, setFilterRank] = useState<'ALL' | '1ST' | '2ND_INTERNAL' | '2ND_EXTERNAL' | 'PROMOTION_ELIGIBLE'>('ALL');
+  const [filterRank, setFilterRank] = useState<'ALL' | '1ST' | '2ND' | 'PROMOTION_ELIGIBLE'>('ALL');
   const [showPromoteModal, setShowPromoteModal] = useState(false);
   const [promotingCol, setPromotingCol] = useState<Collateral | null>(null);
   const [promoteReviewNotes, setPromoteReviewNotes] = useState('');
@@ -983,26 +983,20 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
 
     // 1st / 2nd Degree Validation
     if (newCol.collateralRank === '2nd') {
-      if (newCol.isFirstDegreeInternal) {
-        if (!newCol.firstDegreeCollateralId || !newCol.firstDegreeCollateralId.trim()) {
-          errors.push('Internal 2nd-degree collateral must link to an existing active CBAIMS first-degree collateral.');
-        }
-      } else {
-        if (!newCol.firstDegreeHolderName || !newCol.firstDegreeHolderName.trim()) {
-          errors.push('External 1st-degree holder financial institution name is mandatory.');
-        }
-        if (!newCol.firstDegreeFacilityRef || !newCol.firstDegreeFacilityRef.trim()) {
-          errors.push('External 1st-degree facility reference is mandatory.');
-        }
-        if (!newCol.firstDegreeOutstandingBalance || Number(newCol.firstDegreeOutstandingBalance) <= 0) {
-          errors.push('External 1st-degree outstanding balance must be greater than zero.');
-        }
-        if (!newCol.registeredMortgageAmount || Number(newCol.registeredMortgageAmount) <= 0) {
-          errors.push('Registered mortgage amount is mandatory.');
-        }
-        if (!newCol.mortgageRegistrationNumber || !newCol.mortgageRegistrationNumber.trim()) {
-          errors.push('Mortgage / Cadastral registration number is mandatory.');
-        }
+      if (!newCol.firstDegreeHolderName || !newCol.firstDegreeHolderName.trim()) {
+        errors.push('1st-degree holder financial institution name is mandatory.');
+      }
+      if (!newCol.firstDegreeFacilityRef || !newCol.firstDegreeFacilityRef.trim()) {
+        errors.push('1st-degree facility reference is mandatory.');
+      }
+      if (!newCol.firstDegreeOutstandingBalance || Number(newCol.firstDegreeOutstandingBalance) <= 0) {
+        errors.push('1st-degree outstanding balance must be greater than zero.');
+      }
+      if (!newCol.registeredMortgageAmount || Number(newCol.registeredMortgageAmount) <= 0) {
+        errors.push('Registered mortgage amount is mandatory.');
+      }
+      if (!newCol.mortgageRegistrationNumber || !newCol.mortgageRegistrationNumber.trim()) {
+        errors.push('Mortgage / Cadastral registration number is mandatory.');
       }
     }
 
@@ -1436,7 +1430,6 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
       accessorKey: 'collateralRank',
       cell: (c) => {
         const is2nd = c.collateralRank === '2nd';
-        const isInternal = c.isFirstDegreeInternal;
         return (
           <div className="flex flex-col gap-1 items-start">
             {!is2nd ? (
@@ -1444,12 +1437,8 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
                 1st Degree
               </span>
             ) : (
-              <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border ${
-                isInternal 
-                  ? 'bg-purple-100 text-purple-800 border-purple-300' 
-                  : 'bg-amber-100 text-amber-800 border-amber-300'
-              }`}>
-                {isInternal ? '🔗 2nd (Internal)' : '🏛️ 2nd (External)'}
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border bg-amber-100 text-amber-800 border-amber-300">
+                2nd Degree
               </span>
             )}
             {c.promotionEligible && (
@@ -1967,8 +1956,7 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
       if (mainSubTab === 'overview' && filterOrigin === 'CBS_IMPORTED' && c.originType !== 'CBS_IMPORTED') return false;
 
       if (filterRank === '1ST') return c.collateralRank !== '2nd';
-      if (filterRank === '2ND_INTERNAL') return c.collateralRank === '2nd' && c.isFirstDegreeInternal;
-      if (filterRank === '2ND_EXTERNAL') return c.collateralRank === '2nd' && !c.isFirstDegreeInternal;
+      if (filterRank === '2ND') return c.collateralRank === '2nd';
       if (filterRank === 'PROMOTION_ELIGIBLE') return Boolean(c.promotionEligible);
       return true;
     });
@@ -2000,8 +1988,7 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
   }, [colPage, colPageSize, colSearch, selectedSegment, mainSubTab, filterOrigin, filterRank, filteredCollaterals]);
 
   const count1st = collaterals.filter((c) => c.collateralRank !== '2nd').length;
-  const count2ndInt = collaterals.filter((c) => c.collateralRank === '2nd' && c.isFirstDegreeInternal).length;
-  const count2ndExt = collaterals.filter((c) => c.collateralRank === '2nd' && !c.isFirstDegreeInternal).length;
+  const count2nd = collaterals.filter((c) => c.collateralRank === '2nd').length;
   const countPromo = collaterals.filter((c) => c.promotionEligible).length;
 
   return (
@@ -2148,25 +2135,14 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => setFilterRank('2ND_INTERNAL')}
+                onClick={() => setFilterRank('2ND')}
                 className={`px-3 py-1 rounded-lg font-semibold transition-all ${
-                  filterRank === '2ND_INTERNAL'
-                    ? 'bg-purple-700 text-white shadow-xs'
-                    : 'bg-purple-50 text-purple-700 hover:bg-purple-100'
-                }`}
-              >
-                🔗 2nd Degree (Internal) ({count2ndInt})
-              </button>
-              <button
-                type="button"
-                onClick={() => setFilterRank('2ND_EXTERNAL')}
-                className={`px-3 py-1 rounded-lg font-semibold transition-all ${
-                  filterRank === '2ND_EXTERNAL'
+                  filterRank === '2ND'
                     ? 'bg-amber-600 text-white shadow-xs'
                     : 'bg-amber-50 text-amber-800 hover:bg-amber-100'
                 }`}
               >
-                🏛️ 2nd Degree (External) ({count2ndExt})
+                2nd Degree ({count2nd})
               </button>
               {countPromo > 0 && (
                 <button
@@ -2459,15 +2435,11 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
                       <div className="flex items-center gap-2">
                         <span className={`px-2.5 py-1 rounded-full text-xs font-bold border ${
                           selectedCol.collateralRank === '2nd'
-                            ? selectedCol.isFirstDegreeInternal
-                              ? 'bg-purple-100 text-purple-900 border-purple-300'
-                              : 'bg-amber-100 text-amber-900 border-amber-300'
+                            ? 'bg-amber-100 text-amber-900 border-amber-300'
                             : 'bg-blue-100 text-blue-900 border-blue-300'
                         }`}>
                           {selectedCol.collateralRank === '2nd'
-                            ? selectedCol.isFirstDegreeInternal
-                              ? '🔗 2nd-Degree (Internal Dashen Bank Charge)'
-                              : '🏛️ 2nd-Degree (External Financial Institution)'
+                            ? '2nd-Degree Mortgage (Prior Institution Claim)'
                             : 'Primary 1st-Degree Mortgage'}
                         </span>
                         {selectedCol.collateralRank === '2nd' && (
@@ -2507,10 +2479,10 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
                           <div className="p-2.5 bg-white rounded border border-slate-200">
                             <span className="text-[10px] text-slate-500 uppercase font-semibold block">1st-Degree Holder</span>
                             <strong className="text-slate-900 font-bold block mt-0.5">
-                              {selectedCol.firstDegreeHolderName || (selectedCol.isFirstDegreeInternal ? 'Dashen Bank S.C.' : '—')}
+                              {selectedCol.firstDegreeHolderName || '—'}
                             </strong>
                             <span className="text-[10px] text-indigo-600">
-                              {selectedCol.isFirstDegreeInternal ? 'Internal CBAIMS Record' : 'External Institution'}
+                              Prior 1st-Degree Institution
                             </span>
                           </div>
 
