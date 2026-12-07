@@ -450,20 +450,17 @@ public class DashboardService {
                 }
                 scope.scopeLevel = "BRANCH";
                 scope.isBankWide = false;
-                scope.allowedSegments = userAssignedSegments.isEmpty() ? allSegments : userAssignedSegments;
+                scope.allowedSegments = allSegments;
                 if (reqSegment != null && !reqSegment.equalsIgnoreCase("ALL")) {
-                    if (scope.allowedSegments.stream().noneMatch(s -> isSegmentMatch(s, reqSegment))) {
-                        throw new IllegalArgumentException("Access Denied: User is not authorized for segment: " + reqSegment);
-                    }
                     scope.effectiveSegment = reqSegment;
                 } else {
-                    scope.effectiveSegment = userAssignedSegments.size() == 1 ? userAssignedSegments.get(0) : null;
+                    scope.effectiveSegment = null;
                 }
                 scope.effectiveBranch = user.getBranch();
                 String branchDist = resolveDistrictForBranch(user.getBranch());
                 scope.effectiveDistrict = (branchDist != null && !branchDist.isBlank()) ? branchDist : user.getDistrict();
                 scope.portfolioOwner = null; // Branch/Segment/BankingType scope governs visibility
-                scope.lockedSegment = userAssignedSegments.size() == 1;
+                scope.lockedSegment = false;
                 scope.lockedDistrict = true;
                 scope.lockedBranch = true;
 
@@ -486,20 +483,17 @@ public class DashboardService {
                         || "All Branches".equalsIgnoreCase(user.getBranch());
                 scope.scopeLevel = isHo ? "BANK_WIDE" : "BRANCH";
                 scope.isBankWide = isHo;
-                scope.allowedSegments = userAssignedSegments.isEmpty() ? allSegments : userAssignedSegments;
+                scope.allowedSegments = allSegments;
                 if (reqSegment != null && !reqSegment.equalsIgnoreCase("ALL")) {
-                    if (scope.allowedSegments.stream().noneMatch(s -> isSegmentMatch(s, reqSegment))) {
-                        throw new IllegalArgumentException("Access Denied: User is not authorized for segment: " + reqSegment);
-                    }
                     scope.effectiveSegment = reqSegment;
                 } else {
-                    scope.effectiveSegment = userAssignedSegments.size() == 1 ? userAssignedSegments.get(0) : null;
+                    scope.effectiveSegment = null;
                 }
                 scope.effectiveDistrict = isHo
                         ? ((reqDistrict != null && !reqDistrict.equalsIgnoreCase("ALL")) ? reqDistrict : null)
                         : ((resolveDistrictForBranch(user.getBranch()) != null) ? resolveDistrictForBranch(user.getBranch()) : user.getDistrict());
                 scope.effectiveBranch = isHo ? ((reqBranch != null && !reqBranch.equalsIgnoreCase("ALL")) ? reqBranch : null) : user.getBranch();
-                scope.lockedSegment = userAssignedSegments.size() == 1;
+                scope.lockedSegment = false;
                 scope.lockedDistrict = !isHo;
                 scope.lockedBranch = !isHo;
 

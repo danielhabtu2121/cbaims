@@ -97,10 +97,10 @@ public class CimsController {
                     ? scope.effectiveBankingType.trim().toUpperCase()
                     : null;
             String effSeg = scope.effectiveSegment;
-            // Lock non-privileged segment/officer users to their assigned segment if they have one
+            // Only Head-Office segment users (HODEPT) are locked to their assigned segment;
+            // branch-posted users see all segments within their assigned branch.
             String roleUpper = scope.role != null ? scope.role.toUpperCase() : "";
-            boolean isPrivilegedAllSeg = List.of("EXEC", "SRMGMT", "SYSADMIN", "AUDITOR", "COMPLIANCE", "RISK", "MGRCOLLDOC", "DISTDIR", "BRMGR").contains(roleUpper);
-            if (!isPrivilegedAllSeg && scope.user != null && scope.user.getSegment() != null
+            if ("HODEPT".equals(roleUpper) && scope.user != null && scope.user.getSegment() != null
                     && !scope.user.getSegment().isBlank() && !"ALL".equalsIgnoreCase(scope.user.getSegment().trim())) {
                 effSeg = scope.user.getSegment().trim();
             }

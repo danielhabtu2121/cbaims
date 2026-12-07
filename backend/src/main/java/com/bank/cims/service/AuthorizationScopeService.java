@@ -251,22 +251,6 @@ public class AuthorizationScopeService {
         }
 
         List<UserOrgAssignment> assignments = safeAssignments(user);
-        boolean isBranchOrDistrictMgr = BRANCH_SCOPED_ROLES.contains(role) && ("BRMGR".equals(role) || "MGRCOLLDOC".equals(role))
-                || DISTRICT_SCOPED_ROLES.contains(role);
-        Set<String> segments = new LinkedHashSet<>();
-        if (!isBranchOrDistrictMgr) {
-            if (user.getSegmentIds() != null && !user.getSegmentIds().isBlank()) {
-                segments.addAll(parseSegments(user.getSegmentIds()));
-            }
-            for (UserOrgAssignment a : assignments) {
-                if (!isBlank(a.getSegmentId())) segments.add(a.getSegmentId());
-            }
-            if (segments.isEmpty() && !isBlank(user.getSegment()) && !isHeadOffice(user.getSegment())) {
-                segments.add(user.getSegment());
-            }
-        }
-        addSegments(scope, segments);
-
         // Branch scope: explicit organization assignments first, then the legacy branch field.
         Set<String> branchRefs = new LinkedHashSet<>();
         for (UserOrgAssignment a : assignments) {
@@ -279,10 +263,26 @@ public class AuthorizationScopeService {
             resolveBranch(ref).ifPresent(resolvedBranches::add);
         }
 
-        boolean branchScoped = BRANCH_SCOPED_ROLES.contains(role) && !headOffice && !resolvedBranches.isEmpty();
+        boolean branchScoped = !headOffice && !resolvedBranches.isEmpty() && !DISTRICT_SCOPED_ROLES.contains(role);
         if (branchScoped) {
             for (Branch b : resolvedBranches) addBranch(scope, b);
         }
+
+        // Only Head Office segment users (non-branch, non-district) are locked by segment.
+        boolean isBranchOrDistrictScoped = branchScoped || DISTRICT_SCOPED_ROLES.contains(role);
+        Set<String> segments = new LinkedHashSet<>();
+        if (!isBranchOrDistrictScoped) {
+            if (user.getSegmentIds() != null && !user.getSegmentIds().isBlank()) {
+                segments.addAll(parseSegments(user.getSegmentIds()));
+            }
+            for (UserOrgAssignment a : assignments) {
+                if (!isBlank(a.getSegmentId())) segments.add(a.getSegmentId());
+            }
+            if (segments.isEmpty() && !isBlank(user.getSegment()) && !isHeadOffice(user.getSegment())) {
+                segments.add(user.getSegment());
+            }
+        }
+        addSegments(scope, segments);
 
         if (DISTRICT_SCOPED_ROLES.contains(role)) {
             Set<String> districtRefs = new LinkedHashSet<>();
