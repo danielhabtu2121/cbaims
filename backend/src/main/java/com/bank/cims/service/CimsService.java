@@ -288,12 +288,19 @@ public class CimsService {
         if (policyCollateralLinkRepository == null || collateralIds == null || collateralIds.isEmpty()) {
             return Set.of();
         }
-        return policyCollateralLinkRepository.findByCollateralIdIn(collateralIds).stream()
-                .filter(link -> link.getPolicyId() != null
+        List<String> allIds = new ArrayList<>(collateralIds);
+        Set<String> result = new LinkedHashSet<>();
+        for (int i = 0; i < allIds.size(); i += 500) {
+            List<String> batch = allIds.subList(i, Math.min(i + 500, allIds.size()));
+            for (PolicyCollateralLink link : policyCollateralLinkRepository.findByCollateralIdIn(batch)) {
+                if (link.getPolicyId() != null
                         && !"Released".equalsIgnoreCase(link.getStatus())
-                        && !"Cancelled".equalsIgnoreCase(link.getStatus()))
-                .map(PolicyCollateralLink::getPolicyId)
-                .collect(java.util.stream.Collectors.toSet());
+                        && !"Cancelled".equalsIgnoreCase(link.getStatus())) {
+                    result.add(link.getPolicyId());
+                }
+            }
+        }
+        return result;
     }
 
     public Map<String, Object> getDraftsForCurrentUser() {
@@ -681,7 +688,17 @@ public class CimsService {
             return getFullState();
         }
 
-        List<Customer> customers = customerRepository.findAll().stream()
+        String segFilter = (!scope.isBankWide() && scope.getAllowedSegments().size() == 1)
+                ? scope.getAllowedSegments().iterator().next() : null;
+        String btFilter = unrestrictedBankingType ? null : scope.getBankingType().trim().toUpperCase(Locale.ROOT);
+        boolean applyBranchFilter = !scope.isBankWide() && !scope.getAllowedBranches().isEmpty();
+        Collection<String> branchesFilter = applyBranchFilter
+                ? scope.getAllowedBranches().stream().map(s -> s.trim().toUpperCase(Locale.ROOT)).toList()
+                : List.of("_NONE_");
+        var page500 = org.springframework.data.domain.PageRequest.of(0, 500);
+
+        var customerPage = customerRepository.findPaged(null, segFilter, btFilter, applyBranchFilter, branchesFilter, page500);
+        List<Customer> customers = customerPage.getContent().stream()
                 .filter(scope::allowsCustomer)
                 .toList();
         Set<String> customerIds = customers.stream()
@@ -689,13 +706,15 @@ public class CimsService {
                 .filter(Objects::nonNull)
                 .collect(java.util.stream.Collectors.toSet());
 
-        List<LoanAccount> facilities = loanAccountRepository.findAll().stream()
+        var facilityPage = loanAccountRepository.findPaged(null, segFilter, btFilter, applyBranchFilter, branchesFilter, page500);
+        List<LoanAccount> facilities = facilityPage.getContent().stream()
                 .filter(f -> scope.allowsFacility(f, customerIds))
                 .toList();
         Set<String> facilityIds = facilities.stream().map(LoanAccount::getId).filter(Objects::nonNull)
                 .collect(java.util.stream.Collectors.toSet());
 
-        List<Collateral> collaterals = collateralRepository.findAll().stream()
+        var collateralPage = collateralRepository.findPaged(null, segFilter, btFilter, null, applyBranchFilter, branchesFilter, false, false, page500);
+        List<Collateral> collaterals = collateralPage.getContent().stream()
                 .filter(c -> scope.allowsCollateral(c, customerIds))
                 .toList();
         Set<String> collateralIds = collaterals.stream()
@@ -705,7 +724,7 @@ public class CimsService {
         Set<String> collateralCodes = collaterals.stream().map(Collateral::getCode).filter(Objects::nonNull)
                 .collect(java.util.stream.Collectors.toSet());
 
-        List<LoanCollateralLink> links = loanCollateralLinkRepository.findAll().stream()
+        List<LoanCollateralLink> links = loanCollateralLinkRepository.findAll(page500).getContent().stream()
                 .filter(l -> (l.getCollateralId() != null && collateralIds.contains(l.getCollateralId()))
                         || (l.getLoanAccountId() != null && facilityIds.contains(l.getLoanAccountId()))
                         || (l.getFacilityId() != null && facilityIds.contains(l.getFacilityId())))
@@ -714,7 +733,7 @@ public class CimsService {
                 .collect(java.util.stream.Collectors.toSet());
 
         Set<String> linkedPolicyIds = resolveLinkedPolicyIdsForCollaterals(collateralIds);
-        List<InsurancePolicy> policies = insurancePolicyRepository.findAll().stream()
+        List<InsurancePolicy> policies = insurancePolicyRepository.findAll(page500).getContent().stream()
                 .filter(p -> (p.getId() != null && linkedPolicyIds.contains(p.getId()))
                         || (p.getCollateralId() != null && collateralIds.contains(p.getCollateralId()))
                         || (p.getCustomerId() != null && customerIds.contains(p.getCustomerId())))
@@ -727,7 +746,7 @@ public class CimsService {
         Set<String> policyNumbers = policies.stream().map(InsurancePolicy::getPolicyNumber).filter(Objects::nonNull)
                 .collect(java.util.stream.Collectors.toSet());
 
-        List<PolicyEndorsement> endorsements = policyEndorsementRepository.findAll().stream()
+        List<PolicyEndorsement> endorsements = policyEndorsementRepository.findAll(page500).getContent().stream()
                 .filter(e -> e.getPolicyId() == null || policyIds.contains(e.getPolicyId()))
                 .toList();
 
@@ -737,7 +756,7 @@ public class CimsService {
                         || customerIds.contains(d.getEntityId()) || policyIds.contains(d.getEntityId()))))
                 .toList();
 
-        List<CimsException> exceptions = cimsExceptionRepository.findAll().stream()
+        List<CimsException> exceptions = cimsExceptionRepository.findAll(page500).getContent().stream()
                 .filter(e -> scope.allowsException(e, customerIds, collateralIds)
                         || isAssignedToActor(e, currentUser.getId(), currentUser.getUsername()))
                 .toList();
@@ -751,15 +770,14 @@ public class CimsService {
                 .collect(java.util.stream.Collectors.toSet());
 
         Map<String, Object> state = new HashMap<>();
-        state.put("customers", customers.size() > 500 ? customers.subList(0, 500) : customers);
-        List<LoanAccount> cappedFacilities = facilities.size() > 500 ? facilities.subList(0, 500) : facilities;
-        state.put("facilities", cappedFacilities);
-        state.put("loans", cappedFacilities);
-        state.put("collaterals", collaterals.size() > 500 ? collaterals.subList(0, 500) : collaterals);
-        state.put("links", links.size() > 500 ? links.subList(0, 500) : links);
-        state.put("totalCustomersCount", (long) customers.size());
-        state.put("totalFacilitiesCount", (long) facilities.size());
-        state.put("totalCollateralsCount", (long) collaterals.size());
+        state.put("customers", customers);
+        state.put("facilities", facilities);
+        state.put("loans", facilities);
+        state.put("collaterals", collaterals);
+        state.put("links", links);
+        state.put("totalCustomersCount", customerPage.getTotalElements());
+        state.put("totalFacilitiesCount", facilityPage.getTotalElements());
+        state.put("totalCollateralsCount", collateralPage.getTotalElements());
         state.put("totalLinksCount", (long) links.size());
         state.put("policies", policies);
         state.put("endorsements", endorsements);
