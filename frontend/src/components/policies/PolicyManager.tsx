@@ -1772,7 +1772,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
               </div>
 
               {/* Action Buttons */}
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 {isMaker && (
                   <>
                     {(selectedPolicy.status === 'Draft' || selectedPolicy.status === 'Returned') && (
@@ -1793,7 +1793,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                       </button>
                     )}
 
-                    {(selectedPolicy.status === 'Active' || selectedPolicy.status === 'Pending Renewal') && (
+                    {['active', 'expiring', 'expired', 'lapsed', 'pending renewal', 'approved'].includes((selectedPolicy.status || '').trim().toLowerCase()) && (
                       <>
                         <button
                           onClick={() => {
@@ -2155,7 +2155,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                 <div className="space-y-4">
                   <div className="flex justify-between items-center">
                     <h4 className="font-bold text-[#101828]">Policy Endorsements & Schedule Adjustments</h4>
-                    {isMaker && selectedPolicy.status === 'Active' && (
+                    {isMaker && ['active', 'expiring', 'expired', 'lapsed', 'pending renewal', 'approved'].includes((selectedPolicy.status || '').trim().toLowerCase()) && (
                       <button
                         onClick={() => {
                           setEndorsementNo(`END-${Date.now()}`);
