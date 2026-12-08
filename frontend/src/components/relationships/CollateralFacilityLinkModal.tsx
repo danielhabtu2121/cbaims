@@ -1830,7 +1830,7 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
                                 : 'text-slate-600 dark:text-slate-400 hover:text-blue-600'
                               }`}
                           >
-                            ★ All Bank Facilities (Third-Party Pledge)
+                            ★ Branch Loans (Borrower &amp; Third-Party)
                           </button>
                         </div>
 
