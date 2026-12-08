@@ -1464,21 +1464,9 @@ export const ExceptionManager: React.FC<ExceptionManagerProps> = ({
                         </label>
                       </div>
                       {isOverride && (
-                        <div className="space-y-1.5 pt-1">
-                          <label className="block text-[11px] font-bold text-amber-900">
-                            Sanction Memo / Waiver Reference (Optional — defaults to your final justification below)
-                          </label>
-                          <input
-                            type="text"
-                            placeholder="e.g. Credit Committee Sanction Memo CC-2026-0914 (optional)"
-                            value={overrideReason}
-                            onChange={(e) => setOverrideReason(e.target.value)}
-                            className="w-full p-2 border border-amber-300 rounded text-xs bg-white focus:ring-1 focus:ring-amber-600 font-medium"
-                          />
-                          <p className="text-[10px] text-amber-800">
-                            Approving Checker: <strong>{currentUser.name} ({currentUser.role})</strong> will be permanently recorded in audit history.
-                          </p>
-                        </div>
+                        <p className="text-[10px] text-amber-800 pt-1">
+                          Approving Checker: <strong>{currentUser.name} ({currentUser.role})</strong> will be permanently recorded in audit history using your justification below.
+                        </p>
                       )}
                     </div>
                   )}

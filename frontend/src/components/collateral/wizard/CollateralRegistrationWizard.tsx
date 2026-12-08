@@ -668,16 +668,66 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
   const [submissionResult, setSubmissionResult] = useState<any>(null);
   const [errorMessage, setErrorMessage] = useState<string>('');
   const finalSubmitLockRef = useRef<boolean>(false);
+  const [searchedCustomers, setSearchedCustomers] = useState<Customer[]>([]);
+  const [searchedFacilities, setSearchedFacilities] = useState<LoanAccount[]>([]);
+
+  useEffect(() => {
+    const q = (borrowerSearchQuery || tpCustomerSearchQuery || '').trim();
+    if (q.length < 2) {
+      setSearchedCustomers([]);
+      return;
+    }
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      cimsApi.getPagedCustomers(0, 50, q)
+        .then((res) => { if (!cancelled) setSearchedCustomers(res?.content || []); })
+        .catch(() => {});
+    }, 250);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [borrowerSearchQuery, tpCustomerSearchQuery]);
+
+  useEffect(() => {
+    const q = facilitySearchQuery.trim();
+    if (q.length < 2) {
+      setSearchedFacilities([]);
+      return;
+    }
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      cimsApi.getPagedFacilities(0, 50, q)
+        .then((res) => { if (!cancelled) setSearchedFacilities(res?.content || []); })
+        .catch(() => {});
+    }, 250);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [facilitySearchQuery]);
+
+  const mergedCustomers = useMemo(() => {
+    const map = new Map<string, Customer>();
+    [...customers, ...searchedCustomers].forEach((c) => {
+      const k = c.id || c.cif;
+      if (k && !map.has(k)) map.set(k, c);
+    });
+    return Array.from(map.values());
+  }, [customers, searchedCustomers]);
+
+  const mergedFacilities = useMemo(() => {
+    const map = new Map<string, LoanAccount>();
+    [...facilities, ...searchedFacilities].forEach((f) => {
+      const k = f.id || f.loanReference;
+      if (k && !map.has(k)) map.set(k, f);
+    });
+    return Array.from(map.values());
+  }, [facilities, searchedFacilities]);
 
   // Selected Borrower Object
   const selectedBorrower = useMemo(() => {
-    return customers.find((c: Customer) => c.id === selectedBorrowerId || c.cif === selectedBorrowerId);
-  }, [customers, selectedBorrowerId]);
+    return mergedCustomers.find((c: Customer) => c.id === selectedBorrowerId || c.cif === selectedBorrowerId);
+  }, [mergedCustomers, selectedBorrowerId]);
 
   // Selected Third-Party Owner Object (if existing customer)
   const selectedTpCustomer = useMemo(() => {
-    return customers.find((c: Customer) => c.id === tpSelectedCustomerId || c.cif === tpSelectedCustomerId);
-  }, [customers, tpSelectedCustomerId]);
+    return mergedCustomers.find((c: Customer) => c.id === tpSelectedCustomerId || c.cif === tpSelectedCustomerId);
+  }, [mergedCustomers, tpSelectedCustomerId]);
 
   // Subtype catalog based on chosen Category
   const availableSubtypes = useMemo(() => {
@@ -928,7 +978,7 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
   // Filter CBS loans for borrower
   const eligibleLoans = useMemo(() => {
     if (!selectedBorrowerId) return [];
-    return facilities.filter((l: LoanAccount) => {
+    return mergedFacilities.filter((l: LoanAccount) => {
       const matchCust =
         l.customerId === selectedBorrowerId ||
         (selectedBorrower && l.customerId === selectedBorrower.cif) ||
@@ -941,7 +991,7 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
         (l.facilityType && l.facilityType.toLowerCase().includes(q))
       );
     });
-  }, [facilities, selectedBorrowerId, selectedBorrower, facilitySearchQuery]);
+  }, [mergedFacilities, selectedBorrowerId, selectedBorrower, facilitySearchQuery]);
 
   // Total allocated security amount
   const totalAllocated = useMemo(() => {
@@ -1764,7 +1814,7 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                   className="w-full p-2 border border-slate-300 rounded bg-white font-medium"
                 >
                   <option value="">-- Choose Borrower from CBS --</option>
-                  {customers
+                  {mergedCustomers
                     .filter((c) => {
                       if (!borrowerSearchQuery) return true;
                       const q = borrowerSearchQuery.toLowerCase();
@@ -1952,7 +2002,7 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                         className="w-full p-2 border border-slate-300 rounded"
                       >
                         <option value="">-- Choose Third-Party Owner from CBS --</option>
-                        {customers
+                        {mergedCustomers
                           .filter((c) => {
                             if (!tpCustomerSearchQuery) return true;
                             const q = tpCustomerSearchQuery.toLowerCase();

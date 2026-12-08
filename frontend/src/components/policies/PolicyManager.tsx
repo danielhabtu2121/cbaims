@@ -519,16 +519,63 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
   const isMaker = !isReadOnlyUser(currentUser) && (isOriginalDraftPolicyCreator || canMutate(currentUser, 'canCreate'));
   const coverageThreshold = Number(systemParameters.find((p) => p.paramKey === 'min_coverage_adequacy_pct')?.paramValue ?? 100);
   const nonDraftPolicies = useMemo(() => policies.filter((p) => isNonDraftRecord(p)), [policies]);
+  const [searchedCustomers, setSearchedCustomers] = useState<Customer[]>([]);
+  const [searchedCollaterals, setSearchedCollaterals] = useState<Collateral[]>([]);
+
+  useEffect(() => {
+    const q = customerSearchQuery.trim();
+    if (q.length < 2) {
+      setSearchedCustomers([]);
+      return;
+    }
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      cimsApi.getPagedCustomers(0, 50, q)
+        .then((res) => { if (!cancelled) setSearchedCustomers(res?.content || []); })
+        .catch(() => {});
+    }, 250);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [customerSearchQuery]);
+
+  useEffect(() => {
+    const q = collateralSearchQuery.trim();
+    if (q.length < 2) {
+      setSearchedCollaterals([]);
+      return;
+    }
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      cimsApi.getPagedCollaterals(0, 50, q)
+        .then((res) => { if (!cancelled) setSearchedCollaterals(res?.content || []); })
+        .catch(() => {});
+    }, 250);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [collateralSearchQuery]);
+
+  const mergedCustomers = useMemo(() => {
+    const map = new Map<string, Customer>();
+    [...customers, ...searchedCustomers].forEach((c) => {
+      const k = c.id || c.cif;
+      if (k && !map.has(k)) map.set(k, c);
+    });
+    return Array.from(map.values());
+  }, [customers, searchedCustomers]);
+
   const approvedEligibleCollaterals = useMemo(() => {
     const base = eligibleCollateralsFromApi !== null ? eligibleCollateralsFromApi : collaterals;
-    return base.filter((c) => isApprovedRecord(c) && c.status !== 'Released');
-  }, [eligibleCollateralsFromApi, collaterals]);
+    const map = new Map<string, Collateral>();
+    [...base, ...searchedCollaterals].forEach((c) => {
+      const k = c.id || c.code;
+      if (k && !map.has(k)) map.set(k, c);
+    });
+    return Array.from(map.values()).filter((c) => isApprovedRecord(c) && c.status !== 'Released');
+  }, [eligibleCollateralsFromApi, collaterals, searchedCollaterals]);
 
-  const selectedCustomer = customers.find(
+  const selectedCustomer = mergedCustomers.find(
     (cu) => (cu.id && cu.id === wizardCustomerId) || (cu.cif && cu.cif === wizardCustomerId)
   );
 
-  const filteredCustomers = customers.filter((c) => {
+  const filteredCustomers = mergedCustomers.filter((c) => {
     if (!customerSearchQuery.trim()) return true;
     const q = customerSearchQuery.toLowerCase();
     return (
@@ -539,10 +586,11 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
     );
   });
 
-  const wizardCol = collaterals.find((c) => c.id === wizardColId || c.code === wizardColId);
+  const wizardCol = approvedEligibleCollaterals.find((c) => c.id === wizardColId || c.code === wizardColId)
+    || collaterals.find((c) => c.id === wizardColId || c.code === wizardColId);
 
   const derivedCustomer = wizardCol
-    ? customers.find(
+    ? mergedCustomers.find(
       (cu) => (cu.id && cu.id === wizardCol.customerId) || (cu.cif && cu.cif === wizardCol.customerId)
     )
     : selectedCustomer;
