@@ -24,6 +24,9 @@ public class SessionManagementService {
     @Autowired private CimsService cimsService;
     @Autowired private ConfigurationService configurationService;
 
+    private static final long TOUCH_DEBOUNCE_MS = 30_000L;
+    private final java.util.concurrent.ConcurrentHashMap<String, Long> lastTouchEpochMs = new java.util.concurrent.ConcurrentHashMap<>();
+
     @Transactional
     public UserSession createSession(User user, String clientIp, String userAgent, int timeoutMinutes) {
         String sessionId = "cims-sess-" + UUID.randomUUID().toString().replace("-", "");
@@ -83,7 +86,14 @@ public class SessionManagementService {
             return null;
         }
 
-        // Slide the active session idle window
+        // Slide the active session idle window (debounced to avoid DB row-lock contention on concurrent requests)
+        long nowMs = System.currentTimeMillis();
+        Long lastTouch = lastTouchEpochMs.get(sessionId);
+        if (lastTouch != null && (nowMs - lastTouch) < TOUCH_DEBOUNCE_MS
+                && session.getExpiresAt() != null && session.getExpiresAt().isAfter(now.plusMinutes(1))) {
+            return session;
+        }
+        lastTouchEpochMs.put(sessionId, nowMs);
         session.setLastActivityAt(now);
         session.setExpiresAt(now.plusMinutes(session.getIdleTimeoutMinutes()));
         return userSessionRepository.save(session);

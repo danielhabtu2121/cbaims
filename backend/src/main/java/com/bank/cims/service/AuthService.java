@@ -61,7 +61,6 @@ public class AuthService {
         }
     }
 
-    @Transactional(noRollbackFor = {IllegalArgumentException.class, IllegalStateException.class})
     public Map<String, Object> authenticate(String identifier, String suppliedPassword, String clientIp, String userAgent) {
         if (identifier == null || identifier.isBlank() || suppliedPassword == null || suppliedPassword.isBlank()) {
             throw new IllegalArgumentException("Username/email and password are required.");

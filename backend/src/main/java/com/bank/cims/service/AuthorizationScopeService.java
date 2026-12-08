@@ -170,9 +170,15 @@ public class AuthorizationScopeService {
             if (e.getEntityId() != null && ((visibleCustomerIds != null && visibleCustomerIds.contains(e.getEntityId()))
                     || (visibleCollateralIds != null && visibleCollateralIds.contains(e.getEntityId())))) return true;
             if (!segmentAllowed(e.getBusinessSegment())) return false;
-            if (!allowedBranches.isEmpty() && !branchAllowed(e.getBranch())) return false;
-            if (!allowedDistricts.isEmpty() && !districtAllowed(e.getDistrict())) return false;
-            return e.getBusinessSegment() == null && e.getBranch() == null && e.getDistrict() == null;
+            if (!allowedBranches.isEmpty()) {
+                if (isBlank(e.getBranch()) || !branchAllowed(e.getBranch())) return false;
+            }
+            if (!allowedDistricts.isEmpty()) {
+                boolean districtOk = !isBlank(e.getDistrict()) && districtAllowed(e.getDistrict());
+                boolean branchOk = !isBlank(e.getBranch()) && !allowedBranches.isEmpty() && branchAllowed(e.getBranch());
+                if (!districtOk && !branchOk) return false;
+            }
+            return !isBlank(e.getBranch()) || !isBlank(e.getDistrict()) || !isBlank(e.getBusinessSegment());
         }
     }
 

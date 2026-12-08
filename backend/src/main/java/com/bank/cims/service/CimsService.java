@@ -812,7 +812,7 @@ public class CimsService {
                 : List.of(safeUserView(currentUser)));
         state.put("rolePermissions", rolePermissionRepository.findAll());
         state.put("workflowTasks", tasks);
-        state.put("approvalHistories", approvalHistoryRepository.findAll().stream()
+        state.put("approvalHistories", approvalHistoryRepository.findAll(org.springframework.data.domain.PageRequest.of(0, 500)).getContent().stream()
                 .filter(h -> taskIds.contains(h.getWorkflowTaskId()))
                 .toList());
         state.put("delegations", delegationRepository.findAll().stream()
