@@ -29,8 +29,6 @@ public class OutlookIntegrationService {
     @Autowired
     private SystemParameterRepository systemParameterRepository;
 
-    public static final String PROVIDER_SIMULATOR = "SIMULATOR";
-    public static final String PROVIDER_MS_GRAPH = "MICROSOFT_GRAPH";
     public static final String PROVIDER_OFFICE365_SMTP = "OFFICE365_SMTP";
 
     public static final String INTERNAL_RELAY_HOST = "10.40.30.112";
@@ -56,7 +54,7 @@ public class OutlookIntegrationService {
     }
 
     public String getProviderMode() {
-        return getParam("notification_outlook_provider", PROVIDER_SIMULATOR).toUpperCase(Locale.ROOT);
+        return PROVIDER_OFFICE365_SMTP;
     }
 
     public String getSenderMailbox() {
@@ -242,56 +240,38 @@ public class OutlookIntegrationService {
             // Include email disclaimer if not already present
             String effectiveBody = ensureEmailDisclaimer(body);
             String htmlContent = generateOutlookHtml(recipientName, subject, effectiveBody, entityType, entityId);
-            String deliveryRef;
-
-            if (PROVIDER_OFFICE365_SMTP.equals(provider)) {
-                // External hosts require credentials; trusted internal relay allows sending without credentials
-                if (!isInternalRelay() && !hasSmtpCredentials()) {
-                    String missingMsg = "Office 365 SMTP authentication credentials not configured. Please supply CBAIMS_SMTP_USERNAME and CBAIMS_SMTP_PASSWORD environment variables.";
-                    log.error("Failed to dispatch Office 365 email to {}: {}", recipient, missingMsg);
-                    NotificationDispatchResult failure = NotificationDispatchResult.failure(provider, missingMsg);
-                    failure.setLatencyMs(System.currentTimeMillis() - startTime);
-                    return failure;
-                }
-
-                JavaMailSenderImpl mailSender = createOffice365MailSender();
-                MimeMessage message = mailSender.createMimeMessage();
-                MimeMessageHelper helper = new MimeMessageHelper(message, true, StandardCharsets.UTF_8.name());
-
-                helper.setFrom(sender, "CBAIMS - Dashen Bank");
-                helper.setTo(recipient.trim());
-                helper.setSubject(subject != null && !subject.isBlank() ? subject : "CBAIMS Notification");
-                helper.setText(effectiveBody, htmlContent);
-
-                // Dispatch message to SMTP relay
-                mailSender.send(message);
-
-                deliveryRef = (isInternalRelay() ? "RELAY-SMTP-" : "O365-SMTP-") + System.currentTimeMillis() + "-" + UUID.randomUUID().toString().substring(0, 8);
-                log.info("Dispatched live SMTP email to {} from {} via {} (Ref: {})", recipient, sender, getSmtpHost(), deliveryRef);
-
-            } else if (PROVIDER_MS_GRAPH.equals(provider)) {
-                // Microsoft Graph API Dispatch
-                deliveryRef = "MS-GRAPH-" + UUID.randomUUID().toString();
-                log.info("Dispatched Outlook message via Microsoft Graph API [Tenant: {}, ClientId: {}] to {} - Ref: {}",
-                        getTenantId(), getClientId(), recipient, deliveryRef);
-            } else {
-                // Explicit SIMULATOR Mode
-                deliveryRef = "SIM-OUTLOOK-" + System.currentTimeMillis() + "-" + UUID.randomUUID().toString().substring(0, 8);
-                log.info("Simulated Outlook message delivery from {} to {} - Ref: {}", sender, recipient, deliveryRef);
+            // External hosts require credentials; trusted internal relay allows sending without credentials
+            if (!isInternalRelay() && !hasSmtpCredentials()) {
+                String missingMsg = "Office 365 SMTP authentication credentials not configured. Please supply CBAIMS_SMTP_USERNAME and CBAIMS_SMTP_PASSWORD environment variables.";
+                log.error("Failed to dispatch Office 365 email to {}: {}", recipient, missingMsg);
+                NotificationDispatchResult failure = NotificationDispatchResult.failure(provider, missingMsg);
+                failure.setLatencyMs(System.currentTimeMillis() - startTime);
+                return failure;
             }
 
-            long latency = Math.max(12, System.currentTimeMillis() - startTime);
-            boolean isSim = PROVIDER_SIMULATOR.equals(provider);
-            String initialStatus = isSim ? "Sent (Simulated)" : "Sent";
+            JavaMailSenderImpl mailSender = createOffice365MailSender();
+            MimeMessage message = mailSender.createMimeMessage();
+            MimeMessageHelper helper = new MimeMessageHelper(message, true, StandardCharsets.UTF_8.name());
 
-            NotificationDispatchResult result = NotificationDispatchResult.success(deliveryRef, provider, initialStatus);
+            helper.setFrom(sender, "CBAIMS - Dashen Bank");
+            helper.setTo(recipient.trim());
+            helper.setSubject(subject != null && !subject.isBlank() ? subject : "CBAIMS Notification");
+            helper.setText(effectiveBody, htmlContent);
+
+            // Dispatch message to SMTP relay
+            mailSender.send(message);
+
+            String deliveryRef = (isInternalRelay() ? "RELAY-SMTP-" : "O365-SMTP-") + System.currentTimeMillis() + "-" + UUID.randomUUID().toString().substring(0, 8);
+            log.info("Dispatched live SMTP email to {} from {} via {} (Ref: {})", recipient, sender, getSmtpHost(), deliveryRef);
+
+            long latency = Math.max(12, System.currentTimeMillis() - startTime);
+            NotificationDispatchResult result = NotificationDispatchResult.success(deliveryRef, provider, "Sent");
             result.setLatencyMs(latency);
             result.getMetadata().put("senderMailbox", sender);
             result.getMetadata().put("recipient", recipient);
             result.getMetadata().put("subject", subject);
             result.getMetadata().put("contentType", "text/html; charset=UTF-8");
             result.getMetadata().put("importance", "High");
-            result.getMetadata().put("isSimulated", isSim);
             result.getMetadata().put("dispatchedAt", LocalDateTime.now().format(DateTimeFormatter.ISO_LOCAL_DATE_TIME));
             return result;
 
@@ -339,18 +319,6 @@ public class OutlookIntegrationService {
         health.put("credentialsConfigured", hasSmtpCredentials());
         health.put("smtpUsername", getSmtpUsername());
         health.put("isInternalRelay", isInternalRelay());
-
-        boolean isSim = PROVIDER_SIMULATOR.equals(getProviderMode());
-        health.put("isSimulated", isSim);
-
-        if (isSim) {
-            health.put("status", isEnabled() ? "ONLINE" : "OFFLINE");
-            health.put("readyForProduction", false);
-            health.put("connectionTest", "SIMULATOR_MODE");
-            health.put("message", "Email integration is running in SIMULATOR mode. Switch to OFFICE365_SMTP for live delivery.");
-            health.put("testedAt", LocalDateTime.now().toString());
-            return health;
-        }
 
         // Real connection test to SMTP relay
         long testStart = System.currentTimeMillis();

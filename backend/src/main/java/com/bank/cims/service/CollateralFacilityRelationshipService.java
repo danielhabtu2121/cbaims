@@ -401,9 +401,14 @@ public class CollateralFacilityRelationshipService {
             activeLinksForCol.addAll(loanCollateralLinkRepository.findByCollateralId(col.getCode()));
         }
 
-        double currentAlloc = activeLinksForCol.stream()
-                .filter(l -> l.isCapacityConsuming() || "Active".equalsIgnoreCase(l.getStatus()) || "Pending Approval".equalsIgnoreCase(l.getStatus()))
-                .mapToDouble(LoanCollateralLink::getAllocatedAmount).sum();
+        double currentAlloc = 0.0;
+        Set<String> seenColAllocIds = new HashSet<>();
+        for (LoanCollateralLink l : activeLinksForCol) {
+            if (l.getId() != null && !seenColAllocIds.add(l.getId())) continue;
+            if (l.isCapacityConsuming() || "Active".equalsIgnoreCase(l.getStatus()) || "Pending Approval".equalsIgnoreCase(l.getStatus())) {
+                currentAlloc += l.getAllocatedAmount();
+            }
+        }
         double availableCapacity = Math.max(0, nsv - currentAlloc);
 
         Map<String, LoanCollateralLink> linkedFacilityMap = new HashMap<>();
@@ -439,10 +444,9 @@ public class CollateralFacilityRelationshipService {
         if (targetCustIds != null && !targetCustIds.isEmpty()) {
             candidateSourceFacilities = loanAccountRepository.findByCustomerIdIn(targetCustIds);
         } else {
-            String segFilter = (effScope != null && !effScope.isBankWide()) ? effScope.effectiveSegment : null;
-            String btFilter = (effScope != null) ? effScope.effectiveBankingType : null;
+            CandidateQueryFilter qf = buildCandidateQueryFilter(effScope);
             candidateSourceFacilities = loanAccountRepository.findPaged(
-                    null, segFilter, btFilter, false, List.of("__NONE__"), org.springframework.data.domain.PageRequest.of(0, 200)
+                    null, qf.segFilter, qf.btFilter, qf.applyBranchFilter, qf.branchFilter, org.springframework.data.domain.PageRequest.of(0, 200)
             ).getContent();
         }
 
@@ -476,13 +480,9 @@ public class CollateralFacilityRelationshipService {
                 continue;
             }
 
-            // User scope check
-            if (effScope != null && !effScope.isBankWide()) {
-                try {
-                    dashboardService.checkLeafEntityAccess(effScope, f.getBranch(), f.getSegment());
-                } catch (Exception ex) {
-                    continue; // Skip out-of-scope facility
-                }
+            // User scope check (enforces branch, district, segment, and fail-closed empty allowedBranches)
+            if (!isCandidateInUserScope(effScope, f.getBranch(), f.getSegment())) {
+                continue; // Skip out-of-scope facility
             }
 
             FacilityCandidateDto dto = new FacilityCandidateDto();
@@ -652,11 +652,10 @@ public class CollateralFacilityRelationshipService {
                 candidateColMap.put(c.getId(), c);
             }
         }
-        if (candidateColMap.size() < 100) {
-            String segFilter = (effScope != null && !effScope.isBankWide()) ? effScope.effectiveSegment : null;
-            String btFilter = (effScope != null) ? effScope.effectiveBankingType : null;
+        if (candidateColMap.size() < 200) {
+            CandidateQueryFilter qf = buildCandidateQueryFilter(effScope);
             for (Collateral c : collateralRepository.findPaged(
-                    null, segFilter, btFilter, null, false, List.of("__NONE__"), org.springframework.data.domain.PageRequest.of(0, 100)
+                    null, qf.segFilter, qf.btFilter, null, qf.applyBranchFilter, qf.branchFilter, false, true, org.springframework.data.domain.PageRequest.of(0, 200)
             ).getContent()) {
                 candidateColMap.putIfAbsent(c.getId(), c);
             }
@@ -743,18 +742,27 @@ public class CollateralFacilityRelationshipService {
                 existingLink = activeLinksByColId.get(cCodeLower);
             }
 
-            // Linked facilities tracking
+            // Linked facilities tracking & live capacity calculation
             List<String> linkedFacCodes = new ArrayList<>();
             List<LoanCollateralLink> cLinks = new ArrayList<>(loanCollateralLinkRepository.findByCollateralId(c.getId()));
             if (c.getCode() != null && !c.getCode().equalsIgnoreCase(c.getId())) {
                 cLinks.addAll(loanCollateralLinkRepository.findByCollateralId(c.getCode()));
             }
+            double liveAllocated = 0.0;
+            Set<String> seenLinkIds = new HashSet<>();
             for (LoanCollateralLink cl : cLinks) {
-                if ("Active".equalsIgnoreCase(cl.getStatus()) || "Pending Approval".equalsIgnoreCase(cl.getStatus())) {
+                if (cl.getId() != null && !seenLinkIds.add(cl.getId())) continue;
+                if ("Active".equalsIgnoreCase(cl.getStatus()) || "Pending Approval".equalsIgnoreCase(cl.getStatus()) || cl.isCapacityConsuming()) {
+                    liveAllocated += cl.getAllocatedAmount();
                     String ref = cl.getCbsFacilityRef() != null ? cl.getCbsFacilityRef() : (cl.getLoanAccountId() != null ? cl.getLoanAccountId() : cl.getFacilityId());
                     if (ref != null && !linkedFacCodes.contains(ref)) linkedFacCodes.add(ref);
                 }
             }
+            currentAlloc = cLinks.isEmpty() ? c.getCurrentAllocation() : liveAllocated;
+            remainingCap = Math.max(0, nsv - currentAlloc);
+            dto.setCurrentAllocation(currentAlloc);
+            dto.setAvailableCapacity(remainingCap);
+            dto.setUtilizationPct(nsv > 0 ? (currentAlloc / nsv) * 100.0 : 0.0);
             dto.setLinkedFacilityCount(linkedFacCodes.size());
             dto.setLinkedFacilityCodes(linkedFacCodes);
 
@@ -769,7 +777,14 @@ public class CollateralFacilityRelationshipService {
             }
 
             // 2. Check Status
-            if (!"Active".equalsIgnoreCase(c.getStatus()) && !"Approved".equalsIgnoreCase(c.getStatus())) {
+            String colStatus = c.getStatus() != null ? c.getStatus().trim() : "";
+            boolean isAllowedStatus = colStatus.isEmpty()
+                    || "Active".equalsIgnoreCase(colStatus)
+                    || "Approved".equalsIgnoreCase(colStatus)
+                    || "Verified".equalsIgnoreCase(colStatus)
+                    || "Registered".equalsIgnoreCase(colStatus)
+                    || "Partially Allocated".equalsIgnoreCase(colStatus);
+            if (!isAllowedStatus) {
                 dto.setEligible(false);
                 dto.setCandidateStatus("INELIGIBLE_STATUS");
                 dto.setIneligibilityReason("Collateral is not in Active status (" + c.getStatus() + ").");
@@ -777,17 +792,9 @@ public class CollateralFacilityRelationshipService {
                 continue;
             }
 
-            // 3. User Scope Check
-            if (effScope != null && !effScope.isBankWide()) {
-                try {
-                    dashboardService.checkLeafEntityAccess(effScope, c.getBranch(), c.getOwningSegment());
-                } catch (IllegalArgumentException e) {
-                    dto.setEligible(false);
-                    dto.setCandidateStatus("INELIGIBLE_STATUS");
-                    dto.setIneligibilityReason("Collateral asset is outside your authorized portfolio scope.");
-                    candidates.add(dto);
-                    continue;
-                }
+            // 3. User Scope Check (enforces branch, district, segment, and fail-closed empty allowedBranches)
+            if (!isCandidateInUserScope(effScope, c.getBranch(), c.getOwningSegment())) {
+                continue;
             }
 
             // 4. Ownership & Third-Party Rules (Relationship-specific determination)
@@ -849,6 +856,121 @@ public class CollateralFacilityRelationshipService {
         });
 
         return candidates;
+    }
+
+    private static final class CandidateQueryFilter {
+        final String segFilter;
+        final String btFilter;
+        final boolean applyBranchFilter;
+        final List<String> branchFilter;
+
+        CandidateQueryFilter(String segFilter, String btFilter, boolean applyBranchFilter, List<String> branchFilter) {
+            this.segFilter = segFilter;
+            this.btFilter = btFilter;
+            this.applyBranchFilter = applyBranchFilter;
+            this.branchFilter = branchFilter;
+        }
+    }
+
+    /**
+     * Derives SQL branch, segment, and banking-type candidate filters strictly from the resolved user scope.
+     * Never falls back to unrestricted access when a restricted user has an empty/null allowedBranches list.
+     */
+    private CandidateQueryFilter buildCandidateQueryFilter(DashboardService.ResolvedScope effScope) {
+        if (effScope == null) {
+            return new CandidateQueryFilter(null, null, false, List.of("__NONE__"));
+        }
+        String btFilter = effScope.effectiveBankingType;
+        if (effScope.isBankWide()) {
+            return new CandidateQueryFilter(effScope.effectiveSegment, btFilter, false, List.of("__NONE__"));
+        }
+        String segFilter = null;
+        if (effScope.lockedSegment && effScope.effectiveSegment != null && !effScope.effectiveSegment.isBlank()
+                && (effScope.allowedSegments == null || effScope.allowedSegments.size() <= 1)) {
+            segFilter = effScope.effectiveSegment;
+        }
+
+        if (effScope.lockedBranch || effScope.lockedDistrict) {
+            Set<String> branchSet = new LinkedHashSet<>();
+            if (effScope.allowedBranches != null) {
+                for (String b : effScope.allowedBranches) {
+                    if (b != null && !b.isBlank()) {
+                        branchSet.add(b.trim().toUpperCase(Locale.ROOT));
+                    }
+                }
+            }
+            if (effScope.lockedBranch && effScope.effectiveBranch != null && !effScope.effectiveBranch.isBlank()) {
+                branchSet.add(effScope.effectiveBranch.trim().toUpperCase(Locale.ROOT));
+            }
+            if (!branchSet.isEmpty()) {
+                return new CandidateQueryFilter(segFilter, btFilter, true, new ArrayList<>(branchSet));
+            }
+            // District-locked scope without populated allowedBranches still enforces district via checkLeafEntityAccess per row
+            if (effScope.lockedDistrict && effScope.effectiveDistrict != null && !effScope.effectiveDistrict.isBlank()) {
+                return new CandidateQueryFilter(segFilter, btFilter, false, List.of("__NONE__"));
+            }
+            return new CandidateQueryFilter(segFilter, btFilter, true, List.of("__NONE__"));
+        }
+
+        if (effScope.lockedSegment) {
+            if (effScope.effectiveSegment == null && (effScope.allowedSegments == null || effScope.allowedSegments.isEmpty())) {
+                return new CandidateQueryFilter(null, btFilter, true, List.of("__NONE__"));
+            }
+            return new CandidateQueryFilter(segFilter, btFilter, false, List.of("__NONE__"));
+        }
+
+        // Custom non-bank-wide scope with no segment/district lock: require explicit allowedBranches
+        if (effScope.allowedBranches != null && !effScope.allowedBranches.isEmpty()) {
+            List<String> branches = effScope.allowedBranches.stream()
+                    .filter(b -> b != null && !b.isBlank())
+                    .map(b -> b.trim().toUpperCase(Locale.ROOT))
+                    .distinct()
+                    .collect(Collectors.toList());
+            if (!branches.isEmpty()) {
+                return new CandidateQueryFilter(segFilter, btFilter, true, branches);
+            }
+        }
+        return new CandidateQueryFilter(segFilter, btFilter, true, List.of("__NONE__"));
+    }
+
+    /**
+     * Authorizes each candidate facility/collateral via DashboardService.checkLeafEntityAccess
+     * while failing closed if a non-bank-wide user lacks an explicit branch, district, or segment scope.
+     */
+    private boolean isCandidateInUserScope(DashboardService.ResolvedScope effScope, String branch, String segment) {
+        if (effScope == null || effScope.isBankWide()) {
+            return true;
+        }
+        boolean hasAllowedBranches = effScope.allowedBranches != null
+                && effScope.allowedBranches.stream().anyMatch(b -> b != null && !b.isBlank());
+        boolean hasExplicitDistrict = effScope.lockedDistrict
+                && effScope.effectiveDistrict != null && !effScope.effectiveDistrict.isBlank();
+        boolean hasExplicitSegment = effScope.lockedSegment
+                && ((effScope.effectiveSegment != null && !effScope.effectiveSegment.isBlank())
+                    || (effScope.allowedSegments != null && !effScope.allowedSegments.isEmpty()));
+        if (!hasAllowedBranches && !hasExplicitDistrict && !hasExplicitSegment) {
+            return false;
+        }
+        if (effScope.lockedBranch && !hasAllowedBranches
+                && (effScope.effectiveBranch == null || effScope.effectiveBranch.isBlank())) {
+            return false;
+        }
+        try {
+            if (dashboardService != null) {
+                dashboardService.checkLeafEntityAccess(effScope, branch, segment);
+            }
+        } catch (Exception ex) {
+            return false;
+        }
+        // Fail closed for branch-only restricted users if branch list was empty or excluded the record
+        if (!effScope.lockedDistrict && !effScope.lockedSegment) {
+            if (branch == null || branch.isBlank() || !hasAllowedBranches) {
+                return false;
+            }
+            String bTrim = branch.trim();
+            return effScope.allowedBranches.stream().anyMatch(b -> b != null && b.trim().equalsIgnoreCase(bTrim));
+        }
+        return true;
     }
 
     public static class CollateralOwnershipInfo {

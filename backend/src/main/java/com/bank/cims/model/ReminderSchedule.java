@@ -44,6 +44,21 @@ public class ReminderSchedule {
     @Column(name = "recipient_roles_json")
     private String recipientRolesJson = "[\"CRO\",\"BRO\",\"SRM\",\"BRM\"]";
 
+    @Column(name = "offset_unit", length = 20)
+    private String offsetUnit = "DAYS";
+
+    @Column(name = "schedule_version")
+    private int scheduleVersion = 1;
+
+    @Column(name = "timezone", length = 64)
+    private String timezone = "Africa/Addis_Ababa";
+
+    @Column(name = "expiry_reference_time", length = 16)
+    private String expiryReferenceTime = "17:00";
+
+    @Column(name = "escalation_stage", length = 64)
+    private String escalationStage;
+
     private boolean active = true;
 
     public ReminderSchedule() {}
@@ -85,4 +100,20 @@ public class ReminderSchedule {
     public void setRecipientRolesJson(String recipientRolesJson) { this.recipientRolesJson = recipientRolesJson; }
     public boolean isActive() { return active; }
     public void setActive(boolean active) { this.active = active; }
+
+    public String getOffsetUnit() { return offsetUnit != null && !offsetUnit.isBlank() ? offsetUnit : "DAYS"; }
+    public void setOffsetUnit(String offsetUnit) { this.offsetUnit = (offsetUnit == null || offsetUnit.isBlank()) ? "DAYS" : offsetUnit.toUpperCase(java.util.Locale.ROOT); }
+    public int getScheduleVersion() { return scheduleVersion > 0 ? scheduleVersion : 1; }
+    public void setScheduleVersion(int scheduleVersion) { this.scheduleVersion = Math.max(1, scheduleVersion); }
+    public String getTimezone() { return timezone != null && !timezone.isBlank() ? timezone : "Africa/Addis_Ababa"; }
+    public void setTimezone(String timezone) { this.timezone = (timezone == null || timezone.isBlank()) ? "Africa/Addis_Ababa" : timezone; }
+    public String getExpiryReferenceTime() { return expiryReferenceTime != null && !expiryReferenceTime.isBlank() ? expiryReferenceTime : "17:00"; }
+    public void setExpiryReferenceTime(String expiryReferenceTime) { this.expiryReferenceTime = (expiryReferenceTime == null || expiryReferenceTime.isBlank()) ? "17:00" : expiryReferenceTime; }
+    public String getEscalationStage() { return escalationStage; }
+    public void setEscalationStage(String escalationStage) { this.escalationStage = escalationStage; }
+    public int getOffsetCount() { return offsetDays > 0 ? offsetDays : daysBeforeExpiry; }
+    public void setOffsetCount(int offsetCount) {
+        this.offsetDays = offsetCount;
+        this.daysBeforeExpiry = offsetCount;
+    }
 }

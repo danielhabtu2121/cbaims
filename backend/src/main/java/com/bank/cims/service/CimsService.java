@@ -136,6 +136,9 @@ public class CimsService {
     private ReminderConfigurationService reminderConfigurationService;
 
     @Autowired
+    private ReminderExecutionStateRepository reminderExecutionStateRepository;
+
+    @Autowired
     private ScheduledReportRepository scheduledReportRepository;
 
     @Autowired
@@ -873,14 +876,25 @@ public class CimsService {
                                           Set<String> policyIds, Set<String> policyNumbers, Set<String> facilityIds,
                                           Set<String> linkIds, Set<String> exceptionIds) {
         if (t == null) return false;
-        if (currentUser != null && t.getMakerId() != null) {
-            String tm = normalizeActorIdentity(t.getMakerId());
-            if (!tm.isEmpty() && (tm.equalsIgnoreCase(normalizeActorIdentity(currentUser.getUsername()))
-                    || tm.equalsIgnoreCase(normalizeActorIdentity(currentUser.getId())))) {
-                return true;
+        if (currentUser != null) {
+            String actorNorm = normalizeActorIdentity(currentUser.getUsername());
+            String actorIdNorm = normalizeActorIdentity(currentUser.getId());
+            if (t.getMakerId() != null) {
+                String tm = normalizeActorIdentity(t.getMakerId());
+                if (!tm.isEmpty() && (tm.equalsIgnoreCase(actorNorm) || tm.equalsIgnoreCase(actorIdNorm))) {
+                    return true;
+                }
+            }
+            if (t.getId() != null) {
+                boolean actedPreviously = approvalHistoryRepository.findByWorkflowTaskIdOrderByDecidedAtDesc(t.getId()).stream()
+                        .anyMatch(h -> {
+                            String hNorm = normalizeActorIdentity(h.getActorId());
+                            return !hNorm.isEmpty() && (hNorm.equals(actorNorm) || hNorm.equals(actorIdNorm));
+                        });
+                if (actedPreviously) return true;
             }
         }
-        if (t.getEntityId() == null || t.getEntityType() == null) return false;
+        if (t.getEntityId() == null) return true;
         String entityId = t.getEntityId();
         if (customerIds.contains(entityId) || collateralIds.contains(entityId) || collateralCodes.contains(entityId)
                 || policyIds.contains(entityId) || policyNumbers.contains(entityId)
@@ -888,7 +902,7 @@ public class CimsService {
                 || exceptionIds.contains(entityId)) {
             return true;
         }
-        return false;
+        return t.getEntityType() == null;
     }
 
     /**
@@ -1010,15 +1024,25 @@ public class CimsService {
                 }
             }
         }
+        String actorUserNorm = normalizeActorIdentity(actor.getUsername());
+        String actorIdNorm = normalizeActorIdentity(actor.getId());
+        Set<String> actedTaskIds = approvalHistoryRepository.findAll().stream()
+                .filter(h -> h.getWorkflowTaskId() != null && h.getActorId() != null && (
+                        normalizeActorIdentity(h.getActorId()).equalsIgnoreCase(actorUserNorm)
+                        || normalizeActorIdentity(h.getActorId()).equalsIgnoreCase(actorIdNorm)))
+                .map(ApprovalHistory::getWorkflowTaskId)
+                .collect(java.util.stream.Collectors.toSet());
+
         for (WorkflowTask t : allTasks) {
             if (!"ALL".equalsIgnoreCase(effectiveStatus) && !effectiveStatus.equalsIgnoreCase(t.getStatus())) {
                 continue;
             }
             boolean isOwnSubmission = t.getMakerId() != null && (
-                    normalizeActorIdentity(t.getMakerId()).equalsIgnoreCase(normalizeActorIdentity(actor.getUsername()))
-                    || normalizeActorIdentity(t.getMakerId()).equalsIgnoreCase(normalizeActorIdentity(actor.getId())));
+                    normalizeActorIdentity(t.getMakerId()).equalsIgnoreCase(actorUserNorm)
+                    || normalizeActorIdentity(t.getMakerId()).equalsIgnoreCase(actorIdNorm));
+            boolean actedPreviously = t.getId() != null && actedTaskIds.contains(t.getId());
 
-            if (isOwnSubmission) {
+            if (isOwnSubmission || actedPreviously) {
                 result.put(t.getId(), t);
                 continue;
             }
@@ -1028,16 +1052,9 @@ public class CimsService {
                         || roleHierarchyService.isAuthorizedToActOn(effectiveRole, t.getCandidateRole());
                 String makerBranch = t.getMakerId() != null ? userBranchByIdentity.get(normalizeActorIdentity(t.getMakerId())) : null;
                 boolean sameBranchAsMaker = makerBranch != null && scope.branchAllowed(makerBranch);
-                if (roleMatch && (!scope.isRestricted() || sameBranchAsMaker || isWorkflowTaskVisible(t, actor, customerIds, collateralIds, collateralCodes,
+                if (roleMatch && (!scope.isRestricted() || sameBranchAsMaker || t.getEntityId() == null || t.getEntityType() == null
+                        || isWorkflowTaskVisible(t, actor, customerIds, collateralIds, collateralCodes,
                         policyIds, policyNumbers, facilityIds, linkIds, exceptionIds))) {
-                    if ("Level 2 Review".equalsIgnoreCase(t.getCurrentStep())) {
-                        List<ApprovalHistory> histories = approvalHistoryRepository.findByWorkflowTaskIdOrderByDecidedAtDesc(t.getId());
-                        boolean alreadyApprovedLevel1 = histories.stream().anyMatch(h ->
-                                "Approved".equalsIgnoreCase(h.getDecision())
-                                && (normalizeActorIdentity(h.getActorId()).equalsIgnoreCase(normalizeActorIdentity(actor.getUsername()))
-                                    || normalizeActorIdentity(h.getActorId()).equalsIgnoreCase(normalizeActorIdentity(actor.getId()))));
-                        if (alreadyApprovedLevel1) continue;
-                    }
                     result.put(t.getId(), t);
                 }
             }
@@ -3265,7 +3282,7 @@ public class CimsService {
             return new AssignedTarget(targetRole, u.getId(), u.getFullName());
         }
 
-        // Preserves role-level assignment rather than fabricating a user (Requirement Â§12)
+        // Preserves role-level assignment rather than fabricating a user (Requirement §12)
         return new AssignedTarget(targetRole, null, null);
     }
 
@@ -3349,302 +3366,350 @@ public class CimsService {
     }
 
     // --- Dynamic Expiry Reminders Engine (SysAdmin schedules + business calendar) ---
-    public Map<String,Object> runPolicyExpiryReminders(){
-        int evaluated = 0, dispatched = 0, skippedByThrottle = 0;
-        LocalDate today = LocalDate.now();
-        List<InsurancePolicy> policies = insurancePolicyRepository.findAll().stream()
-                .filter(p -> p.getExpiryDate() != null && isEligibleReminderStatus(p.getStatus()) && !isTerminalPolicyStatus(p.getStatus()))
-                .toList();
+    public Map<String, Object> runPolicyExpiryReminders() {
+        return runPolicyExpiryRemindersAt(LocalDateTime.now());
+    }
+
+    public Map<String, Object> runPolicyExpiryRemindersAt(LocalDateTime nowOverride) {
+        LocalDateTime now = nowOverride != null ? nowOverride : LocalDateTime.now();
+        LocalDate today = now.toLocalDate();
+
         List<ReminderSchedule> configured = reminderConfigurationService.getAll().stream()
                 .filter(ReminderSchedule::isActive)
                 .toList();
-        int maxPerRecipient = configurationService.getMaxReminderNotificationsPerRecipientPerDay();
 
-        Map<String, List<String>> grouped = new LinkedHashMap<>();
+        List<InsurancePolicy> allPolicies = insurancePolicyRepository.findAll();
+
+        // Stop reminder tracking immediately for any terminal or resolved policy
+        for (InsurancePolicy policy : allPolicies) {
+            if (isTerminalPolicyStatus(policy.getStatus()) || isResolvedRenewalCase(policy)) {
+                stopPolicyReminderState(policy.getId(), policy.getStatus());
+            }
+        }
+
+        List<InsurancePolicy> policies = allPolicies.stream()
+                .filter(p -> p.getExpiryDate() != null
+                        && isEligibleReminderStatus(p.getStatus())
+                        && !isTerminalPolicyStatus(p.getStatus())
+                        && !isResolvedRenewalCase(p))
+                .toList();
+
+        if (configured.isEmpty()) {
+            return Map.of(
+                    "success", true,
+                    "evaluatedCount", policies.size(),
+                    "dispatchedCount", 0,
+                    "skippedByThrottle", 0,
+                    "scheduleCount", 0,
+                    "message", "No active reminder schedules configured."
+            );
+        }
+
+        int evaluated = 0, dispatched = 0, skippedByThrottle = 0;
+
+        int maxPerRecipient = configurationService.getMaxReminderNotificationsPerRecipientPerDay();
+        Map<String, List<DigestEntry>> grouped = new LinkedHashMap<>();
 
         for (InsurancePolicy policy : policies) {
-            String scheduleId = "POLICY_EXPIRY_EVALUATION";
-            String dedupeKey = "REMINDER_EVALUATION_" + policy.getId();
-            try {
-                LocalDate expiry = LocalDate.parse(policy.getExpiryDate().substring(0, 10));
-                evaluated++;
-                String colCode = collateralRepository.findById(policy.getCollateralId()).map(Collateral::getCode).orElse(policy.getCollateralId());
+            evaluated++;
+            Collateral col = policy.getCollateralId() != null
+                    ? collateralRepository.findById(policy.getCollateralId()).orElse(null)
+                    : null;
+            String colCode = col != null && col.getCode() != null ? col.getCode() : policy.getCollateralId();
+            String policyBranch = col != null ? col.getBranch() : null;
+            String policyDistrict = resolveDistrictForBranch(policyBranch);
+            String policySegment = col != null ? col.getOwningSegment() : null;
+            LocalDateTime earliestNextForPolicy = null;
 
-                long workingRemaining = businessCalendarService != null
-                        ? businessCalendarService.workingDaysUntil(today, expiry)
-                        : ChronoUnit.DAYS.between(today, expiry);
-                long calendarRemaining = ChronoUnit.DAYS.between(today, expiry);
+            for (ReminderSchedule schedule : configured) {
+                try {
+                    java.time.ZoneId zone = reminderConfigurationService.resolveZone(schedule);
+                    LocalDateTime nowInZone = now.atZone(java.time.ZoneId.systemDefault()).withZoneSameInstant(zone).toLocalDateTime();
+                    LocalDate localToday = nowInZone.toLocalDate();
+                    LocalDateTime expiryRef = reminderConfigurationService.resolveExpiryReference(policy.getExpiryDate(), schedule);
+                    if (expiryRef == null) continue;
+                    LocalDateTime firstTriggerAt = reminderConfigurationService.computeFirstTriggerAt(schedule, policy.getExpiryDate());
+                    if (firstTriggerAt == null) continue;
 
-                long workingOverdue = businessCalendarService != null
-                        ? businessCalendarService.calculateWorkingDaysBetween(expiry, today)
-                        : ChronoUnit.DAYS.between(expiry, today);
-                long calendarOverdue = ChronoUnit.DAYS.between(expiry, today);
+                    boolean recurring = reminderConfigurationService.isRecurringSchedule(schedule);
+                    boolean isMinuteOffset = "MINUTES".equalsIgnoreCase(schedule.getOffsetUnit());
+                    boolean isMinuteRecurrence = "MINUTES".equalsIgnoreCase(schedule.getRecurrenceUnit());
+                    boolean beforeExpiryBasis = schedule.getTriggerBasis() == null || !schedule.getTriggerBasis().toLowerCase(Locale.ROOT).contains("after");
 
-                // Find matching active configured reminder schedule
-                ReminderSchedule matched = null;
-                long triggerOffset = 0;
-                boolean isOverdue = false;
+                    ReminderExecutionState execState = reminderExecutionStateRepository
+                            .findByPolicyIdAndScheduleId(policy.getId(), schedule.getId())
+                            .orElse(null);
 
-                for (ReminderSchedule s : configured) {
-                    String basis = s.getTriggerBasis() != null ? s.getTriggerBasis() : "Before Expiry";
-                    String dayType = s.getDayType() != null ? s.getDayType() : "Working Day";
-                    int offset = s.getOffsetDays() > 0 ? s.getOffsetDays() : s.getDaysBeforeExpiry();
-                    String recurrence = s.getRecurrence() != null ? s.getRecurrence() : "One-time";
-                    String unit = s.getRecurrenceUnit() != null ? s.getRecurrenceUnit() : "DAYS";
-
-                    if ("MINUTES".equalsIgnoreCase(unit)) {
-                        // Testing recurrence schedule in minutes
-                        if ("Before Expiry".equalsIgnoreCase(basis)) {
-                            if (!expiry.isBefore(today)) {
-                                long days = "Working Day".equalsIgnoreCase(dayType) ? workingRemaining : calendarRemaining;
-                                if (offset <= 0 || days <= offset) {
-                                    matched = s;
-                                    triggerOffset = days;
-                                    isOverdue = false;
-                                    break;
-                                }
-                            }
-                        } else if ("After Expiry".equalsIgnoreCase(basis)) {
-                            if (expiry.isBefore(today)) {
-                                long days = "Working Day".equalsIgnoreCase(dayType) ? workingOverdue : calendarOverdue;
-                                if (offset <= 0 || days >= offset) {
-                                    matched = s;
-                                    triggerOffset = days;
-                                    isOverdue = true;
-                                    break;
-                                }
-                            }
-                        }
-                    } else if ("Before Expiry".equalsIgnoreCase(basis)) {
-                        if (expiry.isAfter(today)) {
-                            long days = "Working Day".equalsIgnoreCase(dayType) ? workingRemaining : calendarRemaining;
-                            if ("One-time".equalsIgnoreCase(recurrence)) {
-                                if (days == offset) {
-                                    matched = s;
-                                    triggerOffset = days;
-                                    isOverdue = false;
-                                    break;
-                                }
-                            } else {
-                                int interval = extractIntervalDays(recurrence, 15);
-                                if (days <= offset && days > 0 && (offset - days) % interval == 0) {
-                                    matched = s;
-                                    triggerOffset = days;
-                                    isOverdue = false;
-                                    break;
-                                }
-                            }
-                        } else if (expiry.isEqual(today)) {
-                            if (offset == 0) {
-                                matched = s;
-                                triggerOffset = 0;
-                                isOverdue = false;
-                                break;
-                            }
-                        }
-                    } else if ("After Expiry".equalsIgnoreCase(basis)) {
-                        if (expiry.isBefore(today)) {
-                            long days = "Working Day".equalsIgnoreCase(dayType) ? workingOverdue : calendarOverdue;
-                            if ("One-time".equalsIgnoreCase(recurrence)) {
-                                if (days == offset) {
-                                    matched = s;
-                                    triggerOffset = days;
-                                    isOverdue = true;
-                                    break;
-                                }
-                            } else if (recurrence.toLowerCase().contains("repeat") || recurrence.toLowerCase().contains("15")) {
-                                int interval = extractIntervalDays(recurrence, 15);
-                                if (days > offset && (days - offset) % interval == 0) {
-                                    matched = s;
-                                    triggerOffset = days;
-                                    isOverdue = true;
-                                    break;
-                                }
-                            }
-                        }
+                    if (execState != null && execState.isStopped()) {
+                        continue;
                     }
-                }
+                    if (execState != null && execState.getScheduleVersion() != schedule.getScheduleVersion()) {
+                        execState = null; // Re-anchor cleanly for edited rule version
+                    }
 
-                // If no exact schedule matched, evaluate standard system reminder triggers
-                if (matched == null) {
-                    if (expiry.isEqual(today)) {
-                        triggerOffset = 0;
-                        isOverdue = false;
-                    } else if (expiry.isBefore(today)) {
-                        if (calendarOverdue <= 5 || (calendarOverdue > 5 && calendarOverdue % 7 == 0)) {
-                            triggerOffset = calendarOverdue;
-                            isOverdue = true;
+                    Integer dueOccurrence = null;
+                    LocalDateTime occurrenceAt = null;
+                    LocalDateTime nextScheduledAt = null;
+
+                    if (execState == null) {
+                        if (isMinuteOffset) {
+                            if (!nowInZone.isBefore(firstTriggerAt) && (!beforeExpiryBasis || recurring || !nowInZone.isAfter(expiryRef))) {
+                                dueOccurrence = 0;
+                                occurrenceAt = firstTriggerAt;
+                            } else if (nowInZone.isBefore(firstTriggerAt)) {
+                                nextScheduledAt = firstTriggerAt;
+                            }
+                        } else if (!recurring) {
+                            // Exact date match for one-time day offsets (no blast of missed older rules)
+                            if (localToday.equals(firstTriggerAt.toLocalDate())) {
+                                dueOccurrence = 0;
+                                occurrenceAt = firstTriggerAt;
+                            } else if (localToday.isBefore(firstTriggerAt.toLocalDate())) {
+                                nextScheduledAt = firstTriggerAt;
+                            }
                         } else {
-                            continue;
+                            // Recurring day schedule anchored at firstTriggerAt
+                            if (!localToday.isBefore(firstTriggerAt.toLocalDate())) {
+                                int k = findLatestDueOccurrenceIndex(schedule, firstTriggerAt, nowInZone);
+                                dueOccurrence = k;
+                                occurrenceAt = reminderConfigurationService.computeNthTriggerAt(schedule, firstTriggerAt, k);
+                            } else {
+                                nextScheduledAt = firstTriggerAt;
+                            }
                         }
                     } else {
+                        if (!recurring) {
+                            // Already triggered once on this schedule version
+                            continue;
+                        }
+                        LocalDateTime anchoredFirst = LocalDateTime.parse(execState.getFirstTriggeredAt());
+                        int nextIndex = execState.getTriggerCount();
+                        LocalDateTime candidateAt = reminderConfigurationService.computeNthTriggerAt(schedule, anchoredFirst, nextIndex);
+                        boolean due = candidateAt != null && (isMinuteRecurrence
+                                ? !nowInZone.isBefore(candidateAt)
+                                : !localToday.isBefore(candidateAt.toLocalDate()));
+                        if (due) {
+                            int latestK = findLatestDueOccurrenceIndex(schedule, anchoredFirst, nowInZone);
+                            dueOccurrence = Math.max(nextIndex, latestK);
+                            occurrenceAt = reminderConfigurationService.computeNthTriggerAt(schedule, anchoredFirst, dueOccurrence);
+                        } else {
+                            nextScheduledAt = candidateAt;
+                        }
+                    }
+
+                    if (dueOccurrence == null) {
+                        if (nextScheduledAt != null && (earliestNextForPolicy == null || nextScheduledAt.isBefore(earliestNextForPolicy))) {
+                            earliestNextForPolicy = nextScheduledAt;
+                        }
                         continue;
                     }
-                }
 
-                scheduleId = matched != null ? matched.getId() : (isOverdue ? "EXPIRED_FOLLOWUP" : "EXPIRY_REMINDER");
-                dedupeKey = "REMINDER_SENT_" + scheduleId + "_" + policy.getId();
-
-                // Idempotence & deduplication check
-                boolean isMinuteTesting = matched != null && "MINUTES".equalsIgnoreCase(matched.getRecurrenceUnit());
-                if (isMinuteTesting) {
-                    int intervalMinutes = matched.getRecurrenceInterval() > 0 ? matched.getRecurrenceInterval() : 1;
-                    if (hasRecentAuditWithinMinutes(dedupeKey, policy.getId(), intervalMinutes)) {
-                        continue;
+                    LocalDateTime anchoredBase = execState != null ? LocalDateTime.parse(execState.getFirstTriggeredAt()) : firstTriggerAt;
+                    LocalDateTime futureNext = recurring
+                            ? reminderConfigurationService.computeNthTriggerAt(schedule, anchoredBase, dueOccurrence + 1)
+                            : null;
+                    if (futureNext != null && (earliestNextForPolicy == null || futureNext.isBefore(earliestNextForPolicy))) {
+                        earliestNextForPolicy = futureNext;
                     }
-                } else {
-                    if ((today.toString().equals(policy.getLastReminderDate()) && Objects.equals(scheduleId, policy.getLastReminderType()))
-                            || countTodayAudit(dedupeKey, policy.getId()) >= 1) {
-                        continue;
-                    }
-                }
 
-                List<String> channels = matched != null ? parseJsonStringArray(matched.getChannelsJson()) : List.of("Email", "SMS");
-                if (channels.isEmpty()) channels = List.of("Email", "SMS");
-                String audience = matched != null && matched.getAudience() != null ? matched.getAudience() : "Both";
+                    long remainingDays = ChronoUnit.DAYS.between(localToday, expiryRef.toLocalDate());
+                    boolean isOverdue = remainingDays < 0;
+                    long displayDays = Math.abs(remainingDays);
+                    String occurrenceKey = "v" + schedule.getScheduleVersion() + "-occ" + dueOccurrence;
 
-                // 1. Staff reminder routing
-                if ("Staff".equalsIgnoreCase(audience) || "Both".equalsIgnoreCase(audience)) {
-                    List<String> roles = matched != null ? parseJsonStringArray(matched.getRecipientRolesJson()) : List.of("CRO", "BRO", "SRM", "BRM");
-                    if (roles.isEmpty()) roles = List.of("CRO", "BRO", "SRM", "BRM");
+                    List<String> channels = parseJsonStringArray(schedule.getChannelsJson());
+                    if (channels.isEmpty()) channels = List.of("Email", "SMS");
+                    String audience = schedule.getAudience() != null ? schedule.getAudience() : "Both";
 
-                    String line = isOverdue
-                            ? "â€¢ " + policy.getPolicyNumber() + " | Collateral: " + colCode + " | Expiry: " + policy.getExpiryDate() + " | EXPIRED (" + triggerOffset + " days overdue)"
-                            : "â€¢ " + policy.getPolicyNumber() + " | Collateral: " + colCode + " | Expiry: " + policy.getExpiryDate() + " | " + (triggerOffset == 0 ? "EXPIRING TODAY" : triggerOffset + " days remaining");
+                    // 1. Scoped Staff reminder routing
+                    if ("Staff".equalsIgnoreCase(audience) || "Both".equalsIgnoreCase(audience)) {
+                        List<String> roles = parseJsonStringArray(schedule.getRecipientRolesJson());
+                        if (roles.isEmpty()) roles = List.of("RO", "RM", "BRMGR");
 
-                    for (String role : roles) {
-                        List<User> users = userRepository.findByRoleIgnoreCaseAndActiveTrue(role);
-                        for (User u : users) {
-                            for (String channel : channels) {
-                                String key = (u.getId() == null ? u.getUsername() : u.getId()) + "|" + channel;
-                                grouped.computeIfAbsent(key, k -> new ArrayList<>()).add(line);
+                        String line = isOverdue
+                                ? "• " + policy.getPolicyNumber() + " | Collateral: " + colCode + " | Expiry: " + policy.getExpiryDate() + " | EXPIRED (" + displayDays + " days overdue)"
+                                : "• " + policy.getPolicyNumber() + " | Collateral: " + colCode + " | Expiry: " + policy.getExpiryDate() + " | " + (remainingDays == 0 ? "EXPIRING TODAY" : remainingDays + " days remaining");
+
+                        Set<String> matchedUserIds = new LinkedHashSet<>();
+                        for (String role : roles) {
+                            List<User> users = userRepository.findByRoleIgnoreCaseAndActiveTrue(role);
+                            for (User u : users) {
+                                String uid = u.getId() != null ? u.getId() : u.getUsername();
+                                if (!matchedUserIds.add(uid)) continue;
+                                if (!isUserScopedToPolicy(u, role, policyBranch, policyDistrict, policySegment)) continue;
+                                for (String channel : channels) {
+                                    String groupKey = uid + "|" + channel + "|" + schedule.getId() + "|" + occurrenceKey;
+                                    grouped.computeIfAbsent(groupKey, k -> new ArrayList<>())
+                                            .add(new DigestEntry(schedule, policy, occurrenceAt, occurrenceKey, line));
+                                }
                             }
                         }
                     }
-                }
 
-                // 2. Customer direct reminder routing
-                if ("Customer".equalsIgnoreCase(audience) || "Both".equalsIgnoreCase(audience)) {
-                    Optional<Customer> cOpt = policy.getCustomerId() == null ? Optional.empty() : customerRepository.findById(policy.getCustomerId());
-                    if (cOpt.isEmpty() && policy.getCustomerId() != null) {
-                        cOpt = customerRepository.findByCif(policy.getCustomerId());
-                    }
-                    if (cOpt.isEmpty() && policy.getCollateralId() != null) {
-                        Collateral col = collateralRepository.findById(policy.getCollateralId()).orElse(null);
-                        if (col != null && col.getCustomerId() != null) {
-                            cOpt = customerRepository.findById(col.getCustomerId())
-                                    .or(() -> customerRepository.findByCif(col.getCustomerId()));
-                        }
-                    }
-
-                    if (cOpt.isPresent()) {
-                        Customer c = cOpt.get();
-                        String custDedupe = "CUSTOMER_REMINDER_SENT_" + scheduleId + "_" + policy.getId();
-                        boolean custDue = isMinuteTesting
-                                ? !hasRecentAuditWithinMinutes(custDedupe, c.getId(), matched.getRecurrenceInterval() > 0 ? matched.getRecurrenceInterval() : 1)
-                                : countTodayAudit(custDedupe, c.getId()) == 0;
-                        if (custDue) {
+                    // 2. Customer direct reminder routing
+                    if ("Customer".equalsIgnoreCase(audience) || "Both".equalsIgnoreCase(audience)) {
+                        Optional<Customer> cOpt = resolveCustomerForPolicy(policy, col);
+                        if (cOpt.isPresent()) {
+                            Customer c = cOpt.get();
                             Map<String, Object> ctx = new HashMap<>();
                             ctx.put("Customer Name", c.getName());
                             ctx.put("Policy Number", policy.getPolicyNumber());
                             ctx.put("Expiry Date", policy.getExpiryDate());
                             ctx.put("Collateral ID", colCode);
-                            if (isOverdue) ctx.put("Days Overdue", triggerOffset);
-                            else ctx.put("Days Remaining", triggerOffset);
+                            ctx.put("scheduleId", schedule.getId());
+                            ctx.put("scheduleVersion", schedule.getScheduleVersion());
+                            ctx.put("occurrenceAt", occurrenceAt != null ? occurrenceAt.toString() : nowInZone.toString());
+                            ctx.put("policyId", policy.getId());
+                            if (isOverdue) ctx.put("Days Overdue", displayDays);
+                            else ctx.put("Days Remaining", displayDays);
 
-                            // Look up audience-specific template configured for this schedule
-                            String templateCode = isOverdue ? "CUSTOMER_POLICY_EXPIRY_REMINDER" : "CUSTOMER_POLICY_EXPIRY_REMINDER";
+                            String templateCode = "CUSTOMER_POLICY_EXPIRY_REMINDER";
                             String subject = isOverdue
                                     ? "URGENT: Insurance Policy Expired - " + policy.getPolicyNumber()
                                     : "Insurance Policy Renewal Reminder - " + policy.getPolicyNumber();
                             String defaultBody = isOverdue
-                                    ? "Dear " + c.getName() + ", your insurance policy " + policy.getPolicyNumber() + " expired on " + policy.getExpiryDate() + " (" + triggerOffset + " days overdue). Please renew immediately."
+                                    ? "Dear " + c.getName() + ", your insurance policy " + policy.getPolicyNumber() + " expired on " + policy.getExpiryDate() + " (" + displayDays + " days overdue). Please renew immediately."
                                     : "Dear " + c.getName() + ", your insurance policy " + policy.getPolicyNumber() + " expires on " + policy.getExpiryDate() + ". Please renew immediately.";
 
-                            if (matched != null) {
-                                NotificationTemplate custTmpl = notificationTemplateRepository.findByScheduleIdAndAudienceIgnoreCase(matched.getId(), "Customer")
-                                        .stream().filter(NotificationTemplate::isActive).findFirst().orElse(null);
-                                if (custTmpl != null) {
-                                    if (custTmpl.getSubject() != null && !custTmpl.getSubject().isBlank()) {
-                                        subject = custTmpl.getSubject();
-                                    }
-                                    if (custTmpl.getBody() != null && !custTmpl.getBody().isBlank()) {
-                                        defaultBody = custTmpl.getBody();
-                                    }
-                                    templateCode = custTmpl.getId();
-                                }
+                            NotificationTemplate custTmpl = notificationTemplateRepository.findByScheduleIdAndAudienceIgnoreCase(schedule.getId(), "Customer")
+                                    .stream().filter(NotificationTemplate::isActive).findFirst().orElse(null);
+                            if (custTmpl != null) {
+                                if (custTmpl.getSubject() != null && !custTmpl.getSubject().isBlank()) subject = custTmpl.getSubject();
+                                if (custTmpl.getBody() != null && !custTmpl.getBody().isBlank()) defaultBody = custTmpl.getBody();
+                                templateCode = custTmpl.getId();
                             }
 
                             if (channels.contains("Email") && c.getEmail() != null && !c.getEmail().isBlank()) {
-                                sendNotification("Email", templateCode, c.getEmail(), c.getName(), subject, defaultBody, "Insurance Policy", policy.getId(), ctx);
-                                dispatched++;
+                                String dk = "REM_CUST::" + schedule.getId() + "::" + occurrenceKey + "::" + policy.getId() + "::" + c.getId() + "::Email";
+                                try {
+                                    if (notificationRepository.findByDedupeKey(dk).isEmpty()) {
+                                        Map<String, Object> emailCtx = new HashMap<>(ctx);
+                                        emailCtx.put("dedupeKey", dk);
+                                        sendNotification("Email", templateCode, c.getEmail(), c.getName(), subject, defaultBody, "Insurance Policy", policy.getId(), emailCtx);
+                                        dispatched++;
+                                    }
+                                } catch (Exception ex) {
+                                    log.warn("Isolated customer email failure for policy {} customer {}: {}", policy.getId(), c.getId(), ex.getMessage());
+                                }
                             }
                             if (channels.contains("SMS") && c.getPhone() != null && !c.getPhone().isBlank()) {
-                                sendNotification("SMS", templateCode, c.getPhone(), c.getName(), subject, defaultBody, "Insurance Policy", policy.getId(), ctx);
-                                dispatched++;
+                                String dk = "REM_CUST::" + schedule.getId() + "::" + occurrenceKey + "::" + policy.getId() + "::" + c.getId() + "::SMS";
+                                try {
+                                    if (notificationRepository.findByDedupeKey(dk).isEmpty()) {
+                                        Map<String, Object> smsCtx = new HashMap<>(ctx);
+                                        smsCtx.put("dedupeKey", dk);
+                                        sendNotification("SMS", templateCode, c.getPhone(), c.getName(), subject, defaultBody, "Insurance Policy", policy.getId(), smsCtx);
+                                        dispatched++;
+                                    }
+                                } catch (Exception ex) {
+                                    log.warn("Isolated customer SMS failure for policy {} customer {}: {}", policy.getId(), c.getId(), ex.getMessage());
+                                }
                             }
-                            logAudit("SYSTEM", "SYSADMIN", custDedupe, "Customer", c.getId(), "Policy", policy.getId(), "Sent", "Customer reminder sent for schedule " + scheduleId);
                         }
                     }
+
+                    // Persist execution state anchored strictly to firstTriggerAt
+                    ReminderExecutionState toSave = execState != null ? execState : new ReminderExecutionState();
+                    toSave.setId(schedule.getId() + "::" + policy.getId());
+                    toSave.setPolicyId(policy.getId());
+                    toSave.setScheduleId(schedule.getId());
+                    toSave.setScheduleVersion(schedule.getScheduleVersion());
+                    if (toSave.getFirstTriggeredAt() == null || toSave.getFirstTriggeredAt().isBlank()) {
+                        toSave.setFirstTriggeredAt(firstTriggerAt.toString());
+                    }
+                    toSave.setLastTriggeredAt(nowInZone.toString());
+                    toSave.setNextTriggerAt(futureNext != null ? futureNext.toString() : null);
+                    toSave.setTriggerCount(dueOccurrence + 1);
+                    toSave.setStopped(!recurring);
+                    toSave.setStopReason(recurring ? null : "One-time schedule completed");
+                    reminderExecutionStateRepository.save(toSave);
+
+                    policy.setLastReminderDate(localToday.toString());
+                    policy.setLastReminderType(schedule.getId());
+                    logAudit("SYSTEM", "SYSADMIN", "REMINDER_SENT_" + schedule.getId() + "_" + policy.getId(),
+                            "InsurancePolicy", policy.getId(), "Schedule", schedule.getId(), occurrenceKey,
+                            "Reminder processed for policy " + policy.getPolicyNumber() + " under schedule " + schedule.getName());
+                } catch (Exception e) {
+                    log.error("Reminder schedule {} evaluation error for policy {}: {}", schedule.getId(), policy.getId(), e.getMessage());
+                    logAudit("SYSTEM", "SYSADMIN", "REMINDER_EVAL_ERROR", "InsurancePolicy", policy.getId(),
+                            "Schedule", schedule.getId(), "Error", "Reminder evaluation failed: " + e.getMessage());
                 }
-
-                // Update policy reminder audit and state tracking
-                policy.setLastReminderDate(today.toString());
-                policy.setLastReminderType(scheduleId);
-                insurancePolicyRepository.save(policy);
-                logAudit("SYSTEM", "SYSADMIN", dedupeKey, "InsurancePolicy", policy.getId(), "Schedule", scheduleId, "Dispatched", "Reminder processed for policy " + policy.getPolicyNumber() + " under schedule " + scheduleId);
-
-            } catch (Exception e) {
-                // Prevent infinite loop retry storms on permanent evaluation/template errors
-                policy.setLastReminderDate(today.toString());
-                policy.setLastReminderType(scheduleId);
-                try {
-                    insurancePolicyRepository.save(policy);
-                } catch (Exception ignored) {}
-                logAudit("SYSTEM", "SYSADMIN", dedupeKey, "InsurancePolicy", policy.getId(), "Error", "", e.getMessage(), "Reminder evaluation failed permanently: " + e.getMessage());
             }
+
+            if (earliestNextForPolicy != null) {
+                policy.setNextNotificationAt(earliestNextForPolicy.toString());
+            }
+            insurancePolicyRepository.save(policy);
         }
 
-        // Dispatch consolidated staff notifications
+        // Dispatch consolidated per-recipient staff notifications with strict dedupeKey and failure isolation
         Map<String, Integer> sentToday = new HashMap<>();
-        for (Map.Entry<String, List<String>> entry : grouped.entrySet()) {
-            String[] key = entry.getKey().split("\\|", 2);
-            String recipientId = key[0], channel = key.length > 1 ? key[1] : "Email";
+        for (Map.Entry<String, List<DigestEntry>> entry : grouped.entrySet()) {
+            String[] key = entry.getKey().split("\\|", 4);
+            String recipientId = key[0];
+            String channel = key.length > 1 ? key[1] : "Email";
+            String schedId = key.length > 2 ? key[2] : "REMINDER";
+            String occKey = key.length > 3 ? key[3] : today.toString();
+
             User user = userRepository.findById(recipientId).orElse(null);
             if (user == null) continue;
             String recipient = channel.equalsIgnoreCase("Email") ? user.getEmail() : user.getPhone();
             if (recipient == null || recipient.isBlank()) continue;
+
+            DigestEntry sample = entry.getValue().get(0);
+            String dk = "REM_STAFF::" + schedId + "::" + occKey + "::" + recipientId + "::" + channel;
+            if (notificationRepository.findByDedupeKey(dk).isPresent()) {
+                continue;
+            }
+
+            boolean isMinuteMode = "MINUTES".equalsIgnoreCase(sample.schedule.getRecurrenceUnit())
+                    || "MINUTES".equalsIgnoreCase(sample.schedule.getOffsetUnit());
             int already = sentToday.getOrDefault(user.getId(), (int) countTodayAudit("REMINDER_SENT", user.getId()));
-            if (already >= maxPerRecipient) {
+            if (!isMinuteMode && already >= maxPerRecipient) {
                 skippedByThrottle += entry.getValue().size();
                 continue;
             }
-            String subject = "CIMS Insurance Expiry Reminder (" + entry.getValue().size() + " policy/policies)";
-            String body = "The following insurance policies require renewal action:\n\n" + String.join("\n", entry.getValue()) + "\n\nPlease initiate renewal and ensure uninterrupted coverage.";
+
+            List<String> lines = entry.getValue().stream().map(d -> d.line).toList();
+            String subject = "CIMS Insurance Expiry Reminder (" + lines.size() + " policy/policies) - " + sample.schedule.getName();
+            String body = "The following insurance policies require renewal action:\n\n" + String.join("\n", lines)
+                    + "\n\nPlease initiate renewal and ensure uninterrupted coverage.";
 
             Map<String, Object> digestContext = new HashMap<>();
             digestContext.put("Staff Name", user.getFullName());
             digestContext.put("staff name", user.getFullName());
-            digestContext.put("Total Policies", entry.getValue().size());
-            digestContext.put("total policies", entry.getValue().size());
-            digestContext.put("Expiring Count", entry.getValue().size());
-            digestContext.put("expiring count", entry.getValue().size());
-            digestContext.put("Policy Details", String.join("\n", entry.getValue()));
-            digestContext.put("policy details", String.join("\n", entry.getValue()));
-            digestContext.put("Summary", String.join("\n", entry.getValue()));
-            digestContext.put("summary", String.join("\n", entry.getValue()));
+            digestContext.put("Total Policies", lines.size());
+            digestContext.put("total policies", lines.size());
+            digestContext.put("Expiring Count", lines.size());
+            digestContext.put("expiring count", lines.size());
+            digestContext.put("Policy Details", String.join("\n", lines));
+            digestContext.put("policy details", String.join("\n", lines));
+            digestContext.put("Summary", String.join("\n", lines));
+            digestContext.put("summary", String.join("\n", lines));
             digestContext.put("Branch", user.getBranch() != null ? user.getBranch() : "Head Office");
             digestContext.put("branch", user.getBranch() != null ? user.getBranch() : "Head Office");
             digestContext.put("Report Date", today.toString());
             digestContext.put("report date", today.toString());
-            digestContext.put("Days Remaining", "Configured reminder stage");
-            digestContext.put("days remaining", "Configured reminder stage");
+            digestContext.put("Days Remaining", sample.schedule.getOffsetCount() + " " + sample.schedule.getOffsetUnit());
+            digestContext.put("days remaining", sample.schedule.getOffsetCount() + " " + sample.schedule.getOffsetUnit());
             digestContext.put("recipientUserId", user.getId());
+            digestContext.put("targetRole", user.getRole());
+            digestContext.put("targetBranch", user.getBranch());
+            digestContext.put("dedupeKey", dk);
+            digestContext.put("scheduleId", schedId);
+            digestContext.put("scheduleVersion", sample.schedule.getScheduleVersion());
+            digestContext.put("occurrenceAt", sample.occurrenceAt != null ? sample.occurrenceAt.toString() : now.toString());
+            digestContext.put("policyId", sample.policy.getId());
 
-            sendNotification(channel, "PORTFOLIO_EXPIRY_DIGEST", recipient, user.getFullName(), subject, body, "Portfolio", "PORTFOLIO-" + user.getId(), digestContext);
-            logAudit("SYSTEM", "SYSADMIN", "REMINDER_SENT", "ReminderRecipient", user.getId(), "Channel", "", channel, "Consolidated expiry reminder sent for " + entry.getValue().size() + " policy/policies.");
-            sentToday.put(user.getId(), already + 1);
-            dispatched++;
+            try {
+                sendNotification(channel, "PORTFOLIO_EXPIRY_DIGEST", recipient, user.getFullName(), subject, body, "Portfolio", "PORTFOLIO-" + user.getId(), digestContext);
+                logAudit("SYSTEM", "SYSADMIN", "REMINDER_SENT", "ReminderRecipient", user.getId(), "Channel", "", channel,
+                        "Consolidated expiry reminder sent for " + lines.size() + " policy/policies under " + sample.schedule.getName());
+                sentToday.put(user.getId(), already + 1);
+                dispatched++;
+            } catch (Exception ex) {
+                log.warn("Isolated staff digest notification failure for user {} channel {}: {}", user.getUsername(), channel, ex.getMessage());
+            }
         }
 
         return Map.of(
@@ -3653,8 +3718,91 @@ public class CimsService {
                 "dispatchedCount", dispatched,
                 "skippedByThrottle", skippedByThrottle,
                 "scheduleCount", configured.size(),
-                "message", "Evaluated dynamic expiry reminder schedules (working/calendar days) with strict deduplication."
+                "message", "Evaluated dynamic expiry reminder schedules with strict scoping and deduplication."
         );
+    }
+
+    private int findLatestDueOccurrenceIndex(ReminderSchedule s, LocalDateTime firstTriggerAt, LocalDateTime nowInZone) {
+        if (!reminderConfigurationService.isRecurringSchedule(s) || firstTriggerAt == null) return 0;
+        int k = 0;
+        // Cap catch-up safety bound to avoid runaway loops on ancient dates
+        for (int i = 1; i <= 1000; i++) {
+            LocalDateTime next = reminderConfigurationService.computeNthTriggerAt(s, firstTriggerAt, i);
+            if (next == null) break;
+            boolean due = "MINUTES".equalsIgnoreCase(s.getRecurrenceUnit())
+                    ? !nowInZone.isBefore(next)
+                    : !nowInZone.toLocalDate().isBefore(next.toLocalDate());
+            if (!due) break;
+            k = i;
+        }
+        return k;
+    }
+
+    private Optional<Customer> resolveCustomerForPolicy(InsurancePolicy policy, Collateral col) {
+        Optional<Customer> cOpt = policy.getCustomerId() == null ? Optional.empty() : customerRepository.findById(policy.getCustomerId());
+        if (cOpt.isEmpty() && policy.getCustomerId() != null) {
+            cOpt = customerRepository.findByCif(policy.getCustomerId());
+        }
+        if (cOpt.isEmpty() && col != null && col.getCustomerId() != null) {
+            cOpt = customerRepository.findById(col.getCustomerId())
+                    .or(() -> customerRepository.findByCif(col.getCustomerId()));
+        }
+        return cOpt;
+    }
+
+    private boolean isUserScopedToPolicy(User u, String matchedRole, String policyBranch, String policyDistrict, String policySegment) {
+        if (u == null || !u.isActive()) return false;
+        AuthorizationScopeService.Scope scope = authorizationScopeService.resolve(u);
+        String canonical = RoleHierarchyService.canonicalRole(matchedRole != null ? matchedRole : u.getRole());
+
+        if (List.of("SYSADMIN", "EXEC", "COMPLIANCE", "RISK", "AUDITOR", "RDONLY", "HODEPT").contains(canonical)) {
+            return policySegment == null || policySegment.isBlank() || scope.segmentAllowed(policySegment);
+        }
+        if ("DISTDIR".equals(canonical) || "SRMGMT".equals(canonical)) {
+            if (scope.isBankWide()) return true;
+            if (policyDistrict == null || policyDistrict.isBlank()) return false;
+            return !scope.getAllowedDistricts().isEmpty() && scope.districtAllowed(policyDistrict);
+        }
+        // Branch roles: RO, RM, CRO, BRO, SRM, BRM, BRMGR, COLLDOCOFF, MGRCOLLDOC
+        if (scope.isBankWide()) return true;
+        if (policyBranch != null && !policyBranch.isBlank()) {
+            return !scope.getAllowedBranches().isEmpty() && scope.branchAllowed(policyBranch);
+        }
+        if (policyDistrict != null && !policyDistrict.isBlank()) {
+            return !scope.getAllowedDistricts().isEmpty() && scope.districtAllowed(policyDistrict);
+        }
+        return false;
+    }
+
+    private boolean isResolvedRenewalCase(InsurancePolicy policy) {
+        if (policy == null || policy.getRenewalCaseStatus() == null) return false;
+        String rcs = policy.getRenewalCaseStatus().trim().toUpperCase(Locale.ROOT);
+        return rcs.equals("RENEWED") || rcs.equals("REPLACED") || rcs.equals("CANCELLED") || rcs.equals("RESOLVED");
+    }
+
+    public void stopPolicyReminderState(String policyId, String reason) {
+        if (policyId == null || policyId.isBlank() || reminderExecutionStateRepository == null) return;
+        for (ReminderExecutionState st : reminderExecutionStateRepository.findByPolicyId(policyId)) {
+            if (!st.isStopped()) {
+                st.setStopped(true);
+                st.setStopReason(reason != null ? reason : "Resolved");
+                st.setNextTriggerAt(null);
+                reminderExecutionStateRepository.save(st);
+            }
+        }
+    }
+
+    private static class DigestEntry {
+        final ReminderSchedule schedule;
+        final InsurancePolicy policy;
+        final LocalDateTime occurrenceAt;
+        final String line;
+        DigestEntry(ReminderSchedule schedule, InsurancePolicy policy, LocalDateTime occurrenceAt, String occurrenceKey, String line) {
+            this.schedule = schedule;
+            this.policy = policy;
+            this.occurrenceAt = occurrenceAt;
+            this.line = line;
+        }
     }
 
     private int extractIntervalDays(String recurrence, int defaultDays) {
@@ -3674,11 +3822,15 @@ public class CimsService {
         return "Cancelled".equalsIgnoreCase(s) || "Closed".equalsIgnoreCase(s) || "Draft".equalsIgnoreCase(s) || "Renewed".equalsIgnoreCase(s) || "Replaced".equalsIgnoreCase(s);
     }
 
-    private boolean isEligibleReminderStatus(String status) {
+    private boolean isLifecycleActionablePolicyStatus(String status) {
         if (status == null || status.isBlank()) return false;
-        String s = status.trim();
-        return "Active".equalsIgnoreCase(s) || "Expiring".equalsIgnoreCase(s)
-                || "Expired".equalsIgnoreCase(s) || "Pending Renewal".equalsIgnoreCase(s);
+        String s = status.trim().toLowerCase(Locale.ROOT);
+        return s.equals("active") || s.equals("expiring") || s.equals("expired")
+                || s.equals("lapsed") || s.equals("pending renewal") || s.equals("approved");
+    }
+
+    private boolean isEligibleReminderStatus(String status) {
+        return isLifecycleActionablePolicyStatus(status);
     }
 
     public Map<String, Object> executeScheduledReports() {
@@ -3827,7 +3979,7 @@ public class CimsService {
         }
         cimsExceptionRepository.save(exc);
 
-        // Record persistent assignment history (US-12.2 & Requirement Â§8)
+        // Record persistent assignment history (US-12.2 & Requirement §8)
         CimsExceptionAssignmentHistory history = new CimsExceptionAssignmentHistory(
                 "asgn-" + System.currentTimeMillis() + "-" + new Random().nextInt(1000),
                 exceptionId,
@@ -3840,7 +3992,7 @@ public class CimsService {
         );
         cimsExceptionAssignmentHistoryRepository.save(history);
 
-        // Multi-record Investigation History note (Requirement Â§7)
+        // Multi-record Investigation History note (Requirement §7)
         User actingUser = findUser(actingUserId);
         String authorName = actingUser != null ? actingUser.getFullName() : (actingUserId != null ? actingUserId : "System");
         CimsExceptionInvestigationNote note = new CimsExceptionInvestigationNote(
@@ -3861,7 +4013,7 @@ public class CimsService {
                 (targetUserId != null ? targetUserId : targetRole),
                 "Exception reassigned: " + request.getReason());
 
-        // Notify newly assigned user / role (US-12.2 & Requirement Â§14)
+        // Notify newly assigned user / role (US-12.2 & Requirement §14)
         notifyExceptionAssigned(exc, targetRole, targetUserId, "Investigate and resolve reassigned exception");
     }
 
@@ -4162,7 +4314,7 @@ public class CimsService {
                 request.setOverrideReason(request.getResolutionNotes().trim());
             }
         } else {
-            // Business Condition Verification Path (Prompt Â§31, Â§47)
+            // Business Condition Verification Path (Prompt §31, §47)
             validateExceptionUnderlyingConditionCleared(exc);
         }
 
@@ -4217,7 +4369,7 @@ public class CimsService {
             } catch (Exception ignored) {}
         }
 
-        // Multi-record Investigation History (US-12.3 & Requirement Â§7)
+        // Multi-record Investigation History (US-12.3 & Requirement §7)
         String authorName = actingUser != null ? actingUser.getFullName() : (actingUserId != null ? actingUserId : "Resolver");
         String noteContent = (isOverride ? "RESOLVED VIA AUTHORIZED OVERRIDE. Sanction Memo: " + request.getOverrideReason().trim() + ". " : "RESOLVED. ") +
                 "Corrective Action: " + request.getCorrectiveAction().trim() +
@@ -4358,13 +4510,13 @@ public class CimsService {
         String prevUserId = exc.getAssignedToUserId();
 
         int nextLevel = exc.getEscalationLevel() + 1;
-        String requestedRole = (request != null && request.getEscalationRole() != null && !request.getEscalationRole().isBlank())
-                ? request.getEscalationRole().trim().toUpperCase(Locale.ROOT)
-                : null;
-        String targetRole = requestedRole != null
-                ? requestedRole
-                : roleHierarchyService.resolveConfiguredExceptionRole(
-                        exc.getExceptionType(), exc.getBusinessSegment(), exc.getBranch(), exc.getDistrict(), nextLevel + 1);
+        // Escalation role and recipient come only from the Admin-configured exception
+        // hierarchy. Caller-supplied escalationRole/targetUserId are legacy inputs and
+        // are intentionally ignored.
+        // Escalation level 0 -> hierarchy level 2 (the configured level2Role). Passing
+        // nextLevel directly would resolve the level1 (initial approver) role again.
+        String targetRole = roleHierarchyService.resolveConfiguredExceptionRole(
+                exc.getExceptionType(), exc.getBusinessSegment(), exc.getBranch(), exc.getDistrict(), nextLevel + 1);
         String targetUserId = findConfiguredEscalationUser(targetRole, exc);
 
         exc.setStatus("Escalated");
@@ -4375,7 +4527,7 @@ public class CimsService {
         exc.setNextEscalationDue(LocalDate.now().plusDays(15).toString());
         cimsExceptionRepository.save(exc);
 
-        // Record persistent escalation history (US-12.4 & Requirement Â§18)
+        // Record persistent escalation history (US-12.4 & Requirement §18)
         CimsExceptionEscalationHistory history = new CimsExceptionEscalationHistory(
                 "esc-" + System.currentTimeMillis() + "-" + new Random().nextInt(1000),
                 exceptionId,
@@ -4434,7 +4586,7 @@ public class CimsService {
                         || district.equalsIgnoreCase(resolveDistrictForBranch(u.getBranch())))
                 .map(User::getUsername)
                 .findFirst()
-                .orElseGet(() -> candidates.get(0).getUsername());
+                .orElse(null);
     }
 
     public void addInvestigationNote(String exceptionId, ExceptionInvestigationNoteRequest request, String actingUserId) {
@@ -4486,7 +4638,7 @@ public class CimsService {
         return cimsExceptionAssignmentHistoryRepository.findByExceptionIdOrderByAssignedAtAsc(exceptionId);
     }
 
-    // --- Automatic Escalation Scheduler (Requirements Â§16 & Â§17) ---
+    // --- Automatic Escalation Scheduler (Requirements §16 & §17) ---
     public Map<String, Object> runAutomaticExceptionEscalation() {
         LocalDate today = LocalDate.now();
         List<CimsException> openExceptions = cimsExceptionRepository.findByStatusNot("Resolved");
@@ -4502,7 +4654,7 @@ public class CimsService {
                 continue;
             }
 
-            // Daily throttle: consolidated escalation notifications, no more than once per day (Â§16)
+            // Daily throttle: consolidated escalation notifications, no more than once per day (§16)
             if (exc.getLastEscalationDate() != null && exc.getLastEscalationDate().startsWith(today.toString())) {
                 continue;
             }
@@ -4512,7 +4664,7 @@ public class CimsService {
             boolean shouldEscalate = false;
             int nextLevel = currentLevel + 1;
 
-            // Escalation timing from BRD / Clarification (Â§16). The approver role for
+            // Escalation timing from BRD / Clarification (§16). The approver role for
             // each next level is resolved from the Admin-configured hierarchy, never
             // from a hardcoded role sequence.
             if (currentLevel == 0 && daysOverdue >= 1) {
@@ -4588,7 +4740,7 @@ public class CimsService {
         return res;
     }
 
-    // --- Scoped Exceptions and Management Summary (Requirements Â§26, Â§28, Â§29) ---
+    // --- Scoped Exceptions and Management Summary (Requirements §26, §28, §29) ---
     @Transactional(readOnly = true)
     public List<CimsException> getScopedExceptions(String status, String role, String severity, String type, String slaStatus, String search, String userId, String userRole) {
         LocalDate today = LocalDate.now();
@@ -6340,8 +6492,8 @@ public class CimsService {
                 .or(() -> insurancePolicyRepository.findByPolicyNumber(policyId))
                 .orElseThrow(() -> new IllegalArgumentException("Policy not found: " + policyId));
 
-        if (!"Active".equalsIgnoreCase(existing.getStatus()) && !"Pending Renewal".equalsIgnoreCase(existing.getStatus())) {
-            throw new IllegalStateException("Endorsements can only be added to active policies. Current status: " + existing.getStatus());
+        if (!isLifecycleActionablePolicyStatus(existing.getStatus())) {
+            throw new IllegalStateException("Endorsements are only permitted for Active, Expiring, Expired, Lapsed, Approved, or Pending Renewal policies. Current status: " + existing.getStatus());
         }
 
         // Save attached endorsement documents in DMS if provided
@@ -6412,8 +6564,8 @@ public class CimsService {
                 .or(() -> insurancePolicyRepository.findByPolicyNumber(policyId))
                 .orElseThrow(() -> new IllegalArgumentException("Policy not found: " + policyId));
 
-        if (!"Active".equalsIgnoreCase(existing.getStatus()) && !"Expiring".equalsIgnoreCase(existing.getStatus()) && !"Expired".equalsIgnoreCase(existing.getStatus())) {
-            throw new IllegalStateException("Policy renewal is only permitted for Active, Expiring, or Expired policies. Current status: " + existing.getStatus());
+        if (!isLifecycleActionablePolicyStatus(existing.getStatus())) {
+            throw new IllegalStateException("Policy renewal is only permitted for Active, Expiring, Expired, Lapsed, Approved, or Pending Renewal policies. Current status: " + existing.getStatus());
         }
 
         if (renewed == null) {
@@ -6448,6 +6600,9 @@ public class CimsService {
         newPolicy.setEffectiveDate(renewed.getEffectiveDate() != null && !renewed.getEffectiveDate().isBlank() ? renewed.getEffectiveDate() : existing.getExpiryDate());
         newPolicy.setExpiryDate(renewalExpiryDate);
         newPolicy.setRenewedFromPolicyId(existing.getId());
+        newPolicy.setPreviousPolicyId(existing.getId());
+        newPolicy.setRenewalCaseStatus("RENEWAL_SUBMITTED");
+        newPolicy.setRenewalActionType("POLICY_RENEWAL");
         newPolicy.setVersion(1);
         newPolicy.setStatus("Pending Approval");
         newPolicy.setAuthStat("U");
@@ -6486,6 +6641,8 @@ public class CimsService {
                 LocalDateTime.now().toString()
         );
         appendHistory(existing, existingNote);
+        existing.setRenewalCaseStatus("PENDING_RENEWAL");
+        existing.setRenewalActionType("POLICY_RENEWAL");
         insurancePolicyRepository.save(existing);
 
         logAudit(userId, "CRO", "POLICY_RENEWAL", "Insurance Policy", newPolicy.getId(), "Status", "None", "Pending Approval",
@@ -6521,6 +6678,7 @@ public class CimsService {
 
     @Transactional
     public Map<String, Object> replacePolicy(String policyId, InsurancePolicy replacement, List<Map<String, Object>> documents, String reason, String userId) {
+        assertUserPermission(userId, "Insurance", "EDIT");
         if (reason == null || reason.trim().isEmpty()) {
             throw new IllegalArgumentException("Replacement reason is mandatory.");
         }
@@ -6528,8 +6686,8 @@ public class CimsService {
                 .or(() -> insurancePolicyRepository.findByPolicyNumber(policyId))
                 .orElseThrow(() -> new IllegalArgumentException("Policy not found: " + policyId));
 
-        if (!"Active".equalsIgnoreCase(existing.getStatus()) && !"Expiring".equalsIgnoreCase(existing.getStatus()) && !"Expired".equalsIgnoreCase(existing.getStatus())) {
-            throw new IllegalStateException("Policy replacement is only permitted for Active, Expiring, or Expired policies. Current status: " + existing.getStatus());
+        if (!isLifecycleActionablePolicyStatus(existing.getStatus())) {
+            throw new IllegalStateException("Policy replacement is only permitted for Active, Expiring, Expired, Lapsed, Approved, or Pending Renewal policies. Current status: " + existing.getStatus());
         }
 
         if (replacement.getPolicyNumber() == null || replacement.getPolicyNumber().isBlank()) {
@@ -6556,6 +6714,9 @@ public class CimsService {
         replacement.setCollateralId(existing.getCollateralId());
         replacement.setCustomerId(existing.getCustomerId());
         replacement.setReplacesPolicyId(existing.getId());
+        replacement.setPreviousPolicyId(existing.getId());
+        replacement.setRenewalCaseStatus("REPLACEMENT_SUBMITTED");
+        replacement.setRenewalActionType("POLICY_REPLACEMENT");
         replacement.setVersion(1);
         replacement.setStatus("Pending Approval");
         replacement.setAuthStat("U");
@@ -6593,6 +6754,8 @@ public class CimsService {
                 LocalDateTime.now().toString()
         );
         appendHistory(existing, existingNote);
+        existing.setRenewalCaseStatus("PENDING_REPLACEMENT");
+        existing.setRenewalActionType("POLICY_REPLACEMENT");
         insurancePolicyRepository.save(existing);
 
         logAudit(userId, "CRO", "POLICY_REPLACEMENT", "Insurance Policy", replacement.getId(), "Status", "None", "Pending Approval",
@@ -6628,6 +6791,7 @@ public class CimsService {
 
     @Transactional
     public Map<String, Object> cancelPolicy(String policyId, List<Map<String, Object>> documents, String reason, String userId) {
+        assertUserPermission(userId, "Insurance", "EDIT");
         if (reason == null || reason.trim().isEmpty()) {
             throw new IllegalArgumentException("Cancellation reason is mandatory.");
         }
@@ -6635,8 +6799,8 @@ public class CimsService {
                 .or(() -> insurancePolicyRepository.findByPolicyNumber(policyId))
                 .orElseThrow(() -> new IllegalArgumentException("Policy not found: " + policyId));
 
-        if (!"Active".equalsIgnoreCase(existing.getStatus()) && !"Expiring".equalsIgnoreCase(existing.getStatus()) && !"Pending Renewal".equalsIgnoreCase(existing.getStatus())) {
-            throw new IllegalStateException("Policy cancellation is only permitted for Active, Expiring, or Pending Renewal policies. Current status: " + existing.getStatus());
+        if (!isLifecycleActionablePolicyStatus(existing.getStatus())) {
+            throw new IllegalStateException("Policy cancellation is only permitted for Active, Expiring, Expired, Lapsed, Approved, or Pending Renewal policies. Current status: " + existing.getStatus());
         }
 
         if ("Cancelled".equalsIgnoreCase(existing.getStatus()) || "Cancellation Pending".equalsIgnoreCase(existing.getStatus())) {
@@ -6647,7 +6811,10 @@ public class CimsService {
         saveAttachedDocuments(documents, "Insurance Policy", existing.getId(), existing.getCollateralId(),
                 "Policy Cancellation Notice", userId, existing.getExpiryDate(), "Attached during policy cancellation: " + reason);
 
+        String previousStatus = existing.getStatus();
         existing.setCancellationReason(reason);
+        existing.setRenewalCaseStatus("CANCELLATION_PENDING");
+        existing.setRenewalActionType("POLICY_CANCELLATION");
         existing.setStatus("Cancellation Pending");
 
         String cancelNote = String.format(Locale.ROOT,
@@ -6659,7 +6826,7 @@ public class CimsService {
         appendHistory(existing, cancelNote);
         insurancePolicyRepository.save(existing);
 
-        logAudit(userId, "CRO", "POLICY_CANCELLATION", "Insurance Policy", existing.getId(), "Status", "Active", "Cancellation Pending",
+        logAudit(userId, "CRO", "POLICY_CANCELLATION", "Insurance Policy", existing.getId(), "Status", previousStatus, "Cancellation Pending",
                 "Policy cancellation requested: " + reason);
 
         WorkflowActionResultDto wfResult = workflowExecutionService.submitToWorkflow(
@@ -6667,7 +6834,7 @@ public class CimsService {
                 "Policy cancellation requested: " + reason, null);
 
         PolicyHistory ph = new PolicyHistory("ph-" + UUID.randomUUID().toString().substring(0, 8), existing.getId(),
-                "CANCELLATION_REQUESTED", "Active", "Cancellation Pending", existing.getVersion(), userId, "MAKER",
+                "CANCELLATION_REQUESTED", previousStatus, "Cancellation Pending", existing.getVersion(), userId, "MAKER",
                 LocalDateTime.now().toString(), reason, wfResult.getWorkflowTaskId(), cancelNote);
         policyHistoryRepository.save(ph);
 
@@ -6831,11 +6998,34 @@ public class CimsService {
                 ? insurancePolicyRepository.findById(policy.getRenewedFromPolicyId()) : Optional.empty();
         Optional<InsurancePolicy> replaces = policy.getReplacesPolicyId() != null
                 ? insurancePolicyRepository.findById(policy.getReplacesPolicyId()) : Optional.empty();
+        Optional<InsurancePolicy> previousPolicy = policy.getPreviousPolicyId() != null
+                ? insurancePolicyRepository.findById(policy.getPreviousPolicyId())
+                : (renewedFrom.isPresent() ? renewedFrom : replaces);
+        Optional<InsurancePolicy> replacedByDirect = policy.getReplacedByPolicyId() != null
+                ? insurancePolicyRepository.findById(policy.getReplacedByPolicyId()) : Optional.empty();
         List<InsurancePolicy> renewedInto = insurancePolicyRepository.findAll().stream()
-                .filter(p -> policy.getId().equals(p.getRenewedFromPolicyId()))
+                .filter(p -> policy.getId().equals(p.getRenewedFromPolicyId()) || policy.getId().equals(p.getPreviousPolicyId()))
                 .toList();
         List<InsurancePolicy> replacedBy = insurancePolicyRepository.findAll().stream()
                 .filter(p -> policy.getId().equals(p.getReplacesPolicyId()))
+                .toList();
+
+        // Collect all linked policy IDs so old/renewed policy documents remain visible across the chain
+        Set<String> chainPolicyIds = new LinkedHashSet<>();
+        chainPolicyIds.add(policy.getId());
+        previousPolicy.ifPresent(p -> chainPolicyIds.add(p.getId()));
+        renewedFrom.ifPresent(p -> chainPolicyIds.add(p.getId()));
+        replaces.ifPresent(p -> chainPolicyIds.add(p.getId()));
+        replacedByDirect.ifPresent(p -> chainPolicyIds.add(p.getId()));
+        renewedInto.forEach(p -> chainPolicyIds.add(p.getId()));
+        replacedBy.forEach(p -> chainPolicyIds.add(p.getId()));
+
+        List<OwnershipDocument> preservedDocuments = ownershipDocumentRepository.findAll().stream()
+                .filter(d -> d.getEntityId() != null && chainPolicyIds.contains(d.getEntityId()))
+                .toList();
+
+        List<Notification> policyNotifications = notificationRepository.findAllByOrderBySentAtDesc().stream()
+                .filter(n -> policy.getId().equals(n.getPolicyId()) || policy.getId().equals(n.getEntityId()))
                 .toList();
 
         List<WorkflowTask> workflowTasks = workflowTaskRepository.findAll().stream()
@@ -6849,7 +7039,7 @@ public class CimsService {
                 .toList();
 
         List<AuditLog> auditLogs = auditLogRepository.findAll().stream()
-                .filter(a -> "Insurance Policy".equalsIgnoreCase(a.getEntityType()) &&
+                .filter(a -> ("Insurance Policy".equalsIgnoreCase(a.getEntityType()) || "InsurancePolicy".equalsIgnoreCase(a.getEntityType())) &&
                         (policy.getId().equalsIgnoreCase(a.getEntityId()) || (policy.getPolicyNumber() != null && policy.getPolicyNumber().equalsIgnoreCase(a.getEntityId()))))
                 .toList();
 
@@ -6860,11 +7050,74 @@ public class CimsService {
         result.put("endorsements", endorsements);
         result.put("renewedFrom", renewedFrom.orElse(null));
         result.put("replaces", replaces.orElse(null));
+        result.put("previousPolicy", previousPolicy.orElse(null));
+        result.put("replacedByPolicy", replacedByDirect.orElse(!renewedInto.isEmpty() ? renewedInto.get(0) : (!replacedBy.isEmpty() ? replacedBy.get(0) : null)));
         result.put("renewedInto", renewedInto);
         result.put("replacedBy", replacedBy);
+        result.put("preservedDocuments", preservedDocuments);
+        result.put("notifications", policyNotifications);
         result.put("workflowTasks", workflowTasks);
         result.put("approvalHistory", approvalHistory);
         result.put("auditLogs", auditLogs);
+        return result;
+    }
+
+    @Transactional
+    public Map<String, Object> resolveOverdueRenewalCase(
+            String policyId,
+            String resolutionType,
+            String resolutionNotes,
+            List<Map<String, Object>> documents,
+            String userId) {
+        assertUserPermission(userId, "Insurance", "EDIT");
+        if (resolutionNotes == null || resolutionNotes.trim().isBlank()) {
+            throw new IllegalArgumentException("Resolution notes are mandatory when resolving an overdue renewal case.");
+        }
+        String effType = (resolutionType != null && !resolutionType.isBlank()) ? resolutionType.trim().toUpperCase(Locale.ROOT) : "MANUAL_RESOLUTION";
+        InsurancePolicy existing = insurancePolicyRepository.findById(policyId)
+                .or(() -> insurancePolicyRepository.findByPolicyNumber(policyId))
+                .orElseThrow(() -> new IllegalArgumentException("Policy not found: " + policyId));
+
+        if (isTerminalPolicyStatus(existing.getStatus()) && !"Cancelled".equalsIgnoreCase(existing.getStatus())) {
+            throw new IllegalStateException("Policy " + existing.getPolicyNumber() + " is already in terminal status: " + existing.getStatus());
+        }
+        if ("RESOLVED".equalsIgnoreCase(existing.getRenewalCaseStatus())) {
+            throw new IllegalStateException("Overdue renewal case is already resolved.");
+        }
+
+        saveAttachedDocuments(documents, "Insurance Policy", existing.getId(), existing.getCollateralId(),
+                "Overdue Case Resolution Evidence", userId, existing.getExpiryDate(),
+                "Resolution (" + effType + "): " + resolutionNotes);
+
+        String prevCase = existing.getRenewalCaseStatus() != null ? existing.getRenewalCaseStatus() : "NONE";
+        existing.setRenewalActionType(effType);
+        existing.setResolutionNotes(resolutionNotes.trim());
+        existing.setRenewalCaseStatus("RESOLUTION_PENDING");
+
+        String resJson = String.format(Locale.ROOT,
+                "{\"event\":\"CASE_RESOLUTION_REQUESTED\",\"resolutionType\":\"%s\",\"notes\":\"%s\",\"makerId\":\"%s\",\"timestamp\":\"%s\"}",
+                safe(effType), safe(resolutionNotes), safe(userId), LocalDateTime.now().toString());
+        appendHistory(existing, resJson);
+        insurancePolicyRepository.save(existing);
+
+        logAudit(userId, "RO", "POLICY_CASE_RESOLUTION", "Insurance Policy", existing.getId(),
+                "RenewalCaseStatus", prevCase, "RESOLUTION_PENDING",
+                "Overdue renewal case resolution (" + effType + ") submitted for checker authorization: " + resolutionNotes);
+
+        WorkflowActionResultDto wfResult = workflowExecutionService.submitToWorkflow(
+                "Insurance Policy", existing.getId(), "POLICY_CASE_RESOLUTION", userId,
+                "Overdue renewal resolution (" + effType + "): " + resolutionNotes, null);
+
+        PolicyHistory ph = new PolicyHistory("ph-" + UUID.randomUUID().toString().substring(0, 8), existing.getId(),
+                "CASE_RESOLUTION_REQUESTED", existing.getStatus(), existing.getStatus(), existing.getVersion(), userId, "MAKER",
+                LocalDateTime.now().toString(), effType + ": " + resolutionNotes, wfResult.getWorkflowTaskId(), resJson);
+        policyHistoryRepository.save(ph);
+
+        Map<String, Object> result = new HashMap<>();
+        result.put("success", true);
+        result.put("policy", existing);
+        result.put("workflowTaskId", wfResult.getWorkflowTaskId());
+        result.put("message", "Overdue renewal case resolution submitted for checker authorization.");
         return result;
     }
 }

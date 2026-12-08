@@ -16,6 +16,8 @@ public class CimsSchedulerService {
     @Autowired private RenewalEscalationService renewalEscalationService;
     @Autowired private FirstDegreeSecondDegreeService firstDegreeSecondDegreeService;
     @Autowired private ReminderConfigurationService reminderConfigurationService;
+    @Autowired private NotificationService notificationService;
+    @Autowired private SchedulerLockService schedulerLockService;
 
     private final AtomicLong lastReminderRun = new AtomicLong(0);
     private final AtomicLong lastExceptionRun = new AtomicLong(0);
@@ -23,24 +25,41 @@ public class CimsSchedulerService {
     private final AtomicLong lastReportRun = new AtomicLong(0);
 
     /**
-     * Runs frequently but uses Admin-configured intervals to decide whether work is due.
-     * This means configuration changes take effect without changing application code or restart.
+     * Runs frequently but uses Admin-configured intervals and distributed locks to decide whether work is due.
+     * Ensures overlapping executions and concurrent instances never duplicate reminders.
      */
     @Scheduled(fixedDelay = 60_000L, initialDelay = 300_000L)
     public void scheduledProcessing() {
-        long now=Instant.now().toEpochMilli();
-        if(configurationService.isReminderSchedulerEnabled()){
-            boolean hasMinuteSchedule = reminderConfigurationService != null && reminderConfigurationService.getAll().stream()
-                    .anyMatch(s -> s.isActive() && "MINUTES".equalsIgnoreCase(s.getRecurrenceUnit()));
-            long interval = hasMinuteSchedule
+        long now = Instant.now().toEpochMilli();
+        if (configurationService.isReminderSchedulerEnabled()) {
+            boolean hasMinuteRule = reminderConfigurationService != null && reminderConfigurationService.getAll().stream()
+                    .anyMatch(s -> s.isActive() && ("MINUTES".equalsIgnoreCase(s.getRecurrenceUnit()) || "MINUTES".equalsIgnoreCase(s.getOffsetUnit())));
+            long interval = hasMinuteRule
                     ? 60_000L
-                    : configurationService.getReminderSchedulerIntervalMinutes()*60_000L;
-            if(now-lastReminderRun.get()>=interval){
+                    : configurationService.getReminderSchedulerIntervalMinutes() * 60_000L;
+            if (now - lastReminderRun.get() >= interval) {
                 lastReminderRun.set(now);
-                try{ cimsService.runPolicyExpiryReminders(); }
-                catch(Exception e){ cimsService.logAudit("SYSTEM","SYSADMIN","SCHEDULER_REMINDER_ERROR","Scheduler","REMINDERS","Error","",e.getMessage(),"Scheduled expiry reminder run failed"); }
-                try{ renewalEscalationService.run(); }
-                catch(Exception e){ cimsService.logAudit("SYSTEM","SYSADMIN","SCHEDULER_REMINDER_ERROR","Scheduler","REMINDERS","Error","",e.getMessage(),"Scheduled renewal escalation run failed"); }
+                String lockOwner = schedulerLockService.tryAcquire("REMINDER_ENGINE_LOCK", 300);
+                if (lockOwner != null) {
+                    try {
+                        try { cimsService.runPolicyExpiryReminders(); }
+                        catch (Exception e) { cimsService.logAudit("SYSTEM", "SYSADMIN", "SCHEDULER_REMINDER_ERROR", "Scheduler", "REMINDERS", "Error", "", e.getMessage(), "Scheduled expiry reminder run failed"); }
+                        try { renewalEscalationService.run(); }
+                        catch (Exception e) { cimsService.logAudit("SYSTEM", "SYSADMIN", "SCHEDULER_REMINDER_ERROR", "Scheduler", "REMINDERS", "Error", "", e.getMessage(), "Scheduled renewal escalation run failed"); }
+                    } finally {
+                        schedulerLockService.release("REMINDER_ENGINE_LOCK", lockOwner);
+                    }
+                }
+            }
+        }
+        String retryLockOwner = schedulerLockService.tryAcquire("NOTIFICATION_RETRY_LOCK", 180);
+        if (retryLockOwner != null) {
+            try {
+                notificationService.processDueRetries();
+            } catch (Exception e) {
+                cimsService.logAudit("SYSTEM", "SYSADMIN", "SCHEDULER_RETRY_ERROR", "Scheduler", "NOTIFICATIONS", "Error", "", e.getMessage(), "Scheduled notification retry processing failed");
+            } finally {
+                schedulerLockService.release("NOTIFICATION_RETRY_LOCK", retryLockOwner);
             }
         }
         if(configurationService.isExceptionScanEnabled()){

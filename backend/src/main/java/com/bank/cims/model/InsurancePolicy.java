@@ -104,6 +104,36 @@ public class InsurancePolicy {
     @Column(name = "draft_payload_json", columnDefinition = "TEXT")
     private String draftPayloadJson;
 
+    @Column(name = "previous_policy_id", length = 100)
+    private String previousPolicyId;
+
+    @Column(name = "replaced_by_policy_id", length = 100)
+    private String replacedByPolicyId;
+
+    @Column(name = "renewal_case_status", length = 64)
+    private String renewalCaseStatus = "NONE";
+
+    @Column(name = "renewal_action_type", length = 64)
+    private String renewalActionType;
+
+    @Column(name = "cancelled_at", length = 50)
+    private String cancelledAt;
+
+    @Column(name = "cancelled_by", length = 100)
+    private String cancelledBy;
+
+    @Column(name = "resolved_at", length = 50)
+    private String resolvedAt;
+
+    @Column(name = "resolved_by", length = 100)
+    private String resolvedBy;
+
+    @Column(name = "resolution_notes", columnDefinition = "TEXT")
+    private String resolutionNotes;
+
+    @Column(name = "next_notification_at", length = 50)
+    private String nextNotificationAt;
+
     public InsurancePolicy() {}
 
     public InsurancePolicy(String id, String policyNumber, String insurerName, String effectiveDate, String expiryDate, double insuredAmount, double premium, String coverageType, String collateralId, String status, int version, String historyJson) {
@@ -188,6 +218,27 @@ public class InsurancePolicy {
 
     public String getDraftPayloadJson() { return draftPayloadJson; }
     public void setDraftPayloadJson(String draftPayloadJson) { this.draftPayloadJson = draftPayloadJson; }
+
+    public String getPreviousPolicyId() { return previousPolicyId; }
+    public void setPreviousPolicyId(String previousPolicyId) { this.previousPolicyId = previousPolicyId; }
+    public String getReplacedByPolicyId() { return replacedByPolicyId; }
+    public void setReplacedByPolicyId(String replacedByPolicyId) { this.replacedByPolicyId = replacedByPolicyId; }
+    public String getRenewalCaseStatus() { return renewalCaseStatus; }
+    public void setRenewalCaseStatus(String renewalCaseStatus) { this.renewalCaseStatus = renewalCaseStatus; }
+    public String getRenewalActionType() { return renewalActionType; }
+    public void setRenewalActionType(String renewalActionType) { this.renewalActionType = renewalActionType; }
+    public String getCancelledAt() { return cancelledAt; }
+    public void setCancelledAt(String cancelledAt) { this.cancelledAt = cancelledAt; }
+    public String getCancelledBy() { return cancelledBy; }
+    public void setCancelledBy(String cancelledBy) { this.cancelledBy = cancelledBy; }
+    public String getResolvedAt() { return resolvedAt; }
+    public void setResolvedAt(String resolvedAt) { this.resolvedAt = resolvedAt; }
+    public String getResolvedBy() { return resolvedBy; }
+    public void setResolvedBy(String resolvedBy) { this.resolvedBy = resolvedBy; }
+    public String getResolutionNotes() { return resolutionNotes; }
+    public void setResolutionNotes(String resolutionNotes) { this.resolutionNotes = resolutionNotes; }
+    public String getNextNotificationAt() { return nextNotificationAt; }
+    public void setNextNotificationAt(String nextNotificationAt) { this.nextNotificationAt = nextNotificationAt; }
 
     @Transient
     private java.util.List<OwnershipDocument> documents = new java.util.ArrayList<>();

@@ -283,11 +283,11 @@ public class AdminConfigController {
             user.setFullName(user.getUsername());
         }
         String canonicalRole = RoleHierarchyService.canonicalRole(user.getRole());
-        if (canonicalRole.isBlank()) canonicalRole = "CRO";
+        if (canonicalRole.isBlank()) canonicalRole = "RO";
         user.setRole(canonicalRole);
         String roleUpper = canonicalRole.trim().toUpperCase(Locale.ROOT);
         boolean isBankWideOrHoRole = Set.of(
-                "EXEC", "SRMGMT", "SYSADMIN", "AUDITOR", "AUDIT", "RISK", "COMPLIANCE", "RDONLY", "HODEPT"
+                "EXEC", "SYSADMIN", "AUDITOR", "AUDIT", "RISK", "COMPLIANCE", "RDONLY", "HODEPT"
         ).contains(roleUpper)
                 || roleUpper.contains("AUDIT")
                 || roleUpper.contains("RISK")

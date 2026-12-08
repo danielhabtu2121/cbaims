@@ -45,7 +45,7 @@ public class Notification {
     private int retryCount = 0;
 
     @Column(name = "channel_provider")
-    private String channelProvider = "SIMULATOR";
+    private String channelProvider = "OFFICE365_SMTP";
 
     @Column(name = "delivery_reference")
     private String deliveryReference;
@@ -73,6 +73,36 @@ public class Notification {
 
     @Column(name = "is_bank_wide")
     private boolean bankWide = false;
+
+    @Column(name = "dedupe_key", unique = true, length = 255)
+    private String dedupeKey;
+
+    @Column(name = "schedule_id", length = 100)
+    private String scheduleId;
+
+    @Column(name = "schedule_version")
+    private Integer scheduleVersion;
+
+    @Column(name = "occurrence_at", length = 50)
+    private String occurrenceAt;
+
+    @Column(name = "policy_id", length = 100)
+    private String policyId;
+
+    @Column(name = "renewal_case_id", length = 100)
+    private String renewalCaseId;
+
+    @Column(name = "max_attempts")
+    private int maxAttempts = 3;
+
+    @Column(name = "next_retry_at", length = 50)
+    private String nextRetryAt;
+
+    @Column(name = "last_attempt_at", length = 50)
+    private String lastAttemptAt;
+
+    @Column(name = "processed_at", length = 50)
+    private String processedAt;
 
     public Notification() {}
 
@@ -129,4 +159,25 @@ public class Notification {
     public void setTargetBankingType(String targetBankingType) { this.targetBankingType = targetBankingType; }
     public boolean isBankWide() { return bankWide; }
     public void setBankWide(boolean bankWide) { this.bankWide = bankWide; }
+
+    public String getDedupeKey() { return dedupeKey; }
+    public void setDedupeKey(String dedupeKey) { this.dedupeKey = dedupeKey; }
+    public String getScheduleId() { return scheduleId; }
+    public void setScheduleId(String scheduleId) { this.scheduleId = scheduleId; }
+    public Integer getScheduleVersion() { return scheduleVersion; }
+    public void setScheduleVersion(Integer scheduleVersion) { this.scheduleVersion = scheduleVersion; }
+    public String getOccurrenceAt() { return occurrenceAt; }
+    public void setOccurrenceAt(String occurrenceAt) { this.occurrenceAt = occurrenceAt; }
+    public String getPolicyId() { return policyId; }
+    public void setPolicyId(String policyId) { this.policyId = policyId; }
+    public String getRenewalCaseId() { return renewalCaseId; }
+    public void setRenewalCaseId(String renewalCaseId) { this.renewalCaseId = renewalCaseId; }
+    public int getMaxAttempts() { return maxAttempts; }
+    public void setMaxAttempts(int maxAttempts) { this.maxAttempts = maxAttempts; }
+    public String getNextRetryAt() { return nextRetryAt; }
+    public void setNextRetryAt(String nextRetryAt) { this.nextRetryAt = nextRetryAt; }
+    public String getLastAttemptAt() { return lastAttemptAt; }
+    public void setLastAttemptAt(String lastAttemptAt) { this.lastAttemptAt = lastAttemptAt; }
+    public String getProcessedAt() { return processedAt; }
+    public void setProcessedAt(String processedAt) { this.processedAt = processedAt; }
 }

@@ -1062,7 +1062,19 @@ export interface InsurancePolicy {
   expiryDate: string;
   status: 'Draft' | 'Pending Approval' | 'Active' | 'Expiring' | 'Expired' | 'Cancelled' | 'Closed' | 'Replaced' | 'Renewed' | string;
   replacesPolicyId?: string;
+  previousPolicyId?: string;
+  replacedByPolicyId?: string;
   renewedFromPolicyId?: string;
+  renewalCaseStatus?: string;
+  renewalActionType?: string;
+  cancelledAt?: string;
+  cancelledBy?: string;
+  resolvedAt?: string;
+  resolvedBy?: string;
+  resolutionNotes?: string;
+  lastReminderDate?: string;
+  lastReminderType?: string;
+  nextNotificationAt?: string;
   cancellationReason?: string;
   closureReason?: string;
   reopeningReason?: string;
@@ -1373,6 +1385,11 @@ export interface ReminderSchedule {
   id: string;
   name?: string;
   daysBeforeExpiry: number;
+  offsetCount?: number;
+  offsetUnit?: 'DAYS' | 'MINUTES' | string;
+  timezone?: string;
+  expiryReferenceTime?: string;
+  scheduleVersion?: number;
   channelsJson: string;
   recipientRolesJson: string;
   active: boolean;
@@ -1382,7 +1399,7 @@ export interface ReminderSchedule {
   dayType?: 'Working Day' | 'Calendar Day' | string;
   recurrence?: string;
   recurrenceInterval?: number;
-  recurrenceUnit?: 'DAYS' | 'WORKING_DAYS' | 'CALENDAR_DAYS' | 'MINUTES' | string;
+  recurrenceUnit?: 'ONE_TIME' | 'DAYS' | 'WORKING_DAYS' | 'CALENDAR_DAYS' | 'MINUTES' | string;
   continueUntil?: 'Renewed' | 'Resolved' | 'Other' | string;
 }
 

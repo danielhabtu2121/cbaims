@@ -61,13 +61,22 @@ public class NotificationService {
 
         String effectiveChannel = (channel != null && !channel.isBlank()) ? channel : "Email";
         String effectiveTemplateCode = (templateCode != null && !templateCode.isBlank()) ? templateCode : "GENERAL_ALERT";
-        String effectiveRecipient = (recipient != null && !recipient.isBlank()) ? recipient : "alerts@cims-bank.et";
+        String effectiveRecipient = (recipient != null && !recipient.isBlank()) ? recipient.trim() : "";
         String effectiveRecipientName = (recipientName != null && !recipientName.isBlank()) ? recipientName : "CIMS Officer";
 
         Map<String, Object> ctx = context != null ? new HashMap<>(context) : new HashMap<>();
         ctx.putIfAbsent("Customer Name", effectiveRecipientName);
         ctx.putIfAbsent("Maker ID", effectiveRecipientName);
         ctx.putIfAbsent("Entity ID", entityId != null ? entityId : "");
+
+        String dedupeKey = ctx.get("dedupeKey") != null ? String.valueOf(ctx.get("dedupeKey")) : null;
+        if (dedupeKey != null && !dedupeKey.isBlank()) {
+            Optional<Notification> existingByKey = notificationRepository.findByDedupeKey(dedupeKey);
+            if (existingByKey.isPresent()) {
+                log.debug("Deduplicated notification skipped for dedupeKey={}", dedupeKey);
+                return existingByKey.get();
+            }
+        }
 
         String subject = defaultSubject != null ? defaultSubject : "CBAIMS Notification";
         String messageBody = defaultBody != null ? defaultBody : "";
@@ -87,7 +96,7 @@ public class NotificationService {
         }
 
         Notification n = new Notification();
-        n.setId("notif-" + System.currentTimeMillis() + "-" + new Random().nextInt(1000));
+        n.setId("notif-" + System.currentTimeMillis() + "-" + UUID.randomUUID().toString().substring(0, 6));
         n.setChannel(effectiveChannel);
         n.setTemplateCode(effectiveTemplateCode);
         n.setRecipient(effectiveRecipient);
@@ -98,7 +107,19 @@ public class NotificationService {
         n.setEntityId(entityId);
         n.setReadStatus("UNREAD");
         n.setRetryCount(0);
-        n.setSentAt(LocalDateTime.now().toString());
+        n.setMaxAttempts(getMaxRetries());
+        String nowTs = LocalDateTime.now().toString();
+        n.setSentAt(nowTs);
+        n.setLastAttemptAt(nowTs);
+        if (dedupeKey != null && !dedupeKey.isBlank()) n.setDedupeKey(dedupeKey);
+        if (ctx.get("scheduleId") != null) n.setScheduleId(String.valueOf(ctx.get("scheduleId")));
+        if (ctx.get("scheduleVersion") != null) {
+            try { n.setScheduleVersion(Integer.parseInt(String.valueOf(ctx.get("scheduleVersion")))); } catch (Exception ignored) {}
+        }
+        if (ctx.get("occurrenceAt") != null) n.setOccurrenceAt(String.valueOf(ctx.get("occurrenceAt")));
+        if (ctx.get("policyId") != null) n.setPolicyId(String.valueOf(ctx.get("policyId")));
+        else if (entityType != null && entityType.toLowerCase(Locale.ROOT).contains("policy")) n.setPolicyId(entityId);
+        if (ctx.get("renewalCaseId") != null) n.setRenewalCaseId(String.valueOf(ctx.get("renewalCaseId")));
 
         // Multi-dimensional targeting extraction
         String recipientUserId = (String) ctx.getOrDefault("recipientUserId", ctx.get("targetUserId"));
@@ -155,13 +176,21 @@ public class NotificationService {
 
         NotificationDispatchResult dispatchResult;
         if ("In-App".equalsIgnoreCase(effectiveChannel)) {
-            dispatchResult = NotificationDispatchResult.success("INAPP-" + System.currentTimeMillis() + "-" + new Random().nextInt(1000), "INTERNAL_IN_APP", "Sent");
+            dispatchResult = NotificationDispatchResult.success("INAPP-" + System.currentTimeMillis() + "-" + UUID.randomUUID().toString().substring(0, 6), "INTERNAL_IN_APP", "Sent");
         } else if ("SMS".equalsIgnoreCase(effectiveChannel)) {
-            dispatchResult = smsIntegrationService.sendSms(effectiveRecipient, messageBody, entityType, entityId);
+            if (effectiveRecipient.isBlank()) {
+                dispatchResult = NotificationDispatchResult.failure(smsIntegrationService.getProviderMode(), "Recipient phone number is missing.");
+            } else {
+                dispatchResult = smsIntegrationService.sendSms(effectiveRecipient, messageBody, entityType, entityId);
+            }
         } else {
-            // Email / Office 365
-            dispatchResult = outlookIntegrationService.sendOutlookEmail(
-                    effectiveRecipient, effectiveRecipientName, subject, messageBody, entityType, entityId);
+            // Email / Office 365 SMTP
+            if (effectiveRecipient.isBlank()) {
+                dispatchResult = NotificationDispatchResult.failure(outlookIntegrationService.getProviderMode(), "Recipient email address is missing.");
+            } else {
+                dispatchResult = outlookIntegrationService.sendOutlookEmail(
+                        effectiveRecipient, effectiveRecipientName, subject, messageBody, entityType, entityId);
+            }
         }
 
         n.setChannelProvider(dispatchResult.getProvider());
@@ -169,11 +198,97 @@ public class NotificationService {
         n.setStatus(dispatchResult.getStatus());
         n.setErrorMessage(dispatchResult.getErrorMessage());
         n.setSentAt(dispatchResult.getTimestamp());
+        if ("Sent".equalsIgnoreCase(dispatchResult.getStatus()) || "Disabled".equalsIgnoreCase(dispatchResult.getStatus())) {
+            n.setProcessedAt(dispatchResult.getTimestamp());
+            n.setNextRetryAt(null);
+        } else if (isTransientFailure(dispatchResult.getStatus(), dispatchResult.getErrorMessage()) && n.getRetryCount() < n.getMaxAttempts()) {
+            n.setNextRetryAt(computeNextRetryAt(n.getRetryCount() + 1));
+        }
 
-        Notification saved = notificationRepository.save(n);
-        log.info("Saved notification [{}] - Channel: {} Provider: {} Status: {} Ref: {}",
-                saved.getId(), saved.getChannel(), saved.getChannelProvider(), saved.getStatus(), saved.getDeliveryReference());
-        return saved;
+        try {
+            Notification saved = notificationRepository.saveAndFlush(n);
+            log.info("Saved notification [{}] - Channel: {} Provider: {} Status: {} Ref: {}",
+                    saved.getId(), saved.getChannel(), saved.getChannelProvider(), saved.getStatus(), saved.getDeliveryReference());
+            return saved;
+        } catch (org.springframework.dao.DataIntegrityViolationException dive) {
+            if (dedupeKey != null && !dedupeKey.isBlank()) {
+                return notificationRepository.findByDedupeKey(dedupeKey).orElse(n);
+            }
+            throw dive;
+        }
+    }
+
+    private boolean isTransientFailure(String status, String errorMessage) {
+        if ("Disabled".equalsIgnoreCase(status)) return false;
+        if (errorMessage == null) return true;
+        String lower = errorMessage.toLowerCase(Locale.ROOT);
+        if (lower.contains("missing") || lower.contains("invalid recipient") || lower.contains("disabled")
+                || lower.contains("credentials not configured") || lower.contains("placeholder")
+                || lower.contains("template resolution error")) {
+            return false;
+        }
+        return true;
+    }
+
+    private String computeNextRetryAt(int attemptNumber) {
+        long delayMinutes = switch (attemptNumber) {
+            case 1 -> 2L;
+            case 2 -> 10L;
+            default -> 30L;
+        };
+        return LocalDateTime.now().plusMinutes(delayMinutes).toString();
+    }
+
+    @Transactional
+    public int processDueRetries() {
+        List<Notification> candidates = notificationRepository.findByStatusInOrderBySentAtAsc(List.of("Pending", "Failed"));
+        if (candidates.isEmpty()) return 0;
+        LocalDateTime now = LocalDateTime.now();
+        int maxRetries = getMaxRetries();
+        int processed = 0;
+
+        for (Notification n : candidates) {
+            if (n.getNextRetryAt() == null || n.getNextRetryAt().isBlank()) continue;
+            int limit = n.getMaxAttempts() > 0 ? Math.min(n.getMaxAttempts(), maxRetries) : maxRetries;
+            if (n.getRetryCount() >= limit) {
+                n.setNextRetryAt(null);
+                if ("Pending".equalsIgnoreCase(n.getStatus())) n.setStatus("Failed");
+                notificationRepository.save(n);
+                continue;
+            }
+            try {
+                LocalDateTime dueAt = LocalDateTime.parse(n.getNextRetryAt());
+                if (dueAt.isAfter(now)) continue;
+            } catch (Exception e) {
+                continue;
+            }
+
+            n.setRetryCount(n.getRetryCount() + 1);
+            n.setLastAttemptAt(now.toString());
+            NotificationDispatchResult res = "SMS".equalsIgnoreCase(n.getChannel())
+                    ? smsIntegrationService.sendSms(n.getRecipient(), n.getMessageBody(), n.getEntityType(), n.getEntityId())
+                    : ("In-App".equalsIgnoreCase(n.getChannel())
+                        ? NotificationDispatchResult.success("INAPP-" + System.currentTimeMillis(), "INTERNAL_IN_APP", "Sent")
+                        : outlookIntegrationService.sendOutlookEmail(n.getRecipient(), n.getRecipientName(), n.getSubject(), n.getMessageBody(), n.getEntityType(), n.getEntityId()));
+
+            n.setChannelProvider(res.getProvider());
+            n.setDeliveryReference(res.getDeliveryReference());
+            n.setStatus(res.getStatus());
+            n.setErrorMessage(res.getErrorMessage());
+            n.setSentAt(now.toString());
+
+            if ("Sent".equalsIgnoreCase(res.getStatus()) || "Disabled".equalsIgnoreCase(res.getStatus())) {
+                n.setProcessedAt(now.toString());
+                n.setNextRetryAt(null);
+            } else if (!isTransientFailure(res.getStatus(), res.getErrorMessage()) || n.getRetryCount() >= limit) {
+                n.setNextRetryAt(null);
+            } else {
+                n.setNextRetryAt(computeNextRetryAt(n.getRetryCount() + 1));
+            }
+            notificationRepository.save(n);
+            processed++;
+        }
+        return processed;
     }
 
     public Notification sendNotification(String channel, String templateCode, String recipient, String recipientName, String subject, String messageBody, String entityType, String entityId) {
@@ -461,7 +576,6 @@ public class NotificationService {
         Map<String, Object> resp = new LinkedHashMap<>();
         resp.put("success", "Sent".equalsIgnoreCase(dispatch.getStatus()) || "Delivered".equalsIgnoreCase(dispatch.getStatus()));
         resp.put("provider", dispatch.getProvider());
-        resp.put("isSimulator", "SIMULATOR".equalsIgnoreCase(dispatch.getProvider()));
         resp.put("status", dispatch.getStatus());
         resp.put("deliveryReference", dispatch.getDeliveryReference());
         resp.put("recipient", target.getEmail());
@@ -568,9 +682,13 @@ public class NotificationService {
     public Map<String, String> saveIntegrationConfig(Map<String, String> updates, String updatedBy) {
         if (updates != null) {
             for (Map.Entry<String, String> entry : updates.entrySet()) {
-                String key = entry.getKey();
+                String rawKey = entry.getKey();
+                String key = mapConfigKeyAlias(rawKey);
                 String val = entry.getValue();
                 if (key != null && key.startsWith("notification_") && val != null) {
+                    if ("notification_outlook_provider".equalsIgnoreCase(key)) {
+                        val = OutlookIntegrationService.PROVIDER_OFFICE365_SMTP;
+                    }
                     SystemParameter param = systemParameterRepository.findById(key)
                             .orElse(new SystemParameter(key, val, "Notification Integration Parameter",
                                     isSecretKey(key, null) ? "password" : "string"));
@@ -588,6 +706,27 @@ public class NotificationService {
             }
         }
         return getIntegrationConfig();
+    }
+
+    private String mapConfigKeyAlias(String key) {
+        if (key == null) return null;
+        return switch (key) {
+            case "email_notifications_enabled" -> "notification_outlook_enabled";
+            case "sms_notifications_enabled" -> "notification_sms_enabled";
+            case "smtp_host" -> "notification_outlook_smtp_host";
+            case "smtp_port" -> "notification_outlook_smtp_port";
+            case "smtp_sender" -> "notification_outlook_sender_email";
+            case "smtp_timeout_ms" -> "notification_outlook_connection_timeout_ms";
+            case "smtp_username" -> "notification_outlook_smtp_username";
+            case "smtp_password" -> "notification_outlook_smtp_password";
+            case "sms_token_url" -> "notification_sms_token_url";
+            case "sms_url" -> "notification_sms_api_url";
+            case "sms_scope" -> "notification_sms_scope";
+            case "sms_timeout_ms" -> "notification_sms_timeout_ms";
+            case "sms_client_id" -> "notification_sms_client_id";
+            case "sms_client_secret" -> "notification_sms_client_secret";
+            default -> key;
+        };
     }
 
     private boolean isSecretKey(String key, String paramType) {

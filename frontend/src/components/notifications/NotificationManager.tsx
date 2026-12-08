@@ -88,7 +88,7 @@ export const NotificationManager: React.FC<NotificationManagerProps> = ({
   }, []);
 
   const handleToggleChannel = async (channel: 'email' | 'sms', currentEnabled: boolean) => {
-    const key = channel === 'email' ? 'email_notifications_enabled' : 'sms_notifications_enabled';
+    const key = channel === 'email' ? 'notification_outlook_enabled' : 'notification_sms_enabled';
     const nextVal = (!currentEnabled).toString();
     try {
       await cimsApi.saveNotificationIntegrationsConfig({ [key]: nextVal }, currentUser.username || 'SYSADMIN');
@@ -737,8 +737,8 @@ export const NotificationManager: React.FC<NotificationManagerProps> = ({
                     <label className="block text-[11px] font-semibold text-[#5B6472] mb-1">SMTP Host</label>
                     <input
                       className="input-field w-full font-mono text-xs"
-                      value={editingConfig['smtp_host'] || 'smtp.office365.com'}
-                      onChange={(e) => setEditingConfig({ ...editingConfig, smtp_host: e.target.value })}
+                      value={editingConfig['notification_outlook_smtp_host'] ?? editingConfig['smtp_host'] ?? 'smtp.office365.com'}
+                      onChange={(e) => setEditingConfig({ ...editingConfig, notification_outlook_smtp_host: e.target.value })}
                     />
                   </div>
                   <div>
@@ -746,8 +746,8 @@ export const NotificationManager: React.FC<NotificationManagerProps> = ({
                     <input
                       className="input-field w-full font-mono text-xs"
                       type="number"
-                      value={editingConfig['smtp_port'] || '587'}
-                      onChange={(e) => setEditingConfig({ ...editingConfig, smtp_port: e.target.value })}
+                      value={editingConfig['notification_outlook_smtp_port'] ?? editingConfig['smtp_port'] ?? '587'}
+                      onChange={(e) => setEditingConfig({ ...editingConfig, notification_outlook_smtp_port: e.target.value })}
                     />
                   </div>
                 </div>
@@ -757,8 +757,8 @@ export const NotificationManager: React.FC<NotificationManagerProps> = ({
                     <label className="block text-[11px] font-semibold text-[#5B6472] mb-1">SMTP Sender Address</label>
                     <input
                       className="input-field w-full font-mono text-xs"
-                      value={editingConfig['smtp_sender'] || 'CBAIMS@dashenbanksc.com'}
-                      onChange={(e) => setEditingConfig({ ...editingConfig, smtp_sender: e.target.value })}
+                      value={editingConfig['notification_outlook_sender_email'] ?? editingConfig['smtp_sender'] ?? 'CBAIMS@dashenbanksc.com'}
+                      onChange={(e) => setEditingConfig({ ...editingConfig, notification_outlook_sender_email: e.target.value })}
                     />
                   </div>
                   <div>
@@ -766,8 +766,8 @@ export const NotificationManager: React.FC<NotificationManagerProps> = ({
                     <input
                       className="input-field w-full font-mono text-xs"
                       type="number"
-                      value={editingConfig['smtp_timeout_ms'] || '10000'}
-                      onChange={(e) => setEditingConfig({ ...editingConfig, smtp_timeout_ms: e.target.value })}
+                      value={editingConfig['notification_outlook_connection_timeout_ms'] ?? editingConfig['smtp_timeout_ms'] ?? '10000'}
+                      onChange={(e) => setEditingConfig({ ...editingConfig, notification_outlook_connection_timeout_ms: e.target.value })}
                     />
                   </div>
                 </div>
@@ -778,8 +778,8 @@ export const NotificationManager: React.FC<NotificationManagerProps> = ({
                     <input
                       className="input-field w-full font-mono text-xs"
                       placeholder="CBAIMS@dashenbanksc.com"
-                      value={editingConfig['smtp_username'] || ''}
-                      onChange={(e) => setEditingConfig({ ...editingConfig, smtp_username: e.target.value })}
+                      value={editingConfig['notification_outlook_smtp_username'] ?? editingConfig['smtp_username'] ?? ''}
+                      onChange={(e) => setEditingConfig({ ...editingConfig, notification_outlook_smtp_username: e.target.value })}
                     />
                   </div>
                   <div>
@@ -790,8 +790,8 @@ export const NotificationManager: React.FC<NotificationManagerProps> = ({
                       className="input-field w-full font-mono text-xs"
                       type="password"
                       placeholder="••••••••"
-                      value={editingConfig['smtp_password'] || ''}
-                      onChange={(e) => setEditingConfig({ ...editingConfig, smtp_password: e.target.value })}
+                      value={editingConfig['notification_outlook_smtp_password'] ?? editingConfig['smtp_password'] ?? ''}
+                      onChange={(e) => setEditingConfig({ ...editingConfig, notification_outlook_smtp_password: e.target.value })}
                     />
                   </div>
                 </div>
@@ -812,8 +812,8 @@ export const NotificationManager: React.FC<NotificationManagerProps> = ({
                   <label className="block text-[11px] font-semibold text-[#5B6472] mb-1">OAuth Token Endpoint URL</label>
                   <input
                     className="input-field w-full font-mono text-xs"
-                    value={editingConfig['sms_token_url'] || 'https://datapower-cp4iuat.dashenbanksc.com:9443/dashen-bank/sandbox/oauth19/oauth2/token'}
-                    onChange={(e) => setEditingConfig({ ...editingConfig, sms_token_url: e.target.value })}
+                    value={editingConfig['notification_sms_token_url'] ?? editingConfig['sms_token_url'] ?? 'https://datapower-cp4iuat.dashenbanksc.com:9443/dashen-bank/sandbox/oauth19/oauth2/token'}
+                    onChange={(e) => setEditingConfig({ ...editingConfig, notification_sms_token_url: e.target.value })}
                   />
                 </div>
 
@@ -821,8 +821,8 @@ export const NotificationManager: React.FC<NotificationManagerProps> = ({
                   <label className="block text-[11px] font-semibold text-[#5B6472] mb-1">SMS Dispatch Endpoint URL</label>
                   <input
                     className="input-field w-full font-mono text-xs"
-                    value={editingConfig['sms_url'] || 'https://datapower-cp4iuat.dashenbanksc.com:9443/dashen-bank/sandbox/SMS/send'}
-                    onChange={(e) => setEditingConfig({ ...editingConfig, sms_url: e.target.value })}
+                    value={editingConfig['notification_sms_api_url'] ?? editingConfig['sms_url'] ?? 'https://datapower-cp4iuat.dashenbanksc.com:9443/dashen-bank/sandbox/SMS/send'}
+                    onChange={(e) => setEditingConfig({ ...editingConfig, notification_sms_api_url: e.target.value })}
                   />
                 </div>
 
@@ -831,8 +831,8 @@ export const NotificationManager: React.FC<NotificationManagerProps> = ({
                     <label className="block text-[11px] font-semibold text-[#5B6472] mb-1">OAuth Scope</label>
                     <input
                       className="input-field w-full font-mono text-xs"
-                      value={editingConfig['sms_scope'] || 'DASHEN'}
-                      onChange={(e) => setEditingConfig({ ...editingConfig, sms_scope: e.target.value })}
+                      value={editingConfig['notification_sms_scope'] ?? editingConfig['sms_scope'] ?? 'DASHEN'}
+                      onChange={(e) => setEditingConfig({ ...editingConfig, notification_sms_scope: e.target.value })}
                     />
                   </div>
                   <div>
@@ -840,8 +840,8 @@ export const NotificationManager: React.FC<NotificationManagerProps> = ({
                     <input
                       className="input-field w-full font-mono text-xs"
                       type="number"
-                      value={editingConfig['sms_timeout_ms'] || '10000'}
-                      onChange={(e) => setEditingConfig({ ...editingConfig, sms_timeout_ms: e.target.value })}
+                      value={editingConfig['notification_sms_timeout_ms'] ?? editingConfig['sms_timeout_ms'] ?? '10000'}
+                      onChange={(e) => setEditingConfig({ ...editingConfig, notification_sms_timeout_ms: e.target.value })}
                     />
                   </div>
                 </div>
@@ -852,8 +852,8 @@ export const NotificationManager: React.FC<NotificationManagerProps> = ({
                     <input
                       className="input-field w-full font-mono text-xs"
                       placeholder="DataPower Client ID"
-                      value={editingConfig['sms_client_id'] || ''}
-                      onChange={(e) => setEditingConfig({ ...editingConfig, sms_client_id: e.target.value })}
+                      value={editingConfig['notification_sms_client_id'] ?? editingConfig['sms_client_id'] ?? ''}
+                      onChange={(e) => setEditingConfig({ ...editingConfig, notification_sms_client_id: e.target.value })}
                     />
                   </div>
                   <div>
@@ -864,8 +864,8 @@ export const NotificationManager: React.FC<NotificationManagerProps> = ({
                       className="input-field w-full font-mono text-xs"
                       type="password"
                       placeholder="••••••••"
-                      value={editingConfig['sms_client_secret'] || ''}
-                      onChange={(e) => setEditingConfig({ ...editingConfig, sms_client_secret: e.target.value })}
+                      value={editingConfig['notification_sms_client_secret'] ?? editingConfig['sms_client_secret'] ?? ''}
+                      onChange={(e) => setEditingConfig({ ...editingConfig, notification_sms_client_secret: e.target.value })}
                     />
                   </div>
                 </div>

@@ -36,6 +36,7 @@ public class ReportExecutionService {
     @Autowired private CollateralReleaseRequestRepository releaseRequestRepository;
     @Autowired private ScheduledReportRepository scheduledReportRepository;
     @Autowired private CimsService cimsService;
+    @Autowired private NotificationService notificationService;
 
     @Autowired
     @Qualifier("localObjectStoreProvider")
@@ -122,19 +123,27 @@ public class ReportExecutionService {
             report.setLastArtifactPath(filePath);
             report.setLastArtifactRef(dmsResult.getDmsRef());
 
-            // 5. Simulated notification delivery
+            // 5. Real notification delivery
             String recipients = report.getRecipients() != null ? report.getRecipients() : "";
             if (!recipients.isBlank()) {
-                result.setDeliveryStatus("DELIVERY_SIMULATED");
-                report.setLastDeliveryStatus("DELIVERY_SIMULATED (Local Outlook simulator)");
                 String subject = "Scheduled CBAIMS Report: " + report.getReportType() + " (" + result.getFormat() + ")";
-                String body = "The scheduled report [" + report.getReportType() + "] was generated (" + rows.size() + " records) and stored in DMS vault at: " + filePath + " [Ref: " + dmsResult.getDmsRef() + "]. (Simulated local delivery to: " + recipients + ")";
+                String body = "The scheduled report [" + report.getReportType() + "] was generated (" + rows.size() + " records) and stored in DMS vault at: " + filePath + " [Ref: " + dmsResult.getDmsRef() + "].";
+                int attempted = 0;
+                int sentCount = 0;
                 for (String r : recipients.split(",")) {
                     String clean = r.trim();
                     if (!clean.isBlank()) {
-                        cimsService.sendNotification(clean.contains("@") ? "Email" : "SMS", "SCHEDULED_REPORT", clean, clean, subject, body, "Report", report.getId(), Map.of("ArtifactRef", dmsResult.getDmsRef(), "FilePath", filePath));
+                        attempted++;
+                        Notification n = notificationService.sendNotification(clean.contains("@") ? "Email" : "SMS", "SCHEDULED_REPORT", clean, clean, subject, body, "Report", report.getId(), Map.of("ArtifactRef", dmsResult.getDmsRef(), "FilePath", filePath));
+                        if (n != null && "Sent".equalsIgnoreCase(n.getStatus())) {
+                            sentCount++;
+                        }
                     }
                 }
+                String deliveryStatus = attempted == 0 ? "DELIVERY_PENDING"
+                        : (sentCount == attempted ? "DELIVERED" : (sentCount > 0 ? "PARTIAL_DELIVERY" : "DELIVERY_FAILED"));
+                result.setDeliveryStatus(deliveryStatus);
+                report.setLastDeliveryStatus(deliveryStatus + " (" + sentCount + "/" + attempted + ")");
             } else {
                 result.setDeliveryStatus("DELIVERY_PENDING");
                 report.setLastDeliveryStatus("DELIVERY_PENDING");

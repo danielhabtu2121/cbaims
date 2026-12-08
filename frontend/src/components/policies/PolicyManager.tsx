@@ -275,12 +275,13 @@ interface PolicyManagerProps {
   onCreatePolicyDraft: (policy: Partial<InsurancePolicy>, documents?: any[], isDraft?: boolean) => Promise<void>;
   onSubmitPolicy: (policyId: string) => Promise<void>;
   onAmendPolicy: (policyId: string, policy: Partial<InsurancePolicy>, reason: string, documents?: any[]) => Promise<void>;
-  onRenewPolicy: (policyId: string, newAmount: number, newPremium: number, newExpiryDate: string, documents?: any[]) => Promise<void>;
+  onRenewPolicy: (policyId: string, newAmount: number, newPremium: number, newExpiryDate: string, documents?: any[], policyNumber?: string) => Promise<void>;
   onEndorsePolicy?: (policyId: string, endorsementNo: string, description: string, effectiveDate?: string, documentId?: string, documents?: any[]) => Promise<void>;
   onReplacePolicy?: (policyId: string, replacement: any, reason: string, documents?: any[]) => Promise<void>;
   onCancelPolicy?: (policyId: string, reason: string, documents?: any[]) => Promise<void>;
   onClosePolicy?: (policyId: string, reason: string, documents?: any[]) => Promise<void>;
   onReopenPolicy?: (policyId: string, reason: string, documents?: any[]) => Promise<void>;
+  onResolveOverdueCase?: (policyId: string, resolutionType: string, resolutionNotes: string, documents?: any[]) => Promise<void>;
   onReload?: () => Promise<void>;
 }
 
@@ -308,6 +309,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
   onCancelPolicy,
   onClosePolicy,
   onReopenPolicy,
+  onResolveOverdueCase,
   onReload,
 }) => {
   const today = new Date();
@@ -343,6 +345,11 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
   const [showCancelModal, setShowCancelModal] = useState(false);
   const [showCloseModal, setShowCloseModal] = useState(false);
   const [showReopenModal, setShowReopenModal] = useState(false);
+  const [showResolveCaseModal, setShowResolveCaseModal] = useState(false);
+  const [resolutionType, setResolutionType] = useState('MANUAL_RESOLUTION');
+  const [resolutionNotes, setResolutionNotes] = useState('');
+  const [resolveDocuments, setResolveDocuments] = useState<WizardDocItem[]>([]);
+  const [resolveSubmitting, setResolveSubmitting] = useState(false);
   const [showUploadDocModal, setShowUploadDocModal] = useState(false);
   const [showAllocationsModal, setShowAllocationsModal] = useState(false);
   const [allocModalItems, setAllocModalItems] = useState<{ collateralId: string; allocatedInsuredAmount: number }[]>([]);
@@ -384,9 +391,9 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
   };
 
   // =========================================================================
-  // Guided Insurance Registration Wizard State (6 Steps)
+  // Guided Insurance Registration Wizard State (3 Steps)
   // =========================================================================
-  const [wizardStep, setWizardStep] = useState<1 | 2 | 3 | 4 | 5 | 6>(1);
+  const [wizardStep, setWizardStep] = useState<1 | 2 | 3>(1);
   const [wizardCustomerId, setWizardCustomerId] = useState('');
   const [customerSearchQuery, setCustomerSearchQuery] = useState('');
   const [collateralSearchQuery, setCollateralSearchQuery] = useState('');
@@ -476,6 +483,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
   const [amendSubmitting, setAmendSubmitting] = useState(false);
   const [amendDocuments, setAmendDocuments] = useState<WizardDocItem[]>([]);
 
+  const [renewPolicyNumber, setRenewPolicyNumber] = useState('');
   const [renewAmount, setRenewAmount] = useState(0);
   const [renewPremium, setRenewPremium] = useState(0);
   const [renewExpiryDate, setRenewExpiryDate] = useState(defaultExpiryDate);
@@ -898,7 +906,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
   };
 
   useEffect(() => {
-    if (wizardStep === 6 && showWizardModal && wizardColId) {
+    if (wizardStep === 3 && showWizardModal && wizardColId) {
       runPreValidation();
     }
   }, [
@@ -1040,7 +1048,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
     const displayPolNum = storedPolNum.startsWith('DRAFT-POL-') ? '' : storedPolNum;
 
     setEditingDraftPolicyId(initialDraftPolicy.id);
-    setWizardStep((Number(draftMeta.wizardStep) as any) || 1);
+    setWizardStep(Math.min(3, Math.max(1, Number(draftMeta.wizardStep) || 1)) as 1 | 2 | 3);
     setWizardCustomerId(draftMeta.wizardCustomerId || initialDraftPolicy.customerId || linkedCol?.customerId || '');
     setCustomerSearchQuery('');
     setCollateralSearchQuery('');
@@ -1510,7 +1518,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
     const insAmt = Number(wizardPolicy.insuredAmount || 0);
     if (insAmt <= 0) {
       alert('Insured amount must be greater than zero.');
-      setWizardStep(4);
+      setWizardStep(2);
       return;
     }
     if (requiredInsuranceAmount > 0 && insAmt < requiredInsuranceAmount) {
@@ -1521,7 +1529,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
         `• Shortfall Deficit: ${defaultCurrency}${formatEtbNumber((requiredInsuranceAmount - insAmt))}\n\n` +
         `Please increase the insured amount to at least ${defaultCurrency}${formatEtbNumber(requiredInsuranceAmount)} before submitting.`
       );
-      setWizardStep(4);
+      setWizardStep(2);
       return;
     }
     if (missingPolicyDocs.length > 0) {
@@ -1530,7 +1538,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
         missingPolicyDocs.map((m) => m.type).join('\n• ') +
         `\n\nPlease attach valid digital files before submitting.`
       );
-      setWizardStep(5);
+      setWizardStep(3);
       return;
     }
 
@@ -1677,8 +1685,14 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
               {p.expiryDate}
             </div>
             <div className="text-[10px] text-[#5B6472]">
-              {isExpired ? 'Expired' : `${daysLeft} days remaining`}
+              {isExpired ? `${Math.abs(daysLeft)} days overdue` : `${daysLeft} days remaining`}
             </div>
+            {(p.lastReminderDate || p.nextNotificationAt) && (
+              <div className="text-[10px] text-[#5B6472] font-mono">
+                {p.lastReminderDate ? `Last: ${p.lastReminderDate.substring(0, 10)}` : ''}
+                {p.nextNotificationAt ? ` | Next: ${p.nextNotificationAt.replace('T', ' ').substring(0, 16)}` : ''}
+              </div>
+            )}
           </div>
         );
       },
@@ -1687,18 +1701,25 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
       header: 'Status',
       accessorKey: 'status',
       cell: (p) => (
-        <StatusChip
-          label={p.status}
-          variant={
-            p.status === 'Active'
-              ? 'success'
-              : p.status === 'Pending Approval' || p.status === 'Pending Renewal' || p.status === 'Pending Exception Approval'
-                ? 'warning'
-                : p.status === 'Draft' || p.status === 'Returned'
-                  ? 'neutral'
-                  : 'danger'
-          }
-        />
+        <div className="space-y-1">
+          <StatusChip
+            label={p.status}
+            variant={
+              p.status === 'Active'
+                ? 'success'
+                : p.status === 'Pending Approval' || p.status === 'Pending Renewal' || p.status === 'Pending Exception Approval' || p.status === 'Expiring'
+                  ? 'warning'
+                  : p.status === 'Draft' || p.status === 'Returned' || p.status === 'Renewed' || p.status === 'Replaced'
+                    ? 'neutral'
+                    : 'danger'
+            }
+          />
+          {p.renewalCaseStatus && p.renewalCaseStatus !== 'NONE' && p.renewalCaseStatus !== 'ACTIVE' && (
+            <div className="text-[10px] font-semibold text-[#00205B]">
+              Case: {p.renewalCaseStatus.replace(/_/g, ' ')}
+            </div>
+          )}
+        </div>
       ),
     },
     {
@@ -1843,6 +1864,8 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
 
                     {['active', 'expiring', 'expired', 'lapsed', 'pending renewal', 'approved'].includes((selectedPolicy.status || '').trim().toLowerCase()) && (
                       <>
+                        {(selectedPolicy.status === 'Active' || selectedPolicy.status === 'Pending Renewal') && (
+                        <>
                         <button
                           onClick={() => {
                             setAmendData({
@@ -1880,8 +1903,11 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                           <Plus className="w-3.5 h-3.5" />
                           Manage Collaterals
                         </button>
+                        </>
+                        )}
                         <button
                           onClick={() => {
+                            setRenewPolicyNumber(`${selectedPolicy.policyNumber}-REN-${new Date().getFullYear()}`);
                             setRenewAmount(selectedPolicy.insuredAmount);
                             setRenewPremium(selectedPolicy.premium);
                             setRenewExpiryDate(isoDate(new Date(new Date(selectedPolicy.expiryDate).getTime() + 365 * 24 * 3600 * 1000)));
@@ -1893,6 +1919,20 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                           <RotateCw className="w-3.5 h-3.5" />
                           Renew
                         </button>
+                        {(selectedPolicy.status === 'Active' || selectedPolicy.status === 'Expiring' || selectedPolicy.status === 'Expired') && selectedPolicy.renewalCaseStatus !== 'RESOLVED' && selectedPolicy.renewalCaseStatus !== 'RESOLUTION_PENDING' && (
+                          <button
+                            onClick={() => {
+                              setResolutionType('MANUAL_RESOLUTION');
+                              setResolutionNotes('');
+                              setResolveDocuments([]);
+                              setShowResolveCaseModal(true);
+                            }}
+                            className="py-1 px-2.5 text-xs text-teal-100 hover:text-white font-semibold bg-teal-500/20 hover:bg-teal-500/30 border border-teal-400/40 rounded flex items-center gap-1.5 transition-colors cursor-pointer"
+                          >
+                            <CheckCircle className="w-3.5 h-3.5" />
+                            Resolve Case
+                          </button>
+                        )}
                         <button
                           onClick={() => {
                             setEndorsementNo(`END-${Date.now()}`);
@@ -2192,6 +2232,24 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                       {selectedPolicy.cancellationReason && (
                         <div className="text-red-600">
                           <span className="text-[#5B6472]">Cancellation Reason:</span> <strong>{selectedPolicy.cancellationReason}</strong>
+                          {selectedPolicy.cancelledBy ? ` (by ${selectedPolicy.cancelledBy})` : ''}
+                        </div>
+                      )}
+                      {selectedPolicy.renewalCaseStatus && selectedPolicy.renewalCaseStatus !== 'NONE' && (
+                        <div>
+                          <span className="text-[#5B6472]">Renewal Case Status:</span>{' '}
+                          <strong>{selectedPolicy.renewalCaseStatus}</strong>
+                          {selectedPolicy.resolvedBy ? ` — Resolved by ${selectedPolicy.resolvedBy} (${selectedPolicy.resolvedAt?.substring(0, 10)})` : ''}
+                        </div>
+                      )}
+                      {selectedPolicy.resolutionNotes && (
+                        <div>
+                          <span className="text-[#5B6472]">Resolution Notes:</span> <strong>{selectedPolicy.resolutionNotes}</strong>
+                        </div>
+                      )}
+                      {(selectedPolicy.lastReminderDate || selectedPolicy.nextNotificationAt) && (
+                        <div className="text-[11px] font-mono text-[#00205B]">
+                          Last Notified: {selectedPolicy.lastReminderDate || '—'} | Next Scheduled: {selectedPolicy.nextNotificationAt ? selectedPolicy.nextNotificationAt.replace('T', ' ').substring(0, 16) : 'Stopped / None'}
                         </div>
                       )}
                     </div>
@@ -2332,11 +2390,14 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                         Policy Chaining & Chained Lineage
                       </div>
                       <div className="grid grid-cols-2 gap-3 text-[11px]">
-                        {policyHistoryData?.renewedFrom && (
+                        {(policyHistoryData?.previousPolicy || policyHistoryData?.renewedFrom) && (
                           <div className="p-2 bg-white rounded border border-[#E2E8F0]">
-                            <span className="text-[#5B6472] block text-[10px]">PREDECESSOR (RENEWED FROM)</span>
-                            <span className="font-bold text-[#00205B]">{policyHistoryData.renewedFrom.policyNumber}</span>
-                            <span className="text-[#5B6472] ml-1">({policyHistoryData.renewedFrom.status})</span>
+                            <span className="text-[#5B6472] block text-[10px]">PREDECESSOR (PREVIOUS POLICY)</span>
+                            <span className="font-bold text-[#00205B]">{(policyHistoryData.renewedFrom || policyHistoryData.previousPolicy).policyNumber}</span>
+                            <span className="text-[#5B6472] ml-1">({(policyHistoryData.renewedFrom || policyHistoryData.previousPolicy).status})</span>
+                            <div className="text-[10px] text-[#5B6472]">
+                              Expiry: {(policyHistoryData.renewedFrom || policyHistoryData.previousPolicy).expiryDate} &bull; Amount: {defaultCurrency} {formatEtbNumber((policyHistoryData.renewedFrom || policyHistoryData.previousPolicy).insuredAmount || 0)}
+                            </div>
                           </div>
                         )}
                         {policyHistoryData?.replaces && (
@@ -2367,6 +2428,23 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                           </div>
                         )}
                       </div>
+                    {policyHistoryData?.preservedDocuments && policyHistoryData.preservedDocuments.length > 0 && (
+                      <div className="mt-2 pt-2 border-t border-[#DCE9F5]">
+                        <span className="text-[10px] font-bold text-[#00205B] uppercase block mb-1">Preserved Documents Across Linked Policy Chain ({policyHistoryData.preservedDocuments.length})</span>
+                        <div className="flex flex-wrap gap-1.5">
+                          {policyHistoryData.preservedDocuments.map((doc: any) => (
+                            <button
+                              key={doc.id}
+                              type="button"
+                              onClick={() => { setDocPreviewTarget(doc); setShowDocPreviewModal(true); }}
+                              className="px-2 py-0.5 rounded bg-white border border-[#B9D3EB] text-[10px] font-semibold text-[#00205B] hover:bg-[#DCE9F5]"
+                            >
+                              {doc.name} ({doc.type})
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
                     </div>
                   )}
 
@@ -2540,7 +2618,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
               <div>
                 <h3 className="text-sm font-bold">Register Insurance Policy</h3>
                 <p className="text-[11px] text-slate-300">
-                  Step {wizardStep} of 6: Collateral-Centric Insurance &amp; Four-Eyes Governance
+                  Step {wizardStep} of 3: Collateral-Centric Insurance &amp; Four-Eyes Governance
                 </p>
               </div>
               <button onClick={closeWizardModal} className="text-slate-300 hover:text-white text-lg">
@@ -2549,24 +2627,15 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
             </div>
 
             {/* Stepper Indicator */}
-            <div className="grid grid-cols-6 bg-slate-50 border-b border-slate-200 text-center py-2 text-[10px] font-semibold divide-x divide-slate-200">
+            <div className="grid grid-cols-3 bg-slate-50 border-b border-slate-200 text-center py-2 text-[10px] font-semibold divide-x divide-slate-200">
               <div className={wizardStep === 1 ? 'text-[#00205B] font-bold bg-white border-b-2 border-[#D48806] shadow-xs' : 'text-slate-500'}>
                 1. Asset &amp; Borrower
               </div>
               <div className={wizardStep === 2 ? 'text-[#00205B] font-bold bg-white border-b-2 border-[#D48806] shadow-xs' : 'text-slate-500'}>
-                2. Collateral Details
+                2. Insurance Terms
               </div>
               <div className={wizardStep === 3 ? 'text-[#00205B] font-bold bg-white border-b-2 border-[#D48806] shadow-xs' : 'text-slate-500'}>
-                3. Facility Exposure
-              </div>
-              <div className={wizardStep === 4 ? 'text-[#00205B] font-bold bg-white border-b-2 border-[#D48806] shadow-xs' : 'text-slate-500'}>
-                4. Insurance Terms
-              </div>
-              <div className={wizardStep === 5 ? 'text-[#00205B] font-bold bg-white border-b-2 border-[#D48806] shadow-xs' : 'text-slate-500'}>
-                5. Upload Documents
-              </div>
-              <div className={wizardStep === 6 ? 'text-[#00205B] font-bold bg-white border-b-2 border-[#D48806] shadow-xs' : 'text-slate-500'}>
-                6. Review &amp; Submit
+                3. Documents &amp; Submit
               </div>
             </div>
 
@@ -2838,198 +2907,15 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                 </div>
               )}
 
-              {/* STEP 2: COLLATERAL DETAILS */}
-              {wizardStep === 2 && wizardCol && (
-                <div className="space-y-4">
-                  <div>
-                    <h4 className="font-bold text-[#101828] text-sm flex items-center gap-1.5">
-                      <Building2 className="w-4 h-4 text-[#00205B]" />
-                      Step 2: Pledged Collateral Details &amp; Valuation
-                    </h4>
-                    <p className="text-[#5B6472] text-[11px]">
-                      Authoritative valuation, haircut, net security value (NSV), and taxonomy-based insurance requirements.
-                    </p>
-                  </div>
+              {/* STEP 2 & 3 RECAPS REMOVED IN 3-STEP FLOW */}
 
-                  {/* Collateral Metrics Card */}
-                  <div className="cims-card p-4 space-y-3">
-                    <div className="flex justify-between items-center border-b border-[#E2E8F0] pb-2">
-                      <div>
-                        <span className="text-xs font-bold text-[#00205B]">{wizardCol.code}</span>
-                        <span className="text-xs text-[#5B6472] ml-2">({wizardCol.category} — {wizardCol.type || wizardCol.category})</span>
-                      </div>
-                      <StatusChip label={wizardCol.insuranceStatus || 'Uninsured'} />
-                    </div>
-
-                    <div className="grid grid-cols-3 gap-3 text-xs">
-                      <div>
-                        <span className="text-[#5B6472] block text-[10px]">MARKET VALUATION</span>
-                        <strong className="text-base font-bold text-[#00205B] font-mono">
-                          ETB {formatEtbNumber(wizardCol.valuationAmount)}
-                        </strong>
-                      </div>
-                      <div>
-                        <span className="text-[#5B6472] block text-[10px]">REGULATORY HAIRCUT</span>
-                        <strong className="text-base font-bold text-amber-700">
-                          {wizardCol.haircut || 0}%
-                        </strong>
-                      </div>
-                      <div>
-                        <span className="text-[#5B6472] block text-[10px]">NET SECURITY VALUE (NSV)</span>
-                        <strong className="text-base font-bold text-emerald-700 font-mono">
-                          ETB {formatEtbNumber(((wizardCol.valuationAmount || 0) * (1 - (wizardCol.haircut || 0) / 100)))}
-                        </strong>
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-3 text-xs pt-2 border-t border-[#E2E8F0]">
-                      <div>
-                        <span className="text-[#5B6472] block text-[10px]">OWNERSHIP &amp; VERIFICATION</span>
-                        <span className="font-semibold text-[#101828]">{wizardCol.ownerType || 'Direct Customer'} ({wizardCol.verificationStatus || 'Verified'})</span>
-                      </div>
-                      <div>
-                        <span className="text-[#5B6472] block text-[10px]">ASSET LOCATION / BRANCH</span>
-                        <span className="font-semibold text-[#101828]">{wizardCol.location || 'Addis Ababa'} ({wizardCol.branch})</span>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Taxonomy Mandatory Rule Card */}
-                  <div className="p-4 bg-[#EFF5FB] border border-[#B9D3EB] rounded-lg space-y-2">
-                    <div className="flex justify-between items-center">
-                      <span className="font-bold text-[#00205B] text-xs uppercase tracking-wide">
-                        Collateral Taxonomy Insurance Mandate
-                      </span>
-                      <span className={`px-2 py-0.5 rounded font-bold text-[10px] ${isInsuranceMandatoryForCategory(wizardCol.category)
-                        ? 'bg-blue-200 text-blue-900'
-                        : 'bg-slate-200 text-slate-800'
-                        }`}>
-                        {isInsuranceMandatoryForCategory(wizardCol.category) ? 'Mandatory Insurance Required' : 'Insurance Exempt'}
-                      </span>
-                    </div>
-
-                    <div className="p-2.5 bg-white border border-[#DCE9F5] rounded text-xs space-y-1">
-                      <div>
-                        <span className="text-[#5B6472]">Mandatory Coverage Type:</span>{' '}
-                        <strong className="text-[#00205B]">{getStandardCoverageForCategory(wizardCol.category)}</strong>
-                      </div>
-                      <div className="text-[11px] text-[#5B6472]">
-                        {isInsuranceMandatoryForCategory(wizardCol.category)
-                          ? `Asset category "${wizardCol.category}" mandates continuous, approved insurance coverage covering 100% of required credit risk exposure.`
-                          : `Financial, cash, and deposit collaterals do not require commercial casualty insurance.`}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {/* STEP 3: LINKED FACILITY EXPOSURE */}
-              {wizardStep === 3 && wizardCol && (
-                <div className="space-y-4">
-                  <div>
-                    <h4 className="font-bold text-[#101828] text-sm flex items-center gap-1.5">
-                      <CreditCard className="w-4 h-4 text-[#00205B]" />
-                      Step 3: Secured Credit Facilities &amp; Exposure Allocation
-                    </h4>
-                    <p className="text-[#5B6472] text-[11px]">
-                      Required Insurance Rule: <strong>Authoritative Credit Policy Rule &amp; Aggregate Secured Facility Exposure</strong>
-                    </p>
-                  </div>
-
-                  {loadingWizardExposure ? (
-                    <div className="p-6 text-center text-[#5B6472]">Computing credit facility exposure...</div>
-                  ) : (
-                    <div className="space-y-3">
-                      {/* Linked Facilities Table */}
-                      <div className="cims-card overflow-hidden">
-                        <div className="p-3 bg-slate-50 border-b border-[#E2E8F0] font-bold text-xs flex justify-between items-center">
-                          <span>Secured Core Banking Credit Facilities</span>
-                          <span className="font-mono text-red-700">
-                            Total Secured Exposure: ETB {formatEtbNumber(outstandingExposure)}
-                          </span>
-                        </div>
-
-                        {wizardExposure?.facilityBreakdowns && wizardExposure.facilityBreakdowns.length > 0 ? (
-                          <div className="divide-y divide-[#E2E8F0] text-xs">
-                            {wizardExposure.facilityBreakdowns.map((fac: any, idx: number) => (
-                              <div key={idx} className="p-2.5 flex justify-between items-center hover:bg-slate-50">
-                                <div>
-                                  <strong className="text-[#00205B]">{fac.loanReference || fac.facilityId}</strong>
-                                  <span className="text-[#5B6472] ml-2">({fac.facilityType || 'Term Loan'})</span>
-                                </div>
-                                <div className="flex gap-4">
-                                  <span className="text-[#5B6472]">Limit: ETB {formatEtbNumber((fac.approvedLimit || 0))}</span>
-                                  <span>Outstanding: <strong className="text-red-700 font-mono">ETB {formatEtbNumber((fac.outstandingBalance || 0))}</strong></span>
-                                </div>
-                              </div>
-                            ))}
-                          </div>
-                        ) : (
-                          <div className="p-4 text-center text-[#5B6472] text-xs">
-                            No credit facilities currently linked to this collateral asset. Collateral market valuation governs requirement.
-                          </div>
-                        )}
-                      </div>
-
-                      {/* Required Insurance Formula Box */}
-                      <div className="p-4 bg-[#EFF5FB] border border-[#B9D3EB] rounded-lg space-y-2">
-                        <div className="flex justify-between items-center">
-                          <span className="font-bold text-[#00205B] text-xs uppercase tracking-wide">
-                            Insurance Requirement Calculation
-                          </span>
-                          <span className="px-2 py-0.5 rounded bg-blue-200 text-blue-900 font-bold text-[10px]">
-                            Category: {wizardCol.category}
-                          </span>
-                        </div>
-
-                        <div className="grid grid-cols-4 gap-3 text-xs pt-1">
-                          <div>
-                            <span className="text-[#5B6472] block text-[10px]">BANK-ASSESSED INSURABLE VALUE</span>
-                            <strong className="font-mono text-[#00205B] text-sm">ETB {formatEtbNumber(insurableStructureVal)}</strong>
-                          </div>
-                          <div>
-                            <span className="text-[#5B6472] block text-[10px]">REQUIRED PRIMARY COVERAGE</span>
-                            <strong className="font-mono text-emerald-700 text-sm font-bold">ETB {formatEtbNumber(requiredInsuranceAmount)}</strong>
-                          </div>
-                          <div>
-                            <span className="text-[#5B6472] block text-[10px]">TOTAL SECURED EXPOSURE</span>
-                            <strong className="font-mono text-red-700 text-sm">ETB {formatEtbNumber(outstandingExposure)}</strong>
-                          </div>
-                          <div>
-                            <span className="text-[#5B6472] block text-[10px]">EXISTING ACTIVE INSURANCE</span>
-                            <strong className="font-mono text-blue-700 text-sm">ETB {formatEtbNumber(existingActiveInsurance)}</strong>
-                          </div>
-                        </div>
-
-                        <div className="p-2.5 bg-white border border-[#DCE9F5] rounded text-[11px] text-[#00205B] space-y-1">
-                          <div>
-                            <strong>Primary Adequacy Test:</strong> Bank-assessed Insurable Value (excluding land for buildings) × Required Coverage % = <strong>ETB {formatEtbNumber(requiredInsuranceAmount)}</strong>
-                          </div>
-                          <div>
-                            <strong>Secondary Adequacy Test:</strong> Combined Active Insurance across policies must secure Aggregate Outstanding Facility Exposure = <strong>ETB {formatEtbNumber(outstandingExposure)}</strong>
-                          </div>
-                          {wizardAdequacy?.applicableRuleDescription && (
-                            <div className="text-slate-600 text-[10px] font-mono">
-                              Applicable Rule: {wizardAdequacy.applicableRuleDescription}
-                            </div>
-                          )}
-                          <div className="text-blue-900 text-[10px] font-semibold pt-1">
-                            ℹ Evaluated via authoritative InsuranceAdequacyService. Multiple active valid policies combine toward required adequacy.
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* STEP 4: INSURANCE INFORMATION */}
-              {wizardStep === 4 && (
+              {/* STEP 2: INSURANCE INFORMATION */}
+              {wizardStep === 2 && (
                 <div className="space-y-4">
                   <div>
                     <h4 className="font-bold text-[#101828] text-sm flex items-center gap-1.5">
                       <FileCheck className="w-4 h-4 text-[#00205B]" />
-                      Step 4: Insurance Policy Terms &amp; Approved Insurer Selection
+                      Step 2: Insurance Policy Terms &amp; Approved Insurer Selection
                     </h4>
                     <p className="text-[#5B6472] text-[11px]">
                       Enter authentic policy terms. Insurer must be selected from the active approved insurers registry. No silent fallback defaults.
@@ -3223,16 +3109,16 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                 </div>
               )}
 
-              {/* STEP 5: DOCUMENT INGESTION */}
-              {wizardStep === 5 && (
-                <div className="space-y-4">
+              {/* STEP 3: DOCUMENT INGESTION + PRE-FLIGHT REVIEW & SUBMISSION */}
+              {wizardStep === 3 && (
+                <div id="wizard-step3-documents" className="space-y-4">
                   <div>
                     <h4 className="font-bold text-[#101828] text-sm flex items-center gap-1.5">
                       <FileBadge className="w-4 h-4 text-[#00205B]" />
-                      Step 5: Mandatory &amp; Supporting Policy Documents Ingestion
+                      Step 3: Mandatory &amp; Supporting Policy Documents Ingestion
                     </h4>
                     <p className="text-[#5B6472] text-[11px]">
-                      Attach authentic digital policy documents (Insurance Policy Schedule, Premium Payment Settlement Receipt, Endorsements) before pre-flight compliance verification.
+                      Attach authentic digital policy documents (Insurance Policy Schedule, Premium Payment Settlement Receipt, Endorsements) and complete pre-flight compliance review below.
                     </p>
                   </div>
 
@@ -3243,7 +3129,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                       <div>
                         <strong>Don't have a mandatory document right now?</strong>
                         <div className="text-[11px] text-amber-800">
-                          You do not need to attach it now. You can click <strong>"Continue to Pre-Flight Review &amp; Exception →"</strong> to submit the transaction as an <strong>Authorized Exception</strong>, or request the exception directly.
+                          You do not need to attach it now. You can review the pre-flight compliance checks below and submit as an <strong>Authorized Exception</strong>, or click <strong>"Request Exception Now"</strong>.
                         </div>
                       </div>
                     </div>
@@ -3549,13 +3435,13 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                 </div>
               )}
 
-              {/* STEP 6: PRE-FLIGHT VALIDATION & SUBMISSION */}
-              {wizardStep === 6 && (
+              {/* PRE-FLIGHT VALIDATION & SUBMISSION (shown in Step 3) */}
+              {wizardStep === 3 && (
                 <div className="space-y-4">
                   <div>
                     <h4 className="font-bold text-[#101828] text-sm flex items-center gap-1.5">
                       <CheckCircle className="w-4 h-4 text-emerald-700" />
-                      Step 6: Pre-Flight Compliance Validation &amp; Final Review
+                      Pre-Flight Compliance Validation &amp; Final Review
                     </h4>
                     <p className="text-[#5B6472] text-[11px]">
                       Under the Four-Eyes Principle, the policy will be submitted in <strong>Pending Approval</strong> state for Branch Manager checker sign-off.
@@ -3643,7 +3529,10 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                               <div className="flex items-center gap-2">
                                 <button
                                   type="button"
-                                  onClick={() => setWizardStep(5)}
+                                  onClick={() => {
+                                    setWizardStep(3);
+                                    document.getElementById('wizard-step3-documents')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                                  }}
                                   className="px-3 py-1.5 bg-white border border-slate-300 hover:bg-slate-50 text-slate-800 rounded font-semibold text-xs flex items-center gap-1.5 shadow-2xs cursor-pointer"
                                 >
                                   <Upload className="w-3.5 h-3.5 text-[#00205B]" />
@@ -3715,10 +3604,13 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                         </span>
                         <button
                           type="button"
-                          onClick={() => setWizardStep(5)}
+                          onClick={() => {
+                            setWizardStep(3);
+                            document.getElementById('wizard-step3-documents')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                          }}
                           className="text-blue-700 hover:text-blue-900 underline font-semibold text-[11px] cursor-pointer"
                         >
-                          Modify Documents in Step 5 →
+                          Modify Documents in Step 3 ↑
                         </button>
                       </div>
                       <div className="flex flex-wrap gap-2 pt-1 text-[11px]">
@@ -3763,32 +3655,18 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                     {savingDraft ? 'Saving Draft…' : 'Save Draft'}
                   </button>
                 )}
-                {wizardStep < 6 ? (
+                {wizardStep < 3 ? (
                   <button
                     type="button"
                     onClick={() => {
                       if (wizardStep === 1) {
-                        const errs = getStep1Errors();
+                        const errs = [...getStep1Errors(), ...getStep2Errors()];
                         if (errs.length > 0) {
                           alert('Cannot proceed:\n\n• ' + errs.join('\n• '));
                           return;
                         }
                       }
                       if (wizardStep === 2) {
-                        const errs = getStep2Errors();
-                        if (errs.length > 0) {
-                          alert('Cannot proceed:\n\n• ' + errs.join('\n• '));
-                          return;
-                        }
-                      }
-                      if (wizardStep === 3) {
-                        const errs = getStep3Errors();
-                        if (errs.length > 0) {
-                          alert('Notice:\n\n• ' + errs.join('\n• '));
-                          return;
-                        }
-                      }
-                      if (wizardStep === 4) {
                         const errs = getStep4Errors();
                         if (errs.length > 0) {
                           alert('Cannot proceed:\n\n• ' + errs.join('\n• '));
@@ -3796,12 +3674,11 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                         }
                         evaluateWizardCompliance();
                       }
-                      // When leaving Step 5, advance smoothly to Step 6 (Pre-Flight Review)
-                      setWizardStep((wizardStep + 1) as any);
+                      setWizardStep((wizardStep + 1) as 1 | 2 | 3);
                     }}
                     className="btn-primary"
                   >
-                    {wizardStep === 5 ? 'Continue to Pre-Flight Review & Exception →' : 'Continue'}
+                    Continue
                   </button>
                 ) : (
                   <div className="flex items-center gap-2">
@@ -4389,6 +4266,17 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
               </div>
 
               <div>
+                <label className="block font-semibold text-[#101828] mb-1">New Renewal Policy Number <span className="text-red-600">*</span></label>
+                <input
+                  type="text"
+                  value={renewPolicyNumber}
+                  onChange={(e) => setRenewPolicyNumber(e.target.value)}
+                  placeholder="Enter official insurer renewal policy number"
+                  className="w-full p-2 border border-[#E2E8F0] rounded font-mono font-bold"
+                  required
+                />
+              </div>
+              <div>
                 <label className="block font-semibold text-[#101828] mb-1">Renewed Insured Amount ({defaultCurrency}) <span className="text-red-600">*</span></label>
                 <AmountInput
                   value={renewAmount !== undefined ? (typeof renewAmount === 'number' ? renewAmount : undefined) : selectedPolicy.insuredAmount}
@@ -4430,10 +4318,14 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                   Cancel
                 </button>
                 <button
-                  disabled={renewSubmitting || !renewExpiryDate || (renewAmount || selectedPolicy.insuredAmount) <= 0}
+                  disabled={renewSubmitting || !renewPolicyNumber.trim() || !renewExpiryDate || (renewAmount || selectedPolicy.insuredAmount) <= 0}
                   onClick={async () => {
                     const finalAmount = renewAmount || selectedPolicy.insuredAmount;
                     const finalPremium = renewPremium || selectedPolicy.premium;
+                    if (!renewPolicyNumber.trim()) {
+                      alert('New renewal policy number is mandatory.');
+                      return;
+                    }
                     if (finalAmount <= 0) {
                       alert('Renewed insured amount must be greater than 0.');
                       return;
@@ -4444,7 +4336,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                     }
                     setRenewSubmitting(true);
                     try {
-                      await onRenewPolicy(selectedPolicy.id, finalAmount, finalPremium, renewExpiryDate, renewDocuments);
+                      await onRenewPolicy(selectedPolicy.id, finalAmount, finalPremium, renewExpiryDate, renewDocuments, renewPolicyNumber.trim());
                       alert('Policy renewal submitted for checker authorization.');
                       setShowRenewModal(false);
                       setShowDetailModal(false);
@@ -4887,6 +4779,90 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                   className="btn-primary bg-slate-700 hover:bg-slate-800 disabled:opacity-60"
                 >
                   {closeSubmitting ? 'Closing…' : 'Submit Closure'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Resolve Overdue Renewal Case Modal */}
+      {showResolveCaseModal && selectedPolicy && (
+        <div className="fixed inset-0 bg-[#00205B]/50 backdrop-blur-xs flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-xl border border-[#E2E8F0] shadow-2xl max-w-md w-full overflow-hidden text-xs">
+            <div className="p-4 bg-[#00205B] text-white flex justify-between items-center">
+              <div>
+                <h3 className="text-sm font-bold">Resolve Overdue Renewal Case</h3>
+                <p className="text-[11px] text-blue-200">{selectedPolicy.policyNumber} &bull; Routed via Maker-Checker Workflow</p>
+              </div>
+              <button onClick={() => setShowResolveCaseModal(false)} className="text-white hover:text-gray-300">
+                ✕
+              </button>
+            </div>
+            <div className="p-5 space-y-4 max-h-[80vh] overflow-y-auto">
+              <div>
+                <label className="block font-semibold text-[#101828] mb-1">Resolution Outcome <span className="text-red-600">*</span></label>
+                <select
+                  value={resolutionType}
+                  onChange={(e) => setResolutionType(e.target.value)}
+                  className="w-full p-2 border border-[#E2E8F0] rounded bg-white font-semibold"
+                >
+                  <option value="MANUAL_RESOLUTION">Manual Renewal Case Resolution</option>
+                  <option value="RENEWED">Renewed Offline / Verified</option>
+                  <option value="REPLACED">Replaced by Active Coverage</option>
+                  <option value="WAIVED_BY_EXCEPTION">Waived by Approved Exception</option>
+                  <option value="LOAN_SETTLED">Underlying Facility Settled</option>
+                  <option value="COLLATERAL_RELEASED">Collateral Released</option>
+                </select>
+              </div>
+              <div>
+                <label className="block font-semibold text-[#101828] mb-1">Resolution Justification / Audit Notes <span className="text-red-600">*</span></label>
+                <textarea
+                  rows={3}
+                  value={resolutionNotes}
+                  onChange={(e) => setResolutionNotes(e.target.value)}
+                  placeholder="Provide detailed justification and documentary reference..."
+                  className="w-full p-2 border border-[#E2E8F0] rounded"
+                  required
+                />
+              </div>
+              <DocumentAttachmentZone
+                title="Supporting Resolution Evidence"
+                description="Optional proof, waiver memo, or settlement receipt"
+                defaultDocType="Overdue Case Resolution Evidence"
+                documents={resolveDocuments}
+                onChange={setResolveDocuments}
+              />
+              <div className="flex justify-end gap-2 pt-3 border-t border-[#E2E8F0]">
+                <button onClick={() => setShowResolveCaseModal(false)} className="btn-secondary">
+                  Cancel
+                </button>
+                <button
+                  disabled={resolveSubmitting || !resolutionNotes.trim()}
+                  onClick={async () => {
+                    if (!resolutionNotes.trim()) {
+                      alert('Resolution notes are mandatory.');
+                      return;
+                    }
+                    setResolveSubmitting(true);
+                    try {
+                      if (onResolveOverdueCase) {
+                        await onResolveOverdueCase(selectedPolicy.id, resolutionType, resolutionNotes.trim(), resolveDocuments);
+                      } else {
+                        await cimsApi.resolveOverduePolicyCase(selectedPolicy.id, resolutionType, resolutionNotes.trim(), resolveDocuments);
+                      }
+                      alert('Overdue renewal case resolution submitted for checker authorization.');
+                      setShowResolveCaseModal(false);
+                      setShowDetailModal(false);
+                    } catch (e: any) {
+                      alert(`Resolution submission failed: ${e?.message || e}`);
+                    } finally {
+                      setResolveSubmitting(false);
+                    }
+                  }}
+                  className="btn-primary bg-teal-700 hover:bg-teal-800 disabled:opacity-60"
+                >
+                  {resolveSubmitting ? 'Submitting…' : 'Submit Resolution for Approval'}
                 </button>
               </div>
             </div>

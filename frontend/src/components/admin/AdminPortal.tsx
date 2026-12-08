@@ -98,20 +98,20 @@ const ALL_ROLES = [
 ];
 
 const ROLE_LABELS: Record<string, string> = {
-  EXEC: 'EXEC â€” Executive Management (Head Office)',
-  SYSADMIN: 'SYSADMIN â€” System Administrator',
-  SRMGMT: 'SRMGMT â€” Senior Management (District Level)',
-  HODEPT: 'HODEPT â€” Head Office Department',
-  DISTDIR: 'DISTDIR â€” District Director (District Level)',
-  BRMGR: 'BRMGR â€” Branch Manager (Branch Level)',
-  RM: 'RM â€” Relationship Manager (Checker)',
-  RO: 'RO â€” Relationship Officer (Maker)',
-  MGRCOLLDOC: 'MGRCOLLDOC â€” Collateral Documentation Manager',
-  COLLDOCOFF: 'COLLDOCOFF â€” Collateral Documentation Officer',
-  COMPLIANCE: 'COMPLIANCE â€” Compliance Officer',
-  RISK: 'RISK â€” Risk Officer',
-  AUDITOR: 'AUDITOR â€” Internal Auditor',
-  RDONLY: 'RDONLY â€” Read-Only Inspector',
+  EXEC: 'EXEC — Executive Management (Head Office)',
+  SYSADMIN: 'SYSADMIN — System Administrator',
+  SRMGMT: 'SRMGMT — Senior Management (District Level)',
+  HODEPT: 'HODEPT — Head Office Department',
+  DISTDIR: 'DISTDIR — District Director (District Level)',
+  BRMGR: 'BRMGR — Branch Manager (Branch Level)',
+  RM: 'RM — Relationship Manager (Checker)',
+  RO: 'RO — Relationship Officer (Maker)',
+  MGRCOLLDOC: 'MGRCOLLDOC — Collateral Documentation Manager',
+  COLLDOCOFF: 'COLLDOCOFF — Collateral Documentation Officer',
+  COMPLIANCE: 'COMPLIANCE — Compliance Officer',
+  RISK: 'RISK — Risk Officer',
+  AUDITOR: 'AUDITOR — Internal Auditor',
+  RDONLY: 'RDONLY — Read-Only Inspector',
 };
 
 const EXCEPTION_TYPE_OPTIONS = [
@@ -426,6 +426,40 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   // --- Reminder Schedule State ---
   const [showReminderModal, setShowReminderModal] = useState(false);
   const [editingReminder, setEditingReminder] = useState<Partial<ReminderSchedule> | null>(null);
+  const [reminderOffsetInput, setReminderOffsetInput] = useState<string>('15');
+  const [reminderRecurrenceInput, setReminderRecurrenceInput] = useState<string>('1');
+
+  const openReminderEditor = (sched?: Partial<ReminderSchedule>) => {
+    setModalError(null);
+    const initial: Partial<ReminderSchedule> = sched ? { ...sched } : {
+      name: '',
+      daysBeforeExpiry: 15,
+      offsetDays: 15,
+      offsetUnit: 'DAYS',
+      timezone: 'Africa/Addis_Ababa',
+      expiryReferenceTime: '17:00',
+      channelsJson: '["Email","SMS"]',
+      recipientRolesJson: '["RM","RO","BRMGR"]',
+      active: true,
+      audience: 'Staff',
+      triggerBasis: 'Before Expiry',
+      dayType: 'Working Day',
+      recurrence: 'One-time',
+      recurrenceInterval: 1,
+      recurrenceUnit: 'ONE_TIME',
+      continueUntil: 'Renewed',
+    };
+    const rawOffset = initial.offsetDays ?? initial.daysBeforeExpiry ?? 15;
+    const rawRec = initial.recurrenceInterval ?? (initial.recurrence?.includes('15') ? 15 : 1);
+    if (!initial.recurrenceUnit) {
+      initial.recurrenceUnit = (!initial.recurrence || initial.recurrence === 'One-time') ? 'ONE_TIME'
+        : (initial.recurrence.includes('Minute') ? 'MINUTES' : (initial.dayType === 'Calendar Day' ? 'CALENDAR_DAYS' : 'DAYS'));
+    }
+    setEditingReminder(initial);
+    setReminderOffsetInput(String(rawOffset));
+    setReminderRecurrenceInput(String(rawRec));
+    setShowReminderModal(true);
+  };
 
   // --- Insurers State ---
   const [showInsurerModal, setShowInsurerModal] = useState(false);
@@ -571,7 +605,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
           className={`pb-3 px-3 text-xs font-semibold border-b-2 whitespace-nowrap ${activeTab === 'overview' ? 'border-[#00205B] text-[#00205B]' : 'border-transparent text-[#5B6472] hover:text-[#101828]'
             }`}
         >
-          âš¡ Control Center
+          ⚡ Control Center
         </button>
         <button
           onClick={() => setActiveTab('runtime')}
@@ -585,21 +619,21 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
           className={`pb-3 px-3 text-xs font-semibold border-b-2 whitespace-nowrap ${activeTab === 'org-hierarchy' ? 'border-[#00205B] text-[#00205B]' : 'border-transparent text-[#5B6472] hover:text-[#101828]'
             }`}
         >
-          ðŸ›ï¸ 14 Districts & Areas ({orgUnits.length})
+          🏛️ 14 Districts & Areas ({orgUnits.length})
         </button>
         <button
           onClick={() => setActiveTab('cbs-mappings')}
           className={`pb-3 px-3 text-xs font-semibold border-b-2 whitespace-nowrap ${activeTab === 'cbs-mappings' ? 'border-[#00205B] text-[#00205B]' : 'border-transparent text-[#5B6472] hover:text-[#101828]'
             }`}
         >
-          ðŸ”— CBS Mappings ({cbsBranchMappings.length})
+          🔗 CBS Mappings ({cbsBranchMappings.length})
         </button>
         <button
           onClick={() => setActiveTab('portfolio-matrix')}
           className={`pb-3 px-3 text-xs font-semibold border-b-2 whitespace-nowrap ${activeTab === 'portfolio-matrix' ? 'border-[#00205B] text-[#00205B]' : 'border-transparent text-[#5B6472] hover:text-[#101828]'
             }`}
         >
-          ðŸ“Š Portfolio Matrix ({portfolioAssignments.length})
+          📊 Portfolio Matrix ({portfolioAssignments.length})
         </button>
         <button
           onClick={() => setActiveTab('segments')}
@@ -701,9 +735,9 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
       {activeTab === 'overview' && (
         <div className="space-y-6">
           <div className="flex flex-wrap gap-2 justify-end">
-            <button onClick={handleRunRemindersNow} disabled={runningReminders} className="px-3 py-2 rounded-lg bg-[#00205B] text-white text-xs font-bold disabled:opacity-50">{runningReminders ? 'Running remindersâ€¦' : 'Run reminders now'}</button>
-            <button onClick={handleRunEscalations} disabled={runningEscalations} className="px-3 py-2 rounded-lg border border-[#E2E8F0] bg-white text-xs font-bold disabled:opacity-50">{runningEscalations ? 'Escalatingâ€¦' : 'Run renewal escalations'}</button>
-            <button onClick={handleScanExceptions} disabled={scanningExceptions} className="px-3 py-2 rounded-lg border border-[#E2E8F0] bg-white text-xs font-bold disabled:opacity-50">{scanningExceptions ? 'Scanningâ€¦' : 'Scan exceptions now'}</button>
+            <button onClick={handleRunRemindersNow} disabled={runningReminders} className="px-3 py-2 rounded-lg bg-[#00205B] text-white text-xs font-bold disabled:opacity-50">{runningReminders ? 'Running reminders…' : 'Run reminders now'}</button>
+            <button onClick={handleRunEscalations} disabled={runningEscalations} className="px-3 py-2 rounded-lg border border-[#E2E8F0] bg-white text-xs font-bold disabled:opacity-50">{runningEscalations ? 'Escalating…' : 'Run renewal escalations'}</button>
+            <button onClick={handleScanExceptions} disabled={scanningExceptions} className="px-3 py-2 rounded-lg border border-[#E2E8F0] bg-white text-xs font-bold disabled:opacity-50">{scanningExceptions ? 'Scanning…' : 'Scan exceptions now'}</button>
           </div>
           {/* Health & Diagnostic Banner */}
           <div className={`p-5 rounded-lg border flex flex-col md:flex-row justify-between items-start md:items-center gap-4 ${healthData?.status === 'HEALTHY' ? 'bg-emerald-50 border-emerald-200 text-emerald-900' : 'bg-amber-50 border-amber-200 text-amber-900'
@@ -717,7 +751,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 <h3 className="text-base font-bold">Runtime Configuration Health & System Diagnostics</h3>
               </div>
               <p className="text-xs mt-1 opacity-90">
-                {healthData?.healthyChecks?.join(' â€¢ ') || 'All critical parameters active and synchronized.'}
+                {healthData?.healthyChecks?.join(' • ') || 'All critical parameters active and synchronized.'}
               </p>
             </div>
             <div className="flex items-center gap-3">
@@ -727,7 +761,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 className="px-4 py-2 bg-[#00205B] hover:bg-[#173F63] text-white text-xs font-bold rounded-lg shadow transition flex items-center gap-2"
               >
                 <Clock className="w-4 h-4" />
-                {runningReminders ? 'Evaluating Schedules...' : 'âš¡ Trigger Expiry Reminders'}
+                {runningReminders ? 'Evaluating Schedules...' : '⚡ Trigger Expiry Reminders'}
               </button>
             </div>
           </div>
@@ -744,7 +778,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 <p className="text-[11px] text-[#5B6472] mt-1">Live runtime thresholds & rules</p>
               </div>
               <button onClick={() => setActiveTab('parameters')} className="mt-3 text-xs font-bold text-[#00205B] hover:underline text-left">
-                Configure Parameters â†’
+                Configure Parameters →
               </button>
             </div>
 
@@ -758,7 +792,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 <p className="text-[11px] text-[#5B6472] mt-1">Underwriters & concentration caps</p>
               </div>
               <button onClick={() => setActiveTab('insurers')} className="mt-3 text-xs font-bold text-[#00205B] hover:underline text-left">
-                Manage Insurers â†’
+                Manage Insurers →
               </button>
             </div>
 
@@ -772,7 +806,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 <p className="text-[11px] text-[#5B6472] mt-1">Maker-Checker SLA hierarchies</p>
               </div>
               <button onClick={() => setActiveTab('approval-configs')} className="mt-3 text-xs font-bold text-[#00205B] hover:underline text-left">
-                Configure Workflows â†’
+                Configure Workflows →
               </button>
             </div>
 
@@ -786,7 +820,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 <p className="text-[11px] text-[#5B6472] mt-1">Working-day pre-expiry alerts</p>
               </div>
               <button onClick={() => setActiveTab('reminders')} className="mt-3 text-xs font-bold text-[#00205B] hover:underline text-left">
-                Configure Reminders â†’
+                Configure Reminders →
               </button>
             </div>
 
@@ -800,7 +834,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 <p className="text-[11px] text-[#5B6472] mt-1">Asset categories & valuation rules</p>
               </div>
               <button onClick={() => setActiveTab('taxonomy')} className="mt-3 text-xs font-bold text-[#00205B] hover:underline text-left">
-                Configure Taxonomy â†’
+                Configure Taxonomy →
               </button>
             </div>
 
@@ -814,7 +848,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 <p className="text-[11px] text-[#5B6472] mt-1">Bank holidays & working days</p>
               </div>
               <button onClick={() => setActiveTab('holidays')} className="mt-3 text-xs font-bold text-[#00205B] hover:underline text-left">
-                Configure Holidays â†’
+                Configure Holidays →
               </button>
             </div>
 
@@ -828,7 +862,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 <p className="text-[11px] text-[#5B6472] mt-1">Required compliance documents</p>
               </div>
               <button onClick={() => setActiveTab('doc-rules')} className="mt-3 text-xs font-bold text-[#00205B] hover:underline text-left">
-                Configure Rules â†’
+                Configure Rules →
               </button>
             </div>
 
@@ -842,7 +876,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 <p className="text-[11px] text-[#5B6472] mt-1">Bank personnel & matrix permissions</p>
               </div>
               <button onClick={() => setActiveTab('users')} className="mt-3 text-xs font-bold text-[#00205B] hover:underline text-left">
-                Manage Users â†’
+                Manage Users →
               </button>
             </div>
           </div>
@@ -858,25 +892,25 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
               <p className="text-xs text-[#5B6472] mt-1">Active configuration values currently applied across the system.</p>
             </div>
             <button onClick={loadRuntimeData} disabled={runtimeLoading} className="btn-secondary text-xs">
-              {runtimeLoading ? 'Refreshingâ€¦' : 'Refresh Runtime State'}
+              {runtimeLoading ? 'Refreshing…' : 'Refresh Runtime State'}
             </button>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
             {[
-              ['Coverage adequacy', `${runtimeData?.effectiveConfiguration?.minCoverageAdequacyPct ?? 'â€”'}%`, 'Used by insurance/coverage validation'],
-              ['Insurer concentration', `${runtimeData?.effectiveConfiguration?.maxInsurerConcentrationPct ?? 'â€”'}%`, 'Used by portfolio concentration checks'],
-              ['Expiry grace period', `${runtimeData?.effectiveConfiguration?.policyExpiryGracePeriodDays ?? 'â€”'} days`, 'Runtime policy configuration'],
+              ['Coverage adequacy', `${runtimeData?.effectiveConfiguration?.minCoverageAdequacyPct ?? '—'}%`, 'Used by insurance/coverage validation'],
+              ['Insurer concentration', `${runtimeData?.effectiveConfiguration?.maxInsurerConcentrationPct ?? '—'}%`, 'Used by portfolio concentration checks'],
+              ['Expiry grace period', `${runtimeData?.effectiveConfiguration?.policyExpiryGracePeriodDays ?? '—'} days`, 'Runtime policy configuration'],
               ['Dual control', runtimeData?.effectiveConfiguration?.dualControlStrictMode ? 'ENABLED' : 'DISABLED', 'Maker-checker runtime mode'],
-              ['Default currency', runtimeData?.effectiveConfiguration?.defaultCurrency ?? 'â€”', 'Runtime default currency'],
-              ['CBS sync', runtimeData?.effectiveConfiguration?.cbsSyncMode ?? 'â€”', `${runtimeData?.effectiveConfiguration?.cbsSyncIntervalMinutes ?? 'â€”'} minute interval`],
+              ['Default currency', runtimeData?.effectiveConfiguration?.defaultCurrency ?? '—', 'Runtime default currency'],
+              ['CBS sync', runtimeData?.effectiveConfiguration?.cbsSyncMode ?? '—', `${runtimeData?.effectiveConfiguration?.cbsSyncIntervalMinutes ?? '—'} minute interval`],
               ['Holidays', String(runtimeData?.holidayCount ?? holidayCalendars.length), 'Loaded into business calendar'],
               ['Templates', String(runtimeData?.templateCount ?? templates.length), 'Available notification templates'],
-              ['Minimum policy validity', `${runtimeData?.effectiveConfiguration?.minimumPolicyValidityDays ?? 'â€”'} days`, 'Activation validation'],
-              ['Document warning', `${runtimeData?.effectiveConfiguration?.documentExpiryWarningDays ?? 'â€”'} days`, 'Ownership document monitoring'],
-              ['Reminder throttle', String(runtimeData?.effectiveConfiguration?.maxReminderNotificationsPerRecipientPerDay ?? 'â€”'), 'Maximum reminder notifications per recipient/day'],
-              ['Customer frequency', `${runtimeData?.effectiveConfiguration?.customerNotificationFrequencyDays ?? 'â€”'} days`, 'Customer renewal notification cadence'],
-              ['Escalation', `${runtimeData?.effectiveConfiguration?.escalationFirstDaysBeforeExpiry ?? 'â€”'} / ${runtimeData?.effectiveConfiguration?.escalationSecondDaysBeforeExpiry ?? 'â€”'} days`, 'First and second escalation thresholds'],
+              ['Minimum policy validity', `${runtimeData?.effectiveConfiguration?.minimumPolicyValidityDays ?? '—'} days`, 'Activation validation'],
+              ['Document warning', `${runtimeData?.effectiveConfiguration?.documentExpiryWarningDays ?? '—'} days`, 'Ownership document monitoring'],
+              ['Reminder throttle', String(runtimeData?.effectiveConfiguration?.maxReminderNotificationsPerRecipientPerDay ?? '—'), 'Maximum reminder notifications per recipient/day'],
+              ['Customer frequency', `${runtimeData?.effectiveConfiguration?.customerNotificationFrequencyDays ?? '—'} days`, 'Customer renewal notification cadence'],
+              ['Escalation', `${runtimeData?.effectiveConfiguration?.escalationFirstDaysBeforeExpiry ?? '—'} / ${runtimeData?.effectiveConfiguration?.escalationSecondDaysBeforeExpiry ?? '—'} days`, 'First and second escalation thresholds'],
             ].map(([label, value, hint]) => (
               <div key={label} className="cims-card p-4">
                 <div className="text-[10px] font-bold uppercase tracking-wider text-[#5B6472]">{label}</div>
@@ -907,11 +941,11 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
               <h4 className="font-bold text-sm text-[#00205B]">Configuration Health</h4>
               <div className="mt-3 flex items-center gap-2">
                 <span className={`px-2 py-1 rounded text-xs font-bold ${runtimeData?.health?.status === 'HEALTHY' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>{runtimeData?.health?.status || 'CHECKING'}</span>
-                <span className="text-xs text-[#5B6472]">{runtimeData?.health?.healthyCount ?? 0} healthy checks Â· {runtimeData?.health?.warningCount ?? 0} warnings</span>
+                <span className="text-xs text-[#5B6472]">{runtimeData?.health?.healthyCount ?? 0} healthy checks · {runtimeData?.health?.warningCount ?? 0} warnings</span>
               </div>
               <div className="mt-4 space-y-2 text-xs">
-                {(runtimeData?.health?.warnings || []).map((w: string) => <div key={w} className="p-2 rounded bg-amber-50 text-amber-900 border border-amber-200">âš  {w}</div>)}
-                {(runtimeData?.health?.healthyChecks || []).map((h: string) => <div key={h} className="p-2 rounded bg-emerald-50 text-emerald-900 border border-emerald-200">âœ“ {h}</div>)}
+                {(runtimeData?.health?.warnings || []).map((w: string) => <div key={w} className="p-2 rounded bg-amber-50 text-amber-900 border border-amber-200">⚠ {w}</div>)}
+                {(runtimeData?.health?.healthyChecks || []).map((h: string) => <div key={h} className="p-2 rounded bg-emerald-50 text-emerald-900 border border-emerald-200">✓ {h}</div>)}
               </div>
             </div>
           </div>
@@ -1231,7 +1265,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                           </div>
                         </div>
                         <p className="text-[11px] text-[#5B6472] italic">
-                          âœ“ Trigger timing ({currentSched.offsetDays || currentSched.daysBeforeExpiry} days) and event type are automatically synchronized from this schedule.
+                          ✓ Trigger timing ({currentSched.offsetDays || currentSched.daysBeforeExpiry} days) and event type are automatically synchronized from this schedule.
                         </p>
                       </div>
                     )}
@@ -1408,8 +1442,8 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                             StaffName: 'Alemayehu Tadesse',
                             'Total Policies': '3',
                             'Expiring Count': '3',
-                            'Policy Details': 'â€¢ POL-001 | Collateral: COL-00045 | Expiry: 2026-12-15',
-                            'Summary': 'â€¢ POL-001 | Collateral: COL-00045 | Expiry: 2026-12-15',
+                            'Policy Details': '• POL-001 | Collateral: COL-00045 | Expiry: 2026-12-15',
+                            'Summary': '• POL-001 | Collateral: COL-00045 | Expiry: 2026-12-15',
                             'Policy Number': 'POL-2026-001',
                             PolicyNumber: 'POL-2026-001',
                             'Collateral ID': 'COL-00045',
@@ -1507,7 +1541,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
           <div className="flex justify-between items-center bg-white p-4 rounded-lg border border-[#E2E8F0]">
             <div>
               <h3 className="text-sm font-bold text-[#101828]">Bank Organizational Hierarchy & 14 Canonical Districts</h3>
-              <p className="text-xs text-[#5B6472]">Two-dimensional structure: Geographic (HO â†’ District â†’ Area Office â†’ Area â†’ Branch) & Business Hierarchy</p>
+              <p className="text-xs text-[#5B6472]">Two-dimensional structure: Geographic (HO → District → Area Office → Area → Branch) & Business Hierarchy</p>
             </div>
             <button
               onClick={() => loadOrgAndMappingData()}
@@ -1638,13 +1672,13 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                   {cbsSegmentMappings.map((sm) => (
                     <tr key={sm.id} className="hover:bg-[#EFF5FB]">
                       <td className="p-2.5 font-mono font-bold text-purple-900">{sm.sourceValue}</td>
-                      <td className="p-2.5 font-semibold text-[#00205B]">{sm.canonicalSegment || 'â€”'}</td>
+                      <td className="p-2.5 font-semibold text-[#00205B]">{sm.canonicalSegment || '—'}</td>
                       <td className="p-2.5">
                         <span className={`px-2 py-0.5 rounded text-[10px] font-semibold ${sm.mappingStatus === 'ACTIVE' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
                           {sm.mappingStatus}
                         </span>
                       </td>
-                      <td className="p-2.5 text-[11px] text-slate-500 max-w-[150px] truncate" title={sm.reason}>{sm.reason || 'â€”'}</td>
+                      <td className="p-2.5 text-[11px] text-slate-500 max-w-[150px] truncate" title={sm.reason}>{sm.reason || '—'}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -1777,8 +1811,8 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                     <tr key={ur.id} className="hover:bg-amber-100/40">
                       <td className="p-2.5 font-bold text-amber-900">{ur.entityType}</td>
                       <td className="p-2.5 font-mono">{ur.entityId}</td>
-                      <td className="p-2.5 font-mono">{ur.sourceBranchCode || 'â€”'}</td>
-                      <td className="p-2.5 font-mono">{ur.sourceSegment || 'â€”'}</td>
+                      <td className="p-2.5 font-mono">{ur.sourceBranchCode || '—'}</td>
+                      <td className="p-2.5 font-mono">{ur.sourceSegment || '—'}</td>
                       <td className="p-2.5 text-red-700 font-medium">{ur.reason}</td>
                       <td className="p-2.5"><span className="px-2 py-0.5 rounded bg-amber-200 text-amber-900 font-bold text-[10px]">{ur.status}</span></td>
                     </tr>
@@ -1815,8 +1849,8 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                     <tr key={pa.id} className="hover:bg-[#EFF5FB]">
                       <td className="p-2.5 font-bold text-blue-900">{pa.entityType}</td>
                       <td className="p-2.5 font-mono font-semibold">{pa.entityId}</td>
-                      <td className="p-2.5">{pa.segmentId || 'â€”'}</td>
-                      <td className="p-2.5">{pa.branchId || 'â€”'}</td>
+                      <td className="p-2.5">{pa.segmentId || '—'}</td>
+                      <td className="p-2.5">{pa.branchId || '—'}</td>
                       <td className="p-2.5 font-semibold text-emerald-800">{pa.makerUserId || 'UNASSIGNED'}</td>
                       <td className="p-2.5 font-semibold text-blue-800">{pa.checkerUserId || 'UNASSIGNED'}</td>
                       <td className="p-2.5 text-[10px] font-mono text-slate-500">{pa.assignmentSource}</td>
@@ -2035,7 +2069,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                     name: '',
                     fullName: '',
                     email: '',
-                    role: 'CRO',
+                    role: 'RO',
                     branch: 'Bole Special Branch',
                     segment: 'Corporate Banking',
                     active: true,
@@ -2129,7 +2163,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
         <div className="space-y-4">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 bg-white p-4 rounded-lg border border-[#E2E8F0]">
             <div>
-              <h3 className="text-sm font-bold text-[#101828]">Role Ã— Screen Access Permission Matrix (Â§2.1)</h3>
+              <h3 className="text-sm font-bold text-[#101828]">Role × Screen Access Permission Matrix (§2.1)</h3>
               <p className="text-xs text-[#5B6472]">Granular permissions governing screen visibility, creation, editing, checker approval, and deletion</p>
             </div>
             <div className="flex items-center gap-3">
@@ -2315,7 +2349,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
           <div className="flex justify-between items-center bg-white p-4 rounded-lg border border-[#E2E8F0]">
             <div>
               <h3 className="text-sm font-bold text-[#101828]">Configurable Multi-Stage Approval Workflows</h3>
-              <p className="text-xs text-[#5B6472]">Single source of truth for Normal Makerâ€“Checker and per-Exception-Type approval chains (dynamically add, remove, and reorder stages)</p>
+              <p className="text-xs text-[#5B6472]">Single source of truth for Normal Maker–Checker and per-Exception-Type approval chains (dynamically add, remove, and reorder stages)</p>
             </div>
             <button
               onClick={() => {
@@ -2398,10 +2432,10 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                                 <span className="px-2 py-0.5 rounded bg-slate-100 border border-slate-300 text-[10px] font-bold text-[#00205B]">
                                   {idx + 1}. {st.approverRole} <span className="text-slate-500 font-normal">({st.orgLevel})</span>
                                 </span>
-                                {idx < orderedStages.length - 1 && <span className="text-slate-400">â†’</span>}
+                                {idx < orderedStages.length - 1 && <span className="text-slate-400">→</span>}
                               </React.Fragment>
                             ))}
-                            <span className="text-slate-400">â†’</span>
+                            <span className="text-slate-400">→</span>
                             <span className="px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-[10px] font-bold text-emerald-800">
                               {isExc ? 'Resume Normal' : 'Approved'}
                             </span>
@@ -2456,22 +2490,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
               <p className="text-xs text-[#5B6472]">Configured working-day offsets below trigger the reminder engine; changes are applied to runtime scheduling immediately after save.</p>
             </div>
             <button
-              onClick={() => {
-                setModalError(null);
-                setEditingReminder({
-                  name: '',
-                  daysBeforeExpiry: 15,
-                  channelsJson: '["Email","SMS"]',
-                  recipientRolesJson: '["CRO","BRO","BRMGR"]',
-                  active: true,
-                  audience: 'Staff',
-                  triggerBasis: 'Before Expiry',
-                  dayType: 'Working Day',
-                  recurrence: 'One-time',
-                  continueUntil: 'Renewed',
-                });
-                setShowReminderModal(true);
-              }}
+              onClick={() => openReminderEditor()}
               className="btn-primary py-1.5 px-3 text-xs"
             >
               <Plus className="w-3.5 h-3.5" />
@@ -2480,12 +2499,18 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
           </div>
 
           <div className="cims-card overflow-x-auto">
+            {reminderSchedules.length === 0 ? (
+              <div className="p-8 text-center text-xs text-[#5B6472] space-y-2">
+                <div className="font-bold text-[#00205B]">No Configurable Reminder Rules Active</div>
+                <p>No scheduled expiry reminder rules exist. The notification engine will not generate automated expiry reminders until an administrator creates and activates a schedule rule.</p>
+              </div>
+            ) : (
             <table className="w-full text-left text-xs">
               <thead className="bg-[#EFF5FB] border-b border-[#E2E8F0] text-[#5B6472] font-semibold">
                 <tr>
                   <th className="p-3">Reminder Name</th>
                   <th className="p-3">Audience</th>
-                  <th className="p-3">Offset & Trigger Basis</th>
+                  <th className="p-3">Offset &amp; Trigger Basis</th>
                   <th className="p-3">Recurrence / Limit</th>
                   <th className="p-3">Channels</th>
                   <th className="p-3">Recipients</th>
@@ -2496,20 +2521,24 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
               <tbody className="divide-y divide-[#E2E8F0]">
                 {reminderSchedules.map((r) => (
                   <tr key={r.id} className="hover:bg-[#EFF5FB]">
-                    <td className="p-3 font-bold text-[#00205B]">{r.name || r.id}</td>
+                    <td className="p-3 font-bold text-[#00205B]">
+                      <div>{r.name || r.id}</div>
+                      <div className="text-[10px] font-normal text-[#5B6472]">TZ: {r.timezone || 'Africa/Addis_Ababa'} @ {r.expiryReferenceTime || '17:00'}</div>
+                    </td>
                     <td className="p-3">
                       <span className={`px-2 py-0.5 rounded font-semibold text-[11px] ${r.audience === 'Customer' ? 'bg-amber-100 text-amber-900' : 'bg-blue-100 text-blue-900'}`}>
                         {r.audience || 'Staff'}
                       </span>
                     </td>
                     <td className="p-3 font-bold text-[#00205B] tabular-nums">
-                      {r.triggerBasis === 'After Expiry' ? `T + ${r.daysBeforeExpiry}` : `T - ${r.daysBeforeExpiry}`} Days ({r.dayType || 'Working Day'})
+                      {r.triggerBasis === 'After Expiry' ? `T + ${r.offsetDays ?? r.daysBeforeExpiry}` : `T - ${r.offsetDays ?? r.daysBeforeExpiry}`}{' '}
+                      {r.offsetUnit === 'MINUTES' ? 'Minutes' : `Days (${r.dayType || 'Working Day'})`}
                     </td>
                     <td className="p-3">
                       <div className="font-semibold text-[#101828]">{r.recurrence || 'One-time'}</div>
-                      {r.recurrenceUnit === 'MINUTES' && (
+                      {(r.recurrenceUnit === 'MINUTES' || r.offsetUnit === 'MINUTES') && (
                         <span className="inline-block px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300">
-                          âš ï¸ Testing ({r.recurrenceInterval || 1} min)
+                          Minute Precision
                         </span>
                       )}
                       <div className="text-[10px] text-[#5B6472]">Until: {r.continueUntil || 'Renewed'}</div>
@@ -2519,10 +2548,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                     <td className="p-3"><StatusChip label={r.active ? 'Active' : 'Paused'} /></td>
                     <td className="p-3 text-right">
                       <button
-                        onClick={() => {
-                          setEditingReminder(r);
-                          setShowReminderModal(true);
-                        }}
+                        onClick={() => openReminderEditor(r)}
                         className="text-[#00205B] hover:underline font-semibold"
                       >
                         Configure
@@ -2532,6 +2558,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 ))}
               </tbody>
             </table>
+            )}
           </div>
         </div>
       )}
@@ -3009,7 +3036,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
 
           <div className="cims-card overflow-x-auto">
             {loadingCoverageRules ? (
-              <div className="p-8 text-center text-xs text-[#5B6472]">Loading Credit Policy coverage rulesâ€¦</div>
+              <div className="p-8 text-center text-xs text-[#5B6472]">Loading Credit Policy coverage rules…</div>
             ) : coverageRules.length === 0 ? (
               <div className="p-8 text-center text-xs text-[#5B6472] space-y-2">
                 <p>No insurance coverage rules defined.</p>
@@ -3162,7 +3189,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
           <div className="bg-white rounded-lg p-6 max-w-lg w-full shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
             <h3 className="text-base font-bold text-[#00205B]">
-              {editingUser.id ? `Edit User â€” ${editingUser.username}` : 'Create Staff User Account'}
+              {editingUser.id ? `Edit User — ${editingUser.username}` : 'Create Staff User Account'}
             </h3>
             {modalError && (
               <div className="p-2.5 bg-red-50 border border-red-200 text-red-700 text-xs rounded flex items-start gap-1.5">
@@ -3194,12 +3221,12 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
               <div>
                 <label className="font-semibold text-[#5B6472] block mb-1">Role Persona *</label>
                 <select
-                  value={editingUser.role || 'CRO'}
+                  value={editingUser.role || 'RO'}
                   onChange={(e) => {
                     const nextRole = e.target.value;
                     const upper = nextRole.toUpperCase();
-                    const isBankWide = ['EXEC', 'SRMGMT', 'SYSADMIN', 'AUDITOR', 'RISK', 'COMPLIANCE', 'RDONLY', 'HODEPT'].includes(upper);
-                    const isDistrict = upper === 'DISTDIR';
+                    const isBankWide = ['EXEC', 'SYSADMIN', 'AUDITOR', 'RISK', 'COMPLIANCE', 'RDONLY', 'HODEPT'].includes(upper);
+                    const isDistrict = upper === 'DISTDIR' || upper === 'SRMGMT';
                     const opBranches = branches.filter((b) => b.type !== 'DistrictOffice' && b.name !== 'Head Office');
                     const distNames = Array.from(new Set([
                       ...districts.map((d: any) => d.districtName).filter(Boolean),
@@ -3242,10 +3269,10 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 />
               </div>
               {(() => {
-                const roleUpper = (editingUser.role || 'CRO').toUpperCase();
-                const isBankWideRole = ['EXEC', 'SRMGMT', 'SYSADMIN', 'AUDITOR', 'RISK', 'COMPLIANCE', 'RDONLY'].includes(roleUpper);
+                const roleUpper = (editingUser.role || 'RO').toUpperCase();
+                const isBankWideRole = ['EXEC', 'SYSADMIN', 'AUDITOR', 'RISK', 'COMPLIANCE', 'RDONLY'].includes(roleUpper);
                 const isHoDeptRole = roleUpper === 'HODEPT';
-                const isDistrictRole = roleUpper === 'DISTDIR';
+                const isDistrictRole = roleUpper === 'DISTDIR' || roleUpper === 'SRMGMT';
 
                 if (isDistrictRole) {
                   const districtOptions = Array.from(new Set([
@@ -3280,7 +3307,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                     <div>
                       <label className="font-semibold text-[#5B6472] block mb-1">Organizational Scope</label>
                       <div className="input-field w-full bg-slate-50 text-[#00205B] font-semibold flex items-center">
-                        {isHoDeptRole ? 'Head Office â€” Segment / Department Scope' : 'Head Office â€” Bank-Wide (All Districts & Branches)'}
+                        {isHoDeptRole ? 'Head Office — Segment / Department Scope' : 'Head Office — Bank-Wide (All Districts & Branches)'}
                       </div>
                     </div>
                   );
@@ -3390,7 +3417,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                       return;
                     }
                   }
-                  const roleUpper = (editingUser.role || 'CRO').toUpperCase();
+                  const roleUpper = (editingUser.role || 'RO').toUpperCase();
                   const isBankWideOrDistrict = ['EXEC', 'SRMGMT', 'SYSADMIN', 'AUDITOR', 'RISK', 'COMPLIANCE', 'RDONLY', 'HODEPT', 'DISTDIR'].includes(roleUpper);
                   const districtOptions = Array.from(new Set([
                     ...districts.map((d: any) => d.districtName).filter(Boolean),
@@ -3402,7 +3429,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                     ...editingUser,
                     fullName: editingUser.fullName || editingUser.name || editingUser.username,
                     branch: isBankWideOrDistrict ? 'Head Office' : (editingUser.branch || branches.find((b) => b.type !== 'DistrictOffice')?.name || branches[0]?.name || 'Main Branch'),
-                    district: roleUpper === 'DISTDIR' ? (editingUser.district || districtOptions[0] || '') : '',
+                    district: (roleUpper === 'DISTDIR' || roleUpper === 'SRMGMT') ? (editingUser.district || districtOptions[0] || '') : '',
                     segmentIds: Array.isArray(editingUser.segmentIds)
                       ? editingUser.segmentIds.join(',')
                       : (editingUser.segmentIds || editingUser.segment || 'Corporate Banking'),
@@ -3427,7 +3454,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
               <div className="flex items-center gap-2">
                 <Mail className="w-5 h-5 text-[#00205B]" />
                 <h3 className="text-base font-bold text-[#00205B]">
-                  Send Email â€” {selectedEmailUser.name || selectedEmailUser.fullName || selectedEmailUser.username}
+                  Send Email — {selectedEmailUser.name || selectedEmailUser.fullName || selectedEmailUser.username}
                 </h3>
               </div>
               <button
@@ -3482,9 +3509,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
               <div
                 className={`p-3 rounded-lg border text-xs space-y-1.5 ${
                   emailResult.success
-                    ? emailResult.isSimulator
-                      ? 'bg-amber-50 border-amber-200 text-amber-900'
-                      : 'bg-green-50 border-green-200 text-green-900'
+                    ? 'bg-green-50 border-green-200 text-green-900'
                     : 'bg-red-50 border-red-200 text-red-900'
                 }`}
               >
@@ -3496,9 +3521,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                   )}
                   <span>
                     {emailResult.success
-                      ? emailResult.isSimulator
-                        ? 'Simulated Dispatch Completed (Simulator Mode)'
-                        : 'Real Email Dispatched via Office 365 SMTP'
+                      ? 'Email Dispatched via SMTP'
                       : 'Delivery Failed'}
                   </span>
                 </div>
@@ -3696,7 +3719,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                           : 'bg-white text-[#5B6472] border-[#E2E8F0] hover:bg-slate-100'
                           }`}
                       >
-                        {isSelected ? 'âœ“ ' : '+ '}{seg.name}
+                        {isSelected ? '✓ ' : '+ '}{seg.name}
                       </button>
                     );
                   })}
@@ -3794,7 +3817,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                     workflowName: e.target.value,
                     transactionType: editingApproval.id ? editingApproval.transactionType : e.target.value.trim().toUpperCase().replace(/[^A-Z0-9]+/g, '_'),
                   })}
-                  placeholder="e.g. Normal Makerâ€“Checker Approval"
+                  placeholder="e.g. Normal Maker–Checker Approval"
                   className="input-field w-full font-semibold"
                 />
               </div>
@@ -3828,7 +3851,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                     <option value="COLLATERAL_REGISTRATION">Collateral Registration</option>
                     <option value="POLICY_REGISTRATION">Policy Registration / Endorsement</option>
                     <option value="COLLATERAL_RELEASE">Collateral Release</option>
-                    <option value="LINK_CREATION">Collateralâ€“Facility Linkage</option>
+                    <option value="LINK_CREATION">Collateral–Facility Linkage</option>
                     <option value="CUSTOMER_REGISTRATION">Customer Registration / Maintenance</option>
                   </select>
                 </div>
@@ -3953,7 +3976,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                         }}
                         className="px-1.5 py-0.5 rounded border border-slate-200 hover:bg-slate-100 disabled:opacity-30"
                         title="Move Up"
-                      >â†‘</button>
+                      >↑</button>
                       <button
                         type="button"
                         disabled={idx === currentStages.length - 1}
@@ -3964,14 +3987,14 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                         }}
                         className="px-1.5 py-0.5 rounded border border-slate-200 hover:bg-slate-100 disabled:opacity-30"
                         title="Move Down"
-                      >â†“</button>
+                      >↓</button>
                       <button
                         type="button"
                         disabled={currentStages.length <= 1}
                         onClick={() => updateStages(currentStages.filter((_, i) => i !== idx))}
                         className="px-1.5 py-0.5 rounded border border-rose-200 text-rose-700 hover:bg-rose-50 disabled:opacity-30"
                         title="Remove Stage"
-                      >âœ•</button>
+                      >✕</button>
                     </div>
                   </div>
                 ))}
@@ -4036,10 +4059,22 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
       {/* Reminder Modal */}
       {showReminderModal && editingReminder && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-lg p-6 max-w-md w-full shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
-            <h3 className="text-base font-bold text-[#00205B]">
-              {editingReminder.id ? `Configure Expiry Reminder (T - ${editingReminder.daysBeforeExpiry} Days)` : 'Add New Expiry Reminder Schedule'}
-            </h3>
+          <div className="bg-white rounded-lg p-6 max-w-lg w-full shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-start justify-between">
+              <div>
+                <h3 className="text-base font-bold text-[#00205B]">
+                  {editingReminder.id
+                    ? `Configure Reminder Schedule (${editingReminder.name || editingReminder.id})`
+                    : 'Add New Expiry Reminder Schedule'}
+                </h3>
+                <p className="text-[11px] text-[#5B6472]">
+                  Timezone: <strong className="text-[#00205B]">{editingReminder.timezone || 'Africa/Addis_Ababa'}</strong> &bull; Expiry Cut-off Reference: <strong className="text-[#00205B]">{editingReminder.expiryReferenceTime || '17:00'}</strong>
+                </p>
+              </div>
+              <button onClick={() => setShowReminderModal(false)} className="text-[#5B6472] hover:text-[#00205B]">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
             {modalError && (
               <div className="p-2.5 bg-red-50 border border-red-200 text-red-700 text-xs rounded flex items-start gap-1.5">
                 <AlertCircle className="w-4 h-4 shrink-0 text-red-500 mt-0.5" />
@@ -4056,9 +4091,6 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                   placeholder="e.g. 30 Working Days Pre-Expiry Notice"
                   className="input-field w-full font-bold"
                 />
-                <p className="mt-1 text-[10px] text-[#5B6472]">
-                  Required and unique. This name is shown in the schedule listing and used when linking notification templates.
-                </p>
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
@@ -4070,7 +4102,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                   >
                     <option value="Staff">Staff (Bank Officers)</option>
                     <option value="Customer">Customer (Borrower / Pledgor)</option>
-                    <option value="Both">Both (Staff & Customer)</option>
+                    <option value="Both">Both (Staff &amp; Customer)</option>
                     <option value="Insurer">Insurer (Insurance Company)</option>
                   </select>
                 </div>
@@ -4082,108 +4114,116 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                     className="input-field w-full font-semibold"
                   >
                     <option value="Before Expiry">Before Expiry (Pre-Alert)</option>
-                    <option value="After Expiry">After Expiry (Grace/Breach Alert)</option>
+                    <option value="After Expiry">After Expiry (Grace/Overdue Alert)</option>
                   </select>
                 </div>
               </div>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-3 gap-3">
                 <div>
                   <label className="font-semibold text-[#5B6472] block mb-1">Offset Count *</label>
                   <input
-                    type="number"
-                    min="1"
-                    max="365"
-                    value={editingReminder.daysBeforeExpiry ?? ''}
+                    type="text"
+                    inputMode="numeric"
+                    value={reminderOffsetInput}
                     onChange={(e) => {
-                      const v = e.target.value === '' ? ('' as any) : Number(e.target.value);
-                      setEditingReminder({ ...editingReminder, daysBeforeExpiry: v, offsetDays: v });
+                      const raw = e.target.value.replace(/[^0-9]/g, '');
+                      setReminderOffsetInput(raw);
+                      if (raw !== '') {
+                        const num = parseInt(raw, 10);
+                        setEditingReminder({ ...editingReminder, daysBeforeExpiry: num, offsetDays: num });
+                      }
                     }}
+                    placeholder="e.g. 30"
                     className="input-field w-full font-bold text-[#00205B]"
-                    disabled={Boolean(editingReminder.id)}
                   />
                 </div>
                 <div>
-                  <label className="font-semibold text-[#5B6472] block mb-1">Day Calculation Type *</label>
+                  <label className="font-semibold text-[#5B6472] block mb-1">Offset Unit *</label>
                   <select
-                    value={editingReminder.dayType || 'Working Day'}
-                    onChange={(e) => setEditingReminder({ ...editingReminder, dayType: e.target.value as any })}
-                    className="input-field w-full"
+                    value={editingReminder.offsetUnit || 'DAYS'}
+                    onChange={(e) => setEditingReminder({ ...editingReminder, offsetUnit: e.target.value })}
+                    className="input-field w-full font-semibold"
                   >
-                    <option value="Working Day">Working Day (NBE Bank Calendar)</option>
-                    <option value="Calendar Day">Calendar Day</option>
+                    <option value="DAYS">Days</option>
+                    <option value="MINUTES">Minutes</option>
                   </select>
+                </div>
+                <div>
+                  <label className="font-semibold text-[#5B6472] block mb-1">
+                    {editingReminder.offsetUnit === 'MINUTES' ? 'Cut-off Time (EAT)' : 'Day Type *'}
+                  </label>
+                  {editingReminder.offsetUnit === 'MINUTES' ? (
+                    <input
+                      type="time"
+                      value={editingReminder.expiryReferenceTime || '17:00'}
+                      onChange={(e) => setEditingReminder({ ...editingReminder, expiryReferenceTime: e.target.value })}
+                      className="input-field w-full font-mono"
+                    />
+                  ) : (
+                    <select
+                      value={editingReminder.dayType || 'Working Day'}
+                      onChange={(e) => setEditingReminder({ ...editingReminder, dayType: e.target.value as any })}
+                      className="input-field w-full"
+                    >
+                      <option value="Working Day">Working Day (Bank Calendar)</option>
+                      <option value="Calendar Day">Calendar Day</option>
+                    </select>
+                  )}
                 </div>
               </div>
 
-              {/* Requirement 6: Recurrence Interval N and Unit Selector */}
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="font-semibold text-[#5B6472] block mb-1">Recurrence Interval (N) *</label>
-                  <input
-                    type="number"
-                    min="1"
-                    placeholder="e.g. 1"
-                    value={editingReminder.recurrenceInterval ?? (editingReminder.recurrence?.includes('15') ? 15 : 1)}
-                    onChange={(e) => {
-                      const val = e.target.value === '' ? ('' as any) : Math.max(1, parseInt(e.target.value, 10) || 1);
-                      const unit = editingReminder.recurrenceUnit || (editingReminder.recurrence?.includes('Minute') ? 'MINUTES' : 'DAYS');
-                      let recStr = 'One-time';
-                      if (unit === 'MINUTES') {
-                        recStr = `Every ${val} Minutes (For testing purposes)`;
-                      } else if (unit === 'CALENDAR_DAYS') {
-                        recStr = val === 1 ? 'One-time' : `Every ${val} Calendar Days`;
-                      } else {
-                        recStr = val === 1 ? 'One-time' : `Every ${val} Working Days`;
-                      }
-                      setEditingReminder({
-                        ...editingReminder,
-                        recurrenceInterval: val,
-                        recurrence: recStr,
-                      });
-                    }}
-                    className="input-field w-full font-bold text-[#00205B]"
-                  />
-                </div>
-                <div>
-                  <label className="font-semibold text-[#5B6472] block mb-1">Recurrence Unit *</label>
+                  <label className="font-semibold text-[#5B6472] block mb-1">Recurrence Mode *</label>
                   <select
-                    value={editingReminder.recurrenceUnit || (editingReminder.recurrence?.includes('Minute') ? 'MINUTES' : (editingReminder.dayType === 'Calendar Day' ? 'CALENDAR_DAYS' : 'DAYS'))}
+                    value={editingReminder.recurrenceUnit || 'ONE_TIME'}
                     onChange={(e) => {
                       const u = e.target.value;
-                      const interval = editingReminder.recurrenceInterval || 1;
+                      const n = Math.max(1, parseInt(reminderRecurrenceInput, 10) || 1);
                       let recStr = 'One-time';
-                      if (u === 'MINUTES') {
-                        recStr = `Every ${interval} Minutes (For testing purposes)`;
-                      } else if (u === 'CALENDAR_DAYS') {
-                        recStr = interval === 1 ? 'One-time' : `Every ${interval} Calendar Days`;
-                      } else {
-                        recStr = interval === 1 ? 'One-time' : `Every ${interval} Working Days`;
-                      }
+                      if (u === 'MINUTES') recStr = `Every ${n} Minute(s)`;
+                      else if (u === 'CALENDAR_DAYS') recStr = `Every ${n} Calendar Day(s)`;
+                      else if (u === 'DAYS') recStr = `Every ${n} ${editingReminder.dayType === 'Calendar Day' ? 'Calendar' : 'Working'} Day(s)`;
                       setEditingReminder({
                         ...editingReminder,
                         recurrenceUnit: u,
+                        recurrenceInterval: u === 'ONE_TIME' ? 1 : n,
                         recurrence: recStr,
-                        dayType: u === 'CALENDAR_DAYS' ? 'Calendar Day' : (u === 'MINUTES' ? (editingReminder.dayType || 'Working Day') : 'Working Day'),
                       });
                     }}
                     className="input-field w-full font-semibold"
                   >
-                    <option value="DAYS">Days (Working Days)</option>
-                    <option value="CALENDAR_DAYS">Days (Calendar Days)</option>
-                    <option value="MINUTES">Testing Option: Every N Minutes (For testing purposes)</option>
+                    <option value="ONE_TIME">One-time (Single Trigger)</option>
+                    <option value="DAYS">Repeat Every N Working Days</option>
+                    <option value="CALENDAR_DAYS">Repeat Every N Calendar Days</option>
+                    <option value="MINUTES">Repeat Every N Minutes</option>
                   </select>
                 </div>
-              </div>
-
-              {editingReminder.recurrenceUnit === 'MINUTES' && (
-                <div className="p-2.5 bg-amber-50 border border-amber-300 rounded-lg text-amber-900 text-xs flex items-start gap-2 animate-fadeIn">
-                  <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                  <div>
-                    <span className="font-bold">âš ï¸ Testing Option Active: </span>
-                    <span>This reminder schedule evaluates and triggers every <strong>{editingReminder.recurrenceInterval || 1} minute(s)</strong> at runtime for testing notification workflows.</span>
-                  </div>
+                <div>
+                  <label className="font-semibold text-[#5B6472] block mb-1">Recurrence Interval (N)</label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    disabled={(editingReminder.recurrenceUnit || 'ONE_TIME') === 'ONE_TIME'}
+                    placeholder="e.g. 2 or 15"
+                    value={reminderRecurrenceInput}
+                    onChange={(e) => {
+                      const raw = e.target.value.replace(/[^0-9]/g, '');
+                      setReminderRecurrenceInput(raw);
+                      if (raw !== '') {
+                        const val = Math.max(1, parseInt(raw, 10) || 1);
+                        const u = editingReminder.recurrenceUnit || 'DAYS';
+                        const recStr = u === 'MINUTES' ? `Every ${val} Minute(s)`
+                          : u === 'CALENDAR_DAYS' ? `Every ${val} Calendar Day(s)`
+                          : u === 'ONE_TIME' ? 'One-time'
+                          : `Every ${val} Working Day(s)`;
+                        setEditingReminder({ ...editingReminder, recurrenceInterval: val, recurrence: recStr });
+                      }
+                    }}
+                    className="input-field w-full font-bold text-[#00205B] disabled:bg-slate-100 disabled:text-slate-400"
+                  />
                 </div>
-              )}
+              </div>
 
               <div>
                 <label className="font-semibold text-[#5B6472] block mb-1">Continue Until *</label>
@@ -4192,11 +4232,12 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                   onChange={(e) => setEditingReminder({ ...editingReminder, continueUntil: e.target.value as any })}
                   className="input-field w-full"
                 >
-                  <option value="Renewed">Policy Renewed</option>
-                  <option value="Resolved">Exception Resolved</option>
+                  <option value="Renewed">Policy Renewed / Replaced / Cancelled</option>
+                  <option value="Resolved">Overdue Case Resolved</option>
                   <option value="Manual Termination">Manual Termination</option>
                 </select>
               </div>
+
               <div>
                 <label className="font-semibold text-[#5B6472] block mb-1">Notification Channels *</label>
                 <div className="flex gap-2">
@@ -4215,7 +4256,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                         }}
                         className={`py-1.5 px-3 rounded text-xs font-semibold border transition-all ${active ? 'bg-[#00205B] text-white border-[#00205B] shadow-sm' : 'bg-white text-[#5B6472] border-[#E2E8F0]'}`}
                       >
-                        {active ? 'âœ“ ' : '+ '}{ch}
+                        {active ? '✓ ' : '+ '}{ch}
                       </button>
                     );
                   })}
@@ -4225,9 +4266,9 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 <div>
                   <label className="font-semibold text-[#5B6472] block mb-1">Target Recipient Roles *</label>
                   <div className="flex flex-wrap gap-1.5 max-h-32 overflow-auto p-1 border border-[#E2E8F0] rounded">
-                    {['CRO', 'BRO', 'SRM', 'BRM', 'BRMGR', 'COLLDOCOFF', 'MGRCOLLDOC', 'DISTDIR', 'HODEPT', 'COMPLIANCE', 'RISK', 'EXEC'].map((role) => {
+                    {['RO', 'RM', 'CRO', 'BRO', 'SRM', 'BRM', 'BRMGR', 'COLLDOCOFF', 'MGRCOLLDOC', 'SRMGMT', 'DISTDIR', 'HODEPT', 'COMPLIANCE', 'RISK', 'EXEC'].map((role) => {
                       const current: string[] = (() => {
-                        try { return JSON.parse(editingReminder.recipientRolesJson || '[]'); } catch { return ['CRO', 'BRMGR']; }
+                        try { return JSON.parse(editingReminder.recipientRolesJson || '[]'); } catch { return ['RM', 'RO', 'BRMGR']; }
                       })();
                       const active = current.includes(role);
                       return (
@@ -4240,7 +4281,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                           }}
                           className={`py-1 px-2.5 rounded text-xs font-semibold border transition-all ${active ? 'bg-[#00205B] text-white border-[#00205B] shadow-sm' : 'bg-slate-50 text-[#5B6472] border-[#E2E8F0]'}`}
                         >
-                          {active ? 'âœ“ ' : '+ '}{role}
+                          {active ? '✓ ' : '+ '}{role}
                         </button>
                       );
                     })}
@@ -4249,7 +4290,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
               ) : (
                 <div className="p-2.5 bg-amber-50 border border-amber-200 text-amber-900 rounded text-xs">
                   <p className="font-semibold">Customer Notification Routing</p>
-                  <p className="text-[11px] text-amber-800">Alerts will be automatically dispatched to the customer primary mobile number (SMS) and registered corporate email from the customer master profile.</p>
+                  <p className="text-[11px] text-amber-800">Alerts will be automatically dispatched to the customer primary mobile number (SMS) and registered email from the customer master profile.</p>
                 </div>
               )}
               <div className="flex items-center gap-2 pt-1">
@@ -4273,15 +4314,30 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                     setModalError('Reminder name is mandatory.');
                     return;
                   }
-                  if (!editingReminder.daysBeforeExpiry || editingReminder.daysBeforeExpiry <= 0) {
-                    setModalError('Working days before expiry must be greater than zero.');
+                  const parsedOffset = parseInt(reminderOffsetInput, 10);
+                  const unit = editingReminder.offsetUnit || 'DAYS';
+                  if (Number.isNaN(parsedOffset) || (unit === 'MINUTES' ? parsedOffset < 1 : parsedOffset < 0)) {
+                    setModalError(unit === 'MINUTES' ? 'Offset in minutes must be a positive integer.' : 'Offset in days must be zero or greater.');
                     return;
                   }
-                  if (editingReminder.recurrenceInterval !== undefined && (!Number.isInteger(Number(editingReminder.recurrenceInterval)) || Number(editingReminder.recurrenceInterval) <= 0)) {
+                  const recUnit = editingReminder.recurrenceUnit || 'ONE_TIME';
+                  const parsedRec = parseInt(reminderRecurrenceInput, 10);
+                  if (recUnit !== 'ONE_TIME' && (Number.isNaN(parsedRec) || parsedRec < 1)) {
                     setModalError('Recurrence interval (N) must be a positive integer greater than zero.');
                     return;
                   }
-                  executeModalSave(() => onSaveReminderSchedule(editingReminder), 'Reminder schedule updated successfully!', () => setShowReminderModal(false));
+                  const payload: Partial<ReminderSchedule> = {
+                    ...editingReminder,
+                    daysBeforeExpiry: parsedOffset,
+                    offsetDays: parsedOffset,
+                    offsetCount: parsedOffset,
+                    offsetUnit: unit,
+                    recurrenceUnit: recUnit,
+                    recurrenceInterval: recUnit === 'ONE_TIME' ? 1 : parsedRec,
+                    timezone: editingReminder.timezone || 'Africa/Addis_Ababa',
+                    expiryReferenceTime: editingReminder.expiryReferenceTime || '17:00',
+                  };
+                  executeModalSave(() => onSaveReminderSchedule(payload), 'Reminder schedule saved successfully!', () => setShowReminderModal(false));
                 }}
                 disabled={modalSaving}
                 className="btn-primary text-xs"
@@ -4814,7 +4870,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 onClick={() => setShowCoverageRuleModal(false)}
                 className="text-slate-400 hover:text-slate-600 text-lg font-bold"
               >
-                âœ•
+                ✕
               </button>
             </div>
 
@@ -4856,7 +4912,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                     onChange={(e) => setEditingCoverageRule({ ...editingCoverageRule, customerSegment: e.target.value })}
                     className="input-field w-full"
                   >
-                    <option value="ALL">ALL â€” Universal Application</option>
+                    <option value="ALL">ALL — Universal Application</option>
                     {segments.map((s) => (
                       <option key={s.id} value={s.name}>
                         {s.name}
@@ -4967,7 +5023,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 disabled={coverageRuleSaving}
                 className="btn-primary text-xs flex items-center gap-1.5"
               >
-                {coverageRuleSaving ? 'Saving Ruleâ€¦' : 'Save Coverage Rule'}
+                {coverageRuleSaving ? 'Saving Rule…' : 'Save Coverage Rule'}
               </button>
             </div>
           </div>

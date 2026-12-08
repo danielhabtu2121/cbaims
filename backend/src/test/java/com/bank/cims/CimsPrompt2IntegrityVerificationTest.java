@@ -749,19 +749,18 @@ public class CimsPrompt2IntegrityVerificationTest {
     }
 
     @Test
-    @DisplayName("Scenario 26: Simulated delivery is not reported as real provider delivery")
+    @DisplayName("Scenario 26: Email channel strictly uses real SMTP provider and never returns simulated success")
     public void testScenario26_simulatedDeliveryIsNotReportedAsRealProviderDelivery() {
         Notification notif = notificationService.sendNotification(
-                "Email", "GENERAL_ALERT", "recipient@cims-bank.et", "Officer",
+                "Email", "GENERAL_ALERT", "recipient@dashenbanksc.com", "Officer",
                 "Notification Test", "Body content", "Policy", "POL-SCEN-26"
         );
 
-        assertEquals("SIMULATOR", notif.getChannelProvider());
-        assertEquals("Sent (Simulated)", notif.getStatus());
+        assertEquals("OFFICE365_SMTP", notif.getChannelProvider());
+        assertNotEquals("Sent (Simulated)", notif.getStatus());
 
         Map<String, Object> connStatus = outlookIntegrationService.testConnection();
-        assertEquals("SIMULATOR", connStatus.get("providerMode"));
-        assertFalse((Boolean) connStatus.get("readyForProduction"));
+        assertEquals("OFFICE365_SMTP", connStatus.get("providerMode"));
     }
 
     @Test
@@ -799,9 +798,10 @@ public class CimsPrompt2IntegrityVerificationTest {
         );
 
         assertNotNull(notif);
-        assertEquals("alerts@cims-bank.et", notif.getRecipient());
+        assertEquals("", notif.getRecipient());
+        assertEquals("Failed", notif.getStatus());
         assertEquals("CIMS Officer", notif.getRecipientName());
-        assertNotNull(notif.getStatus());
+        assertTrue(String.valueOf(notif.getErrorMessage()).contains("missing"));
     }
 
     // =========================================================================

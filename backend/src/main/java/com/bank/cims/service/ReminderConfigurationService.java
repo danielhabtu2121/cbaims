@@ -10,6 +10,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import jakarta.annotation.PostConstruct;
+import java.time.*;
 import java.util.*;
 
 @Service
@@ -17,46 +18,8 @@ import java.util.*;
 public class ReminderConfigurationService {
     @Autowired private ReminderScheduleRepository repository;
     @Autowired private NotificationTemplateRepository templateRepository;
+    @Autowired(required = false) private BusinessCalendarService businessCalendarService;
     @Autowired @Lazy private CimsService cimsService;
-
-    @PostConstruct
-    public void ensureStandardSchedule() {
-        // Standard bank policy reminder schedule:
-        // 1) 30 working days before expiry
-        ensure("rem-30w", "30 Working Days Pre-Expiry Notice", 30, "Working Day", "Before Expiry", "One-time", 1, "DAYS", "Both", "[\"Email\",\"SMS\"]", "[\"CRO\",\"BRO\",\"SRM\",\"BRM\",\"BRMGR\"]");
-        // 2) 25 working days before expiry
-        ensure("rem-25w", "25 Working Days Pre-Expiry Notice", 25, "Working Day", "Before Expiry", "One-time", 1, "DAYS", "Both", "[\"Email\",\"SMS\"]", "[\"CRO\",\"BRO\",\"SRM\",\"BRM\"]");
-        // 3) 20 working days before expiry
-        ensure("rem-20w", "20 Working Days Pre-Expiry Notice", 20, "Working Day", "Before Expiry", "One-time", 1, "DAYS", "Both", "[\"Email\",\"SMS\"]", "[\"CRO\",\"BRO\",\"SRM\",\"BRM\"]");
-        // 4) 10 calendar days before expiry
-        ensure("rem-10c", "10 Calendar Days Final Pre-Expiry Alert", 10, "Calendar Day", "Before Expiry", "One-time", 1, "DAYS", "Both", "[\"Email\",\"SMS\"]", "[\"CRO\",\"BRO\",\"SRM\",\"BRM\",\"BRMGR\"]");
-        // 5) 5 calendar days after expiry
-        ensure("rem-5c-post", "5 Calendar Days Grace Period Notice", 5, "Calendar Day", "After Expiry", "One-time", 1, "DAYS", "Both", "[\"Email\",\"SMS\"]", "[\"CRO\",\"BRO\",\"SRM\",\"BRM\",\"BRMGR\"]");
-        // 6) Overdue > 10 days: repeat every 15 days
-        ensure("rem-15c-repeat", "Overdue Recurring Follow-up", 10, "Calendar Day", "After Expiry", "Repeat Every 15 Days", 15, "DAYS", "Both", "[\"Email\",\"SMS\"]", "[\"CRO\",\"BRO\",\"SRM\",\"BRM\",\"BRMGR\",\"DISTDIR\"]");
-    }
-
-    private void ensure(String id, String name, int offset, String dayType, String triggerBasis, String recurrence, int interval, String unit, String audience, String channels, String roles) {
-        if (repository.findById(id).isEmpty()) {
-            ReminderSchedule r = new ReminderSchedule();
-            r.setId(id);
-            r.setName(name);
-            r.setOffsetDays(offset);
-            r.setDaysBeforeExpiry(offset);
-            r.setDayType(dayType);
-            r.setTriggerBasis(triggerBasis);
-            r.setRecurrence(recurrence);
-            r.setRecurrenceInterval(interval);
-            r.setRecurrenceUnit(unit);
-            r.setAudience(audience);
-            r.setContinueUntil("Renewed");
-            r.setChannelsJson(channels);
-            r.setRecipientRolesJson(roles);
-            r.setActive(true);
-            repository.save(r);
-            ensureAudienceTemplates(r);
-        }
-    }
 
     public List<ReminderSchedule> getAll() {
         return repository.findAllByOrderByDaysBeforeExpiryDesc();
@@ -66,15 +29,34 @@ public class ReminderConfigurationService {
         if (incoming == null) {
             throw new IllegalArgumentException("Reminder schedule payload is required.");
         }
-        int offset = incoming.getOffsetDays() > 0 ? incoming.getOffsetDays() : incoming.getDaysBeforeExpiry();
-        if (offset <= 0 || offset > 3650) {
-            throw new IllegalArgumentException("Reminder offset days must be between 1 and 3650.");
+        String offsetUnit = incoming.getOffsetUnit() != null ? incoming.getOffsetUnit().trim().toUpperCase(Locale.ROOT) : "DAYS";
+        if (!"DAYS".equals(offsetUnit) && !"MINUTES".equals(offsetUnit)) {
+            throw new IllegalArgumentException("Offset unit must be DAYS or MINUTES.");
+        }
+        incoming.setOffsetUnit(offsetUnit);
+
+        int offset = incoming.getOffsetCount();
+        if ("MINUTES".equals(offsetUnit)) {
+            if (offset < 1 || offset > 525600) {
+                throw new IllegalArgumentException("Reminder offset in minutes must be between 1 and 525600.");
+            }
+        } else {
+            if (offset < 0 || offset > 3650) {
+                throw new IllegalArgumentException("Reminder offset days must be between 0 and 3650.");
+            }
         }
         incoming.setOffsetDays(offset);
         incoming.setDaysBeforeExpiry(offset);
 
         validateChannels(incoming.getChannelsJson());
-        validateRoles(incoming.getRecipientRolesJson());
+        if (incoming.getAudience() == null || incoming.getAudience().isBlank()) {
+            incoming.setAudience("Both");
+        }
+        if (!"Customer".equalsIgnoreCase(incoming.getAudience()) && !"Insurer".equalsIgnoreCase(incoming.getAudience())) {
+            validateRoles(incoming.getRecipientRolesJson());
+        } else if (incoming.getRecipientRolesJson() == null || incoming.getRecipientRolesJson().isBlank()) {
+            incoming.setRecipientRolesJson("[\"RM\",\"RO\"]");
+        }
 
         if (incoming.getDayType() == null || incoming.getDayType().isBlank()) {
             incoming.setDayType("Working Day");
@@ -82,35 +64,47 @@ public class ReminderConfigurationService {
         if (incoming.getTriggerBasis() == null || incoming.getTriggerBasis().isBlank()) {
             incoming.setTriggerBasis("Before Expiry");
         }
-
-        // Validate recurrence interval (must be positive) and unit
-        String unit = incoming.getRecurrenceUnit() != null ? incoming.getRecurrenceUnit().toUpperCase(Locale.ROOT) : "DAYS";
-        int interval = incoming.getRecurrenceInterval() > 0 ? incoming.getRecurrenceInterval() : 1;
-        incoming.setRecurrenceInterval(interval);
-        incoming.setRecurrenceUnit(unit);
-
-        if ("MINUTES".equalsIgnoreCase(unit)) {
-            if (interval <= 0) {
-                throw new IllegalArgumentException("Testing recurrence interval in minutes must be a positive integer.");
-            }
-            incoming.setRecurrence("Every " + interval + " Minutes (For testing purposes)");
-        } else if ("DAYS".equalsIgnoreCase(unit) || "WORKING_DAYS".equalsIgnoreCase(unit) || "CALENDAR_DAYS".equalsIgnoreCase(unit)) {
-            if (interval <= 0) {
-                throw new IllegalArgumentException("Recurrence interval in days must be a positive integer.");
-            }
-            if (interval == 1 && (incoming.getRecurrence() == null || "One-time".equalsIgnoreCase(incoming.getRecurrence()))) {
-                incoming.setRecurrence("One-time");
-            } else {
-                incoming.setRecurrence("Every " + interval + " " + incoming.getDayType() + "s");
-            }
+        if (incoming.getTimezone() == null || incoming.getTimezone().isBlank()) {
+            incoming.setTimezone("Africa/Addis_Ababa");
         } else {
-            if (incoming.getRecurrence() == null || incoming.getRecurrence().isBlank()) {
-                incoming.setRecurrence("One-time");
+            try {
+                ZoneId.of(incoming.getTimezone().trim());
+            } catch (Exception e) {
+                throw new IllegalArgumentException("Invalid timezone: " + incoming.getTimezone());
+            }
+        }
+        if (incoming.getExpiryReferenceTime() == null || incoming.getExpiryReferenceTime().isBlank()) {
+            incoming.setExpiryReferenceTime("17:00");
+        } else {
+            try {
+                LocalTime.parse(incoming.getExpiryReferenceTime().trim());
+            } catch (Exception e) {
+                throw new IllegalArgumentException("Invalid expiry reference time (expected HH:mm): " + incoming.getExpiryReferenceTime());
             }
         }
 
-        if (incoming.getAudience() == null || incoming.getAudience().isBlank()) {
-            incoming.setAudience("Both");
+        // Validate recurrence mode, interval, and unit
+        String unit = incoming.getRecurrenceUnit() != null ? incoming.getRecurrenceUnit().trim().toUpperCase(Locale.ROOT) : "ONE_TIME";
+        int interval = incoming.getRecurrenceInterval() > 0 ? incoming.getRecurrenceInterval() : 1;
+        boolean explicitOneTime = "ONE_TIME".equals(unit)
+                || ("One-time".equalsIgnoreCase(incoming.getRecurrence()) && !"MINUTES".equals(unit));
+        if (explicitOneTime) {
+            incoming.setRecurrence("One-time");
+            incoming.setRecurrenceInterval(1);
+            incoming.setRecurrenceUnit("ONE_TIME");
+        } else if ("MINUTES".equals(unit)) {
+            incoming.setRecurrenceInterval(interval);
+            incoming.setRecurrenceUnit("MINUTES");
+            incoming.setRecurrence("Every " + interval + " Minute(s)");
+        } else if ("CALENDAR_DAYS".equals(unit)) {
+            incoming.setRecurrenceInterval(interval);
+            incoming.setRecurrenceUnit("CALENDAR_DAYS");
+            incoming.setRecurrence("Every " + interval + " Calendar Day(s)");
+        } else {
+            incoming.setRecurrenceInterval(interval);
+            incoming.setRecurrenceUnit("DAYS");
+            String dLabel = "Calendar Day".equalsIgnoreCase(incoming.getDayType()) ? "Calendar Day(s)" : "Working Day(s)";
+            incoming.setRecurrence("Every " + interval + " " + dLabel);
         }
 
         // Reminder Name is mandatory and must be unique: it is how a schedule is
@@ -131,25 +125,43 @@ public class ReminderConfigurationService {
             throw new IllegalArgumentException("A reminder schedule named '" + incoming.getName() + "' already exists. Reminder names must be unique.");
         }
 
-        // Check for duplicate with identical trigger basis, offset days, and day type
+        // Check for duplicate with identical trigger basis, offset, offsetUnit, dayType, recurrence, interval, unit
         Optional<ReminderSchedule> duplicate = repository.findAll().stream()
-                .filter(r -> r.getOffsetDays() == offset &&
+                .filter(r -> r.getOffsetCount() == offset &&
+                        Objects.equals(r.getOffsetUnit(), incoming.getOffsetUnit()) &&
                         Objects.equals(r.getTriggerBasis(), incoming.getTriggerBasis()) &&
                         Objects.equals(r.getDayType(), incoming.getDayType()) &&
-                        Objects.equals(r.getRecurrence(), incoming.getRecurrence()))
+                        Objects.equals(r.getRecurrenceUnit(), incoming.getRecurrenceUnit()) &&
+                        r.getRecurrenceInterval() == incoming.getRecurrenceInterval())
                 .findFirst();
 
         if (duplicate.isPresent() && (id == null || !duplicate.get().getId().equals(id))) {
             throw new IllegalArgumentException("A reminder schedule with the same trigger basis ("
-                    + incoming.getTriggerBasis() + "), offset (" + offset + " " + incoming.getDayType()
+                    + incoming.getTriggerBasis() + "), offset (" + offset + " " + incoming.getOffsetUnit()
                     + ") and recurrence already exists.");
         }
 
         if (id == null || id.isBlank()) {
-            incoming.setId("rem-" + (incoming.getTriggerBasis().toLowerCase().contains("after") ? "post-" : "")
-                    + offset + ("Working Day".equalsIgnoreCase(incoming.getDayType()) ? "w" : "c")
-                    + (incoming.getRecurrence().toLowerCase().contains("repeat") ? "-rep" : "")
-                    + ("MINUTES".equalsIgnoreCase(unit) ? "-test-min" : ""));
+            String unitSuffix = "MINUTES".equalsIgnoreCase(offsetUnit) ? "m"
+                    : ("Working Day".equalsIgnoreCase(incoming.getDayType()) ? "w" : "c");
+            String candidateId = "rem-" + (incoming.getTriggerBasis().toLowerCase().contains("after") ? "post-" : "")
+                    + offset + unitSuffix + ("ONE_TIME".equals(incoming.getRecurrenceUnit()) ? "" : "-rep");
+            if (repository.findById(candidateId).isPresent()) {
+                candidateId = candidateId + "-" + UUID.randomUUID().toString().substring(0, 4);
+            }
+            incoming.setId(candidateId);
+            incoming.setScheduleVersion(1);
+        } else if (existing.isPresent()) {
+            ReminderSchedule prev = existing.get();
+            boolean triggerChanged = prev.getOffsetCount() != incoming.getOffsetCount()
+                    || !Objects.equals(prev.getOffsetUnit(), incoming.getOffsetUnit())
+                    || !Objects.equals(prev.getTriggerBasis(), incoming.getTriggerBasis())
+                    || !Objects.equals(prev.getDayType(), incoming.getDayType())
+                    || !Objects.equals(prev.getRecurrenceUnit(), incoming.getRecurrenceUnit())
+                    || prev.getRecurrenceInterval() != incoming.getRecurrenceInterval()
+                    || !Objects.equals(prev.getExpiryReferenceTime(), incoming.getExpiryReferenceTime())
+                    || !Objects.equals(prev.getTimezone(), incoming.getTimezone());
+            incoming.setScheduleVersion(triggerChanged ? prev.getScheduleVersion() + 1 : prev.getScheduleVersion());
         }
 
         // Validate that all required audience-specific templates are configured before activating
@@ -289,8 +301,91 @@ public class ReminderConfigurationService {
     }
 
     private String state(ReminderSchedule s) {
-        return "name=" + s.getName() + ", offset=" + s.getOffsetDays() + ", basis=" + s.getTriggerBasis() + ", dayType=" + s.getDayType()
+        return "name=" + s.getName() + ", v=" + s.getScheduleVersion() + ", offset=" + s.getOffsetCount() + " " + s.getOffsetUnit()
+                + ", basis=" + s.getTriggerBasis() + ", dayType=" + s.getDayType()
                 + ", recurrence=" + s.getRecurrence() + ", interval=" + s.getRecurrenceInterval() + ", unit=" + s.getRecurrenceUnit()
+                + ", tz=" + s.getTimezone() + ", refTime=" + s.getExpiryReferenceTime()
                 + ", channels=" + s.getChannelsJson() + ", active=" + s.isActive();
+    }
+
+    public ZoneId resolveZone(ReminderSchedule s) {
+        try {
+            return ZoneId.of(s != null && s.getTimezone() != null && !s.getTimezone().isBlank() ? s.getTimezone() : "Africa/Addis_Ababa");
+        } catch (Exception e) {
+            return ZoneId.of("Africa/Addis_Ababa");
+        }
+    }
+
+    public LocalDateTime resolveExpiryReference(String expiryDateStr, ReminderSchedule s) {
+        if (expiryDateStr == null || expiryDateStr.isBlank()) return null;
+        String trimmed = expiryDateStr.trim();
+        LocalTime refTime;
+        try {
+            refTime = LocalTime.parse(s != null && s.getExpiryReferenceTime() != null ? s.getExpiryReferenceTime() : "17:00");
+        } catch (Exception e) {
+            refTime = LocalTime.of(17, 0);
+        }
+        try {
+            if (trimmed.contains("T")) {
+                return LocalDateTime.parse(trimmed.length() > 19 ? trimmed.substring(0, 19) : trimmed);
+            }
+            return LocalDateTime.of(LocalDate.parse(trimmed.substring(0, 10)), refTime);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    public LocalDateTime computeFirstTriggerAt(ReminderSchedule s, String expiryDateStr) {
+        LocalDateTime expiryRef = resolveExpiryReference(expiryDateStr, s);
+        if (expiryRef == null || s == null) return null;
+        boolean afterExpiry = s.getTriggerBasis() != null && s.getTriggerBasis().toLowerCase(Locale.ROOT).contains("after");
+        int offset = Math.max(0, s.getOffsetCount());
+
+        if ("MINUTES".equalsIgnoreCase(s.getOffsetUnit())) {
+            return afterExpiry ? expiryRef.plusMinutes(offset) : expiryRef.minusMinutes(offset);
+        }
+
+        LocalDate expiryDate = expiryRef.toLocalDate();
+        LocalDate triggerDate;
+        boolean workingDay = s.getDayType() == null || s.getDayType().toLowerCase(Locale.ROOT).contains("working");
+        if (workingDay && businessCalendarService != null) {
+            triggerDate = afterExpiry
+                    ? businessCalendarService.addWorkingDays(expiryDate, offset)
+                    : businessCalendarService.subtractWorkingDays(expiryDate, offset);
+        } else {
+            triggerDate = afterExpiry ? expiryDate.plusDays(offset) : expiryDate.minusDays(offset);
+        }
+        return LocalDateTime.of(triggerDate, expiryRef.toLocalTime());
+    }
+
+    public boolean isRecurringSchedule(ReminderSchedule s) {
+        if (s == null) return false;
+        String unit = s.getRecurrenceUnit() != null ? s.getRecurrenceUnit().toUpperCase(Locale.ROOT) : "DAYS";
+        if ("ONE_TIME".equals(unit)) return false;
+        if ("One-time".equalsIgnoreCase(s.getRecurrence()) && !"MINUTES".equals(unit)) return false;
+        return s.getRecurrenceInterval() > 0;
+    }
+
+    /**
+     * Strictly anchored recurrence from the first scheduled trigger timestamp.
+     * Step 0 = firstTriggerAt; Step k >= 1 = firstTriggerAt + k * interval (never shifted by polling time).
+     */
+    public LocalDateTime computeNthTriggerAt(ReminderSchedule s, LocalDateTime firstTriggerAt, int occurrenceIndex) {
+        if (firstTriggerAt == null || occurrenceIndex <= 0) return firstTriggerAt;
+        if (!isRecurringSchedule(s)) return null;
+        int interval = Math.max(1, s.getRecurrenceInterval());
+        String unit = s.getRecurrenceUnit() != null ? s.getRecurrenceUnit().toUpperCase(Locale.ROOT) : "DAYS";
+
+        if ("MINUTES".equals(unit)) {
+            return firstTriggerAt.plusMinutes((long) occurrenceIndex * interval);
+        }
+        if ("CALENDAR_DAYS".equals(unit) || (s.getDayType() != null && s.getDayType().toLowerCase(Locale.ROOT).contains("calendar"))) {
+            return firstTriggerAt.plusDays((long) occurrenceIndex * interval);
+        }
+        LocalDate d = firstTriggerAt.toLocalDate();
+        LocalDate nextD = businessCalendarService != null
+                ? businessCalendarService.addWorkingDays(d, occurrenceIndex * interval)
+                : d.plusDays((long) occurrenceIndex * interval);
+        return LocalDateTime.of(nextD, firstTriggerAt.toLocalTime());
     }
 }

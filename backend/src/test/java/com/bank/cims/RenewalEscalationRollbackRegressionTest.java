@@ -115,7 +115,8 @@ public class RenewalEscalationRollbackRegressionTest {
                         && "POST_EXPIRY_ESCALATION_15_CONSOLIDATED".equals(n.getTemplateCode()))
                 .toList();
         assertFalse(sent.isEmpty(), "Consolidated report notification should persist on commit");
-        assertNotEquals("Failed", sent.get(0).getStatus(), "Template context placeholders must resolve cleanly");
+        assertFalse(String.valueOf(sent.get(0).getErrorMessage()).contains("Template resolution error"),
+                "Template context placeholders must resolve cleanly without template error");
         assertTrue(sent.get(0).getMessageBody().contains("Central District"));
     }
 

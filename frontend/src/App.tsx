@@ -637,8 +637,13 @@ function AppContent() {
     await loadData();
   };
 
-  const handleRenewPolicy = async (policyId: string, amt: number, prem: number, exp: string, documents?: any[]) => {
-    await cimsApi.renewPolicy(policyId, amt, prem, exp, currentUser?.username || 'CRO_USER', documents);
+  const handleRenewPolicy = async (policyId: string, amt: number, prem: number, exp: string, documents?: any[], policyNumber?: string) => {
+    await cimsApi.renewPolicy(policyId, amt, prem, exp, currentUser?.username || 'RO_USER', documents, policyNumber);
+    await loadData();
+  };
+
+  const handleResolveOverdueCase = async (policyId: string, resolutionType: string, resolutionNotes: string, documents?: any[]) => {
+    await cimsApi.resolveOverduePolicyCase(policyId, resolutionType, resolutionNotes, documents);
     await loadData();
   };
 
@@ -1110,7 +1115,7 @@ function AppContent() {
           {effectiveSegment !== 'ALL' && (
             <div className="mx-6 mt-3 px-4 py-2 bg-blue-50 border border-blue-200 rounded-lg flex items-center justify-between text-xs text-blue-900 shadow-xs">
               <div className="flex items-center gap-2">
-                <span className="font-semibold text-blue-700">ðŸ¢ Active Segment Filter:</span>
+                <span className="font-semibold text-blue-700">Active Segment Filter:</span>
                 <span className="font-bold bg-blue-100 text-blue-800 px-2 py-0.5 rounded border border-blue-300">{effectiveSegment}</span>
                 <span className="text-blue-600 text-[11px]">(All master records, loans, collateral, and policies are scoped to this business unit)</span>
               </div>
@@ -1235,6 +1240,7 @@ function AppContent() {
                 onCancelPolicy={handleCancelPolicy}
                 onClosePolicy={handleClosePolicy}
                 onReopenPolicy={handleReopenPolicy}
+                onResolveOverdueCase={handleResolveOverdueCase}
                 onReload={loadData}
               />
             )}

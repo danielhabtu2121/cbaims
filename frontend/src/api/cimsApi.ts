@@ -1023,16 +1023,33 @@ export const cimsApi = {
     return requestJson<any>(`${API_BASE}/policies/${encodeURIComponent(policyId)}/history`);
   },
 
-  async renewPolicy(policyId: string, newAmount: number, newPremium: number, newExpiryDate: string, userId = 'CRO_USER', documents?: any[]): Promise<any> {
+  async getPolicyLifecycle(policyId: string): Promise<any> {
+    return requestJson<any>(`${API_BASE}/policies/${encodeURIComponent(policyId)}/lifecycle`);
+  },
+
+  async renewPolicy(policyId: string, newAmount: number, newPremium: number, newExpiryDate: string, userId = 'CRO_USER', documents?: any[], policyNumber?: string): Promise<any> {
+    const bodyPayload: Record<string, any> = { newAmount, newPremium, newExpiryDate, documents };
+    if (policyNumber && policyNumber.trim()) {
+      bodyPayload.policyNumber = policyNumber.trim();
+    }
     const res = await authenticatedFetch(`${API_BASE}/policies/${encodeURIComponent(policyId)}/renew?newAmount=${newAmount}&newPremium=${newPremium}&newExpiryDate=${encodeURIComponent(newExpiryDate)}&userId=${encodeURIComponent(userId)}`, {
       method: 'POST',
       headers: { ...authHeaders(), 'Content-Type': 'application/json' },
-      body: JSON.stringify({ newAmount, newPremium, newExpiryDate, documents }),
+      body: JSON.stringify(bodyPayload),
     });
     const payload = await res.json();
     if (!res.ok || payload?.success === false) throw new Error(payload?.message || payload?.error || 'Unable to renew policy.');
     invalidateStateCache();
     return payload;
+  },
+
+  async resolveOverduePolicyCase(policyId: string, resolutionType: string, resolutionNotes: string, documents?: any[]): Promise<any> {
+    const res = await requestJson<any>(`${API_BASE}/policies/${encodeURIComponent(policyId)}/resolve-case`, {
+      method: 'POST',
+      body: JSON.stringify({ resolutionType, resolutionNotes, documents }),
+    });
+    invalidateStateCache();
+    return res;
   },
 
   // Workflow / Dual Control

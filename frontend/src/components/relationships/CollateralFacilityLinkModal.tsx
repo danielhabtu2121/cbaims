@@ -1608,6 +1608,13 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
                                       <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-300 flex items-center justify-center gap-1 mx-auto w-fit">
                                         <CheckCircle className="w-3 h-3" /> Eligible
                                       </span>
+                                    ) : (cand.candidateStatus === 'CAPACITY_EXCEEDED' || cand.candidateStatus === 'FULLY_ALLOCATED' || Number(cand.availableCapacity || 0) <= 0.01) ? (
+                                      <span
+                                        className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-900 dark:bg-amber-900/50 dark:text-amber-300 inline-block"
+                                        title={cand.ineligibilityReason || 'Collateral allocation capacity reached'}
+                                      >
+                                        Capacity Reached
+                                      </span>
                                     ) : (
                                       <span
                                         className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-red-100 text-red-800 dark:bg-red-900/50 dark:text-red-300 inline-block"
@@ -1632,7 +1639,13 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
                                             : 'bg-slate-200 dark:bg-slate-800 text-slate-400 cursor-not-allowed'
                                         }`}
                                     >
-                                      {isSelected ? '✓ Selected' : cand.eligible ? 'Select' : 'Ineligible'}
+                                      {isSelected
+                                        ? '✓ Selected'
+                                        : cand.eligible
+                                          ? 'Select'
+                                          : (cand.candidateStatus === 'CAPACITY_EXCEEDED' || cand.candidateStatus === 'FULLY_ALLOCATED' || Number(cand.availableCapacity || 0) <= 0.01)
+                                            ? 'Capacity Reached'
+                                            : 'Ineligible'}
                                     </button>
                                   </td>
                                 </tr>
@@ -1781,8 +1794,21 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
                     </div>
                   )}
 
+                  {/* CAPACITY REACHED BANNER (Collateral -> Loan) */}
+                  {selectedCollateral && availableCollateralCapacity <= 0.01 && (
+                    <div className="p-4 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-200 flex items-start gap-3 text-xs">
+                      <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+                      <div>
+                        <strong className="block text-sm font-bold">Capacity Reached — Cannot Allocate Additional Loan</strong>
+                        <p className="mt-1">
+                          This collateral has already allocated <strong>100%</strong> of its net security capacity (<strong>ETB {formatEtbNumber(availableCollateralCapacity)}</strong> remaining). Release or reduce an existing facility allocation before linking another loan.
+                        </p>
+                      </div>
+                    </div>
+                  )}
+
                   {/* CANDIDATE FACILITIES TABLE (Section 35) */}
-                  {selectedCollateral && (
+                  {selectedCollateral && availableCollateralCapacity > 0.01 && (
                     <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-800 space-y-3">
                       <div className="flex items-center justify-between">
                         <div>
@@ -1830,7 +1856,7 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
                                 : 'text-slate-600 dark:text-slate-400 hover:text-blue-600'
                               }`}
                           >
-                            ★ All Bank Facilities (Third-Party Pledge)
+                            ★ Branch Loans (Borrower &amp; Third-Party)
                           </button>
                         </div>
 
@@ -2130,256 +2156,9 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
               {/* ============================================================== */}
               {selectedCollateral && selectedFacility && (
                 <div ref={wizardContainerRef} className="space-y-4 pt-2">
-                  {/* WIZARD NAVIGATION BAR */}
-                  <div className="p-3 bg-gradient-to-r from-slate-900 via-blue-950 to-slate-900 rounded-xl text-white border border-blue-800/40 shadow-sm space-y-2.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
-                      <div className="flex items-center gap-2">
-                        <div className="w-6 h-6 rounded-lg bg-blue-500 text-white flex items-center justify-center font-black text-xs">
-                          {wizardStep}
-                        </div>
-                        <div>
-                          <span className="text-xs font-bold uppercase tracking-wider text-blue-200">
-                            Guided Loan–Collateral Linkage Workflow
-                          </span>
-                          <span className="text-[10px] text-slate-300 block">
-                            Step {wizardStep} of 8: {getStepTitle(wizardStep)}
-                          </span>
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <div className="flex items-center bg-white/10 p-0.5 rounded-lg text-[10px]">
-                          <button
-                            type="button"
-                            onClick={() => setWizardViewMode('guided')}
-                            className={`px-2 py-0.5 rounded font-semibold transition-colors ${wizardViewMode === 'guided' ? 'bg-blue-600 text-white shadow-xs' : 'text-slate-300 hover:text-white'
-                              }`}
-                          >
-                            Guided 8-Step
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setWizardViewMode('full')}
-                            className={`px-2 py-0.5 rounded font-semibold transition-colors ${wizardViewMode === 'full' ? 'bg-blue-600 text-white shadow-xs' : 'text-slate-300 hover:text-white'
-                              }`}
-                          >
-                            Full View
-                          </button>
-                        </div>
-                      </div>
-                    </div>
+                  {/* Single-screen streamlined linkage form (no 8-step stepper) */}
 
-                    {/* 8-Step Stepper Pills */}
-                    <div className="grid grid-cols-4 sm:grid-cols-8 gap-1.5 text-center text-[10px]">
-                      {[
-                        { num: 1, label: 'Context', desc: 'Entities' },
-                        { num: 2, label: 'Degree Rank', desc: collateralRank === '2nd' ? '2nd-Degree' : '1st-Degree' },
-                        { num: 3, label: '3rd-Party', desc: isThirdParty ? 'Required' : 'Borrower' },
-                        { num: 4, label: 'Senior Debt', desc: collateralRank === '2nd' ? 'Required' : 'None' },
-                        { num: 5, label: 'Allocation', desc: 'Limits & NSV' },
-                        { num: 6, label: 'Documents', desc: 'DMS Evidence' },
-                        { num: 7, label: 'Validation', desc: validationResult?.overallDecision || 'Checks' },
-                        { num: 8, label: 'Review', desc: 'Maker-Checker' },
-                      ].map((s) => {
-                        const isActive = wizardStep === s.num;
-                        const isPast = wizardStep > s.num;
-                        return (
-                          <button
-                            key={s.num}
-                            type="button"
-                            onClick={() => setWizardStep(s.num)}
-                            className={`p-1.5 rounded-lg border text-left transition-all ${isActive
-                                ? 'bg-blue-600 text-white border-blue-400 ring-2 ring-blue-400/30 font-bold shadow-xs'
-                                : isPast
-                                  ? 'bg-white/15 text-blue-100 border-white/20 hover:bg-white/25'
-                                  : 'bg-white/5 text-slate-400 border-white/10 hover:bg-white/10'
-                              }`}
-                          >
-                            <div className="flex items-center justify-between">
-                              <span className="font-mono text-[9px] opacity-75">{s.num}.</span>
-                              {isPast ? <CheckCircle className="w-3 h-3 text-emerald-400" /> : null}
-                            </div>
-                            <div className="font-bold truncate mt-0.5">{s.label}</div>
-                            <div className="text-[9px] opacity-75 truncate">{s.desc}</div>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  {/* STEP 1: RELATIONSHIP CONTEXT */}
-                  {(wizardViewMode === 'full' || wizardStep === 1) && (
-                    <div className="space-y-3 p-4 rounded-xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-800">
-                      <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-700/60 pb-2">
-                        <span className="text-xs font-bold text-slate-800 dark:text-slate-200 uppercase tracking-wider flex items-center gap-1.5">
-                          <Building2 className="w-4 h-4 text-blue-600" />
-                          Step 1: Relationship Context &amp; Entity Alignment
-                        </span>
-                        <span className="text-[10px] text-slate-500 font-medium">Read-Only Asset &amp; Credit Alignment</span>
-                      </div>
-
-                      {/* Arrangement Classification Banner */}
-                      <div
-                        className={`p-3 rounded-xl border flex flex-wrap items-center justify-between gap-3 text-xs ${isThirdParty
-                            ? 'bg-amber-50 dark:bg-amber-950/40 border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-200'
-                            : 'bg-emerald-50 dark:bg-emerald-950/30 border-emerald-300 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200'
-                          }`}
-                      >
-                        <div className="flex items-center gap-2.5">
-                          {isThirdParty ? (
-                            <div className="w-8 h-8 rounded-lg bg-amber-500/20 flex items-center justify-center shrink-0">
-                              <Users className="w-4 h-4 text-amber-600 dark:text-amber-400" />
-                            </div>
-                          ) : (
-                            <div className="w-8 h-8 rounded-lg bg-emerald-500/20 flex items-center justify-center shrink-0">
-                              <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-                            </div>
-                          )}
-                          <div>
-                            <div className="font-bold flex items-center gap-2 uppercase tracking-wide text-[11px]">
-                              {isThirdParty
-                                ? 'Third-Party Collateral Pledge Arrangement'
-                                : 'Direct Borrower-Owned Security'}
-                              <span
-                                className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${isThirdParty
-                                    ? 'bg-amber-200 text-amber-900 dark:bg-amber-800 dark:text-amber-100'
-                                    : 'bg-emerald-200 text-emerald-900 dark:bg-emerald-800 dark:text-emerald-100'
-                                  }`}
-                              >
-                                {isThirdParty ? 'THIRD-PARTY PLEDGE' : 'BORROWER ASSET'}
-                              </span>
-                            </div>
-                            <p className="text-[11px] opacity-90 mt-0.5">
-                              {isThirdParty ? (
-                                <>
-                                  Collateral is legally owned by <strong>{legalOwnerNameDisplay}</strong> and pledged to secure credit facilities belonging to borrower <strong>{borrowerNameDisplay}</strong>. Formal third-party consent and pledge agreement are required in Step 3.
-                                </>
-                              ) : (
-                                <>
-                                  Asset legal owner matches credit facility borrower (<strong>{borrowerNameDisplay}</strong>). Customer isolation requirements satisfied.
-                                </>
-                              )}
-                            </p>
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Side-by-Side Context Cards */}
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                        {/* LEFT: COLLATERAL LEGAL OWNERSHIP */}
-                        <div className="p-3.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700/80 rounded-xl space-y-2 text-xs">
-                          <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-700 pb-1.5">
-                            <span className="font-bold uppercase tracking-wider text-[11px] text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
-                              <Building2 className="w-3.5 h-3.5 text-blue-600" />
-                              Collateral Legal Ownership
-                            </span>
-                            <span
-                              className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${isThirdParty
-                                  ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/60 dark:text-amber-200'
-                                  : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-200'
-                                }`}
-                            >
-                              {selectedCollateral.ownerType || 'Borrower-owned'}
-                            </span>
-                          </div>
-                          <div className="grid grid-cols-2 gap-2 text-[11px]">
-                            <div>
-                              <span className="text-slate-500 block text-[10px]">Legal Owner Name:</span>
-                              <strong className="text-slate-900 dark:text-white block">{legalOwnerNameDisplay}</strong>
-                            </div>
-                            <div>
-                              <span className="text-slate-500 block text-[10px]">Owner CIF / ID:</span>
-                              <strong className="font-mono text-slate-800 dark:text-slate-200">
-                                {validationResult?.legalOwnerCif || selectedCollateral.customerId || '—'}
-                              </strong>
-                            </div>
-                            <div>
-                              <span className="text-slate-500 block text-[10px]">Asset Category / Type:</span>
-                              <strong className="text-slate-900 dark:text-white">
-                                {selectedCollateral.category} • {selectedCollateral.type}
-                              </strong>
-                            </div>
-                            <div>
-                              <span className="text-slate-500 block text-[10px]">Net Value (NSV):</span>
-                              <strong className="text-emerald-700 dark:text-emerald-400 font-mono">
-                                ETB {formatEtbNumber(netCollateralValue)}
-                              </strong>
-                            </div>
-                          </div>
-                        </div>
-
-                        {/* RIGHT: CREDIT FACILITY BORROWER */}
-                        <div className="p-3.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700/80 rounded-xl space-y-2 text-xs">
-                          <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-700 pb-1.5">
-                            <span className="font-bold uppercase tracking-wider text-[11px] text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
-                              <CreditCard className="w-3.5 h-3.5 text-blue-600" />
-                              Credit Facility Borrower
-                            </span>
-                            <span className="text-[10px] px-2 py-0.5 rounded-full font-bold bg-blue-100 text-blue-800 dark:bg-blue-900/60 dark:text-blue-200">
-                              {selectedFacility.facilityType || 'Credit Facility'}
-                            </span>
-                          </div>
-                          <div className="grid grid-cols-2 gap-2 text-[11px]">
-                            <div>
-                              <span className="text-slate-500 block text-[10px]">Facility Borrower:</span>
-                              <strong className="text-slate-900 dark:text-white block">{borrowerNameDisplay}</strong>
-                            </div>
-                            <div>
-                              <span className="text-slate-500 block text-[10px]">Borrower CIF / ID:</span>
-                              <strong className="font-mono text-slate-800 dark:text-slate-200">
-                                {validationResult?.borrowerCif || selectedFacility.customerId || '—'}
-                              </strong>
-                            </div>
-                            <div>
-                              <span className="text-slate-500 block text-[10px]">Loan Reference / Line:</span>
-                              <strong className="font-mono text-blue-700 dark:text-blue-400">
-                                {selectedFacility.loanReference || selectedFacility.lineCode}
-                              </strong>
-                            </div>
-                            <div>
-                              <span className="text-slate-500 block text-[10px]">Outstanding Balance:</span>
-                              <strong className="text-amber-800 dark:text-amber-400 font-mono">
-                                ETB {formatEtbNumber(Number(selectedFacility.outstandingBalance || 0))}
-                              </strong>
-                            </div>
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Third-Party Notification Banner */}
-                      {isThirdParty && (
-                        <div className="p-3 bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700 rounded-xl text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2.5">
-                          <Info className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                          <div>
-                            <strong className="block font-semibold">Third-Party Collateral Pledge Detected:</strong>
-                            <span>
-                              This collateral is owned by <strong>{legalOwnerNameDisplay}</strong>{legalOwnerCifDisplay ? ` (CIF: ${legalOwnerCifDisplay})` : ''}. The selected facility belongs to <strong>{borrowerNameDisplay}</strong>{borrowerCifDisplay ? ` (CIF: ${borrowerCifDisplay})` : ''}. This linkage will therefore be treated as a third-party collateral pledge. <strong>The collateral's registered ownership will remain unchanged.</strong>
-                            </span>
-                          </div>
-                        </div>
-                      )}
-
-                      {/* Co-Collaterals Summary */}
-                      {existingCoCollaterals.length > 0 && (
-                        <div className="p-3 rounded-lg bg-indigo-50/70 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800/80 space-y-2 text-xs">
-                          <div className="flex items-center justify-between">
-                            <span className="font-bold text-indigo-950 dark:text-indigo-200 flex items-center gap-1.5">
-                              <ShieldCheck className="w-4 h-4 text-indigo-600" />
-                              Other Securities Pledged to This Facility ({existingCoCollaterals.length} Co-Collaterals)
-                            </span>
-                            <span className="text-[11px] font-semibold text-indigo-700 dark:text-indigo-300">
-                              Current Secured: ETB {formatEtbNumber(priorAllocatedToFacility)} ({((priorAllocatedToFacility / (facilityOutstandingExposure || 1)) * 100).toFixed(1)}% Coverage)
-                            </span>
-                          </div>
-                          <div className="text-[11px] text-indigo-800 dark:text-indigo-300 flex items-center justify-between">
-                            <span>Remaining Needed for Exact 100% Loan Coverage:</span>
-                            <strong className="font-mono text-indigo-950 dark:text-white">
-                              ETB {formatEtbNumber(remainingNeededFor100PctCoverage)}
-                            </strong>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  )}
+                  {/* STEP 1: RELATIONSHIP CONTEXT (collapsed — context already shown in header cards) */}
 
                   {/* STEP 2: SECURITY DEGREE & CHARGE PRIORITY */}
                   {/* Charge rank is already determined by the collateral's registered degree; no manual Primary/Secondary selection needed. */}
@@ -2966,149 +2745,7 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
                     </div>
                   )}
 
-                  {/* STEP 6: DOCUMENTS & DMS EVIDENCE CHECKLIST */}
-                  {(wizardViewMode === 'full' || wizardStep === 6) && (
-                    <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-800 space-y-3">
-                      <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-700/60 pb-2">
-                        <span className="text-xs font-bold text-slate-800 dark:text-slate-200 uppercase tracking-wider flex items-center gap-1.5">
-                          <FileText className="w-4 h-4 text-blue-600" />
-                          Step 6: Documents &amp; DMS Evidence Compliance Checklist
-                        </span>
-                        <span className="text-[10px] px-2 py-0.5 rounded-full font-bold bg-blue-100 text-blue-800 dark:bg-blue-900/50 dark:text-blue-300">
-                          {validationResult?.requiredDocuments?.length || 3} Required Documents
-                        </span>
-                      </div>
-
-                      <div className="overflow-x-auto border border-slate-200 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-900">
-                        <table className="w-full text-left text-xs">
-                          <thead className="bg-[#EFF5FB] dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-semibold">
-                            <tr>
-                              <th className="p-2.5">Document Type</th>
-                              <th className="p-2.5">Applicability &amp; Regulatory Purpose</th>
-                              <th className="p-2.5">Document Reference</th>
-                              <th className="p-2.5 text-center">DMS Status</th>
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                            <tr>
-                              <td className="p-2.5 font-semibold text-slate-900 dark:text-white">
-                                Title Deed / Ownership Certificate
-                              </td>
-                              <td className="p-2.5 text-slate-600 dark:text-slate-400">
-                                Mandatory proof of unencumbered legal title in legal owner's name
-                              </td>
-                              <td className="p-2.5 font-mono text-[11px] text-slate-800 dark:text-slate-200">
-                                {selectedCollateral.titleDeedNumber || selectedCollateral.registrationNumber || 'DMS-DEED-RECORDED'}
-                              </td>
-                              <td className="p-2.5 text-center">
-                                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-300">
-                                  ✓ Verified in DMS
-                                </span>
-                              </td>
-                            </tr>
-
-                            <tr>
-                              <td className="p-2.5 font-semibold text-slate-900 dark:text-white">
-                                Professional Valuation Report
-                              </td>
-                              <td className="p-2.5 text-slate-600 dark:text-slate-400">
-                                Approved valuation report supporting Net Security Value (ETB {formatEtbNumber(netCollateralValue)})
-                              </td>
-                              <td className="p-2.5 font-mono text-[11px] text-slate-800 dark:text-slate-200">
-                                {selectedCollateral.valuationDate ? `VAL-REP-${selectedCollateral.valuationDate}` : 'VAL-REP-CURRENT'}
-                              </td>
-                              <td className="p-2.5 text-center">
-                                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-300">
-                                  ✓ Verified in DMS
-                                </span>
-                              </td>
-                            </tr>
-
-                            {isThirdParty && (
-                              <>
-                                <tr>
-                                  <td className="p-2.5 font-semibold text-amber-900 dark:text-amber-300">
-                                    Third-Party Pledge Agreement *
-                                  </td>
-                                  <td className="p-2.5 text-slate-600 dark:text-slate-400">
-                                    Legally binding pledge agreement signed by {legalOwnerNameDisplay} in favor of borrower {borrowerNameDisplay}
-                                  </td>
-                                  <td className="p-2.5 font-mono text-[11px] text-blue-700 dark:text-blue-300 font-bold">
-                                    {pledgeAgreementRef || 'PLG-AGR-CIMS-VERIFIED'}
-                                  </td>
-                                  <td className="p-2.5 text-center">
-                                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${pledgeAgreementRef
-                                        ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-300'
-                                        : 'bg-amber-100 text-amber-800 dark:bg-amber-900/50 dark:text-amber-300'
-                                      }`}>
-                                      {pledgeAgreementRef ? '✓ Documented' : 'Pending in Step 3'}
-                                    </span>
-                                  </td>
-                                </tr>
-
-                                <tr>
-                                  <td className="p-2.5 font-semibold text-amber-900 dark:text-amber-300">
-                                    Written Owner Consent / Board Resolution *
-                                  </td>
-                                  <td className="p-2.5 text-slate-600 dark:text-slate-400">
-                                    Documented consent and authority to hypothecate asset as security
-                                  </td>
-                                  <td className="p-2.5 font-mono text-[11px] text-blue-700 dark:text-blue-300">
-                                    {consentInfo || 'CONSENT-VERIFIED-ON-FILE'}
-                                  </td>
-                                  <td className="p-2.5 text-center">
-                                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-300">
-                                      ✓ Verified on File
-                                    </span>
-                                  </td>
-                                </tr>
-                              </>
-                            )}
-
-                            {collateralRank === '2nd' && (
-                              <>
-                                <tr>
-                                  <td className="p-2.5 font-semibold text-purple-900 dark:text-purple-300">
-                                    1st-Degree Confirmation / No-Objection Letter *
-                                  </td>
-                                  <td className="p-2.5 text-slate-600 dark:text-slate-400">
-                                    Written confirmation of outstanding balance from senior charge holder ({firstDegreeHolderName || 'Dashen Bank'})
-                                  </td>
-                                  <td className="p-2.5 font-mono text-[11px] text-purple-700 dark:text-purple-300 font-bold">
-                                    {firstDegreeConfirmationDocId || (firstDegreeFacilityRef ? `CONF-${firstDegreeFacilityRef}` : 'CONF-PENDING')}
-                                  </td>
-                                  <td className="p-2.5 text-center">
-                                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${firstDegreeOutstandingBalance ? 'bg-emerald-100 text-emerald-800' : 'bg-purple-100 text-purple-800'
-                                      }`}>
-                                      {firstDegreeOutstandingBalance ? '✓ Balance Confirmed' : 'Required in Step 4'}
-                                    </span>
-                                  </td>
-                                </tr>
-
-                                <tr>
-                                  <td className="p-2.5 font-semibold text-purple-900 dark:text-purple-300">
-                                    Cadastral Extract / Land Registry Deed *
-                                  </td>
-                                  <td className="p-2.5 text-slate-600 dark:text-slate-400">
-                                    Official extract noting mortgage registration ({mortgageRegistrationNumber || 'Registration Pending'})
-                                  </td>
-                                  <td className="p-2.5 font-mono text-[11px] text-purple-700 dark:text-purple-300 font-bold">
-                                    {mortgageRegistrationNumber || 'CAD-MORT-PENDING'}
-                                  </td>
-                                  <td className="p-2.5 text-center">
-                                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${mortgageRegistrationNumber ? 'bg-emerald-100 text-emerald-800' : 'bg-purple-100 text-purple-800'
-                                      }`}>
-                                      {mortgageRegistrationNumber ? '✓ Cadastral Recorded' : 'Required in Step 4'}
-                                    </span>
-                                  </td>
-                                </tr>
-                              </>
-                            )}
-                          </tbody>
-                        </table>
-                      </div>
-                    </div>
-                  )}
+                  {/* STEP 6: DOCUMENTS & DMS EVIDENCE CHECKLIST (hidden in streamlined view; 3rd-party upload is inline above) */}
 
                   {/* STEP 7: AUTHORITATIVE BACKEND PRE-VALIDATION */}
                   {(wizardViewMode === 'full' || wizardStep === 7) && validationResult && (
@@ -3293,98 +2930,7 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
                     </div>
                   )}
 
-                  {/* STEP 8: FINAL REVIEW & SUBMIT FOR MAKER-CHECKER */}
-                  {(wizardViewMode === 'full' || wizardStep === 8) && (
-                    <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-800 space-y-4">
-                      <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-700/60 pb-2">
-                        <span className="text-xs font-bold text-slate-800 dark:text-slate-200 uppercase tracking-wider flex items-center gap-1.5">
-                          <CheckCircle className="w-4 h-4 text-emerald-600" />
-                          Step 8: Final Review &amp; Maker-Checker Submission
-                        </span>
-                        <span className="text-[10px] px-2 py-0.5 rounded-full font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-300">
-                          Dual Control Required
-                        </span>
-                      </div>
-
-                      {/* COMPREHENSIVE REVIEW SUMMARY CARD */}
-                      <div className="p-4 bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 space-y-3">
-                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-                          <div>
-                            <span className="text-slate-500 block text-[10px]">Collateral Asset:</span>
-                            <strong className="font-mono text-blue-700 dark:text-blue-300 text-sm block">
-                              {selectedCollateral.code}
-                            </strong>
-                            <span className="text-[10px] text-slate-400">{selectedCollateral.type || selectedCollateral.category}</span>
-                          </div>
-
-                          <div>
-                            <span className="text-slate-500 block text-[10px]">Credit Facility:</span>
-                            <strong className="font-mono text-slate-900 dark:text-white text-sm block">
-                              {selectedFacility.loanReference || selectedFacility.lineCode}
-                            </strong>
-                            <span className="text-[10px] text-slate-400">{selectedFacility.facilityType}</span>
-                          </div>
-
-                          <div>
-                            <span className="text-slate-500 block text-[10px]">Charge Degree Rank:</span>
-                            <strong className={`text-sm block ${collateralRank === '2nd' ? 'text-purple-700 dark:text-purple-300' : 'text-blue-700 dark:text-blue-300'}`}>
-                              {collateralRank === '2nd' ? '2nd-Degree (Subordinate)' : '1st-Degree (Senior)'}
-                            </strong>
-                            <span className="text-[10px] text-slate-400">
-                              {collateralRank === '2nd' ? (isFirstDegreeInternal ? 'Internal Senior Debt' : 'External Senior Debt') : 'Primary Charge'}
-                            </span>
-                          </div>
-
-                          <div>
-                            <span className="text-slate-500 block text-[10px]">Ownership Arrangement:</span>
-                            <strong className={`text-sm block ${isThirdParty ? 'text-amber-700 dark:text-amber-300' : 'text-emerald-700 dark:text-emerald-400'}`}>
-                              {isThirdParty ? `Third-Party (${relationshipToBorrower})` : 'Direct Borrower'}
-                            </strong>
-                            <span className="text-[10px] text-slate-400">Owner: {legalOwnerNameDisplay}</span>
-                          </div>
-
-                          <div>
-                            <span className="text-slate-500 block text-[10px]">Net Collateral Value:</span>
-                            <strong className="font-mono text-slate-900 dark:text-white">
-                              ETB {formatEtbNumber(netCollateralValue)}
-                            </strong>
-                          </div>
-
-                          <div>
-                            <span className="text-slate-500 block text-[10px]">Allocated Security:</span>
-                            <strong className="font-mono text-emerald-700 dark:text-emerald-400 text-sm">
-                              ETB {formatEtbNumber(allocatedAmount)}
-                            </strong>
-                          </div>
-
-                          <div>
-                            <span className="text-slate-500 block text-[10px]">Facility Coverage %:</span>
-                            <strong className="font-mono text-indigo-700 dark:text-indigo-400">
-                              {totalFacilityCoveragePct.toFixed(1)}% of Exposure
-                            </strong>
-                          </div>
-
-                          <div>
-                            <span className="text-slate-500 block text-[10px]">Linkage Type:</span>
-                            <strong className="text-slate-900 dark:text-white">
-                              {linkageType} (Order: {utilOrder})
-                            </strong>
-                          </div>
-                        </div>
-
-                        {/* Maker-Checker Workflow Callout */}
-                        <div className="p-3 bg-blue-50 dark:bg-blue-950/40 rounded-lg border border-blue-200 dark:border-blue-800 text-xs text-blue-900 dark:text-blue-200 flex items-start gap-2.5">
-                          <UserCheck className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" />
-                          <div>
-                            <strong>Maker-Checker Dual Control Note:</strong>
-                            <p className="mt-0.5 text-[11px] opacity-90">
-                              Initiated by Maker: <strong>{currentUser?.username || currentUser?.userId || 'CRO_OFFICER'}</strong>. Upon submission, this relationship link will enter <strong>"Pending Approval"</strong> status and be dispatched to the Credit Administration Checker queue. Pledged capacity is concurrency-locked until authorization.
-                            </p>
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  )}
+                  {/* STEP 8: FINAL REVIEW & SUBMIT FOR MAKER-CHECKER (hidden in streamlined view; submit is in footer) */}
                 </div>
               )}
             </>

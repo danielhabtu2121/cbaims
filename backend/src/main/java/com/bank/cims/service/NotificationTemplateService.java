@@ -223,33 +223,32 @@ public class NotificationTemplateService {
         }
     }
 
+    private void putIfCanonicalAbsent(Map<String, Object> ctx, String key, Object value) {
+        String target = canonicalKey(key);
+        boolean exists = ctx.keySet().stream().anyMatch(k -> k != null && canonicalKey(k).equals(target) && ctx.get(k) != null);
+        if (!exists) {
+            ctx.put(key, value);
+        }
+    }
+
     private void resolvePortfolioContext(String entityId, Map<String, Object> ctx, LocalDate today) {
-        ctx.putIfAbsent("Current Date", today.toString());
-        ctx.putIfAbsent("Report Date", today.toString());
-        ctx.putIfAbsent("report date", today.toString());
-        ctx.putIfAbsent("District Name", String.valueOf(ctx.getOrDefault("district", ctx.getOrDefault("District", "All Districts"))));
-        ctx.putIfAbsent("district name", String.valueOf(ctx.getOrDefault("district", ctx.getOrDefault("District", "All Districts"))));
-        ctx.putIfAbsent("overdue count", String.valueOf(ctx.getOrDefault("overdueCount", "0")));
-        ctx.putIfAbsent("total exposure", String.valueOf(ctx.getOrDefault("totalExposure", "0.00")));
-        ctx.putIfAbsent("remarks", String.valueOf(ctx.getOrDefault("remarks", "Consolidated scheduled portfolio review.")));
+        putIfCanonicalAbsent(ctx, "Current Date", today.toString());
+        putIfCanonicalAbsent(ctx, "Report Date", today.toString());
+        putIfCanonicalAbsent(ctx, "District Name", String.valueOf(ctx.getOrDefault("district", ctx.getOrDefault("District", "All Districts"))));
+        putIfCanonicalAbsent(ctx, "overdue count", String.valueOf(ctx.getOrDefault("overdueCount", "0")));
+        putIfCanonicalAbsent(ctx, "total exposure", String.valueOf(ctx.getOrDefault("totalExposure", "0.00")));
+        putIfCanonicalAbsent(ctx, "remarks", String.valueOf(ctx.getOrDefault("remarks", "Consolidated scheduled portfolio review.")));
         String staffName = String.valueOf(ctx.getOrDefault("Staff Name", ctx.getOrDefault("Customer Name", "CIMS Portfolio Manager")));
-        ctx.putIfAbsent("Staff Name", staffName);
-        ctx.putIfAbsent("staff name", staffName);
+        putIfCanonicalAbsent(ctx, "Staff Name", staffName);
         String count = String.valueOf(ctx.getOrDefault("Total Policies", ctx.getOrDefault("Expiring Count", "0")));
-        ctx.putIfAbsent("Total Policies", count);
-        ctx.putIfAbsent("total policies", count);
-        ctx.putIfAbsent("Expiring Count", count);
-        ctx.putIfAbsent("expiring count", count);
+        putIfCanonicalAbsent(ctx, "Total Policies", count);
+        putIfCanonicalAbsent(ctx, "Expiring Count", count);
         String details = String.valueOf(ctx.getOrDefault("Policy Details", ctx.getOrDefault("Summary", "No policies listed")));
-        ctx.putIfAbsent("Policy Details", details);
-        ctx.putIfAbsent("policy details", details);
-        ctx.putIfAbsent("Summary", details);
-        ctx.putIfAbsent("summary", details);
+        putIfCanonicalAbsent(ctx, "Policy Details", details);
+        putIfCanonicalAbsent(ctx, "Summary", details);
         String branch = String.valueOf(ctx.getOrDefault("Branch", "Head Office"));
-        ctx.putIfAbsent("Branch", branch);
-        ctx.putIfAbsent("branch", branch);
-        ctx.putIfAbsent("Days Remaining", "Configured reminder stage");
-        ctx.putIfAbsent("days remaining", "Configured reminder stage");
+        putIfCanonicalAbsent(ctx, "Branch", branch);
+        putIfCanonicalAbsent(ctx, "Days Remaining", "Configured reminder stage");
     }
 
     private void resolveCollateralContext(String collateralRef, Map<String, Object> ctx, LocalDate today) {

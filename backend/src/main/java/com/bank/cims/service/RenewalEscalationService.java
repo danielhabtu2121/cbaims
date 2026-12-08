@@ -37,19 +37,47 @@ public class RenewalEscalationService {
                 LocalDate expiry = LocalDate.parse(p.getExpiryDate().substring(0, 10));
                 long days = ChronoUnit.DAYS.between(today, expiry);
                 evaluated++;
+                String branchName = resolveBranchForPolicy(p);
+                String districtName = resolveDistrictForPolicy(p);
                 List<EscalationStage> stages = resolveQualifyingStages(p, days);
                 for (EscalationStage stage : stages) {
                     if (alreadySentForStage(p.getId(), stage.code)) continue;
-                    List<User> recipients = resolveScopedRecipients(p, stage);
-                    if (recipients.isEmpty()) continue;
-                    String body = "Policy " + p.getPolicyNumber() + " requires renewal escalation. Expiry: " + p.getExpiryDate() + ". " + (days >= 0 ? days + " days before expiry." : Math.abs(days) + " days overdue.");
-                    for (User u : recipients) {
-                        String recipient = u.getEmail() != null && !u.getEmail().isBlank() ? u.getEmail() : u.getPhone();
-                        if (recipient == null || recipient.isBlank()) continue;
-                        String channel = u.getEmail() != null && !u.getEmail().isBlank() ? "Email" : "SMS";
-                        cimsService.sendNotification(channel, "RENEWAL_ESCALATION_" + stage.code, recipient, u.getFullName(), "CIMS Renewal Escalation: " + p.getPolicyNumber(), body, "Insurance Policy", p.getId(), Map.of("recipientUserId", u.getId(), "targetRole", stage.role));
-                        cimsService.logAudit("SYSTEM", "SYSADMIN", "RENEWAL_ESCALATION_SENT", "InsurancePolicy", p.getId(), "Stage", "", stage.code, "Escalated renewal to " + stage.role + " for " + u.getUsername());
-                        escalated++;
+                    String primaryRecipient = null;
+                    String bodyPrefix = "Stage [" + stage.label + "] | Branch: " + (branchName != null ? branchName : "N/A") + " | District: " + districtName + "\n";
+                    String body = bodyPrefix + "Policy " + p.getPolicyNumber() + " (Insurer: " + (p.getInsurerName() != null ? p.getInsurerName() : "N/A")
+                            + ", Collateral: " + (p.getCollateralId() != null ? p.getCollateralId() : "N/A")
+                            + ") requires renewal escalation. Expiry: " + p.getExpiryDate() + ". "
+                            + (days >= 0 ? days + " calendar days before expiry." : Math.abs(days) + " calendar days overdue.");
+
+                    for (int ri = 0; ri < stage.roles.size(); ri++) {
+                        String role = stage.roles.get(ri);
+                        boolean isCopy = ri > 0;
+                        List<User> recipients = resolveScopedRecipientsForRole(p, role);
+                        for (User u : recipients) {
+                            String recipient = u.getEmail() != null && !u.getEmail().isBlank() ? u.getEmail() : u.getPhone();
+                            if (recipient == null || recipient.isBlank()) continue;
+                            String channel = u.getEmail() != null && !u.getEmail().isBlank() ? "Email" : "SMS";
+                            String uid = u.getId() != null ? u.getId() : u.getUsername();
+                            String dk = "ESC::" + p.getId() + "::" + stage.code + "::" + today + "::" + uid + "::" + channel;
+                            String subj = (isCopy ? "[CC] " : "") + "CIMS Renewal Escalation (" + stage.label + "): " + p.getPolicyNumber();
+                            if (!isCopy && primaryRecipient == null) primaryRecipient = u.getUsername();
+                            try {
+                                Map<String, Object> escCtx = new LinkedHashMap<>();
+                                escCtx.put("recipientUserId", uid);
+                                escCtx.put("targetRole", role);
+                                escCtx.put("targetBranch", branchName != null ? branchName : "");
+                                escCtx.put("District Name", districtName);
+                                escCtx.put("districtName", districtName);
+                                escCtx.put("dedupeKey", dk);
+                                escCtx.put("policyId", p.getId());
+                                cimsService.sendNotification(channel, "RENEWAL_ESCALATION_" + stage.code, recipient, u.getFullName(), subj, body, "Insurance Policy", p.getId(), escCtx);
+                                cimsService.logAudit("SYSTEM", "SYSADMIN", "RENEWAL_ESCALATION_SENT", "InsurancePolicy", p.getId(), "Stage", "", stage.code,
+                                        "Escalated renewal (" + stage.label + ") to " + role + (isCopy ? " [CC]" : "") + " for " + u.getUsername());
+                                escalated++;
+                            } catch (Exception recEx) {
+                                cimsService.logAudit("SYSTEM", "SYSADMIN", "RENEWAL_ESCALATION_ERROR", "InsurancePolicy", p.getId(), "Recipient", uid, recEx.getMessage(), "Isolated recipient escalation dispatch failure");
+                            }
+                        }
                     }
                 }
             } catch (Exception e) {
@@ -124,16 +152,17 @@ public class RenewalEscalationService {
             try {
                 List<User> scopedDirectors = districtDirectors.stream()
                         .filter(dd -> districtName.equalsIgnoreCase(dd.getDistrict())
-                                || districtName.equalsIgnoreCase(resolveDistrictForBranch(dd.getBranch()))
-                                || (dd.getDistrict() == null && (dd.getBranch() == null || dd.getBranch().isBlank())))
+                                || districtName.equalsIgnoreCase(resolveDistrictForBranch(dd.getBranch())))
                         .toList();
-                for (User dd : (scopedDirectors.isEmpty() ? districtDirectors : scopedDirectors)) {
+                for (User dd : scopedDirectors) {
                     String recipient = dd.getEmail() != null && !dd.getEmail().isBlank() ? dd.getEmail() : dd.getPhone();
                     if (recipient == null || recipient.isBlank()) continue;
                     String channel = dd.getEmail() != null && !dd.getEmail().isBlank() ? "Email" : "SMS";
+                    String dk = "ESC_DIST_15D::" + districtName + "::" + today + "::" + dd.getId() + "::" + channel;
                     Map<String, Object> perDirectorContext = new HashMap<>(templateContext);
                     perDirectorContext.put("recipientUserId", dd.getId());
                     perDirectorContext.put("targetRole", "DISTDIR");
+                    perDirectorContext.put("dedupeKey", dk);
                     cimsService.sendNotification(channel, "POST_EXPIRY_ESCALATION_15_CONSOLIDATED", recipient, dd.getFullName(), reportSubject, reportText, "DistrictHierarchy", districtName, perDirectorContext);
                 }
 
@@ -155,31 +184,38 @@ public class RenewalEscalationService {
         );
     }
 
-    private List<User> resolveScopedRecipients(InsurancePolicy p, EscalationStage stage) {
-        List<User> candidates = userRepository.findByRoleIgnoreCaseAndActiveTrue(stage.role);
+    private List<User> resolveScopedRecipientsForRole(InsurancePolicy p, String role) {
+        if (role == null || role.isBlank()) return Collections.emptyList();
+        List<User> candidates = userRepository.findByRoleIgnoreCaseAndActiveTrue(role);
         if (candidates.isEmpty()) return Collections.emptyList();
 
         String branch = resolveBranchForPolicy(p);
         String district = resolveDistrictForPolicy(p);
+        String upper = role.trim().toUpperCase(Locale.ROOT);
 
-        if (branch != null && ("BRMGR".equalsIgnoreCase(stage.role) || "BRO".equalsIgnoreCase(stage.role) || "SRM".equalsIgnoreCase(stage.role) || "MAKER".equalsIgnoreCase(stage.role))) {
-            List<User> branchUsers = candidates.stream()
-                    .filter(u -> branch.equalsIgnoreCase(u.getBranch()))
-                    .toList();
-            if (!branchUsers.isEmpty()) return branchUsers;
-        }
-
-        if (district != null && ("DISTDIR".equalsIgnoreCase(stage.role) || "DISTRICT".equalsIgnoreCase(stage.role))) {
-            List<User> districtUsers = candidates.stream()
+        if ("DISTDIR".equals(upper) || "SRMGMT".equals(upper) || "DISTRICT".equals(upper)) {
+            if (district == null || district.isBlank()) return Collections.emptyList();
+            return candidates.stream()
                     .filter(u -> district.equalsIgnoreCase(u.getDistrict()) || district.equalsIgnoreCase(resolveDistrictForBranch(u.getBranch())))
                     .toList();
-            if (!districtUsers.isEmpty()) return districtUsers;
         }
 
-        List<User> unassigned = candidates.stream()
-                .filter(u -> (u.getBranch() == null || u.getBranch().isBlank()) && (u.getDistrict() == null || u.getDistrict().isBlank()))
-                .toList();
-        return unassigned.isEmpty() ? candidates : unassigned;
+        if (List.of("BRMGR", "RM", "RO", "BRO", "CRO", "SRM", "BRM", "MAKER", "COLLDOCOFF", "MGRCOLLDOC").contains(upper)) {
+            if (branch != null && !branch.isBlank()) {
+                List<User> branchUsers = candidates.stream()
+                        .filter(u -> branch.equalsIgnoreCase(u.getBranch()))
+                        .toList();
+                if (!branchUsers.isEmpty()) return branchUsers;
+            }
+            if ("MGRCOLLDOC".equals(upper) && district != null) {
+                return candidates.stream()
+                        .filter(u -> district.equalsIgnoreCase(u.getDistrict()) || district.equalsIgnoreCase(resolveDistrictForBranch(u.getBranch())))
+                        .toList();
+            }
+            return Collections.emptyList();
+        }
+
+        return candidates;
     }
 
     private String resolveBranchForPolicy(InsurancePolicy p) {
@@ -215,13 +251,19 @@ public class RenewalEscalationService {
     }
 
     private boolean isOpenRenewal(InsurancePolicy p) {
-        return p.getExpiryDate() != null && ("Active".equalsIgnoreCase(p.getStatus()) || "Expiring".equalsIgnoreCase(p.getStatus()));
+        if (p == null || p.getExpiryDate() == null || isTerminalStatus(p.getStatus())) return false;
+        String rcs = p.getRenewalCaseStatus() != null ? p.getRenewalCaseStatus().trim().toUpperCase(Locale.ROOT) : "";
+        if (Set.of("RENEWED", "REPLACED", "CANCELLED", "RESOLVED").contains(rcs)) return false;
+        String s = p.getStatus() != null ? p.getStatus().trim().toLowerCase(Locale.ROOT) : "";
+        return s.equals("active") || s.equals("expiring") || s.equals("expired")
+                || s.equals("lapsed") || s.equals("pending renewal") || s.equals("approved");
     }
 
     private boolean isTerminalStatus(String status) {
         if (status == null || status.isBlank()) return false;
         String s = status.trim();
-        return "Cancelled".equalsIgnoreCase(s) || "Closed".equalsIgnoreCase(s) || "Renewed".equalsIgnoreCase(s) || "Replaced".equalsIgnoreCase(s);
+        return "Cancelled".equalsIgnoreCase(s) || "Closed".equalsIgnoreCase(s)
+                || "Renewed".equalsIgnoreCase(s) || "Replaced".equalsIgnoreCase(s) || "Draft".equalsIgnoreCase(s);
     }
 
     private List<EscalationStage> resolveQualifyingStages(InsurancePolicy p, long days) {
@@ -234,28 +276,30 @@ public class RenewalEscalationService {
         if (!activeRules.isEmpty()) {
             for (EscalationRule r : activeRules) {
                 if (days <= r.getDaysBeforeExpiry() && days >= 0 && r.getEscalationRole() != null && !r.getEscalationRole().isBlank()) {
-                    stages.add(new EscalationStage("RULE_" + r.getDaysBeforeExpiry(), r.getEscalationRole()));
+                    stages.add(new EscalationStage("RULE_" + r.getDaysBeforeExpiry(), r.getEscalationRole(), List.of(r.getEscalationRole())));
                 }
             }
         } else {
-            // Default configurable thresholds
+            // BRD escalation stages:
+            // Stage 1: 10 calendar days before expiry -> RM + copy RO
+            // Stage 2: 5 days later (5 cal days before) -> Branch Manager / Collateral Credit Manager
             int first = configurationService.getEscalationFirstDaysBeforeExpiry();
             int second = configurationService.getEscalationSecondDaysBeforeExpiry();
             if (days <= first && days >= 0) {
-                stages.add(new EscalationStage("FIRST", "SRM"));
+                stages.add(new EscalationStage("FIRST_10D", "10d Pre-Expiry (RM + CC RO)", List.of("RM", "RO")));
             }
             if (days <= second && days >= 0) {
-                stages.add(new EscalationStage("SECOND", "BRMGR"));
+                stages.add(new EscalationStage("SECOND_5D", "5d Pre-Expiry (BM / CCM)", List.of("BRMGR", "MGRCOLLDOC")));
             }
         }
 
-        // Overdue recurring escalation
+        // Stage 3: > 10 calendar days overdue -> District Business / Area Manager + copy Branch Manager
         int overdueStart = configurationService.getEscalationOverdueStartDays();
         int overdueInterval = configurationService.getEscalationOverdueIntervalDays();
-        if (days <= -overdueStart && overdueInterval > 0) {
+        if (days < -overdueStart && overdueInterval > 0) {
             long overdueDays = Math.abs(days);
             long cycleNumber = (overdueDays - overdueStart) / overdueInterval;
-            stages.add(new EscalationStage("OVERDUE_CYCLE_" + cycleNumber, "DISTDIR"));
+            stages.add(new EscalationStage("OVERDUE_CYCLE_" + cycleNumber, "Overdue >" + overdueStart + "d (District/Area Mgr + CC BM)", List.of("DISTDIR", "SRMGMT", "BRMGR")));
         }
 
         return stages;
@@ -269,6 +313,7 @@ public class RenewalEscalationService {
             if (stage.startsWith("OVERDUE")) {
                 return a.getTimestamp() != null && a.getTimestamp().startsWith(today);
             }
+            // Enforce max 1 per day even on any retry and prevent repeating one-time pre-expiry stage
             return true;
         });
     }
@@ -285,5 +330,5 @@ public class RenewalEscalationService {
                 .anyMatch(a -> a.getTimestamp() != null && a.getTimestamp().startsWith(today));
     }
 
-    private record EscalationStage(String code, String role) {}
+    private record EscalationStage(String code, String label, List<String> roles) {}
 }

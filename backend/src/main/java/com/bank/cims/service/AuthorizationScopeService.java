@@ -451,7 +451,7 @@ public class AuthorizationScopeService {
         if (value == null) return "";
         return value.toLowerCase(Locale.ROOT)
                 .replace("district", "")
-                .replaceAll("[â€“-]+", " ")
+                .replaceAll("[–-]+", " ")
                 .replaceAll("\\s+", " ")
                 .trim();
     }

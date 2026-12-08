@@ -364,26 +364,97 @@ public class NotificationIntegrationTest {
     }
 
     @Test
-    @DisplayName("10. Reminder Schedule Persistence and Standard Bank Cadences")
+    @DisplayName("10. Empty Reminder Schedule Table Does Not Auto-Reseed & Admin Can Create Standard Cadences")
     public void testReminderSchedulePersistence() {
+        // Empty rules generate 0 configurable reminders and do NOT auto-seed at startup
+        reminderScheduleRepository.deleteAll();
+        Map<String, Object> emptyRun = cimsService.runPolicyExpiryReminders();
+        assertEquals(0, emptyRun.get("scheduleCount"));
+        assertEquals(0, emptyRun.get("dispatchedCount"));
+
+        // Admin creates standard bank cadences explicitly via configuration service
+        ReminderSchedule s30w = new ReminderSchedule();
+        s30w.setName("30 Working Days Pre-Expiry Notice");
+        s30w.setOffsetCount(30);
+        s30w.setOffsetUnit("DAYS");
+        s30w.setDayType("Working Day");
+        s30w.setTriggerBasis("Before Expiry");
+        s30w.setRecurrenceUnit("ONE_TIME");
+        s30w.setAudience("Both");
+        s30w.setChannelsJson("[\"Email\",\"SMS\"]");
+        s30w.setRecipientRolesJson("[\"RM\",\"RO\",\"BRMGR\"]");
+        s30w.setActive(true);
+        reminderConfigurationService.save(s30w, "SYSADMIN");
+
+        ReminderSchedule s25w = new ReminderSchedule();
+        s25w.setName("25 Working Days Pre-Expiry Notice");
+        s25w.setOffsetCount(25);
+        s25w.setOffsetUnit("DAYS");
+        s25w.setDayType("Working Day");
+        s25w.setTriggerBasis("Before Expiry");
+        s25w.setRecurrenceUnit("ONE_TIME");
+        s25w.setAudience("Both");
+        s25w.setChannelsJson("[\"Email\",\"SMS\"]");
+        s25w.setRecipientRolesJson("[\"RM\",\"RO\"]");
+        s25w.setActive(true);
+        reminderConfigurationService.save(s25w, "SYSADMIN");
+
+        ReminderSchedule s20w = new ReminderSchedule();
+        s20w.setName("20 Working Days Pre-Expiry Notice");
+        s20w.setOffsetCount(20);
+        s20w.setOffsetUnit("DAYS");
+        s20w.setDayType("Working Day");
+        s20w.setTriggerBasis("Before Expiry");
+        s20w.setRecurrenceUnit("DAYS");
+        s20w.setRecurrenceInterval(2);
+        s20w.setAudience("Both");
+        s20w.setChannelsJson("[\"Email\",\"SMS\"]");
+        s20w.setRecipientRolesJson("[\"RM\",\"RO\"]");
+        s20w.setActive(true);
+        reminderConfigurationService.save(s20w, "SYSADMIN");
+
+        ReminderSchedule s10c = new ReminderSchedule();
+        s10c.setName("10 Calendar Days Pre-Expiry Notice");
+        s10c.setOffsetCount(10);
+        s10c.setOffsetUnit("DAYS");
+        s10c.setDayType("Calendar Day");
+        s10c.setTriggerBasis("Before Expiry");
+        s10c.setRecurrenceUnit("ONE_TIME");
+        s10c.setAudience("Both");
+        s10c.setChannelsJson("[\"Email\",\"SMS\"]");
+        s10c.setRecipientRolesJson("[\"RM\",\"RO\",\"BRMGR\"]");
+        s10c.setActive(true);
+        reminderConfigurationService.save(s10c, "SYSADMIN");
+
+        ReminderSchedule s5post = new ReminderSchedule();
+        s5post.setName("5 Calendar Days Post-Expiry Notice");
+        s5post.setOffsetCount(5);
+        s5post.setOffsetUnit("DAYS");
+        s5post.setDayType("Calendar Day");
+        s5post.setTriggerBasis("After Expiry");
+        s5post.setRecurrenceUnit("ONE_TIME");
+        s5post.setAudience("Both");
+        s5post.setChannelsJson("[\"Email\",\"SMS\"]");
+        s5post.setRecipientRolesJson("[\"RM\",\"RO\",\"BRMGR\"]");
+        s5post.setActive(true);
+        reminderConfigurationService.save(s5post, "SYSADMIN");
+
+        ReminderSchedule s15rep = new ReminderSchedule();
+        s15rep.setName("15-Day Recurring Overdue Notice");
+        s15rep.setOffsetCount(10);
+        s15rep.setOffsetUnit("DAYS");
+        s15rep.setDayType("Calendar Day");
+        s15rep.setTriggerBasis("After Expiry");
+        s15rep.setRecurrenceUnit("CALENDAR_DAYS");
+        s15rep.setRecurrenceInterval(15);
+        s15rep.setAudience("Both");
+        s15rep.setChannelsJson("[\"Email\",\"SMS\"]");
+        s15rep.setRecipientRolesJson("[\"DISTDIR\",\"BRMGR\"]");
+        s15rep.setActive(true);
+        reminderConfigurationService.save(s15rep, "SYSADMIN");
+
         List<ReminderSchedule> schedules = reminderConfigurationService.getAll();
-        assertNotNull(schedules);
-        assertTrue(schedules.size() >= 6, "Expected at least 6 standard reminder schedules");
-
-        // Verify standard bank cadences are present
-        boolean has30w = schedules.stream().anyMatch(s -> s.getOffsetDays() == 30 && "Working Day".equalsIgnoreCase(s.getDayType()));
-        boolean has25w = schedules.stream().anyMatch(s -> s.getOffsetDays() == 25 && "Working Day".equalsIgnoreCase(s.getDayType()));
-        boolean has20w = schedules.stream().anyMatch(s -> s.getOffsetDays() == 20 && "Working Day".equalsIgnoreCase(s.getDayType()));
-        boolean has10c = schedules.stream().anyMatch(s -> s.getOffsetDays() == 10 && "Calendar Day".equalsIgnoreCase(s.getDayType()) && "Before Expiry".equalsIgnoreCase(s.getTriggerBasis()));
-        boolean has5cPost = schedules.stream().anyMatch(s -> s.getOffsetDays() == 5 && "Calendar Day".equalsIgnoreCase(s.getDayType()) && "After Expiry".equalsIgnoreCase(s.getTriggerBasis()));
-        boolean hasRepeat = schedules.stream().anyMatch(s -> s.getRecurrence().toLowerCase().contains("repeat"));
-
-        assertTrue(has30w, "30 working days before expiry schedule must exist");
-        assertTrue(has25w, "25 working days before expiry schedule must exist");
-        assertTrue(has20w, "20 working days before expiry schedule must exist");
-        assertTrue(has10c, "10 calendar days before expiry schedule must exist");
-        assertTrue(has5cPost, "5 calendar days after expiry schedule must exist");
-        assertTrue(hasRepeat, "Recurring overdue schedule must exist");
+        assertEquals(6, schedules.size(), "Expected all 6 explicitly saved bank cadences");
     }
 
     @Test
@@ -646,10 +717,23 @@ public class NotificationIntegrationTest {
         // Initially policy has not had reminder today
         testPolicy.setLastReminderDate(null);
         testPolicy.setLastReminderType(null);
-        // Set expiry date to 30 working days from today so it matches standard cadence
+        // Set expiry date to 30 working days from today and configure matching active rule
         LocalDate expiry = businessCalendarService.addWorkingDays(today, 30);
         testPolicy.setExpiryDate(expiry.toString());
         insurancePolicyRepository.save(testPolicy);
+
+        ReminderSchedule sched30w = new ReminderSchedule();
+        sched30w.setName("30 Working Days Dedupe Test Schedule");
+        sched30w.setOffsetCount(30);
+        sched30w.setOffsetUnit("DAYS");
+        sched30w.setDayType("Working Day");
+        sched30w.setTriggerBasis("Before Expiry");
+        sched30w.setRecurrenceUnit("ONE_TIME");
+        sched30w.setAudience("Both");
+        sched30w.setChannelsJson("[\"Email\",\"SMS\"]");
+        sched30w.setRecipientRolesJson("[\"RM\",\"RO\",\"BRMGR\"]");
+        sched30w.setActive(true);
+        reminderConfigurationService.save(sched30w, "SYSADMIN");
 
         // Run scheduler
         Map<String, Object> result1 = cimsService.runPolicyExpiryReminders();
@@ -725,22 +809,21 @@ public class NotificationIntegrationTest {
 
         assertNotNull(response);
         assertEquals("Failed", response.get("status"));
-        assertEquals(false, response.get("isSimulator"));
+        assertNull(response.get("isSimulator"));
         assertTrue(String.valueOf(response.get("errorMessage")).contains("credentials not configured"));
         assertEquals("officer@dashenbanksc.com", response.get("recipient"));
         assertEquals("Regular Officer", response.get("recipientName"));
         assertNotNull(response.get("provider"));
 
-        // 4. Test SIMULATOR provider mode explicitly distinguishes simulated delivery
+        // 4. Even if legacy notification_outlook_provider is set to SIMULATOR, Email strictly enforces OFFICE365_SMTP
         systemParameterRepository.save(new com.bank.cims.model.SystemParameter("notification_outlook_provider", "SIMULATOR", "Email provider", "string"));
-        Map<String, Object> simResponse = notificationService.sendAdminTestEmail(
-                adminUser.getId(), regularUser.getId(), "Simulator Subject", "Simulator Body"
+        Map<String, Object> legacyResponse = notificationService.sendAdminTestEmail(
+                adminUser.getId(), regularUser.getId(), "Subject", "Body"
         );
-        assertNotNull(simResponse);
-        assertEquals("Sent (Simulated)", simResponse.get("status"));
-        assertEquals(true, simResponse.get("isSimulator"));
-        assertNotNull(simResponse.get("deliveryReference"));
-        assertTrue(String.valueOf(simResponse.get("deliveryReference")).startsWith("SIM-OUTLOOK-"));
+        assertNotNull(legacyResponse);
+        assertEquals("OFFICE365_SMTP", legacyResponse.get("provider"));
+        assertNotEquals("Sent (Simulated)", legacyResponse.get("status"));
+        assertEquals("Failed", legacyResponse.get("status"));
 
         // Restore provider back to OFFICE365_SMTP
         systemParameterRepository.save(new com.bank.cims.model.SystemParameter("notification_outlook_provider", "OFFICE365_SMTP", "Email provider", "string"));

@@ -1220,6 +1220,28 @@ public class CimsController {
         }
     }
 
+    @PostMapping("/policies/{id}/resolve-case")
+    public ResponseEntity<Map<String, Object>> resolveOverdueCase(
+            @PathVariable String id,
+            @RequestBody(required = false) Map<String, Object> payload) {
+        String userId = currentActorUsername();
+        try {
+            String resolutionType = payload != null && payload.get("resolutionType") != null ? String.valueOf(payload.get("resolutionType")) : "MANUAL_RESOLUTION";
+            String notes = payload != null && payload.get("resolutionNotes") != null ? String.valueOf(payload.get("resolutionNotes"))
+                    : (payload != null && payload.get("reason") != null ? String.valueOf(payload.get("reason")) : "");
+            @SuppressWarnings("unchecked")
+            List<Map<String, Object>> documents = payload != null ? (List<Map<String, Object>>) payload.get("documents") : null;
+            return ResponseEntity.ok(cimsService.resolveOverdueRenewalCase(id, resolutionType, notes, documents, userId));
+        } catch (IllegalArgumentException | IllegalStateException e) {
+            return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage()));
+        }
+    }
+
+    @GetMapping("/policies/{id}/lifecycle")
+    public ResponseEntity<Map<String, Object>> getPolicyLifecycle(@PathVariable String id) {
+        return ResponseEntity.ok(cimsService.getPolicyHistory(id));
+    }
+
     @PostMapping("/policies/{id}/close")
     public ResponseEntity<Map<String, Object>> closePolicy(
             @PathVariable String id,

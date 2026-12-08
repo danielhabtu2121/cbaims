@@ -4,10 +4,14 @@ import com.bank.cims.model.Notification;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.stereotype.Repository;
 
+import java.util.Collection;
 import java.util.List;
+import java.util.Optional;
 
 @Repository
 public interface NotificationRepository extends JpaRepository<Notification, String> {
+    Optional<Notification> findByDedupeKey(String dedupeKey);
+    List<Notification> findByStatusInOrderBySentAtAsc(Collection<String> statuses);
     List<Notification> findByRecipientOrderBySentAtDesc(String recipient);
     List<Notification> findByRecipientUserIdOrderBySentAtDesc(String recipientUserId);
     List<Notification> findByTargetRoleOrderBySentAtDesc(String targetRole);
