@@ -352,11 +352,18 @@ public class AdminConfigController {
             user.setDistrict(user.getDistrict().trim());
         }
         if (user.getSegment() != null && !user.getSegment().isBlank()) {
-            user.setSegment(com.bank.cims.service.cbs.CbsMapper.resolveBusinessSegment(user.getSegment()));
+            String rawSeg = user.getSegment().trim();
+            String upperSeg = rawSeg.toUpperCase(Locale.ROOT);
+            if ("IFB".equals(upperSeg) || upperSeg.contains("INTEREST-FREE") || upperSeg.contains("INTEREST FREE")) {
+                user.setSegment("Interest-Free Banking (IFB)");
+            } else {
+                String resolved = com.bank.cims.service.cbs.CbsMapper.resolveBusinessSegment(rawSeg);
+                user.setSegment(resolved != null && !resolved.isBlank() ? resolved : rawSeg);
+            }
         } else {
-            user.setSegment(null);
+            user.setSegment("Corporate Banking");
         }
-        if ((user.getSegmentIds() == null || user.getSegmentIds().isBlank()) && user.getSegment() != null) {
+        if (user.getSegmentIds() == null || user.getSegmentIds().isBlank()) {
             user.setSegmentIds(user.getSegment());
         }
         User saved = userRepository.save(user);

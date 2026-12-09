@@ -3336,7 +3336,11 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                   value={editingUser.segment || (segments[0]?.name || 'Corporate Banking')}
                   onChange={(e) => {
                     const newSeg = e.target.value;
-                    const prevList: string[] = Array.isArray(editingUser.segmentIds) ? editingUser.segmentIds : [];
+                    const prevList: string[] = Array.isArray(editingUser.segmentIds)
+                      ? editingUser.segmentIds
+                      : (typeof editingUser.segmentIds === 'string' && editingUser.segmentIds.trim()
+                          ? editingUser.segmentIds.split(',').map((x: string) => x.trim()).filter(Boolean)
+                          : []);
                     const nextList = prevList.includes(newSeg) ? prevList : [...prevList, newSeg];
                     setEditingUser({ ...editingUser, segment: newSeg, segmentIds: nextList });
                   }}
@@ -3425,14 +3429,16 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                     ...branches.filter((b) => b.type === 'DistrictOffice').map((b) => b.name),
                     ...branches.map((b) => b.parentDistrictId || b.canonicalDistrictId).filter(Boolean) as string[],
                   ])).filter(Boolean);
+                  const primarySegment = editingUser.segment || (segments[0]?.name || 'Corporate Banking');
                   const userPayload = {
                     ...editingUser,
                     fullName: editingUser.fullName || editingUser.name || editingUser.username,
                     branch: isBankWideOrDistrict ? 'Head Office' : (editingUser.branch || branches.find((b) => b.type !== 'DistrictOffice')?.name || branches[0]?.name || 'Main Branch'),
                     district: (roleUpper === 'DISTDIR' || roleUpper === 'SRMGMT') ? (editingUser.district || districtOptions[0] || '') : '',
+                    segment: primarySegment,
                     segmentIds: Array.isArray(editingUser.segmentIds)
                       ? editingUser.segmentIds.join(',')
-                      : (editingUser.segmentIds || editingUser.segment || 'Corporate Banking'),
+                      : (editingUser.segmentIds || primarySegment),
                   };
                   executeModalSave(() => onSaveUser(userPayload), 'User account saved successfully!', () => setShowUserModal(false));
                 }}
