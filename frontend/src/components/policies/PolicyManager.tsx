@@ -579,6 +579,16 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
     return Array.from(map.values()).filter((c) => isApprovedRecord(c) && c.status !== 'Released');
   }, [eligibleCollateralsFromApi, collaterals, searchedCollaterals]);
 
+  const findCollateralById = (idOrCode?: string | null): Collateral | undefined => {
+    if (!idOrCode) return undefined;
+    return (
+      approvedEligibleCollaterals.find((c) => c.id === idOrCode || c.code === idOrCode) ||
+      searchedCollaterals.find((c) => c.id === idOrCode || c.code === idOrCode) ||
+      (eligibleCollateralsFromApi || []).find((c) => c.id === idOrCode || c.code === idOrCode) ||
+      collaterals.find((c) => c.id === idOrCode || c.code === idOrCode)
+    );
+  };
+
   const selectedCustomer = mergedCustomers.find(
     (cu) => (cu.id && cu.id === wizardCustomerId) || (cu.cif && cu.cif === wizardCustomerId)
   );
@@ -1456,7 +1466,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
     }
     setSavingDraft(true);
     try {
-      const selectedCol = collaterals.find((c) => c.id === wizardColId || c.code === wizardColId);
+      const selectedCol = findCollateralById(wizardColId);
       if (selectedCol && !isApprovedRecord(selectedCol)) {
         alert('Only fully approved collaterals can be linked to an insurance policy.');
         setSavingDraft(false);
@@ -1544,7 +1554,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
 
     setWizardSubmitting(true);
     try {
-      const selectedCol = collaterals.find((c) => c.id === wizardColId || c.code === wizardColId);
+      const selectedCol = findCollateralById(wizardColId);
       if (!selectedCol || !isApprovedRecord(selectedCol)) {
         alert('Selected collateral asset is not found or has not completed final approval.');
         return;
@@ -2738,8 +2748,8 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                         {(() => {
                           const selectedIds = Object.keys(wizardCollateralAllocations);
                           const primarySelected = selectedIds.length > 0
-                            ? collaterals.find((col) => col.id === selectedIds[0])
-                            : (wizardColId ? collaterals.find((col) => col.id === wizardColId || col.code === wizardColId) : undefined);
+                            ? findCollateralById(selectedIds[0])
+                            : (wizardColId ? findCollateralById(wizardColId) : undefined);
                           const lockedBranch = primarySelected?.branch?.trim().toLowerCase() || '';
 
                           return availableCollaterals.map((c) => {
@@ -2845,7 +2855,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                         </div>
                         <div className="space-y-1.5">
                           {Object.entries(wizardCollateralAllocations).map(([cid, amt]) => {
-                            const cObj = collaterals.find((col) => col.id === cid);
+                            const cObj = findCollateralById(cid);
                             return (
                               <div key={cid} className="flex items-center justify-between gap-3 bg-white px-2.5 py-1.5 rounded border border-slate-200">
                                 <div className="text-xs font-semibold text-slate-800 truncate">
