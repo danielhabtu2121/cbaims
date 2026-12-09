@@ -447,21 +447,103 @@ public class WorkflowAuthorizationService {
         if (eid == null || eid.isBlank()) return true;
         if (etype.contains("customer") && customerRepository != null) {
             return customerRepository.findById(eid).or(() -> customerRepository.findFirstByCifIgnoreCase(eid))
-                    .map(c -> scope.bankingTypeAllowed(c.getBankingType(), c.getCif())).orElse(true);
+                    .map(c -> isCustomerBankingTypeAllowed(c, scope)).orElse(true);
         }
         if (etype.contains("collateral") && collateralRepository != null) {
             return collateralRepository.findById(eid).or(() -> collateralRepository.findByCode(eid))
-                    .map(c -> scope.bankingTypeAllowed(c.getBankingType(), c.getCustomerId())).orElse(true);
+                    .map(c -> isCollateralBankingTypeAllowed(c, scope)).orElse(true);
         }
         if ((etype.contains("facility") || etype.contains("loan")) && loanAccountRepository != null) {
             return loanAccountRepository.findById(eid).or(() -> loanAccountRepository.findByLoanReference(eid))
-                    .map(f -> scope.bankingTypeAllowed(f.getBankingType(), f.getCustomerId())).orElse(true);
+                    .map(f -> isFacilityBankingTypeAllowed(f, scope)).orElse(true);
         }
         if (etype.contains("exception") && cimsExceptionRepository != null) {
             return cimsExceptionRepository.findById(eid)
-                    .map(ex -> scope.bankingTypeAllowed(ex.getBankingType(), ex.getCustomerCif() != null ? ex.getCustomerCif() : ex.getCustomerId()))
+                    .map(ex -> {
+                        if (scope.bankingTypeAllowed(ex.getBankingType(), ex.getCustomerCif() != null ? ex.getCustomerCif() : ex.getCustomerId())) {
+                            return true;
+                        }
+                        if (ex.getCollateralId() != null && collateralRepository != null) {
+                            boolean colOk = collateralRepository.findById(ex.getCollateralId())
+                                    .or(() -> collateralRepository.findByCode(ex.getCollateralId()))
+                                    .map(c -> isCollateralBankingTypeAllowed(c, scope)).orElse(false);
+                            if (colOk) return true;
+                        }
+                        String custRef = ex.getCustomerId() != null ? ex.getCustomerId() : ex.getCustomerCif();
+                        if (custRef != null && customerRepository != null) {
+                            return customerRepository.findById(custRef).or(() -> customerRepository.findFirstByCifIgnoreCase(custRef))
+                                    .map(c -> isCustomerBankingTypeAllowed(c, scope)).orElse(false);
+                        }
+                        return false;
+                    })
                     .orElse(true);
         }
         return true;
+    }
+
+    private boolean isCustomerBankingTypeAllowed(Customer c, AuthorizationScopeService.Scope scope) {
+        if (c == null) return true;
+        if (loanAccountRepository != null) {
+            Set<String> keys = new LinkedHashSet<>();
+            if (c.getId() != null && !c.getId().isBlank()) keys.add(c.getId());
+            if (c.getCif() != null && !c.getCif().isBlank()) keys.add(c.getCif());
+            if (!keys.isEmpty()) {
+                List<LoanAccount> loans = loanAccountRepository.findByCustomerIdIn(keys);
+                if (!loans.isEmpty()) {
+                    return loans.stream().anyMatch(f -> isFacilityBankingTypeAllowed(f, scope));
+                }
+            }
+        }
+        return scope.bankingTypeAllowed(c.getBankingType(), c.getCif());
+    }
+
+    private boolean isFacilityBankingTypeAllowed(LoanAccount f, AuthorizationScopeService.Scope scope) {
+        if (f == null) return true;
+        String cifOrId = f.getCustomerId();
+        if ((f.getBankingType() == null || f.getBankingType().isBlank()) && cifOrId != null && customerRepository != null) {
+            cifOrId = customerRepository.findById(cifOrId).map(Customer::getCif).orElse(cifOrId);
+        }
+        if (scope.bankingTypeAllowed(f.getBankingType(), cifOrId)) return true;
+        return "IFB".equalsIgnoreCase(scope.getBankingType()) && isIfbBranch(f.getBranch());
+    }
+
+    private boolean isCollateralBankingTypeAllowed(Collateral c, AuthorizationScopeService.Scope scope) {
+        if (c == null) return true;
+        if (loanCollateralLinkRepository != null && loanAccountRepository != null) {
+            Set<String> colKeys = new LinkedHashSet<>();
+            if (c.getId() != null && !c.getId().isBlank()) colKeys.add(c.getId());
+            if (c.getCode() != null && !c.getCode().isBlank()) colKeys.add(c.getCode());
+            if (!colKeys.isEmpty()) {
+                Set<String> facIds = new LinkedHashSet<>();
+                for (LoanCollateralLink lnk : loanCollateralLinkRepository.findByCollateralIdIn(colKeys)) {
+                    if (lnk.getStatus() != null && "RELEASED".equalsIgnoreCase(lnk.getStatus().trim())) continue;
+                    if (lnk.getLoanAccountId() != null && !lnk.getLoanAccountId().isBlank()) facIds.add(lnk.getLoanAccountId());
+                    if (lnk.getFacilityId() != null && !lnk.getFacilityId().isBlank()) facIds.add(lnk.getFacilityId());
+                }
+                if (!facIds.isEmpty()) {
+                    List<LoanAccount> linkedLoans = loanAccountRepository.findAllById(facIds);
+                    if (!linkedLoans.isEmpty()) {
+                        return linkedLoans.stream().anyMatch(f -> isFacilityBankingTypeAllowed(f, scope));
+                    }
+                }
+            }
+        }
+        if (c.getCustomerId() != null && !c.getCustomerId().isBlank() && customerRepository != null) {
+            Optional<Customer> owner = customerRepository.findById(c.getCustomerId())
+                    .or(() -> customerRepository.findFirstByCifIgnoreCase(c.getCustomerId()));
+            if (owner.isPresent() && isCustomerBankingTypeAllowed(owner.get(), scope)) {
+                return true;
+            }
+        }
+        if (scope.bankingTypeAllowed(c.getBankingType(), c.getCustomerId())) return true;
+        return "IFB".equalsIgnoreCase(scope.getBankingType()) && isIfbBranch(c.getBranch());
+    }
+
+    private boolean isIfbBranch(String branchRef) {
+        if (branchRef == null || branchRef.isBlank()) return false;
+        if (branchRef.toUpperCase(Locale.ROOT).contains("IFB")) return true;
+        if (branchRepository == null) return false;
+        return branchRepository.findByNameIgnoreCase(branchRef.trim()).stream()
+                .anyMatch(b -> "IFB_DEDICATED".equalsIgnoreCase(b.getBankingMode()));
     }
 }
