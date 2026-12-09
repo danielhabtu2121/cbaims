@@ -775,7 +775,7 @@ public class AdminConfigController {
         // Duplicate check
         approvedInsurerRepository.findAll().stream()
                 .filter(i -> i.getName() != null && i.getName().trim().equalsIgnoreCase(insurer.getName().trim()))
-                .filter(i -> insurer.getId() != null && !i.getId().equalsIgnoreCase(insurer.getId()))
+                .filter(i -> insurer.getId() == null || insurer.getId().isBlank() || !i.getId().equalsIgnoreCase(insurer.getId()))
                 .findFirst()
                 .ifPresent(dup -> {
                     throw new IllegalArgumentException("An approved insurer with name '" + insurer.getName() + "' already exists.");
@@ -810,7 +810,7 @@ public class AdminConfigController {
         collateralTaxonomyRepository.findAll().stream()
                 .filter(t -> t.getCategory().trim().equalsIgnoreCase(taxonomy.getCategory().trim())
                         && t.getSubCategory() != null && t.getSubCategory().trim().equalsIgnoreCase(taxonomy.getSubCategory().trim()))
-                .filter(t -> taxonomy.getId() != null && !t.getId().equalsIgnoreCase(taxonomy.getId()))
+                .filter(t -> taxonomy.getId() == null || taxonomy.getId().isBlank() || !t.getId().equalsIgnoreCase(taxonomy.getId()))
                 .findFirst()
                 .ifPresent(dup -> {
                     throw new IllegalArgumentException("Collateral taxonomy rule for category '" + taxonomy.getCategory() + "' and subCategory '" + taxonomy.getSubCategory() + "' already exists.");
@@ -859,7 +859,7 @@ public class AdminConfigController {
                         && r.getDocumentType().trim().equalsIgnoreCase(rule.getDocumentType().trim())
                         && java.util.Objects.equals(r.getCollateralType(), rule.getCollateralType())
                         && java.util.Objects.equals(normalizeRuleSegment(r.getSegment()), normalizeRuleSegment(rule.getSegment())))
-                .filter(r -> rule.getId() != null && !r.getId().equalsIgnoreCase(rule.getId()))
+                .filter(r -> rule.getId() == null || rule.getId().isBlank() || !r.getId().equalsIgnoreCase(rule.getId()))
                 .findFirst()
                 .ifPresent(dup -> {
                     throw new IllegalArgumentException("Mandatory document rule for segment '" + rule.getSegment() + "', category '" + rule.getCollateralCategory() + "' and document type '" + rule.getDocumentType() + "' already exists.");

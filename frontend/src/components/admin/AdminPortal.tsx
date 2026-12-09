@@ -3189,7 +3189,11 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                     setModalError('Business segment name is mandatory.');
                     return;
                   }
-                  executeModalSave(() => onSaveSegment(editingSegment), 'Business segment saved successfully!', () => setShowSegmentModal(false));
+                  executeModalSave(() => onSaveSegment({
+                    ...editingSegment,
+                    riskProfile: editingSegment.riskProfile || 'Medium',
+                    active: editingSegment.active !== false,
+                  }), 'Business segment saved successfully!', () => setShowSegmentModal(false));
                 }}
                 disabled={modalSaving}
                 className="btn-primary text-xs"
@@ -3747,9 +3751,24 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 </select>
               </div>
               <div>
+                <label className="font-semibold text-[#5B6472] block mb-1">Banking Mode</label>
+                <select
+                  value={(editingBranch as any).bankingMode || 'CONVENTIONAL'}
+                  onChange={(e) => setEditingBranch({ ...editingBranch, bankingMode: e.target.value } as any)}
+                  className="input-field w-full"
+                >
+                  <option value="CONVENTIONAL">Conventional</option>
+                  <option value="IFB_DEDICATED">IFB Dedicated</option>
+                  <option value="HYBRID">Hybrid (Conventional & IFB)</option>
+                </select>
+              </div>
+              <div>
                 <label className="font-semibold text-[#5B6472] block mb-1">Supported Business Segments</label>
                 <div className="flex flex-wrap gap-1.5 p-2 border border-[#E2E8F0] rounded bg-slate-50">
-                  {segments.map((seg) => {
+                  {segments.filter((seg) => {
+                    const u = (seg.name || '').toUpperCase();
+                    return !u.includes('IFB') && !u.includes('INTEREST-FREE') && !u.includes('INTEREST FREE');
+                  }).map((seg) => {
                     const activeSegs: string[] = (() => {
                       try {
                         if (!editingBranch.segmentIds) return [];
@@ -3794,7 +3813,12 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                     setModalError('Branch name is mandatory.');
                     return;
                   }
-                  executeModalSave(() => onSaveBranch(editingBranch), 'Operating branch saved successfully!', () => setShowBranchModal(false));
+                  executeModalSave(() => onSaveBranch({
+                    ...editingBranch,
+                    type: editingBranch.type === 'DistrictOffice' ? 'Branch' : (editingBranch.type || 'Branch'),
+                    bankingMode: (editingBranch as any).bankingMode || 'CONVENTIONAL',
+                    active: editingBranch.active !== false,
+                  } as any), 'Operating branch saved successfully!', () => setShowBranchModal(false));
                 }}
                 disabled={modalSaving}
                 className="btn-primary text-xs"
@@ -4599,7 +4623,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                   className="input-field w-full font-bold"
                 >
                   <option value="All Segments">All Segments</option>
-                  {segments.filter((s) => s.active !== false).map((s) => (
+                  {segments.filter((s) => s.active !== false && !s.name?.toUpperCase().includes('IFB') && !s.name?.toUpperCase().includes('INTEREST-FREE')).map((s) => (
                     <option key={s.id} value={s.name}>{s.name}</option>
                   ))}
                 </select>
@@ -4709,7 +4733,15 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                       setModalError('Required document type is mandatory.');
                       return;
                     }
-                    executeModalSave(() => onSaveMandatoryDocRule(editingDocRule), 'Mandatory document rule saved successfully!', () => setShowDocRuleModal(false));
+                    executeModalSave(() => onSaveMandatoryDocRule({
+                      ...editingDocRule,
+                      collateralCategory: editingDocRule.collateralCategory || 'All Categories',
+                      segment: editingDocRule.segment || 'All Segments',
+                      ownershipCondition: editingDocRule.ownershipCondition || 'Any',
+                      applicabilityCondition: editingDocRule.applicabilityCondition || 'Standard',
+                      mandatory: editingDocRule.mandatory !== false,
+                      active: editingDocRule.active !== false,
+                    }), 'Mandatory document rule saved successfully!', () => setShowDocRuleModal(false));
                   }}
                   disabled={modalSaving}
                   className="btn-primary text-xs"
