@@ -617,12 +617,12 @@ public class CimsService {
         state.put("totalFacilitiesCount", loanAccountRepository.count());
         state.put("totalCollateralsCount", collateralRepository.count());
         state.put("totalLinksCount", loanCollateralLinkRepository.count());
-        List<InsurancePolicy> allPolicies = insurancePolicyRepository.findAll();
+        List<InsurancePolicy> allPolicies = insurancePolicyRepository.findAll(stateLimit).getContent();
         if (policyCollateralAllocationService != null) {
             policyCollateralAllocationService.populateAllocations(allPolicies);
         }
         state.put("policies", allPolicies);
-        state.put("endorsements", policyEndorsementRepository.findAll());
+        state.put("endorsements", policyEndorsementRepository.findAll(stateLimit).getContent());
         state.put("documents", loadDocumentSummaries());
         state.put("templates", notificationTemplateRepository.findAll());
 
@@ -633,7 +633,7 @@ public class CimsService {
             state.put("notifications", notificationRepository.findTop500ByOrderBySentAtDesc());
         }
         state.put("auditLogs", auditLogRepository.findTop500ByOrderByTimestampDesc());
-        state.put("exceptions", cimsExceptionRepository.findAll());
+        state.put("exceptions", cimsExceptionRepository.findAll(stateLimit).getContent());
         state.put("segments", businessSegmentRepository.findAll());
         state.put("branches", branchRepository.findAll().stream()
                 .filter(b -> !"DistrictOffice".equalsIgnoreCase(b.getType()))
@@ -643,8 +643,8 @@ public class CimsService {
                 : List.of());
         state.put("users", userRepository.findAll().stream().map(this::safeUserView).toList());
         state.put("rolePermissions", rolePermissionRepository.findAll());
-        state.put("workflowTasks", workflowTaskRepository.findAll());
-        state.put("approvalHistories", approvalHistoryRepository.findAll());
+        state.put("workflowTasks", workflowTaskRepository.findAll(stateLimit).getContent());
+        state.put("approvalHistories", approvalHistoryRepository.findAll(stateLimit).getContent());
         state.put("delegations", delegationRepository.findAll());
         state.put("approvalConfigs", approvalHierarchyConfigRepository.findAll());
         state.put("reminderSchedules", reminderScheduleRepository.findAll());
