@@ -313,6 +313,16 @@ public class CbsSyncService {
                         if ("IFB".equalsIgnoreCase(loanBt)) {
                             mapped.setBankingType("IFB");
                         }
+                        if (latestLoan.getBranch() != null && !latestLoan.getBranch().isBlank()) {
+                            String loanBranch = cbsMapper.resolveBranchName(latestLoan.getBranch());
+                            if (loanBranch != null && !loanBranch.isBlank()) {
+                                mapped.setBranch(loanBranch);
+                                String loanDist = cbsMapper.resolveDistrictForBranch(loanBranch);
+                                if (loanDist != null && !loanDist.isBlank()) {
+                                    mapped.setDistrict(loanDist);
+                                }
+                            }
+                        }
                     }
                     if (mapped.getName() == null || mapped.getName().isBlank()) {
                         mapped.setName("CBS Customer " + cc.getCif().trim());
@@ -468,12 +478,15 @@ public class CbsSyncService {
                             mapped.setOwningSegment("Corporate Banking");
                         }
                     }
-                    if (mapped.getBranch() == null || mapped.getBranch().isBlank()) {
-                        String fallbackBranch = (linkedLoan != null && linkedLoan.getBranch() != null && !linkedLoan.getBranch().isBlank())
-                                ? linkedLoan.getBranch()
-                                : (matchedCust != null && matchedCust.getBranch() != null && !matchedCust.getBranch().isBlank()
-                                        ? matchedCust.getBranch()
-                                        : "Head Office");
+                    if (linkedLoan != null && linkedLoan.getBranch() != null && !linkedLoan.getBranch().isBlank()) {
+                        mapped.setBranch(linkedLoan.getBranch());
+                        if (linkedLoan.getDistrict() != null && !linkedLoan.getDistrict().isBlank()) {
+                            mapped.setDistrict(linkedLoan.getDistrict());
+                        }
+                    } else if (mapped.getBranch() == null || mapped.getBranch().isBlank()) {
+                        String fallbackBranch = (matchedCust != null && matchedCust.getBranch() != null && !matchedCust.getBranch().isBlank())
+                                ? matchedCust.getBranch()
+                                : "Head Office";
                         mapped.setBranch(fallbackBranch);
                     }
                     if (mapped.getStatus() == null || mapped.getStatus().isBlank()) {
@@ -758,16 +771,42 @@ public class CbsSyncService {
                 .or(() -> customerRepository.findById(cc.getId()))
                 .orElse(null);
 
-        Customer cust = customerRepository.save(cbsMapper.mapCustomer(cc, existingCust, sourceSystem));
+        Customer mappedCust = cbsMapper.mapCustomer(cc, existingCust, sourceSystem);
+        List<CbsFacility> facs = adapter.fetchFacilitiesByCustomerCif(customerCif);
+        if (!facs.isEmpty()) {
+            CbsFacility latestLoan = facs.stream().max((a, b) -> {
+                String dA = a.getLineStartDate() != null ? a.getLineStartDate() : "";
+                String dB = b.getLineStartDate() != null ? b.getLineStartDate() : "";
+                return dA.compareTo(dB);
+            }).orElse(facs.get(0));
+            if (latestLoan.getBusinessSegment() != null && !latestLoan.getBusinessSegment().isBlank()) {
+                String loanSeg = CbsMapper.resolveBusinessSegment(latestLoan.getBusinessSegment());
+                if (loanSeg != null && !loanSeg.isBlank()) mappedCust.setSegment(loanSeg);
+            }
+            if ("IFB".equalsIgnoreCase(CbsMapper.resolveBankingTypeFromCif(mappedCust.getCif(), latestLoan.getBusinessSegment()))) {
+                mappedCust.setBankingType("IFB");
+            }
+            if (latestLoan.getBranch() != null && !latestLoan.getBranch().isBlank()) {
+                String loanBranch = cbsMapper.resolveBranchName(latestLoan.getBranch());
+                if (loanBranch != null && !loanBranch.isBlank()) {
+                    mappedCust.setBranch(loanBranch);
+                    String loanDist = cbsMapper.resolveDistrictForBranch(loanBranch);
+                    if (loanDist != null && !loanDist.isBlank()) mappedCust.setDistrict(loanDist);
+                }
+            }
+        }
+        Customer cust = customerRepository.save(mappedCust);
         if (isSimulatorSource) {
             markSimulatorCustomerSynced(cc);
         }
 
         // Sync associated facilities
-        List<CbsFacility> facs = adapter.fetchFacilitiesByCustomerCif(customerCif);
+        Map<String, LoanAccount> savedLoansByRef = new HashMap<>();
         for (CbsFacility cf : facs) {
             LoanAccount existingLa = loanAccountRepository.findByLoanReference(cf.getLoanRefNo()).orElse(null);
-            loanAccountRepository.save(cbsMapper.mapFacility(cf, existingLa, cust, sourceSystem));
+            LoanAccount savedLa = loanAccountRepository.save(cbsMapper.mapFacility(cf, existingLa, cust, sourceSystem));
+            if (savedLa.getLoanReference() != null) savedLoansByRef.put(savedLa.getLoanReference().trim().toUpperCase(), savedLa);
+            if (savedLa.getAccountNumber() != null) savedLoansByRef.put(savedLa.getAccountNumber().trim().toUpperCase(), savedLa);
             if (isSimulatorSource) {
                 markSimulatorFacilitySynced(cf);
             }
@@ -777,7 +816,26 @@ public class CbsSyncService {
         List<CbsCollateral> cols = adapter.fetchCollateralsByCustomerCif(customerCif);
         for (CbsCollateral ccol : cols) {
             Collateral existingCol = collateralRepository.findByCode(ccol.getCollateralCode()).orElse(null);
-            Collateral savedCol = collateralRepository.save(cbsMapper.mapCollateral(ccol, existingCol, cust, sourceSystem));
+            Collateral mappedCol = cbsMapper.mapCollateral(ccol, existingCol, cust, sourceSystem);
+            LoanAccount linkedLoan = ccol.getLinkedAccountNo() != null
+                    ? savedLoansByRef.get(ccol.getLinkedAccountNo().trim().toUpperCase())
+                    : null;
+            if (linkedLoan != null) {
+                if ("IFB".equalsIgnoreCase(linkedLoan.getBankingType())) {
+                    mappedCol.setBankingType("IFB");
+                }
+                if (linkedLoan.getBranch() != null && !linkedLoan.getBranch().isBlank()) {
+                    mappedCol.setBranch(linkedLoan.getBranch());
+                    if (linkedLoan.getDistrict() != null && !linkedLoan.getDistrict().isBlank()) {
+                        mappedCol.setDistrict(linkedLoan.getDistrict());
+                    }
+                }
+            } else if (cust.getBranch() != null && !cust.getBranch().isBlank()
+                    && (mappedCol.getBranch() == null || mappedCol.getBranch().isBlank() || "Head Office".equalsIgnoreCase(mappedCol.getBranch()))) {
+                mappedCol.setBranch(cust.getBranch());
+                if (cust.getDistrict() != null && !cust.getDistrict().isBlank()) mappedCol.setDistrict(cust.getDistrict());
+            }
+            Collateral savedCol = collateralRepository.save(mappedCol);
             if (isSimulatorSource) {
                 markSimulatorCollateralSynced(ccol);
             }
