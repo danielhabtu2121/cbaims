@@ -76,10 +76,7 @@ public interface CollateralRepository extends JpaRepository<Collateral, String> 
 
     @Query("SELECT c FROM Collateral c WHERE (:origin IS NULL OR :origin = '' OR UPPER(c.originType) = UPPER(:origin)) " +
            "AND ( " +
-           "  ((:segment IS NULL OR :segment = '' OR UPPER(c.owningSegment) = UPPER(:segment)) " +
-           "   AND (:bankingType IS NULL OR :bankingType = '' OR UPPER(COALESCE(c.bankingType, 'CONVENTIONAL')) = UPPER(:bankingType)) " +
-           "   AND (:applyBranchFilter = false OR (c.branch IS NOT NULL AND UPPER(TRIM(c.branch)) IN :branches))) " +
-           "  OR EXISTS ( " +
+           "  EXISTS ( " +
            "    SELECT 1 FROM LoanCollateralLink lnk, LoanAccount l " +
            "    WHERE (lnk.loanAccountId = l.id OR (lnk.facilityId IS NOT NULL AND lnk.facilityId = l.id)) " +
            "      AND (lnk.status IS NULL OR UPPER(TRIM(lnk.status)) <> 'RELEASED') " +
@@ -88,13 +85,27 @@ public interface CollateralRepository extends JpaRepository<Collateral, String> 
            "      AND (:bankingType IS NULL OR :bankingType = '' OR UPPER(COALESCE(l.bankingType, 'CONVENTIONAL')) = UPPER(:bankingType)) " +
            "      AND (:applyBranchFilter = false OR (l.branch IS NOT NULL AND UPPER(TRIM(l.branch)) IN :branches)) " +
            "  ) " +
-           "  OR EXISTS ( " +
-           "    SELECT 1 FROM LoanAccount l " +
-           "    WHERE c.customerId IS NOT NULL AND l.customerId IS NOT NULL " +
-           "      AND UPPER(TRIM(c.customerId)) = UPPER(TRIM(l.customerId)) " +
-           "      AND (:segment IS NULL OR :segment = '' OR UPPER(l.segment) = UPPER(:segment)) " +
-           "      AND (:bankingType IS NULL OR :bankingType = '' OR UPPER(COALESCE(l.bankingType, 'CONVENTIONAL')) = UPPER(:bankingType)) " +
-           "      AND (:applyBranchFilter = false OR (l.branch IS NOT NULL AND UPPER(TRIM(l.branch)) IN :branches)) " +
+           "  OR ( " +
+           "    NOT EXISTS ( " +
+           "      SELECT 1 FROM LoanCollateralLink lnk2 " +
+           "      WHERE (lnk2.status IS NULL OR UPPER(TRIM(lnk2.status)) <> 'RELEASED') " +
+           "        AND (lnk2.collateralId = c.id OR (c.code IS NOT NULL AND lnk2.collateralId = c.code)) " +
+           "    ) " +
+           "    AND ( " +
+           "      EXISTS ( " +
+           "        SELECT 1 FROM LoanAccount l " +
+           "        WHERE c.customerId IS NOT NULL AND l.customerId IS NOT NULL " +
+           "          AND UPPER(TRIM(c.customerId)) = UPPER(TRIM(l.customerId)) " +
+           "          AND (:segment IS NULL OR :segment = '' OR UPPER(l.segment) = UPPER(:segment)) " +
+           "          AND (:bankingType IS NULL OR :bankingType = '' OR UPPER(COALESCE(l.bankingType, 'CONVENTIONAL')) = UPPER(:bankingType)) " +
+           "          AND (:applyBranchFilter = false OR (l.branch IS NOT NULL AND UPPER(TRIM(l.branch)) IN :branches)) " +
+           "      ) " +
+           "      OR ( " +
+           "        (:segment IS NULL OR :segment = '' OR UPPER(c.owningSegment) = UPPER(:segment)) " +
+           "        AND (:bankingType IS NULL OR :bankingType = '' OR UPPER(COALESCE(c.bankingType, 'CONVENTIONAL')) = UPPER(:bankingType)) " +
+           "        AND (:applyBranchFilter = false OR (c.branch IS NOT NULL AND UPPER(TRIM(c.branch)) IN :branches)) " +
+           "      ) " +
+           "    ) " +
            "  ) " +
            ") " +
            "AND (:excludeDrafts = false OR LOWER(TRIM(COALESCE(c.status, ''))) <> 'draft') " +

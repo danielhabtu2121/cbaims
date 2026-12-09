@@ -105,10 +105,23 @@ public class CimsController {
             String roleUpper = scope.role != null ? scope.role.toUpperCase() : "";
             if ("HODEPT".equals(roleUpper) && scope.user != null && scope.user.getSegment() != null
                     && !scope.user.getSegment().isBlank() && !"ALL".equalsIgnoreCase(scope.user.getSegment().trim())) {
-                effSeg = scope.user.getSegment().trim();
+                String hoSeg = scope.user.getSegment().trim();
+                String hoSegUpper = hoSeg.toUpperCase();
+                if ("IFB".equals(hoSegUpper) || hoSegUpper.contains("INTEREST-FREE") || hoSegUpper.contains("INTEREST FREE")) {
+                    if (effBt == null) effBt = "IFB";
+                    effSeg = null;
+                } else {
+                    effSeg = hoSeg;
+                }
             }
             if (effSeg != null && !effSeg.isBlank()) {
-                effSeg = com.bank.cims.service.cbs.CbsMapper.resolveBusinessSegment(effSeg);
+                String segUpper = effSeg.trim().toUpperCase();
+                if ("IFB".equals(segUpper) || segUpper.contains("INTEREST-FREE") || segUpper.contains("INTEREST FREE")) {
+                    if (effBt == null) effBt = "IFB";
+                    effSeg = null;
+                } else {
+                    effSeg = com.bank.cims.service.cbs.CbsMapper.resolveBusinessSegment(effSeg);
+                }
             }
             if (authorizationScopeService != null) {
                 com.bank.cims.service.AuthorizationScopeService.Scope authScope = authorizationScopeService.resolve(userId);

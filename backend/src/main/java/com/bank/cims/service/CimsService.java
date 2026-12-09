@@ -1100,13 +1100,17 @@ public class CimsService {
         Customer customer = customerRepository.findById(customerId)
                 .or(() -> customerRepository.findFirstByCifIgnoreCase(customerId))
                 .orElse(null);
-        if (customer != null && !scope.allowsCustomer(customer)) {
+        if (customer != null) {
             Set<String> keys = new HashSet<>();
             if (customer.getId() != null) keys.add(customer.getId());
             if (customer.getCif() != null) keys.add(customer.getCif());
-            boolean hasAllowedFacility = !keys.isEmpty() && loanAccountRepository.findByCustomerIdIn(keys).stream()
-                    .anyMatch(f -> scope.allowsFacility(f, null));
-            if (!hasAllowedFacility) {
+            List<LoanAccount> custLoans = !keys.isEmpty() ? loanAccountRepository.findByCustomerIdIn(keys) : List.of();
+            if (!custLoans.isEmpty()) {
+                boolean hasAllowedFacility = custLoans.stream().anyMatch(f -> scope.allowsFacility(f, null));
+                if (!hasAllowedFacility) {
+                    throw new IllegalStateException("Access denied: customer " + customerId + " is outside your assigned branch/segment scope.");
+                }
+            } else if (!scope.allowsCustomer(customer)) {
                 throw new IllegalStateException("Access denied: customer " + customerId + " is outside your assigned branch/segment scope.");
             }
         }

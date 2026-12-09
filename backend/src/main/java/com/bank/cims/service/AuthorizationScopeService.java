@@ -229,14 +229,21 @@ public class AuthorizationScopeService {
         String userBt = user.getBankingType() != null ? user.getBankingType().trim().toUpperCase(Locale.ROOT) : "ALL";
         if ("CONVENTIONAL".equals(userBt) || "IFB".equals(userBt)) {
             scope.bankingType = userBt;
-        } else if (!isBlank(user.getBranch())) {
-            resolveBranch(user.getBranch()).ifPresent(b -> {
-                if ("IFB_DEDICATED".equalsIgnoreCase(b.getBankingMode())) {
+        } else {
+            boolean segIsIfb = (user.getSegment() != null && (user.getSegment().equalsIgnoreCase("IFB")
+                    || user.getSegment().toUpperCase(Locale.ROOT).contains("INTEREST-FREE")
+                    || user.getSegment().toUpperCase(Locale.ROOT).contains("INTEREST FREE")));
+            if (segIsIfb) {
+                scope.bankingType = "IFB";
+            } else if (!isBlank(user.getBranch())) {
+                resolveBranch(user.getBranch()).ifPresent(b -> {
+                    if ("IFB_DEDICATED".equalsIgnoreCase(b.getBankingMode())) {
+                        scope.bankingType = "IFB";
+                    }
+                });
+                if (scope.bankingType == null && user.getBranch().toUpperCase(Locale.ROOT).contains("IFB")) {
                     scope.bankingType = "IFB";
                 }
-            });
-            if (scope.bankingType == null && user.getBranch().toUpperCase(Locale.ROOT).contains("IFB")) {
-                scope.bankingType = "IFB";
             }
         }
         scope.readOnly = READ_ONLY_BANK_WIDE_ROLES.contains(rawRole) || READ_ONLY_BANK_WIDE_ROLES.contains(role)
@@ -403,7 +410,16 @@ public class AuthorizationScopeService {
     private void addSegments(Scope scope, Collection<String> values) {
         if (values == null) return;
         for (String v : values) {
-            if (!isBlank(v) && !isHeadOffice(v)) scope.allowedSegments.add(norm(v));
+            if (!isBlank(v) && !isHeadOffice(v)) {
+                String upper = v.trim().toUpperCase(Locale.ROOT);
+                if ("IFB".equals(upper) || upper.contains("INTEREST-FREE") || upper.contains("INTEREST FREE")) {
+                    if (scope.bankingType == null) {
+                        scope.bankingType = "IFB";
+                    }
+                    continue;
+                }
+                scope.allowedSegments.add(norm(v));
+            }
         }
     }
 

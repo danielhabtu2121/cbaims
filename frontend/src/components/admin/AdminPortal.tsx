@@ -3330,25 +3330,46 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                   </div>
                 );
               })()}
+              {(() => {
+                const canonicalSegs = segments.filter((s) => {
+                  const u = (s.name || '').toUpperCase();
+                  return !u.includes('IFB') && !u.includes('INTEREST-FREE') && !u.includes('INTEREST FREE');
+                });
+                const segOptions = canonicalSegs.length > 0 ? canonicalSegs : segments;
+                return (
+                  <div>
+                    <label className="font-semibold text-[#5B6472] block mb-1">Primary Business Segment</label>
+                    <select
+                      value={editingUser.segment || (segOptions[0]?.name || 'Corporate Banking')}
+                      onChange={(e) => {
+                        const newSeg = e.target.value;
+                        const prevList: string[] = Array.isArray(editingUser.segmentIds)
+                          ? editingUser.segmentIds
+                          : (typeof editingUser.segmentIds === 'string' && editingUser.segmentIds.trim()
+                              ? editingUser.segmentIds.split(',').map((x: string) => x.trim()).filter(Boolean)
+                              : []);
+                        const nextList = prevList.includes(newSeg) ? prevList : [...prevList, newSeg];
+                        setEditingUser({ ...editingUser, segment: newSeg, segmentIds: nextList });
+                      }}
+                      className="input-field w-full"
+                    >
+                      {segOptions.map((s) => (
+                        <option key={s.id} value={s.name}>{s.name}</option>
+                      ))}
+                    </select>
+                  </div>
+                );
+              })()}
               <div>
-                <label className="font-semibold text-[#5B6472] block mb-1">Primary Business Segment</label>
+                <label className="font-semibold text-[#5B6472] block mb-1">Banking Classification</label>
                 <select
-                  value={editingUser.segment || (segments[0]?.name || 'Corporate Banking')}
-                  onChange={(e) => {
-                    const newSeg = e.target.value;
-                    const prevList: string[] = Array.isArray(editingUser.segmentIds)
-                      ? editingUser.segmentIds
-                      : (typeof editingUser.segmentIds === 'string' && editingUser.segmentIds.trim()
-                          ? editingUser.segmentIds.split(',').map((x: string) => x.trim()).filter(Boolean)
-                          : []);
-                    const nextList = prevList.includes(newSeg) ? prevList : [...prevList, newSeg];
-                    setEditingUser({ ...editingUser, segment: newSeg, segmentIds: nextList });
-                  }}
+                  value={(editingUser.bankingType || 'ALL').toUpperCase()}
+                  onChange={(e) => setEditingUser({ ...editingUser, bankingType: e.target.value })}
                   className="input-field w-full"
                 >
-                  {segments.map((s) => (
-                    <option key={s.id} value={s.name}>{s.name}</option>
-                  ))}
+                  <option value="ALL">All (Conventional & IFB)</option>
+                  <option value="CONVENTIONAL">Conventional Banking</option>
+                  <option value="IFB">Interest-Free Banking (IFB)</option>
                 </select>
               </div>
               <div>
@@ -3369,7 +3390,16 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
               <div className="col-span-2">
                 <label className="font-semibold text-[#5B6472] block mb-1">Authorized Business Segment(s) (Multi-Select)</label>
                 <div className="flex flex-wrap gap-2 p-2 border border-[#E2E8F0] rounded bg-slate-50">
-                  {segments.map((s) => {
+                  {(segments.filter((s) => {
+                    const u = (s.name || '').toUpperCase();
+                    return !u.includes('IFB') && !u.includes('INTEREST-FREE') && !u.includes('INTEREST FREE');
+                  }).length > 0
+                    ? segments.filter((s) => {
+                        const u = (s.name || '').toUpperCase();
+                        return !u.includes('IFB') && !u.includes('INTEREST-FREE') && !u.includes('INTEREST FREE');
+                      })
+                    : segments
+                  ).map((s) => {
                     const currentSegs: string[] = Array.isArray(editingUser.segmentIds) ? editingUser.segmentIds : [editingUser.segment || 'Corporate Banking'];
                     const checked = currentSegs.includes(s.name);
                     return (
@@ -3436,6 +3466,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                     branch: isBankWideOrDistrict ? 'Head Office' : (editingUser.branch || branches.find((b) => b.type !== 'DistrictOffice')?.name || branches[0]?.name || 'Main Branch'),
                     district: (roleUpper === 'DISTDIR' || roleUpper === 'SRMGMT') ? (editingUser.district || districtOptions[0] || '') : '',
                     segment: primarySegment,
+                    bankingType: (editingUser.bankingType || 'ALL').toUpperCase(),
                     segmentIds: Array.isArray(editingUser.segmentIds)
                       ? editingUser.segmentIds.join(',')
                       : (editingUser.segmentIds || primarySegment),

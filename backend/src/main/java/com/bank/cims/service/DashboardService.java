@@ -1120,10 +1120,25 @@ public class DashboardService {
             ds.links = allLinks.stream().filter(l -> l.getCollateralId() != null && colIdentifierToId.containsKey(l.getCollateralId())).collect(Collectors.toList());
         }
 
+        Set<String> allLoanCustomerKeys = new HashSet<>();
+        for (LoanAccount f : allFacilities) {
+            if (f.getCustomerId() != null && !f.getCustomerId().isBlank()) {
+                allLoanCustomerKeys.add(f.getCustomerId().trim().toUpperCase(Locale.ROOT));
+                Customer cust = ds.customerByCif.get(f.getCustomerId());
+                if (cust != null) {
+                    if (cust.getId() != null) allLoanCustomerKeys.add(cust.getId().trim().toUpperCase(Locale.ROOT));
+                    if (cust.getCif() != null) allLoanCustomerKeys.add(cust.getCif().trim().toUpperCase(Locale.ROOT));
+                }
+            }
+        }
+
         ds.customers = allCustomers.stream().filter(c -> {
             boolean inFacilityScope = (c.getId() != null && facilityCustomerKeys.contains(c.getId().trim().toUpperCase(Locale.ROOT)))
                     || (c.getCif() != null && facilityCustomerKeys.contains(c.getCif().trim().toUpperCase(Locale.ROOT)));
             if (inFacilityScope) return true;
+            boolean hasAnyLoan = (c.getId() != null && allLoanCustomerKeys.contains(c.getId().trim().toUpperCase(Locale.ROOT)))
+                    || (c.getCif() != null && allLoanCustomerKeys.contains(c.getCif().trim().toUpperCase(Locale.ROOT)));
+            if (hasAnyLoan) return false;
             String custBt = (c.getBankingType() != null && !c.getBankingType().isBlank())
                     ? c.getBankingType().trim()
                     : com.bank.cims.service.cbs.CbsMapper.resolveBankingTypeFromCif(c.getCif());
