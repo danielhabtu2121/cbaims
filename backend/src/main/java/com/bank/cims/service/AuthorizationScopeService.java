@@ -409,17 +409,19 @@ public class AuthorizationScopeService {
 
     private void addSegments(Scope scope, Collection<String> values) {
         if (values == null) return;
+        boolean sawIfb = false;
         for (String v : values) {
             if (!isBlank(v) && !isHeadOffice(v)) {
                 String upper = v.trim().toUpperCase(Locale.ROOT);
                 if ("IFB".equals(upper) || upper.contains("INTEREST-FREE") || upper.contains("INTEREST FREE")) {
-                    if (scope.bankingType == null) {
-                        scope.bankingType = "IFB";
-                    }
+                    sawIfb = true;
                     continue;
                 }
                 scope.allowedSegments.add(norm(v));
             }
+        }
+        if (sawIfb && scope.allowedSegments.isEmpty() && scope.bankingType == null) {
+            scope.bankingType = "IFB";
         }
     }
 

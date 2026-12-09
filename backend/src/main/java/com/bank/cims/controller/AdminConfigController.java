@@ -355,7 +355,10 @@ public class AdminConfigController {
             String rawSeg = user.getSegment().trim();
             String upperSeg = rawSeg.toUpperCase(Locale.ROOT);
             if ("IFB".equals(upperSeg) || upperSeg.contains("INTEREST-FREE") || upperSeg.contains("INTEREST FREE")) {
-                user.setSegment("Interest-Free Banking (IFB)");
+                if (user.getBankingType() == null || user.getBankingType().isBlank() || "ALL".equalsIgnoreCase(user.getBankingType())) {
+                    user.setBankingType("IFB");
+                }
+                user.setSegment("Corporate Banking");
             } else {
                 String resolved = com.bank.cims.service.cbs.CbsMapper.resolveBusinessSegment(rawSeg);
                 user.setSegment(resolved != null && !resolved.isBlank() ? resolved : rawSeg);
@@ -363,7 +366,24 @@ public class AdminConfigController {
         } else {
             user.setSegment("Corporate Banking");
         }
-        if (user.getSegmentIds() == null || user.getSegmentIds().isBlank()) {
+        if (user.getSegmentIds() != null && !user.getSegmentIds().isBlank()) {
+            List<String> cleanedSegs = Arrays.stream(user.getSegmentIds().replace("[", "").replace("]", "").replace("\"", "").split(","))
+                    .map(String::trim)
+                    .filter(s -> !s.isEmpty())
+                    .filter(s -> {
+                        String u = s.toUpperCase(Locale.ROOT);
+                        if ("IFB".equals(u) || u.contains("INTEREST-FREE") || u.contains("INTEREST FREE")) {
+                            if (user.getBankingType() == null || user.getBankingType().isBlank() || "ALL".equalsIgnoreCase(user.getBankingType())) {
+                                user.setBankingType("IFB");
+                            }
+                            return false;
+                        }
+                        return true;
+                    })
+                    .distinct()
+                    .toList();
+            user.setSegmentIds(cleanedSegs.isEmpty() ? user.getSegment() : String.join(",", cleanedSegs));
+        } else {
             user.setSegmentIds(user.getSegment());
         }
         User saved = userRepository.save(user);

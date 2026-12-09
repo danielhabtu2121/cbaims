@@ -2119,7 +2119,24 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                       <td className="p-3 text-right space-x-3">
                         <button
                           onClick={() => {
-                            setEditingUser(u);
+                            const isIfbSeg = (s?: string) => {
+                              const up = (s || '').toUpperCase();
+                              return up === 'IFB' || up.includes('INTEREST-FREE') || up.includes('INTEREST FREE');
+                            };
+                            const rawSegIds: string[] = Array.isArray(u.segmentIds)
+                              ? u.segmentIds
+                              : (typeof u.segmentIds === 'string' && u.segmentIds.trim()
+                                  ? u.segmentIds.split(',').map((x: string) => x.trim()).filter(Boolean)
+                                  : []);
+                            const hadIfb = isIfbSeg(u.segment) || rawSegIds.some(isIfbSeg);
+                            const cleanSegIds = rawSegIds.filter((s) => !isIfbSeg(s));
+                            const cleanPrimary = isIfbSeg(u.segment) ? (cleanSegIds[0] || 'Corporate Banking') : (u.segment || 'Corporate Banking');
+                            setEditingUser({
+                              ...u,
+                              segment: cleanPrimary,
+                              segmentIds: cleanSegIds.length ? cleanSegIds : [cleanPrimary],
+                              bankingType: u.bankingType && u.bankingType !== 'ALL' ? u.bankingType : (hadIfb ? 'IFB' : (u.bankingType || 'ALL')),
+                            });
                             setShowUserModal(true);
                           }}
                           className="text-[#00205B] hover:underline font-semibold"

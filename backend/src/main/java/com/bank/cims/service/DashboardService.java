@@ -310,14 +310,31 @@ public class DashboardService {
         List<String> allSegments = getCanonicalSegments();
 
         List<String> userAssignedSegments = new ArrayList<>();
+        boolean hadIfbSegment = false;
         if (user.getSegmentIds() != null && !user.getSegmentIds().isBlank()) {
             String raw = user.getSegmentIds().replaceAll("[\\[\\]\"']", "");
             for (String s : raw.split(",")) {
-                if (!s.trim().isEmpty()) userAssignedSegments.add(s.trim());
+                String trimmed = s.trim();
+                if (trimmed.isEmpty()) continue;
+                String upper = trimmed.toUpperCase(Locale.ROOT);
+                if ("IFB".equals(upper) || upper.contains("INTEREST-FREE") || upper.contains("INTEREST FREE")) {
+                    hadIfbSegment = true;
+                } else {
+                    userAssignedSegments.add(trimmed);
+                }
             }
         }
-        if (userAssignedSegments.isEmpty() && user.getSegment() != null && !user.getSegment().isBlank()) {
-            userAssignedSegments.add(user.getSegment());
+        if (user.getSegment() != null && !user.getSegment().isBlank()) {
+            String segTrimmed = user.getSegment().trim();
+            String segUpper = segTrimmed.toUpperCase(Locale.ROOT);
+            if ("IFB".equals(segUpper) || segUpper.contains("INTEREST-FREE") || segUpper.contains("INTEREST FREE")) {
+                hadIfbSegment = true;
+            } else if (userAssignedSegments.isEmpty()) {
+                userAssignedSegments.add(segTrimmed);
+            }
+        }
+        if (hadIfbSegment && userAssignedSegments.isEmpty()) {
+            userAssignedSegments.addAll(allSegments);
         }
 
         List<Branch> rawBranches = branchRepository.findAll();
@@ -548,12 +565,25 @@ public class DashboardService {
 
     private void applyUserBankingTypeScope(ResolvedScope scope, User user, String normalizedReqBankingType) {
         String userBt = user.getBankingType() != null ? user.getBankingType().trim().toUpperCase() : "ALL";
-        if (!"CONVENTIONAL".equals(userBt) && !"IFB".equals(userBt) && user.getBranch() != null && !user.getBranch().isBlank()) {
-            boolean isIfbBranch = user.getBranch().toUpperCase(Locale.ROOT).contains("IFB")
-                    || branchRepository.findByNameIgnoreCase(user.getBranch()).stream()
-                            .anyMatch(b -> "IFB_DEDICATED".equalsIgnoreCase(b.getBankingMode()));
-            if (isIfbBranch) {
+        if (!"CONVENTIONAL".equals(userBt) && !"IFB".equals(userBt)) {
+            boolean hasNonIfbSeg = user.getSegmentIds() != null && !user.getSegmentIds().isBlank()
+                    && Arrays.stream(user.getSegmentIds().replaceAll("[\\[\\]\"']", "").split(","))
+                            .map(String::trim).filter(s -> !s.isEmpty())
+                            .anyMatch(s -> !s.equalsIgnoreCase("IFB") && !s.toUpperCase(Locale.ROOT).contains("INTEREST-FREE") && !s.toUpperCase(Locale.ROOT).contains("INTEREST FREE"));
+            boolean segIsIfb = !hasNonIfbSeg && ((user.getSegment() != null && (user.getSegment().equalsIgnoreCase("IFB")
+                    || user.getSegment().toUpperCase(Locale.ROOT).contains("INTEREST-FREE")
+                    || user.getSegment().toUpperCase(Locale.ROOT).contains("INTEREST FREE")))
+                    || (user.getSegmentIds() != null && (user.getSegmentIds().toUpperCase(Locale.ROOT).contains("IFB")
+                    || user.getSegmentIds().toUpperCase(Locale.ROOT).contains("INTEREST-FREE"))));
+            if (segIsIfb) {
                 userBt = "IFB";
+            } else if (user.getBranch() != null && !user.getBranch().isBlank()) {
+                boolean isIfbBranch = user.getBranch().toUpperCase(Locale.ROOT).contains("IFB")
+                        || branchRepository.findByNameIgnoreCase(user.getBranch()).stream()
+                                .anyMatch(b -> "IFB_DEDICATED".equalsIgnoreCase(b.getBankingMode()));
+                if (isIfbBranch) {
+                    userBt = "IFB";
+                }
             }
         }
         if ("CONVENTIONAL".equals(userBt) || "IFB".equals(userBt)) {
