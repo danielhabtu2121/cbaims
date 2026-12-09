@@ -74,16 +74,17 @@ public interface CollateralRepository extends JpaRepository<Collateral, String> 
         return findPaged(query, segment, null, origin, applyBranchFilter, branches, approvedOnly, excludeDrafts, pageable);
     }
 
-    @Query("SELECT c FROM Collateral c WHERE (:segment IS NULL OR :segment = '' OR UPPER(c.owningSegment) = UPPER(:segment)) " +
-           "AND (:origin IS NULL OR :origin = '' OR UPPER(c.originType) = UPPER(:origin)) " +
+    @Query("SELECT c FROM Collateral c WHERE (:origin IS NULL OR :origin = '' OR UPPER(c.originType) = UPPER(:origin)) " +
            "AND ( " +
-           "  ((:bankingType IS NULL OR :bankingType = '' OR UPPER(COALESCE(c.bankingType, 'CONVENTIONAL')) = UPPER(:bankingType)) " +
+           "  ((:segment IS NULL OR :segment = '' OR UPPER(c.owningSegment) = UPPER(:segment)) " +
+           "   AND (:bankingType IS NULL OR :bankingType = '' OR UPPER(COALESCE(c.bankingType, 'CONVENTIONAL')) = UPPER(:bankingType)) " +
            "   AND (:applyBranchFilter = false OR (c.branch IS NOT NULL AND UPPER(TRIM(c.branch)) IN :branches))) " +
            "  OR EXISTS ( " +
            "    SELECT 1 FROM LoanCollateralLink lnk, LoanAccount l " +
            "    WHERE (lnk.loanAccountId = l.id OR (lnk.facilityId IS NOT NULL AND lnk.facilityId = l.id)) " +
            "      AND (lnk.status IS NULL OR UPPER(TRIM(lnk.status)) <> 'RELEASED') " +
            "      AND (lnk.collateralId = c.id OR (c.code IS NOT NULL AND lnk.collateralId = c.code)) " +
+           "      AND (:segment IS NULL OR :segment = '' OR UPPER(l.segment) = UPPER(:segment)) " +
            "      AND (:bankingType IS NULL OR :bankingType = '' OR UPPER(COALESCE(l.bankingType, 'CONVENTIONAL')) = UPPER(:bankingType)) " +
            "      AND (:applyBranchFilter = false OR (l.branch IS NOT NULL AND UPPER(TRIM(l.branch)) IN :branches)) " +
            "  ) " +
@@ -91,6 +92,7 @@ public interface CollateralRepository extends JpaRepository<Collateral, String> 
            "    SELECT 1 FROM LoanAccount l " +
            "    WHERE c.customerId IS NOT NULL AND l.customerId IS NOT NULL " +
            "      AND UPPER(TRIM(c.customerId)) = UPPER(TRIM(l.customerId)) " +
+           "      AND (:segment IS NULL OR :segment = '' OR UPPER(l.segment) = UPPER(:segment)) " +
            "      AND (:bankingType IS NULL OR :bankingType = '' OR UPPER(COALESCE(l.bankingType, 'CONVENTIONAL')) = UPPER(:bankingType)) " +
            "      AND (:applyBranchFilter = false OR (l.branch IS NOT NULL AND UPPER(TRIM(l.branch)) IN :branches)) " +
            "  ) " +

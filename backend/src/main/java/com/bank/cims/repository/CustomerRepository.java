@@ -41,14 +41,15 @@ public interface CustomerRepository extends JpaRepository<Customer, String> {
         return findPaged(query, segment, null, applyBranchFilter, branches, pageable);
     }
 
-    @Query("SELECT c FROM Customer c WHERE (:segment IS NULL OR :segment = '' OR UPPER(c.segment) = UPPER(:segment)) " +
-           "AND ( " +
-           "  ((:bankingType IS NULL OR :bankingType = '' OR UPPER(COALESCE(c.bankingType, 'CONVENTIONAL')) = UPPER(:bankingType)) " +
+    @Query("SELECT c FROM Customer c WHERE ( " +
+           "  ((:segment IS NULL OR :segment = '' OR UPPER(c.segment) = UPPER(:segment)) " +
+           "   AND (:bankingType IS NULL OR :bankingType = '' OR UPPER(COALESCE(c.bankingType, 'CONVENTIONAL')) = UPPER(:bankingType)) " +
            "   AND (:applyBranchFilter = false OR (c.branch IS NOT NULL AND UPPER(TRIM(c.branch)) IN :branches))) " +
            "  OR EXISTS ( " +
            "    SELECT 1 FROM LoanAccount l " +
            "    WHERE l.customerId IS NOT NULL " +
            "      AND (UPPER(TRIM(l.customerId)) = UPPER(TRIM(c.id)) OR (c.cif IS NOT NULL AND UPPER(TRIM(l.customerId)) = UPPER(TRIM(c.cif)))) " +
+           "      AND (:segment IS NULL OR :segment = '' OR UPPER(l.segment) = UPPER(:segment)) " +
            "      AND (:bankingType IS NULL OR :bankingType = '' OR UPPER(COALESCE(l.bankingType, 'CONVENTIONAL')) = UPPER(:bankingType)) " +
            "      AND (:applyBranchFilter = false OR (l.branch IS NOT NULL AND UPPER(TRIM(l.branch)) IN :branches)) " +
            "  ) " +
