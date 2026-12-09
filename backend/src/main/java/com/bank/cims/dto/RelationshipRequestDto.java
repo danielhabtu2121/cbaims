@@ -47,6 +47,7 @@ public class RelationshipRequestDto {
     private boolean ownerWithoutCif;
     private boolean finalSubmission;
     private boolean isDraft;
+    private String draftPayloadJson;
     private boolean submitWithException;
     private String exceptionType;
     private String exceptionReason;
@@ -168,6 +169,8 @@ public class RelationshipRequestDto {
 
     public boolean isDraft() { return isDraft; }
     public void setDraft(boolean draft) { isDraft = draft; }
+    public String getDraftPayloadJson() { return draftPayloadJson; }
+    public void setDraftPayloadJson(String draftPayloadJson) { this.draftPayloadJson = draftPayloadJson; }
     public boolean isSubmitWithException() { return submitWithException; }
     public void setSubmitWithException(boolean submitWithException) { this.submitWithException = submitWithException; }
     public String getExceptionType() { return exceptionType; }

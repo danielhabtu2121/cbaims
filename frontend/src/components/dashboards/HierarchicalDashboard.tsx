@@ -266,6 +266,9 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
   };
 
   const renderBankingTypeCards = (bankingTypes: any[], context: 'BANK' | 'DISTRICT' | 'BRANCH') => {
+    const upperRole = (currentUser.role || '').toUpperCase();
+    const isDistrictOrHoUser = ['DISTDIR', 'SRMGMT', 'HODEPT', 'EXEC', 'SYSADMIN', 'RISK', 'COMPLIANCE', 'AUDITOR'].includes(upperRole);
+    if (!isDistrictOrHoUser || context === 'BRANCH') return null;
     if (!bankingTypes || bankingTypes.length === 0) return null;
     return (
       <div className="space-y-4">

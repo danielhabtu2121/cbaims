@@ -31,6 +31,7 @@ import {
   X,
   FileSpreadsheet,
   Edit,
+  Download,
 } from 'lucide-react';
 import {
   WorkflowTask,
@@ -43,19 +44,32 @@ import {
   InsurancePolicy,
   OwnershipDocument,
   LoanCollateralLink,
+  CollateralFacilityLinkDto,
   CimsException,
   Branch,
   ApprovedInsurer,
 } from '../../types';
 import { StatusChip } from '../layout/StatusChip';
 import { DocumentPreviewModal } from '../documents/DocumentPreviewModal';
-import { cimsApi } from '../../api/cimsApi';
+import { authenticatedFetch, cimsApi } from '../../api/cimsApi';
+
+export type WorkflowApprovalTab =
+  | 'pending'
+  | 'my-submissions'
+  | 'delegations'
+  | 'drafts'
+  | 'assigned'
+  | 'approved'
+  | 'returned'
+  | 'rejected'
+  | 'exceptions';
 
 interface MakerCheckerInboxProps {
   tasks: WorkflowTask[];
   mySubmissionTasks?: WorkflowTask[];
   draftCollaterals?: Collateral[];
   draftPolicies?: InsurancePolicy[];
+  draftLinks?: CollateralFacilityLinkDto[];
   delegations: Delegation[];
   allUsers: UserSession[];
   currentUser: UserSession;
@@ -68,6 +82,7 @@ interface MakerCheckerInboxProps {
   exceptions?: CimsException[];
   branches?: Branch[];
   insurers?: ApprovedInsurer[];
+  initialTab?: WorkflowApprovalTab;
   onApproveTask: (taskId: string, comments: string) => Promise<void>;
   onRejectTask: (taskId: string, comments: string) => Promise<void>;
   onReturnTask: (taskId: string, correctionNote: string) => Promise<void>;
@@ -77,6 +92,7 @@ interface MakerCheckerInboxProps {
   onRevokeDelegation: (id: string) => Promise<void>;
   onEditCollateralDraft?: (collateral: Collateral) => void;
   onEditPolicyDraft?: (policy: InsurancePolicy) => void;
+  onEditLinkDraft?: (link: CollateralFacilityLinkDto) => void;
   onReload?: () => Promise<void>;
 }
 
@@ -95,6 +111,7 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
   mySubmissionTasks = [],
   draftCollaterals = [],
   draftPolicies = [],
+  draftLinks = [],
   delegations,
   allUsers,
   currentUser,
@@ -107,6 +124,7 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
   exceptions = [],
   branches = [],
   insurers = [],
+  initialTab,
   onApproveTask,
   onRejectTask,
   onReturnTask,
@@ -116,11 +134,15 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
   onRevokeDelegation,
   onEditCollateralDraft,
   onEditPolicyDraft,
+  onEditLinkDraft,
   onReload,
 }) => {
   // Navigation Tabs
-  const [activeTab, setActiveTab] = useState<'pending' | 'my-submissions' | 'delegations' | 'drafts'>('pending');
-  const [submissionStatusFilter, setSubmissionStatusFilter] = useState<string>('ALL');
+  const [activeTab, setActiveTab] = useState<WorkflowApprovalTab>(initialTab || 'pending');
+
+  useEffect(() => {
+    if (initialTab) setActiveTab(initialTab);
+  }, [initialTab]);
 
   // Selected Task & Detail View
   const [selectedTask, setSelectedTask] = useState<WorkflowTask | null>(null);
@@ -246,13 +268,18 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
         return 'Policy Reopening';
       case 'COLLATERAL_REGISTRATION':
       case 'REGISTER_COLLATERAL':
+      case 'REGISTRATION':
         return 'Collateral Registration';
       case 'COLLATERAL_AMENDMENT':
       case 'AMEND_COLLATERAL':
         return 'Collateral Amendment';
       case 'COLLATERAL_LINK':
       case 'LINK_COLLATERAL':
+      case 'LINK_CREATION':
         return 'Collateral-to-Loan Link';
+      case 'LINK_UPDATE':
+        return 'Facility Link Update';
+      case 'LINK_RELEASE':
       case 'RELEASE_COLLATERAL':
       case 'COLLATERAL_RELEASE':
         return 'Collateral Release';
@@ -272,31 +299,38 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
       }
     }
 
+    const allLinksPool: Array<LoanCollateralLink | CollateralFacilityLinkDto> = [...links, ...draftLinks];
+    const allCollateralsPool: Collateral[] = [...collaterals, ...draftCollaterals];
+    const allPoliciesPool: InsurancePolicy[] = [...policies, ...draftPolicies];
+
     // Match Exception if entity is exception
-    let exception: CimsException | undefined = exceptions.find(
+    const exception: CimsException | undefined = exceptions.find(
       (e) =>
         e.id === task.entityId ||
         e.id === payload.exceptionId ||
         e.id === payload.id
     );
 
-    // Match Link if entity is link
-    let activeLink: LoanCollateralLink | undefined = links.find(
+    // Match Link if entity is link or exception belongs to a link
+    let activeLink: (LoanCollateralLink | CollateralFacilityLinkDto) | undefined = allLinksPool.find(
       (l) =>
         l.id === task.entityId ||
         l.id === payload.linkId ||
-        l.id === payload.id
+        l.id === payload.id ||
+        (exception && exception.entityType === 'LoanCollateralLink' && l.id === exception.entityId)
     );
-    if (!activeLink && payload.collateralId && payload.loanAccountId) {
-      activeLink = links.find(
+    if (!activeLink && (payload.collateralId || exception?.collateralId) && (payload.loanAccountId || exception?.facilityId)) {
+      const cid = payload.collateralId || exception?.collateralId;
+      const fid = payload.loanAccountId || exception?.facilityId;
+      activeLink = allLinksPool.find(
         (l) =>
-          l.collateralId === payload.collateralId &&
-          (l.loanAccountId === payload.loanAccountId || (l as any).facilityId === payload.loanAccountId)
+          l.collateralId === cid &&
+          (l.loanAccountId === fid || (l as any).facilityId === fid)
       );
     }
 
     // Match Collateral
-    let collateral: Collateral | undefined = collaterals.find(
+    let collateral: Collateral | undefined = allCollateralsPool.find(
       (c) =>
         c.id === task.entityId ||
         c.id === payload.collateralId ||
@@ -311,7 +345,7 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
     );
 
     // Match Policy
-    let policy: InsurancePolicy | undefined = policies.find(
+    let policy: InsurancePolicy | undefined = allPoliciesPool.find(
       (p) =>
         p.id === task.entityId ||
         p.policyNumber === task.entityId ||
@@ -323,32 +357,40 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
 
     // If collateral wasn't matched directly, check if policy points to one
     if (!collateral && policy?.collateralId) {
-      collateral = collaterals.find((c) => c.id === policy?.collateralId || c.code === policy?.collateralId);
+      collateral = allCollateralsPool.find((c) => c.id === policy?.collateralId || c.code === policy?.collateralId);
     }
     // If policy wasn't matched directly, check if collateral has one
     if (!policy && collateral) {
-      policy = policies.find((p) => p.collateralId === collateral?.id || p.collateralId === collateral?.code);
+      policy = allPoliciesPool.find((p) => p.collateralId === collateral?.id || p.collateralId === collateral?.code);
     }
 
     // Match Preceding Policy for Renewals and Replacements
     let previousPolicy: InsurancePolicy | undefined = undefined;
     if (policy?.renewedFromPolicyId) {
-      previousPolicy = policies.find((p) => p.id === policy?.renewedFromPolicyId || p.policyNumber === policy?.renewedFromPolicyId);
+      previousPolicy = allPoliciesPool.find((p) => p.id === policy?.renewedFromPolicyId || p.policyNumber === policy?.renewedFromPolicyId);
     } else if (policy?.replacesPolicyId) {
-      previousPolicy = policies.find((p) => p.id === policy?.replacesPolicyId || p.policyNumber === policy?.replacesPolicyId);
+      previousPolicy = allPoliciesPool.find((p) => p.id === policy?.replacesPolicyId || p.policyNumber === policy?.replacesPolicyId);
     } else if (payload.renewedFromPolicyId) {
-      previousPolicy = policies.find((p) => p.id === payload.renewedFromPolicyId || p.policyNumber === payload.renewedFromPolicyId);
+      previousPolicy = allPoliciesPool.find((p) => p.id === payload.renewedFromPolicyId || p.policyNumber === payload.renewedFromPolicyId);
     } else if (payload.replacesPolicyId) {
-      previousPolicy = policies.find((p) => p.id === payload.replacesPolicyId || p.policyNumber === payload.replacesPolicyId);
+      previousPolicy = allPoliciesPool.find((p) => p.id === payload.replacesPolicyId || p.policyNumber === payload.replacesPolicyId);
     }
 
-    // Match Customer
+    // Match Customer (checking borrower / link / exception / payload CIF as well)
     let customer: Customer | undefined = customers.find(
       (c) =>
         c.id === task.entityId ||
         c.cif === task.entityId ||
         c.id === payload.customerId ||
+        c.id === payload.borrowerCustomerId ||
+        (payload.customerCif && c.cif === payload.customerCif) ||
+        (payload.borrowerCif && c.cif === payload.borrowerCif) ||
         c.cif === payload.customerId ||
+        c.id === activeLink?.customerId ||
+        c.id === (activeLink as any)?.borrowerCustomerId ||
+        ((activeLink as any)?.customerCif && c.cif === (activeLink as any)?.customerCif) ||
+        c.id === exception?.customerId ||
+        (exception?.customerCif && c.cif === exception?.customerCif) ||
         c.id === collateral?.customerId ||
         c.cif === collateral?.customerId ||
         c.id === policy?.customerId ||
@@ -362,13 +404,14 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
         f.id === payload.facilityId ||
         f.id === payload.loanAccountId ||
         f.loanReference === task.entityId ||
-        f.lineCode === task.entityId
+        f.lineCode === task.entityId ||
+        (exception && (f.id === exception.facilityId || f.loanReference === (exception as any).loanReference))
       )
         return true;
       if (activeLink && (f.id === activeLink.loanAccountId || (activeLink as any).facilityId === f.id || f.lineCode === activeLink.loanAccountId))
         return true;
       if (collateral) {
-        const hasLink = links.some(
+        const hasLink = allLinksPool.some(
           (l) =>
             (l.collateralId === collateral?.id || l.collateralId === collateral?.code) &&
             (l.loanAccountId === f.id || (l as any).facilityId === f.id || l.loanAccountId === f.lineCode)
@@ -385,24 +428,33 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
     }
 
     // Match Existing Links
-    const relevantLinks = links.filter(
+    const relevantLinks = allLinksPool.filter(
       (l) =>
         (collateral && (l.collateralId === collateral.id || l.collateralId === collateral.code)) ||
         (customer && (l.customerId === customer.id || (l as any).borrowerCif === customer.cif))
     );
 
-    // Match Documents
-    const relevantDocs = documents.filter((d) => {
-      if (collateral && (d.entityId === collateral.id || d.entityId === collateral.code)) return true;
-      if (policy && (d.entityId === policy.id || d.entityId === policy.policyNumber)) return true;
-      if (customer && (d.entityId === customer.id || d.entityId === customer.cif)) return true;
-      if (activeLink && (d.entityId === activeLink.id || d.entityId === activeLink.collateralId)) return true;
-      if (exception && (d.entityId === exception.id || (exception.evidenceDocument && d.name?.includes(exception.evidenceDocument)))) return true;
-      if (payload.documentId && d.id === payload.documentId) return true;
-      if (payload.documentIds && Array.isArray(payload.documentIds) && payload.documentIds.includes(d.id)) return true;
-      if (payload.evidenceDocument && (d.name?.includes(payload.evidenceDocument) || d.type?.includes(payload.evidenceDocument))) return true;
-      return false;
+    // Match Documents (covering collateralId, entityId, link consentDocumentRef, exception docs, and deduplicated)
+    const docMap = new Map<string, OwnershipDocument>();
+    documents.forEach((d) => {
+      if (!d?.id) return;
+      const matches =
+        d.entityId === task.entityId ||
+        d.collateralId === task.entityId ||
+        (collateral && (d.entityId === collateral.id || d.entityId === collateral.code || d.collateralId === collateral.id || d.collateralId === collateral.code)) ||
+        (policy && (d.entityId === policy.id || d.entityId === policy.policyNumber)) ||
+        (customer && (d.entityId === customer.id || d.entityId === customer.cif)) ||
+        (activeLink && (d.entityId === activeLink.id || d.entityId === activeLink.collateralId || d.collateralId === activeLink.collateralId || ((activeLink as any).consentDocumentRef && d.id === (activeLink as any).consentDocumentRef))) ||
+        (exception && (d.entityId === exception.id || d.entityId === exception.entityId || (exception.collateralId && (d.collateralId === exception.collateralId || d.entityId === exception.collateralId)) || ((exception as any).policyId && d.entityId === (exception as any).policyId) || (exception.evidenceDocument && d.name?.includes(exception.evidenceDocument)))) ||
+        (payload.collateralId && (d.collateralId === payload.collateralId || d.entityId === payload.collateralId)) ||
+        (payload.policyId && d.entityId === payload.policyId) ||
+        (payload.consentDocumentRef && d.id === payload.consentDocumentRef) ||
+        (payload.documentId && d.id === payload.documentId) ||
+        (payload.documentIds && Array.isArray(payload.documentIds) && payload.documentIds.includes(d.id)) ||
+        (payload.evidenceDocument && (d.name?.includes(payload.evidenceDocument) || d.type?.includes(payload.evidenceDocument)));
+      if (matches) docMap.set(d.id, d);
     });
+    const relevantDocs = Array.from(docMap.values());
 
     // Submitting Branch
     const makerUser = allUsers.find((u) => u.userId === task.makerId || u.username === task.makerId);
@@ -697,64 +749,53 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
     return checks;
   };
 
-  // Filter Tasks based on user input
-  const filteredTasks = useMemo(() => {
-    return tasks.filter((t) => {
-      // Four-Eyes Segregation: If viewing pending approvals, exclude maker's own submissions
-      // (Maker's own submissions are tracked under "My Submissions" tab)
-      if (statusFilter === 'Pending' && isMakerSelfTask(t)) {
+  const matchesCommonFilters = (t: WorkflowTask): boolean => {
+    if (priorityFilter !== 'ALL' && t.priority !== priorityFilter) return false;
+    if (typeFilter !== 'ALL') {
+      const typeNorm = formatActionType(t.actionType).toLowerCase();
+      if (!typeNorm.includes(typeFilter.toLowerCase())) return false;
+    }
+    if (branchFilter !== 'ALL') {
+      const ctx = resolveTaskContext(t);
+      if (ctx.branchName !== branchFilter) return false;
+    }
+    if (slaFilter !== 'ALL') {
+      const wait = getWaitingTimeInfo(t.submittedAt);
+      if (slaFilter === 'OVERDUE' && !wait.isOverdue) return false;
+      if (slaFilter === 'NORMAL' && wait.isOverdue) return false;
+    }
+    if (searchQuery.trim()) {
+      const query = searchQuery.toLowerCase().trim();
+      const ctx = resolveTaskContext(t);
+      const matchId = t.id?.toLowerCase().includes(query);
+      const matchEntity = t.entityId?.toLowerCase().includes(query);
+      const matchMaker = t.makerId?.toLowerCase().includes(query);
+      const matchCustName = (ctx.customer?.name || ctx.payload?.customerName || '').toLowerCase().includes(query);
+      const matchCif = (ctx.customer?.cif || ctx.payload?.customerCif || ctx.payload?.customerId || '').toLowerCase().includes(query);
+      const matchCollatId = (ctx.collateral?.id || ctx.collateral?.code || '').toLowerCase().includes(query);
+      const matchPolicyNo = (ctx.policy?.policyNumber || '').toLowerCase().includes(query);
+      const matchAction = t.actionType?.toLowerCase().includes(query);
+      if (!matchId && !matchEntity && !matchMaker && !matchCustName && !matchCif && !matchCollatId && !matchPolicyNo && !matchAction) {
         return false;
       }
+    }
+    return true;
+  };
 
-      // Status Filter
+  // Filter Tasks based on user input (deduplicated)
+  const filteredTasks = useMemo(() => {
+    const seen = new Set<string>();
+    return tasks.filter((t) => {
+      if (!t?.id || seen.has(t.id)) return false;
+      seen.add(t.id);
+      if (statusFilter === 'Pending' && isMakerSelfTask(t)) return false;
       if (statusFilter !== 'ALL') {
         if (statusFilter === 'Pending' && t.status !== 'Pending') return false;
         if (statusFilter === 'Returned' && t.status !== 'Returned') return false;
         if (statusFilter === 'Approved' && t.status !== 'Approved') return false;
         if (statusFilter === 'Rejected' && t.status !== 'Rejected') return false;
       }
-
-      // Priority Filter
-      if (priorityFilter !== 'ALL' && t.priority !== priorityFilter) return false;
-
-      // Type Filter
-      if (typeFilter !== 'ALL') {
-        const typeNorm = formatActionType(t.actionType).toLowerCase();
-        if (!typeNorm.includes(typeFilter.toLowerCase())) return false;
-      }
-
-      // Branch Filter
-      if (branchFilter !== 'ALL') {
-        const ctx = resolveTaskContext(t);
-        if (ctx.branchName !== branchFilter) return false;
-      }
-
-      // SLA Filter
-      if (slaFilter !== 'ALL') {
-        const wait = getWaitingTimeInfo(t.submittedAt);
-        if (slaFilter === 'OVERDUE' && !wait.isOverdue) return false;
-        if (slaFilter === 'NORMAL' && wait.isOverdue) return false;
-      }
-
-      // Text Search
-      if (searchQuery.trim()) {
-        const query = searchQuery.toLowerCase().trim();
-        const ctx = resolveTaskContext(t);
-        const matchId = t.id?.toLowerCase().includes(query);
-        const matchEntity = t.entityId?.toLowerCase().includes(query);
-        const matchMaker = t.makerId?.toLowerCase().includes(query);
-        const matchCustName = ctx.customer?.name?.toLowerCase().includes(query);
-        const matchCif = ctx.customer?.cif?.toLowerCase().includes(query);
-        const matchCollatId = ctx.collateral?.id?.toLowerCase().includes(query);
-        const matchPolicyNo = ctx.policy?.policyNumber?.toLowerCase().includes(query);
-        const matchAction = t.actionType?.toLowerCase().includes(query);
-
-        if (!matchId && !matchEntity && !matchMaker && !matchCustName && !matchCif && !matchCollatId && !matchPolicyNo && !matchAction) {
-          return false;
-        }
-      }
-
-      return true;
+      return matchesCommonFilters(t);
     });
   }, [tasks, statusFilter, priorityFilter, typeFilter, branchFilter, slaFilter, searchQuery, currentUser]);
 
@@ -768,31 +809,132 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
     return Boolean(target && ((u1 && target === u1) || (u2 && target === u2)));
   };
 
-  const mySubmissions = useMemo(() => {
+  const canonicalRoleClient = (rawRole?: string | null): string => {
+    const r = String(rawRole || '').trim().toUpperCase().replace(/_USER$/, '');
+    if (['CRO', 'BRO', 'RO', 'MAKER', 'LOAN_OFFICER'].includes(r)) return 'RO';
+    if (['SRM', 'BRM', 'RM', 'CRM'].includes(r)) return 'RM';
+    if (['BRANCH_MANAGER', 'BRANCH_MGR', 'BRMGR'].includes(r)) return 'BRMGR';
+    if (['SENIOR_MANAGEMENT', 'SR_MGMT', 'SRMGMT'].includes(r)) return 'SRMGMT';
+    if (['DISTRICT_DIRECTOR', 'DIST_DIR', 'DISTDIR'].includes(r)) return 'DISTDIR';
+    if (['HO_SEGMENT', 'HO_SEGMENT_USER', 'HO_USER', 'HODEPT_USER', 'SEGMENT_USER', 'HODEPT'].includes(r)) return 'HODEPT';
+    if (['EXECUTIVE', 'EXEC_MGMT', 'MANAGEMENT', 'EXEC'].includes(r)) return 'EXEC';
+    return r;
+  };
+
+  const userParticipatedOrAssigned = (t: WorkflowTask): boolean => {
+    if (isMakerSelfTask(t)) return true;
+    if (isCurrentUserActor(t.candidateUserId)) return true;
+    if ((t.actorIds || []).some((id) => isCurrentUserActor(id))) return true;
+    if ((t.approvalHistory || []).some((h) => isCurrentUserActor(h.actorId))) return true;
+    const actorRole = canonicalRoleClient(currentUser?.role);
+    const candRole = canonicalRoleClient(t.candidateRole);
+    if ((t.status === 'Pending' || t.status === 'Pending Exception') && actorRole && candRole === actorRole) {
+      return true;
+    }
+    return mySubmissionTasks.some((m) => m.id === t.id);
+  };
+
+  const allDeduplicatedTasks = useMemo(() => {
     const merged = new Map<string, WorkflowTask>();
     [...tasks, ...mySubmissionTasks].forEach((t) => {
-      if (t?.id && String(t.status || '').trim().toLowerCase() !== 'draft') {
+      if (!t?.id || String(t.status || '').trim().toLowerCase() === 'draft') return;
+      const existing = merged.get(t.id);
+      if (!existing || ((t.approvalHistory?.length || 0) > (existing.approvalHistory?.length || 0))) {
         merged.set(t.id, t);
       }
     });
-    const list = Array.from(merged.values()).filter((t) => {
-      if (String(t.status || '').trim().toLowerCase() === 'draft') return false;
-      if (isMakerSelfTask(t)) return true;
-      if (isCurrentUserActor(t.candidateUserId)) return true;
-      if ((t.actorIds || []).some((id) => isCurrentUserActor(id))) return true;
-      if ((t.approvalHistory || []).some((h) => isCurrentUserActor(h.actorId))) return true;
-      // Active pending tasks currently routed to this checker remain tracked alongside completed ones
-      const actorRole = String(currentUser.role || '').trim().toUpperCase();
-      const candRole = String(t.candidateRole || '').trim().toUpperCase();
-      if ((t.status === 'Pending' || t.status === 'Pending Exception') && actorRole && candRole === actorRole) {
-        return true;
-      }
-      return mySubmissionTasks.some((m) => m.id === t.id);
+    return Array.from(merged.values()).sort((a, b) =>
+      String(b.submittedAt || '').localeCompare(String(a.submittedAt || ''))
+    );
+  }, [tasks, mySubmissionTasks]);
+
+  const mySubmissions = useMemo(() => {
+    return allDeduplicatedTasks.filter(
+      (t) => userParticipatedOrAssigned(t) && matchesCommonFilters(t)
+    );
+  }, [allDeduplicatedTasks, currentUser, priorityFilter, typeFilter, branchFilter, slaFilter, searchQuery]);
+
+  const assignedTasks = useMemo(() => {
+    const actorRole = canonicalRoleClient(currentUser?.role);
+    return allDeduplicatedTasks.filter((t) => {
+      if (t.status !== 'Pending' && t.status !== 'Pending Exception') return false;
+      if (isMakerSelfTask(t)) return false;
+      const directMatch = isCurrentUserActor(t.candidateUserId);
+      const roleMatch = Boolean(actorRole && canonicalRoleClient(t.candidateRole) === actorRole);
+      return (directMatch || roleMatch) && matchesCommonFilters(t);
     });
-    return list
-      .filter((t) => submissionStatusFilter === 'ALL' || String(t.status || '').toLowerCase() === submissionStatusFilter.toLowerCase())
-      .sort((a, b) => String(b.submittedAt || '').localeCompare(String(a.submittedAt || '')));
-  }, [tasks, mySubmissionTasks, currentUser, submissionStatusFilter]);
+  }, [allDeduplicatedTasks, currentUser, priorityFilter, typeFilter, branchFilter, slaFilter, searchQuery]);
+
+  const approvedTasks = useMemo(() => {
+    return allDeduplicatedTasks.filter(
+      (t) => t.status === 'Approved' && userParticipatedOrAssigned(t) && matchesCommonFilters(t)
+    );
+  }, [allDeduplicatedTasks, currentUser, priorityFilter, typeFilter, branchFilter, slaFilter, searchQuery]);
+
+  const returnedTasks = useMemo(() => {
+    return allDeduplicatedTasks.filter(
+      (t) => t.status === 'Returned' && userParticipatedOrAssigned(t) && matchesCommonFilters(t)
+    );
+  }, [allDeduplicatedTasks, currentUser, priorityFilter, typeFilter, branchFilter, slaFilter, searchQuery]);
+
+  const rejectedTasks = useMemo(() => {
+    return allDeduplicatedTasks.filter(
+      (t) => t.status === 'Rejected' && userParticipatedOrAssigned(t) && matchesCommonFilters(t)
+    );
+  }, [allDeduplicatedTasks, currentUser, priorityFilter, typeFilter, branchFilter, slaFilter, searchQuery]);
+
+  const exceptionTasks = useMemo(() => {
+    const actorRole = canonicalRoleClient(currentUser?.role);
+    const isHoUser = ['EXEC', 'SYSADMIN', 'HODEPT', 'RISK', 'COMPLIANCE', 'AUDITOR'].includes(actorRole);
+    const isDistrictUser = ['DISTDIR', 'SRMGMT'].includes(actorRole);
+    return allDeduplicatedTasks.filter((t) => {
+      const isExc =
+        t.workflowKind === 'EXCEPTION' ||
+        t.entityType === 'CimsException' ||
+        t.entityType === 'Exception' ||
+        t.actionType === 'APPROVE_EXCEPTION';
+      if (!isExc) return false;
+      const participated =
+        isMakerSelfTask(t) ||
+        isCurrentUserActor(t.candidateUserId) ||
+        (t.actorIds || []).some((id) => isCurrentUserActor(id)) ||
+        (t.approvalHistory || []).some((h) => isCurrentUserActor(h.actorId)) ||
+        Boolean(actorRole && canonicalRoleClient(t.candidateRole) === actorRole);
+      if (!participated && !isHoUser) return false;
+      if (!isHoUser && !isMakerSelfTask(t) && !isCurrentUserActor(t.candidateUserId)) {
+        if (isDistrictUser && currentUser?.district && t.originDistrict && t.originDistrict.toLowerCase() !== currentUser.district.toLowerCase()) {
+          return false;
+        }
+        if (!isDistrictUser && currentUser?.branch && t.originBranch && t.originBranch.toLowerCase() !== currentUser.branch.toLowerCase()) {
+          return false;
+        }
+      }
+      return matchesCommonFilters(t);
+    });
+  }, [allDeduplicatedTasks, currentUser, priorityFilter, typeFilter, branchFilter, slaFilter, searchQuery]);
+
+  const canEditReturnedTask = (t: WorkflowTask): boolean => {
+    if (t.status !== 'Returned' || !isMakerSelfTask(t)) return false;
+    const ctx = resolveTaskContext(t);
+    return Boolean(
+      (ctx.activeLink && onEditLinkDraft) ||
+      (ctx.policy && onEditPolicyDraft) ||
+      (ctx.collateral && onEditCollateralDraft)
+    );
+  };
+
+  const handleOpenReturnedTaskForEdit = (t: WorkflowTask) => {
+    const ctx = resolveTaskContext(t);
+    setShowDetailScreen(false);
+    setSelectedTask(null);
+    if (ctx.activeLink && onEditLinkDraft) {
+      onEditLinkDraft(ctx.activeLink as CollateralFacilityLinkDto);
+    } else if (ctx.policy && onEditPolicyDraft) {
+      onEditPolicyDraft(ctx.policy);
+    } else if (ctx.collateral && onEditCollateralDraft) {
+      onEditCollateralDraft(ctx.collateral);
+    }
+  };
 
   // Saved Collateral & Insurance Drafts (persisted in DB without triggering approval workflow)
   const myDrafts = useMemo(() => {
@@ -844,17 +986,57 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
         };
       });
 
-    return [...colItems, ...polItems].sort((a, b) =>
+    const linkMap = new Map<string, CollateralFacilityLinkDto>();
+    draftLinks.forEach((l) => {
+      if (l?.id && String(l.status || l.relationshipStatus || '').trim().toLowerCase() === 'draft') {
+        linkMap.set(l.id, l);
+      }
+    });
+    links.forEach((l) => {
+      if (l?.id && String(l.status || l.relationshipStatus || '').trim().toLowerCase() === 'draft' && !linkMap.has(l.id)) {
+        const linkedCol = collaterals.find((c) => c.id === l.collateralId || c.code === l.collateralId);
+        const linkedFac = facilities.find((f) => f.id === l.loanAccountId || f.id === l.facilityId);
+        linkMap.set(l.id, {
+          ...(l as any),
+          collateralCode: l.collateralCode || linkedCol?.code,
+          collateralDescription: linkedCol?.description,
+          loanReference: linkedFac?.loanReference,
+          branch: linkedFac?.branch || linkedCol?.branch || '',
+          businessSegment: linkedFac?.segment || linkedCol?.owningSegment || '',
+          relationshipStatus: l.relationshipStatus || l.status || 'Draft',
+          status: l.status || l.relationshipStatus || 'Draft',
+        });
+      }
+    });
+
+    const linkItems = Array.from(linkMap.values())
+      .filter((l) => !l.makerId || isCurrentUserActor(l.makerId) || draftLinks.some((d) => d.id === l.id))
+      .map((l) => {
+        const linkedCol = collaterals.find((c) => c.id === l.collateralId || c.code === l.collateralId);
+        const linkedFac = facilities.find((f) => f.id === l.loanAccountId || f.id === l.facilityId);
+        const colLabel = l.collateralCode || linkedCol?.code || l.collateralId;
+        const facLabel = l.loanReference || linkedFac?.loanReference || l.loanAccountId;
+        return {
+          kind: 'link' as const,
+          id: l.id,
+          reference: l.id,
+          typeLabel: 'Facility Link',
+          summary: `${colLabel || 'Collateral'} -> ${facLabel || 'Facility'}`,
+          customerId: l.customerId || linkedFac?.customerId || linkedCol?.customerId || '',
+          amount: Number(l.allocatedAmount || 0),
+          branch: l.branch || linkedFac?.branch || linkedCol?.branch || '',
+          segment: l.businessSegment || linkedFac?.segment || linkedCol?.owningSegment || '',
+          lastSaved: l.makerDtStamp || '',
+          raw: l,
+        };
+      });
+
+    return [...colItems, ...polItems, ...linkItems].sort((a, b) =>
       String(b.lastSaved || '').localeCompare(String(a.lastSaved || ''))
     );
-  }, [collaterals, policies, draftCollaterals, draftPolicies, currentUser]);
+  }, [collaterals, policies, links, facilities, draftCollaterals, draftPolicies, draftLinks, currentUser]);
 
 
-
-  // Segregation of Duties Check for currently selected task
-  const isSelectedTaskMakerSelf = useMemo(() => {
-    return isMakerSelfTask(selectedTask);
-  }, [selectedTask, currentUser]);
 
   // Context for Selected Task
   const selectedContext = useMemo(() => {
@@ -862,17 +1044,10 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
     return resolveTaskContext(selectedTask);
   }, [selectedTask, collaterals, customers, facilities, policies, documents, links, branches, allUsers, exceptions]);
 
-  const canonicalRoleClient = (rawRole?: string | null): string => {
-    const r = String(rawRole || '').trim().toUpperCase().replace(/_USER$/, '');
-    if (['CRO', 'BRO', 'RO', 'MAKER', 'LOAN_OFFICER'].includes(r)) return 'RO';
-    if (['SRM', 'BRM', 'RM', 'CRM'].includes(r)) return 'RM';
-    if (['BRANCH_MANAGER', 'BRANCH_MGR', 'BRMGR'].includes(r)) return 'BRMGR';
-    if (['SENIOR_MANAGEMENT', 'SR_MGMT', 'SRMGMT'].includes(r)) return 'SRMGMT';
-    if (['DISTRICT_DIRECTOR', 'DIST_DIR', 'DISTDIR'].includes(r)) return 'DISTDIR';
-    if (['HO_SEGMENT', 'HO_SEGMENT_USER', 'HO_USER', 'HODEPT_USER', 'SEGMENT_USER', 'HODEPT'].includes(r)) return 'HODEPT';
-    if (['EXECUTIVE', 'EXEC_MGMT', 'MANAGEMENT', 'EXEC'].includes(r)) return 'EXEC';
-    return r;
-  };
+  // Segregation of Duties Check for currently selected task
+  const isSelectedTaskMakerSelf = useMemo(() => {
+    return isMakerSelfTask(selectedTask);
+  }, [selectedTask, currentUser]);
 
   const isSelectedTaskWrongStageRole = Boolean(
     selectedTask &&
@@ -889,8 +1064,8 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
   // Execution Handlers
   const handleInitiateDecision = (action: 'Approve' | 'Reject' | 'Return') => {
     setDecisionError(null);
-    if ((action === 'Reject' || action === 'Return') && !checkerRemarks.trim()) {
-      setDecisionError(`Mandatory checker comments / justification required to ${action.toLowerCase()} this transaction.`);
+    if (!checkerRemarks.trim()) {
+      setDecisionError(`Decision comment is required before clicking ${action}. Please enter your remarks above.`);
       return;
     }
     setConfirmationAction(action);
@@ -906,7 +1081,7 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
       const newStatus = targetAction === 'Approve' ? 'Approved' : targetAction === 'Reject' ? 'Rejected' : 'Returned';
 
       if (targetAction === 'Approve') {
-        await onApproveTask(targetTaskId, checkerRemarks.trim() || 'Approved by Checker');
+        await onApproveTask(targetTaskId, checkerRemarks.trim());
         setPersistedOutcome({
           type: 'success',
           message: `Request ${targetTaskId} successfully APPROVED and recorded in immutable dual-control audit ledger.`,
@@ -982,15 +1157,31 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
     }
   };
 
-  const handleDocumentDownload = (doc: OwnershipDocument) => {
+  const handleDocumentDownload = async (doc: OwnershipDocument) => {
     const rawData = (doc as any).fileDetails?.base64 || doc.fileContent || doc.fileUrl;
-    if (rawData) {
+    if (rawData && (rawData.startsWith('data:') || rawData.startsWith('blob:'))) {
       const a = document.createElement('a');
       a.href = rawData;
-      a.download = doc.name || 'document.pdf';
+      a.download = doc.fileName || doc.name || 'document.pdf';
       a.click();
-    } else {
-      alert(`Download requested for document: ${doc.name}`);
+      return;
+    }
+    try {
+      const res = await authenticatedFetch(`/api/documents/${encodeURIComponent(doc.id)}/download`);
+      if (!res.ok) {
+        throw new Error(`Unable to download document (${res.status})`);
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = doc.fileName || doc.name || 'document.pdf';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (err: any) {
+      alert(err?.message || `Download failed for document: ${doc.fileName || doc.name}`);
     }
   };
 
@@ -1063,47 +1254,97 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
 
 
       {/* Tabs Row */}
-      <div className="flex border-b border-slate-200 bg-white px-5 pt-3 rounded-t-xl justify-between items-center shadow-sm">
-        <div className="flex gap-2">
+      <div className="flex border-b border-slate-200 bg-white px-5 pt-3 rounded-t-xl justify-between items-center shadow-sm overflow-x-auto">
+        <div className="flex gap-1 whitespace-nowrap">
           <button
             onClick={() => setActiveTab('pending')}
-            className={`pb-3 px-4 text-xs font-bold border-b-2 flex items-center gap-2 transition-colors ${activeTab === 'pending'
-              ? 'border-[#D48806] text-[#00205B] font-bold'
+            className={`pb-3 px-3.5 text-xs font-bold border-b-2 flex items-center gap-1.5 transition-colors ${activeTab === 'pending'
+              ? 'border-[#D48806] text-[#00205B]'
               : 'border-transparent text-slate-500 hover:text-slate-800'
               }`}
           >
-            <Clock className="w-4 h-4" />
+            <Clock className="w-3.5 h-3.5" />
             Approval Work Queue ({filteredTasks.length})
           </button>
           <button
             onClick={() => setActiveTab('my-submissions')}
-            className={`pb-3 px-4 text-xs font-bold border-b-2 flex items-center gap-2 transition-colors ${activeTab === 'my-submissions'
-              ? 'border-[#D48806] text-[#00205B] font-bold'
+            className={`pb-3 px-3.5 text-xs font-bold border-b-2 flex items-center gap-1.5 transition-colors ${activeTab === 'my-submissions'
+              ? 'border-[#D48806] text-[#00205B]'
               : 'border-transparent text-slate-500 hover:text-slate-800'
               }`}
           >
-            <FileText className="w-4 h-4" />
+            <FileText className="w-3.5 h-3.5" />
             My Submissions ({mySubmissions.length})
           </button>
           <button
             onClick={() => setActiveTab('delegations')}
-            className={`pb-3 px-4 text-xs font-bold border-b-2 flex items-center gap-2 transition-colors ${activeTab === 'delegations'
-              ? 'border-[#D48806] text-[#00205B] font-bold'
+            className={`pb-3 px-3.5 text-xs font-bold border-b-2 flex items-center gap-1.5 transition-colors ${activeTab === 'delegations'
+              ? 'border-[#D48806] text-[#00205B]'
               : 'border-transparent text-slate-500 hover:text-slate-800'
               }`}
           >
-            <UserCheck className="w-4 h-4" />
+            <UserCheck className="w-3.5 h-3.5" />
             Delegated Powers ({delegations.length})
           </button>
           <button
             onClick={() => setActiveTab('drafts')}
-            className={`pb-3 px-4 text-xs font-bold border-b-2 flex items-center gap-2 transition-colors ${activeTab === 'drafts'
-              ? 'border-[#D48806] text-[#00205B] font-bold'
+            className={`pb-3 px-3.5 text-xs font-bold border-b-2 flex items-center gap-1.5 transition-colors ${activeTab === 'drafts'
+              ? 'border-[#D48806] text-[#00205B]'
               : 'border-transparent text-slate-500 hover:text-slate-800'
               }`}
           >
-            <Edit className="w-4 h-4" />
+            <Edit className="w-3.5 h-3.5" />
             Drafts ({myDrafts.length})
+          </button>
+          <button
+            onClick={() => setActiveTab('assigned')}
+            className={`pb-3 px-3.5 text-xs font-bold border-b-2 flex items-center gap-1.5 transition-colors ${activeTab === 'assigned'
+              ? 'border-[#D48806] text-[#00205B]'
+              : 'border-transparent text-slate-500 hover:text-slate-800'
+              }`}
+          >
+            <CheckSquare className="w-3.5 h-3.5" />
+            Assigned to You ({assignedTasks.length})
+          </button>
+          <button
+            onClick={() => setActiveTab('approved')}
+            className={`pb-3 px-3.5 text-xs font-bold border-b-2 flex items-center gap-1.5 transition-colors ${activeTab === 'approved'
+              ? 'border-[#D48806] text-[#00205B]'
+              : 'border-transparent text-slate-500 hover:text-slate-800'
+              }`}
+          >
+            <CheckCircle className="w-3.5 h-3.5" />
+            Approved ({approvedTasks.length})
+          </button>
+          <button
+            onClick={() => setActiveTab('returned')}
+            className={`pb-3 px-3.5 text-xs font-bold border-b-2 flex items-center gap-1.5 transition-colors ${activeTab === 'returned'
+              ? 'border-[#D48806] text-[#00205B]'
+              : 'border-transparent text-slate-500 hover:text-slate-800'
+              }`}
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            Returned ({returnedTasks.length})
+          </button>
+          <button
+            onClick={() => setActiveTab('rejected')}
+            className={`pb-3 px-3.5 text-xs font-bold border-b-2 flex items-center gap-1.5 transition-colors ${activeTab === 'rejected'
+              ? 'border-[#D48806] text-[#00205B]'
+              : 'border-transparent text-slate-500 hover:text-slate-800'
+              }`}
+          >
+            <XCircle className="w-3.5 h-3.5" />
+            Rejected ({rejectedTasks.length})
+          </button>
+          <button
+            onClick={() => setActiveTab('exceptions')}
+            className={`pb-3 px-3.5 text-xs font-bold border-b-2 flex items-center gap-1.5 transition-colors ${activeTab === 'exceptions'
+              ? 'border-[#D48806] text-[#00205B]'
+              : 'border-transparent text-slate-500 hover:text-slate-800'
+              }`}
+          >
+            <AlertTriangle className="w-3.5 h-3.5" />
+            Exceptions ({exceptionTasks.length})
           </button>
         </div>
 
@@ -1346,10 +1587,10 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
                           </td>
                           <td className="p-3">
                             <div className="font-semibold text-[#00205B]">
-                              {ctx.customer?.name || ctx.payload?.customerName || 'N/A'}
+                              {ctx.customer?.name || ctx.payload?.customerName || ctx.payload?.borrowerName || (ctx.activeLink as any)?.customerName || (ctx.activeLink as any)?.borrowerName || (ctx.exception as any)?.customerName || 'N/A'}
                             </div>
                             <div className="text-[10px] text-slate-500 font-mono">
-                              CIF: {ctx.customer?.cif || ctx.payload?.customerId || '000000'}
+                              CIF: {ctx.customer?.cif || ctx.payload?.customerCif || ctx.payload?.borrowerCif || (ctx.activeLink as any)?.customerCif || (ctx.activeLink as any)?.borrowerCif || ctx.exception?.customerCif || ctx.payload?.customerId || ctx.activeLink?.customerId || '000000'}
                             </div>
                           </td>
                           <td className="p-3">
@@ -1460,21 +1701,6 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
                 Persistent tracking for Makers and involved Checkers across pending, in-review, approved, rejected, and returned stages.
               </p>
             </div>
-            <div className="flex items-center gap-2 text-xs">
-              <span className="text-slate-500 font-semibold">Status:</span>
-              <select
-                value={submissionStatusFilter}
-                onChange={(e) => setSubmissionStatusFilter(e.target.value)}
-                className="px-2.5 py-1 border border-slate-300 rounded-md bg-white text-slate-700 font-medium"
-              >
-                <option value="ALL">All Statuses</option>
-                <option value="Pending">Pending</option>
-                <option value="Pending Exception">Pending Exception</option>
-                <option value="Approved">Approved</option>
-                <option value="Rejected">Rejected</option>
-                <option value="Returned">Returned</option>
-              </select>
-            </div>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
@@ -1506,8 +1732,26 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
                   mySubmissions.map((t) => {
                     const submittedByMe = isMakerSelfTask(t);
                     const ctx = resolveTaskContext(t);
-                    const customerName = ctx.customer?.name || ctx.payload?.customerName || '—';
-                    const customerCif = ctx.customer?.cif || ctx.customer?.id || ctx.payload?.customerId || ctx.collateral?.customerId || '';
+                    const customerName =
+                      ctx.customer?.name ||
+                      ctx.payload?.customerName ||
+                      ctx.payload?.borrowerName ||
+                      (ctx.activeLink as any)?.customerName ||
+                      (ctx.activeLink as any)?.borrowerName ||
+                      (ctx.exception as any)?.customerName ||
+                      '—';
+                    const customerCif =
+                      ctx.customer?.cif ||
+                      ctx.payload?.customerCif ||
+                      ctx.payload?.borrowerCif ||
+                      (ctx.activeLink as any)?.customerCif ||
+                      (ctx.activeLink as any)?.borrowerCif ||
+                      ctx.exception?.customerCif ||
+                      ctx.customer?.id ||
+                      ctx.payload?.customerId ||
+                      ctx.activeLink?.customerId ||
+                      ctx.collateral?.customerId ||
+                      '';
                     const propertyType = ctx.collateral?.type
                       || ctx.collateral?.category
                       || ctx.payload?.collateralType
@@ -1518,6 +1762,9 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
                       || ctx.payload?.description
                       || ctx.exception?.description
                       || '';
+                    const latestHistoryComment = t.approvalHistory && t.approvalHistory.length > 0
+                      ? t.approvalHistory[t.approvalHistory.length - 1]?.comments
+                      : undefined;
                     return (
                       <tr
                         key={t.id}
@@ -1578,8 +1825,8 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
                             }
                           />
                         </td>
-                        <td className="p-3 text-slate-500 max-w-[220px] truncate" title={t.remarks || ''}>
-                          {t.remarks || '—'}
+                        <td className="p-3 text-slate-500 max-w-[220px] truncate" title={latestHistoryComment || t.remarks || ''}>
+                          {latestHistoryComment || t.remarks || '—'}
                         </td>
                         <td className="p-3 text-slate-500">
                           {t.submittedAt?.replace('T', ' ').substring(0, 16)}
@@ -1597,6 +1844,15 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
                           >
                             View History
                           </button>
+                          {canEditReturnedTask(t) && (
+                            <button
+                              onClick={() => handleOpenReturnedTaskForEdit(t)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 bg-[#00205B] text-white rounded text-xs font-semibold hover:bg-[#0E284E]"
+                            >
+                              <Edit className="w-3 h-3" />
+                              Edit Request
+                            </button>
+                          )}
                           {t.status === 'Returned' && submittedByMe && (
                             <button
                               onClick={async () => {
@@ -1720,7 +1976,13 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
                       <tr key={`${item.kind}-${item.id}`} className="hover:bg-slate-50">
                         <td className="p-3 font-mono font-bold text-[#00205B]">{item.reference}</td>
                         <td className="p-3">
-                          <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${item.kind === 'collateral' ? 'bg-blue-100 text-blue-800' : 'bg-emerald-100 text-emerald-800'}`}>
+                          <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                            item.kind === 'collateral'
+                              ? 'bg-blue-100 text-blue-800'
+                              : item.kind === 'link'
+                                ? 'bg-amber-100 text-amber-800'
+                                : 'bg-emerald-100 text-emerald-800'
+                          }`}>
                             {item.typeLabel}
                           </span>
                         </td>
@@ -1751,6 +2013,8 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
                                 onEditCollateralDraft(item.raw as Collateral);
                               } else if (item.kind === 'policy' && onEditPolicyDraft) {
                                 onEditPolicyDraft(item.raw as InsurancePolicy);
+                              } else if (item.kind === 'link' && onEditLinkDraft) {
+                                onEditLinkDraft(item.raw as CollateralFacilityLinkDto);
                               }
                             }}
                             className="inline-flex items-center gap-1 px-3 py-1 bg-[#00205B] text-white rounded font-semibold hover:bg-[#0E284E] text-xs cursor-pointer"
@@ -1768,6 +2032,207 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
           </div>
         </div>
       )}
+
+      {/* Assigned to You, Approved, Returned, Rejected, and Exceptions Tabs */}
+      {(activeTab === 'assigned' || activeTab === 'approved' || activeTab === 'returned' || activeTab === 'rejected' || activeTab === 'exceptions') && (() => {
+        const tabMeta: Record<'assigned' | 'approved' | 'returned' | 'rejected' | 'exceptions', { title: string; subtitle: string; rows: WorkflowTask[]; empty: string }> = {
+          assigned: {
+            title: 'Assigned to You',
+            subtitle: 'Requests currently awaiting your review and authorization decision.',
+            rows: assignedTasks,
+            empty: 'No requests are currently awaiting your approval action.',
+          },
+          approved: {
+            title: 'Approved Requests',
+            subtitle: 'Approved transactions where you participated as Maker or Checker.',
+            rows: approvedTasks,
+            empty: 'No approved requests found.',
+          },
+          returned: {
+            title: 'Returned for Correction',
+            subtitle: 'Requests returned by Checkers for maker correction and resubmission.',
+            rows: returnedTasks,
+            empty: 'No returned requests found.',
+          },
+          rejected: {
+            title: 'Rejected Requests',
+            subtitle: 'Requests formally rejected during dual-control review (excludes returned items).',
+            rows: rejectedTasks,
+            empty: 'No rejected requests found.',
+          },
+          exceptions: {
+            title: 'Exceptions & Policy Waivers',
+            subtitle: 'Exception requests within your organizational scope and workflow authorization.',
+            rows: exceptionTasks,
+            empty: 'No exception requests found within your scope.',
+          },
+        };
+        const currentMeta = tabMeta[activeTab];
+        return (
+          <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-4 space-y-4">
+            <div>
+              <h2 className="text-sm font-bold text-[#00205B]">{currentMeta.title}</h2>
+              <p className="text-xs text-slate-500">{currentMeta.subtitle}</p>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-[#EFF5FB] text-[#00205B] font-bold border-b border-slate-200">
+                  <tr>
+                    <th className="p-3">Task ID</th>
+                    <th className="p-3">Request Type</th>
+                    <th className="p-3">Entity</th>
+                    <th className="p-3">Customer Name / CIF</th>
+                    <th className="p-3">Collateral / Details</th>
+                    <th className="p-3">My Role</th>
+                    <th className="p-3">Stage &amp; Approver</th>
+                    <th className="p-3">Origin Branch / District</th>
+                    <th className="p-3">Status</th>
+                    <th className="p-3">Latest Comment</th>
+                    <th className="p-3">Submitted At</th>
+                    <th className="p-3 text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200">
+                  {currentMeta.rows.length === 0 ? (
+                    <tr>
+                      <td colSpan={12} className="p-6 text-center text-slate-400">
+                        {currentMeta.empty}
+                      </td>
+                    </tr>
+                  ) : (
+                    currentMeta.rows.map((t) => {
+                      const submittedByMe = isMakerSelfTask(t);
+                      const ctx = resolveTaskContext(t);
+                      const customerName =
+                        ctx.customer?.name ||
+                        ctx.payload?.customerName ||
+                        ctx.payload?.borrowerName ||
+                        (ctx.activeLink as any)?.customerName ||
+                        (ctx.activeLink as any)?.borrowerName ||
+                        (ctx.exception as any)?.customerName ||
+                        '—';
+                      const customerCif =
+                        ctx.customer?.cif ||
+                        ctx.payload?.customerCif ||
+                        ctx.payload?.borrowerCif ||
+                        (ctx.activeLink as any)?.customerCif ||
+                        (ctx.activeLink as any)?.borrowerCif ||
+                        ctx.exception?.customerCif ||
+                        ctx.customer?.id ||
+                        ctx.payload?.customerId ||
+                        ctx.activeLink?.customerId ||
+                        ctx.collateral?.customerId ||
+                        '';
+                      const desc =
+                        ctx.collateral?.description ||
+                        ctx.payload?.collateralDescription ||
+                        ctx.payload?.description ||
+                        ctx.exception?.description ||
+                        (ctx.taskFacilities[0] ? `${ctx.taskFacilities[0].loanReference || ctx.taskFacilities[0].id}` : '') ||
+                        '—';
+                      const latestComment =
+                        t.approvalHistory && t.approvalHistory.length > 0
+                          ? t.approvalHistory[t.approvalHistory.length - 1]?.comments
+                          : t.remarks;
+                      return (
+                        <tr
+                          key={t.id}
+                          onClick={() => {
+                            setSelectedTask(t);
+                            setCheckerRemarks('');
+                            setDecisionError(null);
+                            setPersistedOutcome(null);
+                            setShowDetailScreen(true);
+                          }}
+                          className="hover:bg-slate-50 cursor-pointer"
+                        >
+                          <td className="p-3 font-mono font-bold text-[#00205B]">{t.id}</td>
+                          <td className="p-3 font-semibold">{formatActionType(t.actionType)}</td>
+                          <td className="p-3 font-mono text-slate-600">
+                            {t.entityType}: {ctx.collateral?.code || ctx.policy?.policyNumber || t.entityId}
+                          </td>
+                          <td className="p-3">
+                            <div className="font-semibold text-[#00205B]">{customerName}</div>
+                            {customerCif && <div className="text-[10px] text-slate-500 font-mono">CIF: {customerCif}</div>}
+                          </td>
+                          <td className="p-3 text-slate-600 max-w-[220px] truncate" title={desc}>
+                            {desc}
+                          </td>
+                          <td className="p-3">
+                            <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${submittedByMe ? 'bg-blue-100 text-blue-800' : 'bg-purple-100 text-purple-800'}`}>
+                              {submittedByMe ? 'Maker' : 'Checker'}
+                            </span>
+                          </td>
+                          <td className="p-3">
+                            <div className="font-bold text-[#00205B]">{t.currentStep || `Stage ${t.currentStageOrder || 1} of ${t.totalStages || 1}`}</div>
+                            <div className="text-[10px] text-slate-600 font-mono">{t.candidateRole}</div>
+                          </td>
+                          <td className="p-3 text-slate-600">
+                            <div>{t.originBranch || '—'}</div>
+                            {t.originDistrict && <div className="text-[10px] text-slate-500">{t.originDistrict}</div>}
+                          </td>
+                          <td className="p-3">
+                            <StatusChip
+                              label={t.status === 'Returned' ? 'Returned (Editable)' : t.status}
+                              variant={
+                                t.status === 'Approved'
+                                  ? 'success'
+                                  : t.status === 'Rejected'
+                                    ? 'danger'
+                                    : t.status === 'Returned'
+                                      ? 'warning'
+                                      : 'neutral'
+                              }
+                            />
+                          </td>
+                          <td className="p-3 text-slate-600 max-w-[220px] truncate" title={latestComment || ''}>
+                            {latestComment || '—'}
+                          </td>
+                          <td className="p-3 text-slate-500">{t.submittedAt?.replace('T', ' ').substring(0, 16)}</td>
+                          <td className="p-3 text-right space-x-2 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                            <button
+                              onClick={() => {
+                                setSelectedTask(t);
+                                setCheckerRemarks('');
+                                setDecisionError(null);
+                                setPersistedOutcome(null);
+                                setShowDetailScreen(true);
+                              }}
+                              className="text-[#00205B] hover:underline font-semibold"
+                            >
+                              {activeTab === 'assigned' ? 'Inspect & Act' : 'Inspect'}
+                            </button>
+                            {canEditReturnedTask(t) && (
+                              <button
+                                onClick={() => handleOpenReturnedTaskForEdit(t)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 bg-[#00205B] text-white rounded text-xs font-semibold hover:bg-[#0E284E]"
+                              >
+                                <Edit className="w-3 h-3" />
+                                Edit Request
+                              </button>
+                            )}
+                            {t.status === 'Returned' && submittedByMe && (
+                              <button
+                                onClick={async () => {
+                                  await onResubmitTask(t.id);
+                                  if (onReload) await onReload();
+                                }}
+                                className="btn-primary py-1 px-2.5 text-xs bg-amber-600 hover:bg-amber-700"
+                              >
+                                Resubmit
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* ============================================================== */}
       {/* APPROVAL DETAIL SCREEN (§Requirement 1, 3, 4, 5, 6)           */}
@@ -1801,9 +2266,9 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
                     <span>
                       Customer:{' '}
                       <strong className="text-white">
-                        {selectedContext.customer?.name || selectedContext.payload?.customerName || 'N/A'}
+                        {selectedContext.customer?.name || selectedContext.payload?.customerName || selectedContext.payload?.borrowerName || (selectedContext.activeLink as any)?.customerName || 'N/A'}
                       </strong>{' '}
-                      (CIF: {selectedContext.customer?.cif || selectedContext.payload?.customerId || 'N/A'})
+                      (CIF: {selectedContext.customer?.cif || selectedContext.payload?.customerCif || selectedContext.payload?.borrowerCif || (selectedContext.activeLink as any)?.customerCif || selectedContext.payload?.customerId || 'N/A'})
                     </span>
                     <span>
                       Branch: <strong className="text-white">{selectedContext.branchName}</strong>
@@ -2698,27 +3163,38 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
                             <FileText className="w-4 h-4" />
                           </div>
                           <div>
-                            <div className="font-bold text-slate-800 text-xs">{doc.name}</div>
-                            <div className="text-[10px] text-slate-500 flex items-center gap-2 mt-0.5">
+                            <div className="font-bold text-slate-800 text-xs">{doc.fileName || doc.name}</div>
+                            <div className="text-[10px] text-slate-500 flex items-center gap-2 mt-0.5 flex-wrap">
                               <span>Type: {doc.type}</span>
                               {doc.expiryDate && <span>Expires: {doc.expiryDate}</span>}
                               <span
                                 className={`font-semibold ${doc.verificationStatus === 'Verified' ? 'text-emerald-700' : 'text-amber-700'
                                   }`}
                               >
-                                {doc.verificationStatus || 'Pending Verification'}
+                                {doc.verificationStatus || doc.status || 'Attached'}
                               </span>
                             </div>
                           </div>
                         </div>
 
-                        <button
-                          onClick={() => setPreviewDoc(doc)}
-                          className="btn-secondary py-1 px-2.5 text-xs flex items-center gap-1 border-blue-200 text-blue-800 hover:bg-blue-50"
-                        >
-                          <Eye className="w-3.5 h-3.5" />
-                          <span>Preview</span>
-                        </button>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => setPreviewDoc(doc)}
+                            className="btn-secondary py-1 px-2.5 text-xs flex items-center gap-1 border-blue-200 text-blue-800 hover:bg-blue-50"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                            <span>Preview</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDocumentDownload(doc)}
+                            className="btn-secondary py-1 px-2.5 text-xs flex items-center gap-1 border-slate-200 text-slate-700 hover:bg-slate-100"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            <span>Download</span>
+                          </button>
+                        </div>
                       </div>
                     ))}
                   </div>
@@ -2729,64 +3205,94 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
               <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-3">
                 <div className="flex items-center gap-2 text-sm font-bold text-[#00205B] border-b border-slate-100 pb-2">
                   <History className="w-4 h-4 text-purple-700" />
-                  <span>Dual-Control Audit Trail & Prior Decision Timeline</span>
+                  <span>Workflow Comment History &amp; Dual-Control Audit Trail (Chronological)</span>
                 </div>
 
-                {historyLoading ? (
-                  <div className="p-4 text-center text-slate-400">Loading audit history...</div>
-                ) : taskHistory.length === 0 ? (
-                  <div className="p-3 bg-slate-50 rounded-lg text-slate-500 text-xs">
-                    Initial maker submission. No prior checker rejections or returns recorded for this task.
-                  </div>
-                ) : (
-                  <div className="space-y-2.5">
-                    {taskHistory.map((hist) => (
-                      <div
-                        key={hist.id}
-                        className="p-3 bg-slate-50 border border-slate-200 rounded-xl flex items-start justify-between gap-3 text-xs"
-                      >
-                        <div className="flex items-start gap-2.5">
-                          <div
-                            className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 mt-0.5 ${hist.decision === 'Approved'
-                              ? 'bg-emerald-100 text-emerald-700'
-                              : hist.decision === 'Returned'
-                                ? 'bg-amber-100 text-amber-700'
-                                : 'bg-rose-100 text-rose-700'
-                              }`}
-                          >
-                            {hist.decision === 'Approved' ? (
-                              <CheckCircle className="w-3.5 h-3.5" />
-                            ) : hist.decision === 'Returned' ? (
-                              <RotateCcw className="w-3.5 h-3.5" />
-                            ) : (
-                              <XCircle className="w-3.5 h-3.5" />
-                            )}
-                          </div>
-                          <div>
-                            <div className="font-semibold text-slate-800">
-                              {hist.decision} by <strong className="text-[#00205B]">{hist.actorId}</strong>{' '}
-                              ({hist.actorRole})
-                            </div>
-                            <div className="text-slate-600 mt-1 italic bg-white p-2 rounded border border-slate-100">
-                              "{hist.comments || 'No comment recorded.'}"
-                            </div>
-                          </div>
-                        </div>
-                        <div className="text-[10px] text-slate-400 font-mono shrink-0">
-                          {hist.decidedAt?.replace('T', ' ').substring(0, 16)}
-                        </div>
+                {(() => {
+                  const combinedHistoryMap = new Map<string, ApprovalHistory>();
+                  [...(selectedTask.approvalHistory || []), ...taskHistory].forEach((h) => {
+                    if (h?.id) combinedHistoryMap.set(h.id, h);
+                  });
+                  const orderedHistory = Array.from(combinedHistoryMap.values()).sort((a, b) =>
+                    String(a.decidedAt || '').localeCompare(String(b.decidedAt || ''))
+                  );
+                  if (historyLoading && orderedHistory.length === 0) {
+                    return <div className="p-4 text-center text-slate-400">Loading audit history...</div>;
+                  }
+                  if (orderedHistory.length === 0) {
+                    return (
+                      <div className="p-3 bg-slate-50 rounded-lg text-slate-500 text-xs">
+                        {selectedTask.remarks
+                          ? `Maker comment (${selectedTask.makerId}): "${selectedTask.remarks}"`
+                          : 'Initial maker submission. No prior checker rejections or returns recorded for this task.'}
                       </div>
-                    ))}
-                  </div>
-                )}
+                    );
+                  }
+                  return (
+                    <div className="space-y-2.5">
+                      {orderedHistory.map((hist, idx) => (
+                        <div
+                          key={hist.id || idx}
+                          className="p-3 bg-slate-50 border border-slate-200 rounded-xl flex items-start justify-between gap-3 text-xs"
+                        >
+                          <div className="flex items-start gap-2.5">
+                            <div
+                              className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 mt-0.5 ${hist.decision === 'Approved'
+                                ? 'bg-emerald-100 text-emerald-700'
+                                : hist.decision === 'Returned'
+                                  ? 'bg-amber-100 text-amber-700'
+                                  : hist.decision === 'Rejected'
+                                    ? 'bg-rose-100 text-rose-700'
+                                    : 'bg-blue-100 text-blue-700'
+                                }`}
+                            >
+                              {hist.decision === 'Approved' ? (
+                                <CheckCircle className="w-3.5 h-3.5" />
+                              ) : hist.decision === 'Returned' ? (
+                                <RotateCcw className="w-3.5 h-3.5" />
+                              ) : hist.decision === 'Rejected' ? (
+                                <XCircle className="w-3.5 h-3.5" />
+                              ) : (
+                                <FileText className="w-3.5 h-3.5" />
+                              )}
+                            </div>
+                            <div>
+                              <div className="font-semibold text-slate-800 flex flex-wrap items-center gap-1.5">
+                                <span className="px-1.5 py-0.5 rounded bg-slate-200/80 text-slate-700 text-[10px] font-bold">
+                                  {(hist as any).stepName || formatActionType(selectedTask.actionType)}
+                                </span>
+                                <span>{hist.decision} by</span>
+                                <strong className="text-[#00205B]">{(hist as any).actorName || hist.actorId}</strong>
+                                <span className="text-slate-500 font-mono">({hist.actorRole})</span>
+                              </div>
+                              <div className="text-slate-700 mt-1.5 bg-white p-2 rounded border border-slate-200">
+                                {hist.comments || 'No comment recorded.'}
+                              </div>
+                            </div>
+                          </div>
+                          <div className="text-[10px] text-slate-500 font-mono shrink-0">
+                            {hist.decidedAt?.replace('T', ' ').substring(0, 19)}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  );
+                })()}
               </div>
 
               {/* SECTION 6: Checker Decision Comments Input Box */}
               <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-2">
-                <label className="block font-bold text-slate-900 text-xs">
-                  Checker Decision Remarks / Audit Notes{' '}
-                  <span className="text-rose-600 font-semibold">* (Mandatory for Reject & Return)</span>
-                </label>
+                <div className="flex items-center justify-between flex-wrap gap-2">
+                  <label className="block font-bold text-slate-900 text-xs">
+                    Checker Decision Comments / Audit Notes{' '}
+                    <span className="text-rose-600 font-semibold">* (Required before clicking Approve, Reject, or Return)</span>
+                  </label>
+                  {selectedTask.status === 'Pending' && !isSelectedTaskMakerSelf && !checkerRemarks.trim() && (
+                    <span className="text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded">
+                      Enter a comment below to enable your decision
+                    </span>
+                  )}
+                </div>
                 {decisionError && (
                   <div className="p-2.5 bg-rose-50 border border-rose-200 text-rose-700 text-xs rounded-lg flex items-center gap-2">
                     <AlertCircle className="w-4 h-4 text-rose-500 shrink-0" />
@@ -2831,7 +3337,7 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
               </button>
 
               {selectedTask.status !== 'Pending' ? (
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 flex-wrap">
                   <span
                     className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 ${selectedTask.status === 'Approved'
                       ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
@@ -2843,6 +3349,31 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
                     <CheckCircle className="w-4 h-4" />
                     Transaction {selectedTask.status}
                   </span>
+                  {canEditReturnedTask(selectedTask) && (
+                    <button
+                      type="button"
+                      onClick={() => handleOpenReturnedTaskForEdit(selectedTask)}
+                      className="py-2 px-4 text-xs bg-[#00205B] hover:bg-[#0E284E] text-white rounded-lg font-semibold inline-flex items-center gap-1.5"
+                    >
+                      <Edit className="w-3.5 h-3.5" />
+                      Edit Returned Request
+                    </button>
+                  )}
+                  {selectedTask.status === 'Returned' && isSelectedTaskMakerSelf && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await onResubmitTask(selectedTask.id);
+                        setShowDetailScreen(false);
+                        setSelectedTask(null);
+                        if (onReload) await onReload();
+                      }}
+                      className="py-2 px-4 text-xs bg-amber-600 hover:bg-amber-700 text-white rounded-lg font-semibold inline-flex items-center gap-1.5"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      Resubmit to Checker
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => {
