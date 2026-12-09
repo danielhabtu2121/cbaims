@@ -42,8 +42,17 @@ public interface CustomerRepository extends JpaRepository<Customer, String> {
     }
 
     @Query("SELECT c FROM Customer c WHERE (:segment IS NULL OR :segment = '' OR UPPER(c.segment) = UPPER(:segment)) " +
-           "AND (:bankingType IS NULL OR :bankingType = '' OR UPPER(COALESCE(c.bankingType, 'CONVENTIONAL')) = UPPER(:bankingType)) " +
-           "AND (:applyBranchFilter = false OR (c.branch IS NOT NULL AND UPPER(TRIM(c.branch)) IN :branches)) " +
+           "AND ( " +
+           "  ((:bankingType IS NULL OR :bankingType = '' OR UPPER(COALESCE(c.bankingType, 'CONVENTIONAL')) = UPPER(:bankingType)) " +
+           "   AND (:applyBranchFilter = false OR (c.branch IS NOT NULL AND UPPER(TRIM(c.branch)) IN :branches))) " +
+           "  OR EXISTS ( " +
+           "    SELECT 1 FROM LoanAccount l " +
+           "    WHERE l.customerId IS NOT NULL " +
+           "      AND (UPPER(TRIM(l.customerId)) = UPPER(TRIM(c.id)) OR (c.cif IS NOT NULL AND UPPER(TRIM(l.customerId)) = UPPER(TRIM(c.cif)))) " +
+           "      AND (:bankingType IS NULL OR :bankingType = '' OR UPPER(COALESCE(l.bankingType, 'CONVENTIONAL')) = UPPER(:bankingType)) " +
+           "      AND (:applyBranchFilter = false OR (l.branch IS NOT NULL AND UPPER(TRIM(l.branch)) IN :branches)) " +
+           "  ) " +
+           ") " +
            "AND (:query IS NULL OR :query = '' OR LOWER(c.id) = LOWER(:query) OR LOWER(c.name) LIKE LOWER(CONCAT('%', :query, '%')) " +
            "OR LOWER(c.cif) LIKE LOWER(CONCAT('%', :query, '%')) " +
            "OR (c.taxIdNo IS NOT NULL AND LOWER(c.taxIdNo) LIKE LOWER(CONCAT('%', :query, '%'))))")

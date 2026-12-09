@@ -700,25 +700,50 @@ public class CimsService {
                 : List.of("_NONE_");
         var page500 = org.springframework.data.domain.PageRequest.of(0, 500);
 
+        var facilityPage = loanAccountRepository.findPaged(null, segFilter, btFilter, applyBranchFilter, branchesFilter, page500);
+        List<LoanAccount> facilities = facilityPage.getContent().stream()
+                .filter(f -> scope.allowsFacility(f, null))
+                .toList();
+        Set<String> facilityIds = facilities.stream().map(LoanAccount::getId).filter(Objects::nonNull)
+                .collect(java.util.stream.Collectors.toSet());
+        Set<String> facilityLookupKeys = facilities.stream()
+                .flatMap(f -> java.util.stream.Stream.of(f.getId(), f.getLoanReference(), f.getLineCode()))
+                .filter(Objects::nonNull)
+                .map(s -> s.trim().toUpperCase(Locale.ROOT))
+                .collect(java.util.stream.Collectors.toSet());
+        Set<String> facilityCustomerKeys = facilities.stream()
+                .map(LoanAccount::getCustomerId)
+                .filter(Objects::nonNull)
+                .map(s -> s.trim().toUpperCase(Locale.ROOT))
+                .collect(java.util.stream.Collectors.toSet());
+
+        List<LoanCollateralLink> allPagedLinks = loanCollateralLinkRepository.findAll(page500).getContent();
+        Set<String> facilityLinkedCollateralKeys = allPagedLinks.stream()
+                .filter(l -> l.getStatus() == null || !"RELEASED".equalsIgnoreCase(l.getStatus().trim()))
+                .filter(l -> (l.getLoanAccountId() != null && facilityLookupKeys.contains(l.getLoanAccountId().trim().toUpperCase(Locale.ROOT)))
+                        || (l.getFacilityId() != null && facilityLookupKeys.contains(l.getFacilityId().trim().toUpperCase(Locale.ROOT))))
+                .map(LoanCollateralLink::getCollateralId)
+                .filter(Objects::nonNull)
+                .map(s -> s.trim().toUpperCase(Locale.ROOT))
+                .collect(java.util.stream.Collectors.toSet());
+
         var customerPage = customerRepository.findPaged(null, segFilter, btFilter, applyBranchFilter, branchesFilter, page500);
         List<Customer> customers = customerPage.getContent().stream()
-                .filter(scope::allowsCustomer)
+                .filter(c -> scope.allowsCustomer(c)
+                        || (c.getId() != null && facilityCustomerKeys.contains(c.getId().trim().toUpperCase(Locale.ROOT)))
+                        || (c.getCif() != null && facilityCustomerKeys.contains(c.getCif().trim().toUpperCase(Locale.ROOT))))
                 .toList();
         Set<String> customerIds = customers.stream()
                 .flatMap(c -> java.util.stream.Stream.of(c.getId(), c.getCif()))
                 .filter(Objects::nonNull)
                 .collect(java.util.stream.Collectors.toSet());
 
-        var facilityPage = loanAccountRepository.findPaged(null, segFilter, btFilter, applyBranchFilter, branchesFilter, page500);
-        List<LoanAccount> facilities = facilityPage.getContent().stream()
-                .filter(f -> scope.allowsFacility(f, customerIds))
-                .toList();
-        Set<String> facilityIds = facilities.stream().map(LoanAccount::getId).filter(Objects::nonNull)
-                .collect(java.util.stream.Collectors.toSet());
-
         var collateralPage = collateralRepository.findPaged(null, segFilter, btFilter, null, applyBranchFilter, branchesFilter, false, false, page500);
         List<Collateral> collaterals = collateralPage.getContent().stream()
-                .filter(c -> scope.allowsCollateral(c, customerIds))
+                .filter(c -> scope.allowsCollateral(c, customerIds)
+                        || (c.getId() != null && facilityLinkedCollateralKeys.contains(c.getId().trim().toUpperCase(Locale.ROOT)))
+                        || (c.getCode() != null && facilityLinkedCollateralKeys.contains(c.getCode().trim().toUpperCase(Locale.ROOT)))
+                        || (c.getCustomerId() != null && facilityCustomerKeys.contains(c.getCustomerId().trim().toUpperCase(Locale.ROOT))))
                 .toList();
         Set<String> collateralIds = collaterals.stream()
                 .flatMap(c -> java.util.stream.Stream.of(c.getId(), c.getCode()))
@@ -727,7 +752,7 @@ public class CimsService {
         Set<String> collateralCodes = collaterals.stream().map(Collateral::getCode).filter(Objects::nonNull)
                 .collect(java.util.stream.Collectors.toSet());
 
-        List<LoanCollateralLink> links = loanCollateralLinkRepository.findAll(page500).getContent().stream()
+        List<LoanCollateralLink> links = allPagedLinks.stream()
                 .filter(l -> (l.getCollateralId() != null && collateralIds.contains(l.getCollateralId()))
                         || (l.getLoanAccountId() != null && facilityIds.contains(l.getLoanAccountId()))
                         || (l.getFacilityId() != null && facilityIds.contains(l.getFacilityId())))
@@ -1076,7 +1101,14 @@ public class CimsService {
                 .or(() -> customerRepository.findFirstByCifIgnoreCase(customerId))
                 .orElse(null);
         if (customer != null && !scope.allowsCustomer(customer)) {
-            throw new IllegalStateException("Access denied: customer " + customerId + " is outside your assigned branch/segment scope.");
+            Set<String> keys = new HashSet<>();
+            if (customer.getId() != null) keys.add(customer.getId());
+            if (customer.getCif() != null) keys.add(customer.getCif());
+            boolean hasAllowedFacility = !keys.isEmpty() && loanAccountRepository.findByCustomerIdIn(keys).stream()
+                    .anyMatch(f -> scope.allowsFacility(f, null));
+            if (!hasAllowedFacility) {
+                throw new IllegalStateException("Access denied: customer " + customerId + " is outside your assigned branch/segment scope.");
+            }
         }
     }
 
@@ -1093,7 +1125,30 @@ public class CimsService {
         Set<String> customerIds = new HashSet<>();
         if (collateral.getCustomerId() != null) customerIds.add(collateral.getCustomerId());
         if (!scope.allowsCollateral(collateral, customerIds)) {
-            throw new IllegalStateException("Access denied: collateral " + collateralId + " is outside your assigned branch/segment scope.");
+            boolean allowedViaFacility = false;
+            if (!customerIds.isEmpty()) {
+                allowedViaFacility = loanAccountRepository.findByCustomerIdIn(customerIds).stream()
+                        .anyMatch(f -> scope.allowsFacility(f, null));
+            }
+            if (!allowedViaFacility) {
+                Set<String> colKeys = new HashSet<>();
+                if (collateral.getId() != null) colKeys.add(collateral.getId());
+                if (collateral.getCode() != null) colKeys.add(collateral.getCode());
+                if (!colKeys.isEmpty()) {
+                    Set<String> facIds = loanCollateralLinkRepository.findByCollateralIdIn(colKeys).stream()
+                            .filter(l -> l.getStatus() == null || !"RELEASED".equalsIgnoreCase(l.getStatus().trim()))
+                            .flatMap(l -> java.util.stream.Stream.of(l.getLoanAccountId(), l.getFacilityId()))
+                            .filter(Objects::nonNull)
+                            .collect(java.util.stream.Collectors.toSet());
+                    if (!facIds.isEmpty()) {
+                        allowedViaFacility = loanAccountRepository.findAllById(facIds).stream()
+                                .anyMatch(f -> scope.allowsFacility(f, null));
+                    }
+                }
+            }
+            if (!allowedViaFacility) {
+                throw new IllegalStateException("Access denied: collateral " + collateralId + " is outside your assigned branch/segment scope.");
+            }
         }
     }
 

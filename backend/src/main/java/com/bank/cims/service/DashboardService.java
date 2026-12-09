@@ -1052,7 +1052,78 @@ public class DashboardService {
             return true;
         }).collect(Collectors.toList());
 
+        Set<String> facilityLookupKeys = new HashSet<>();
+        Set<String> facilityCustomerKeys = new HashSet<>();
+        for (LoanAccount f : ds.facilities) {
+            if (f.getId() != null) facilityLookupKeys.add(f.getId().trim().toUpperCase(Locale.ROOT));
+            if (f.getLoanReference() != null) facilityLookupKeys.add(f.getLoanReference().trim().toUpperCase(Locale.ROOT));
+            if (f.getLineCode() != null) facilityLookupKeys.add(f.getLineCode().trim().toUpperCase(Locale.ROOT));
+            if (f.getCustomerId() != null && !f.getCustomerId().isBlank()) {
+                facilityCustomerKeys.add(f.getCustomerId().trim().toUpperCase(Locale.ROOT));
+                Customer cust = ds.customerByCif.get(f.getCustomerId());
+                if (cust != null) {
+                    if (cust.getId() != null) facilityCustomerKeys.add(cust.getId().trim().toUpperCase(Locale.ROOT));
+                    if (cust.getCif() != null) facilityCustomerKeys.add(cust.getCif().trim().toUpperCase(Locale.ROOT));
+                }
+            }
+        }
+        Set<String> facilityLinkedColKeys = new HashSet<>();
+        for (LoanCollateralLink link : allLinks) {
+            if (link.getStatus() != null && "RELEASED".equalsIgnoreCase(link.getStatus().trim())) continue;
+            boolean facMatch = (link.getLoanAccountId() != null && facilityLookupKeys.contains(link.getLoanAccountId().trim().toUpperCase(Locale.ROOT)))
+                    || (link.getFacilityId() != null && facilityLookupKeys.contains(link.getFacilityId().trim().toUpperCase(Locale.ROOT)));
+            if (facMatch && link.getCollateralId() != null && !link.getCollateralId().isBlank()) {
+                facilityLinkedColKeys.add(link.getCollateralId().trim().toUpperCase(Locale.ROOT));
+            }
+        }
+        if (!facilityLinkedColKeys.isEmpty() || !facilityCustomerKeys.isEmpty()) {
+            Set<String> existingColIds = ds.collaterals.stream()
+                    .map(Collateral::getId)
+                    .filter(Objects::nonNull)
+                    .collect(Collectors.toSet());
+            for (Collateral c : allCollaterals) {
+                if (c.getId() != null && existingColIds.contains(c.getId())) continue;
+                if (categoryFilter != null && !categoryFilter.equalsIgnoreCase("ALL")) {
+                    if (c.getCategory() == null || !c.getCategory().equalsIgnoreCase(categoryFilter)) continue;
+                }
+                boolean linkedToFac = (c.getId() != null && facilityLinkedColKeys.contains(c.getId().trim().toUpperCase(Locale.ROOT)))
+                        || (c.getCode() != null && facilityLinkedColKeys.contains(c.getCode().trim().toUpperCase(Locale.ROOT)));
+                boolean ownedByFacCust = c.getCustomerId() != null && facilityCustomerKeys.contains(c.getCustomerId().trim().toUpperCase(Locale.ROOT));
+                if (linkedToFac || ownedByFacCust) {
+                    ds.collaterals.add(c);
+                    if (c.getId() != null) {
+                        existingColIds.add(c.getId());
+                        colIdentifierToId.put(c.getId(), c.getId());
+                        scopedCollateralIdentifiers.add(c.getId());
+                    }
+                    if (c.getCode() != null) {
+                        colIdentifierToId.put(c.getCode(), c.getId());
+                        scopedCollateralIdentifiers.add(c.getCode());
+                    }
+                    if (c.getCustomerId() != null) {
+                        scopedCustomerIdentifiers.add(c.getCustomerId());
+                        Customer cust = ds.customerByCif.get(c.getCustomerId());
+                        if (cust != null) {
+                            if (cust.getId() != null) scopedCustomerIdentifiers.add(cust.getId());
+                            if (cust.getCif() != null) scopedCustomerIdentifiers.add(cust.getCif());
+                        }
+                    }
+                }
+            }
+            ds.linksByCollateralId.clear();
+            for (LoanCollateralLink link : allLinks) {
+                String canonColId = colIdentifierToId.get(link.getCollateralId());
+                if (canonColId != null) {
+                    ds.linksByCollateralId.computeIfAbsent(canonColId, k -> new ArrayList<>()).add(link);
+                }
+            }
+            ds.links = allLinks.stream().filter(l -> l.getCollateralId() != null && colIdentifierToId.containsKey(l.getCollateralId())).collect(Collectors.toList());
+        }
+
         ds.customers = allCustomers.stream().filter(c -> {
+            boolean inFacilityScope = (c.getId() != null && facilityCustomerKeys.contains(c.getId().trim().toUpperCase(Locale.ROOT)))
+                    || (c.getCif() != null && facilityCustomerKeys.contains(c.getCif().trim().toUpperCase(Locale.ROOT)));
+            if (inFacilityScope) return true;
             String custBt = (c.getBankingType() != null && !c.getBankingType().isBlank())
                     ? c.getBankingType().trim()
                     : com.bank.cims.service.cbs.CbsMapper.resolveBankingTypeFromCif(c.getCif());

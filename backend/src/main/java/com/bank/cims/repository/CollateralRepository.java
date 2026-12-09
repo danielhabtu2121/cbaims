@@ -75,9 +75,26 @@ public interface CollateralRepository extends JpaRepository<Collateral, String> 
     }
 
     @Query("SELECT c FROM Collateral c WHERE (:segment IS NULL OR :segment = '' OR UPPER(c.owningSegment) = UPPER(:segment)) " +
-           "AND (:bankingType IS NULL OR :bankingType = '' OR UPPER(COALESCE(c.bankingType, 'CONVENTIONAL')) = UPPER(:bankingType)) " +
            "AND (:origin IS NULL OR :origin = '' OR UPPER(c.originType) = UPPER(:origin)) " +
-           "AND (:applyBranchFilter = false OR (c.branch IS NOT NULL AND UPPER(TRIM(c.branch)) IN :branches)) " +
+           "AND ( " +
+           "  ((:bankingType IS NULL OR :bankingType = '' OR UPPER(COALESCE(c.bankingType, 'CONVENTIONAL')) = UPPER(:bankingType)) " +
+           "   AND (:applyBranchFilter = false OR (c.branch IS NOT NULL AND UPPER(TRIM(c.branch)) IN :branches))) " +
+           "  OR EXISTS ( " +
+           "    SELECT 1 FROM LoanCollateralLink lnk, LoanAccount l " +
+           "    WHERE (lnk.loanAccountId = l.id OR (lnk.facilityId IS NOT NULL AND lnk.facilityId = l.id)) " +
+           "      AND (lnk.status IS NULL OR UPPER(TRIM(lnk.status)) <> 'RELEASED') " +
+           "      AND (lnk.collateralId = c.id OR (c.code IS NOT NULL AND lnk.collateralId = c.code)) " +
+           "      AND (:bankingType IS NULL OR :bankingType = '' OR UPPER(COALESCE(l.bankingType, 'CONVENTIONAL')) = UPPER(:bankingType)) " +
+           "      AND (:applyBranchFilter = false OR (l.branch IS NOT NULL AND UPPER(TRIM(l.branch)) IN :branches)) " +
+           "  ) " +
+           "  OR EXISTS ( " +
+           "    SELECT 1 FROM LoanAccount l " +
+           "    WHERE c.customerId IS NOT NULL AND l.customerId IS NOT NULL " +
+           "      AND UPPER(TRIM(c.customerId)) = UPPER(TRIM(l.customerId)) " +
+           "      AND (:bankingType IS NULL OR :bankingType = '' OR UPPER(COALESCE(l.bankingType, 'CONVENTIONAL')) = UPPER(:bankingType)) " +
+           "      AND (:applyBranchFilter = false OR (l.branch IS NOT NULL AND UPPER(TRIM(l.branch)) IN :branches)) " +
+           "  ) " +
+           ") " +
            "AND (:excludeDrafts = false OR LOWER(TRIM(COALESCE(c.status, ''))) <> 'draft') " +
            "AND (:approvedOnly = false OR (UPPER(TRIM(COALESCE(c.authStat, ''))) = 'A' " +
            "AND LOWER(TRIM(COALESCE(c.status, ''))) NOT IN ('draft', 'pending approval', 'pending exception approval', 'rejected', 'returned', 'cancelled'))) " +

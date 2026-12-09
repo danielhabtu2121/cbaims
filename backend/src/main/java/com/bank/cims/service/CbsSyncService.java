@@ -302,10 +302,16 @@ public class CbsSyncService {
                     Customer mapped = cbsMapper.mapCustomer(cc, existing, sourceSystem);
                     mapped.setBankingType(CbsMapper.resolveBankingTypeFromCif(mapped.getCif(), cc.getBusinessSegment()));
                     CbsFacility latestLoan = latestFacilityByCif.get(cc.getCif().trim().toUpperCase());
-                    if (latestLoan != null && latestLoan.getBusinessSegment() != null && !latestLoan.getBusinessSegment().isBlank()) {
-                        String loanSeg = CbsMapper.resolveBusinessSegment(latestLoan.getBusinessSegment());
-                        if (loanSeg != null && !loanSeg.isBlank()) {
-                            mapped.setSegment(loanSeg);
+                    if (latestLoan != null) {
+                        if (latestLoan.getBusinessSegment() != null && !latestLoan.getBusinessSegment().isBlank()) {
+                            String loanSeg = CbsMapper.resolveBusinessSegment(latestLoan.getBusinessSegment());
+                            if (loanSeg != null && !loanSeg.isBlank()) {
+                                mapped.setSegment(loanSeg);
+                            }
+                        }
+                        String loanBt = CbsMapper.resolveBankingTypeFromCif(mapped.getCif(), latestLoan.getBusinessSegment());
+                        if ("IFB".equalsIgnoreCase(loanBt)) {
+                            mapped.setBankingType("IFB");
                         }
                     }
                     if (mapped.getName() == null || mapped.getName().isBlank()) {
@@ -449,6 +455,9 @@ public class CbsSyncService {
                             : null;
 
                     Collateral mapped = cbsMapper.mapCollateral(ccol, existing, matchedCust, sourceSystem);
+                    if (linkedLoan != null && "IFB".equalsIgnoreCase(linkedLoan.getBankingType())) {
+                        mapped.setBankingType("IFB");
+                    }
                     String rawColSeg = CbsMapper.resolveBusinessSegment(ccol.getBusinessSegment());
                     if (CbsMapper.isPlaceholderSegment(rawColSeg) || CbsMapper.isPlaceholderSegment(mapped.getOwningSegment())) {
                         if (linkedLoan != null && !CbsMapper.isPlaceholderSegment(linkedLoan.getSegment())) {
