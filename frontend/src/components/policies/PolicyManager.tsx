@@ -1531,17 +1531,6 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
       setWizardStep(2);
       return;
     }
-    if (requiredInsuranceAmount > 0 && insAmt < requiredInsuranceAmount) {
-      alert(
-        `Cannot submit: Under-insurance is strictly prohibited by Credit Policy.\n\n` +
-        `• Required Sum Insured: ${defaultCurrency}${formatEtbNumber(requiredInsuranceAmount)}\n` +
-        `• Current Insured Amount: ${defaultCurrency}${formatEtbNumber(insAmt)}\n` +
-        `• Shortfall Deficit: ${defaultCurrency}${formatEtbNumber((requiredInsuranceAmount - insAmt))}\n\n` +
-        `Please increase the insured amount to at least ${defaultCurrency}${formatEtbNumber(requiredInsuranceAmount)} before submitting.`
-      );
-      setWizardStep(2);
-      return;
-    }
     if (missingPolicyDocs.length > 0) {
       alert(
         `Cannot submit: Missing uploaded files for mandatory policy document(s):\n\n• ` +
@@ -3472,108 +3461,46 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                       </div>
                     )}
 
-                    {!isValidating && preValidationResult && (
-                      <>
-                        {preValidationResult.valid ? (
-                          <div className="p-4 bg-emerald-50 border border-emerald-300 rounded-xl space-y-2">
-                            <div className="flex items-center justify-between">
-                              <div className="flex items-center gap-2">
-                                <CheckCircle className="w-5 h-5 text-emerald-600" />
-                                <span className="font-bold text-emerald-900 text-sm">Validation Passed</span>
-                              </div>
-                              <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800">
-                                All Requirements Satisfied
-                              </span>
-                            </div>
-                            <p className="text-xs text-emerald-800">
-                              {preValidationResult.summaryMessage || 'All mandatory requirements satisfied. The transaction can now be submitted into the normal four-eyes approval workflow.'}
-                            </p>
-                            <div className="flex flex-wrap gap-1.5 pt-1">
-                              {preValidationResult.checks.map((c, i) => (
-                                <span key={i} className="px-2 py-0.5 bg-emerald-100/70 border border-emerald-200 text-emerald-800 rounded text-[10px] font-semibold flex items-center gap-1">
-                                  ✓ {c.ruleName}
-                                </span>
-                              ))}
-                            </div>
+                    {!isValidating && preValidationResult && !preValidationResult.valid && (
+                      <div className={`p-4 rounded-xl border space-y-3 ${preValidationResult.hasHardBlock ? 'bg-red-50/80 border-red-300' : 'bg-amber-50/80 border-amber-300'}`}>
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <AlertTriangle className={`w-5 h-5 ${preValidationResult.hasHardBlock ? 'text-red-600' : 'text-amber-600'}`} />
+                            <span className={`font-bold text-sm ${preValidationResult.hasHardBlock ? 'text-red-900' : 'text-amber-900'}`}>
+                              {preValidationResult.hasHardBlock ? 'Mandatory Requirement Missing' : 'Missing Document or Exception Required'}
+                            </span>
                           </div>
-                        ) : (
-                          <div className={`p-4 rounded-xl border space-y-3 ${preValidationResult.hasHardBlock ? 'bg-red-50/80 border-red-300' : 'bg-amber-50/80 border-amber-300'}`}>
-                            <div className="flex items-center justify-between">
-                              <div className="flex items-center gap-2">
-                                <AlertTriangle className={`w-5 h-5 ${preValidationResult.hasHardBlock ? 'text-red-600' : 'text-amber-600'}`} />
-                                <span className={`font-bold text-sm ${preValidationResult.hasHardBlock ? 'text-red-900' : 'text-amber-900'}`}>
-                                  ⚠ Mandatory requirement(s) not satisfied
-                                </span>
-                              </div>
-                              <span className={`px-2.5 py-0.5 rounded-full text-xs font-bold ${preValidationResult.hasHardBlock ? 'bg-red-100 text-red-800' : 'bg-amber-100 text-amber-800'}`}>
-                                {preValidationResult.hasHardBlock ? 'Hard Policy Block' : 'Overrideable with Exception Approval'}
-                              </span>
-                            </div>
+                        </div>
 
-                            <p className="text-xs text-slate-700">
-                              {preValidationResult.summaryMessage}
-                            </p>
-
-                            {/* Detailed list of failed checks */}
-                            <div className="space-y-1.5 pt-1">
-                              {preValidationResult.checks.filter(c => !c.passed).map((c, i) => (
-                                <div key={i} className="flex items-start justify-between gap-2 p-2.5 bg-white/90 border border-slate-200 rounded text-xs shadow-2xs">
-                                  <div className="space-y-0.5">
-                                    <div className="font-bold text-[#00205B] flex items-center gap-1.5">
-                                      <span className="text-red-600">•</span>
-                                      <span>{c.ruleName}</span>
-                                      <span className="text-[10px] text-slate-500 font-normal">({c.category})</span>
-                                    </div>
-                                    <div className="text-[#5B6472] pl-2">{c.message}</div>
-                                  </div>
-                                  <span className={`px-2 py-0.5 rounded text-[10px] font-bold whitespace-nowrap ${c.overrideable ? 'bg-amber-100 text-amber-800 border border-amber-200' : 'bg-red-100 text-red-800 border border-red-200'
-                                    }`}>
-                                    {c.overrideable ? 'Overrideable' : 'Hard Block'}
-                                  </span>
-                                </div>
-                              ))}
-                            </div>
-
-                            {/* Action Buttons for RO */}
-                            <div className="flex items-center justify-between pt-2 border-t border-slate-200/60 flex-wrap gap-2">
-                              <div className="flex items-center gap-2">
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setWizardStep(3);
-                                    document.getElementById('wizard-step3-documents')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                                  }}
-                                  className="px-3 py-1.5 bg-white border border-slate-300 hover:bg-slate-50 text-slate-800 rounded font-semibold text-xs flex items-center gap-1.5 shadow-2xs cursor-pointer"
-                                >
-                                  <Upload className="w-3.5 h-3.5 text-[#00205B]" />
-                                  Upload Missing Document
-                                </button>
-
-                                <button
-                                  type="button"
-                                  onClick={runPreValidation}
-                                  className="px-2.5 py-1.5 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 rounded text-xs flex items-center gap-1 cursor-pointer"
-                                  title="Re-run validation checks"
-                                >
-                                  <RefreshCw className={`w-3.5 h-3.5 ${isValidating ? 'animate-spin' : ''}`} />
-                                  Re-evaluate
-                                </button>
-                              </div>
-
-                              {preValidationResult.canSubmitAsException && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleOpenExceptionModal()}
-                                  className="px-4 py-1.5 bg-[#F59E0B] hover:bg-[#D97706] text-white rounded font-bold text-xs flex items-center gap-1.5 shadow-sm transition-colors cursor-pointer"
-                                >
-                                  <Shield className="w-4 h-4" />
-                                  Submit as Exception
-                                </button>
-                              )}
-                            </div>
-                          </div>
+                        {preValidationResult.summaryMessage && (
+                          <p className="text-xs text-slate-700">{preValidationResult.summaryMessage}</p>
                         )}
-                      </>
+
+                        <div className="flex items-center justify-between pt-2 border-t border-slate-200/60 flex-wrap gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setWizardStep(3);
+                              document.getElementById('wizard-step3-documents')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                            }}
+                            className="px-3 py-1.5 bg-white border border-slate-300 hover:bg-slate-50 text-slate-800 rounded font-semibold text-xs flex items-center gap-1.5 shadow-2xs cursor-pointer"
+                          >
+                            <Upload className="w-3.5 h-3.5 text-[#00205B]" />
+                            Upload Missing Document
+                          </button>
+
+                          {preValidationResult.canSubmitAsException && (
+                            <button
+                              type="button"
+                              onClick={() => handleOpenExceptionModal()}
+                              className="px-4 py-1.5 bg-[#F59E0B] hover:bg-[#D97706] text-white rounded font-bold text-xs flex items-center gap-1.5 shadow-sm transition-colors cursor-pointer"
+                            >
+                              <Shield className="w-4 h-4" />
+                              Submit as Exception
+                            </button>
+                          )}
+                        </div>
+                      </div>
                     )}
 
                     {/* Pre-Flight Compliance Breakdown Summary */}

@@ -43,6 +43,24 @@ public class DocumentController {
     @Autowired
     private com.bank.cims.service.AuthorizationScopeService authorizationScopeService;
 
+    @Autowired(required = false)
+    private WorkflowTaskRepository workflowTaskRepository;
+
+    @Autowired(required = false)
+    private ApprovalHistoryRepository approvalHistoryRepository;
+
+    @Autowired(required = false)
+    private LoanCollateralLinkRepository loanCollateralLinkRepository;
+
+    @Autowired(required = false)
+    private CimsExceptionRepository cimsExceptionRepository;
+
+    @Autowired(required = false)
+    private com.bank.cims.service.RoleHierarchyService roleHierarchyService;
+
+    @Autowired(required = false)
+    private com.bank.cims.service.WorkflowAuthorizationService workflowAuthorizationService;
+
     private String currentActorUsername() {
         com.bank.cims.model.User actor = currentActor();
         return actor.getUsername();
@@ -67,6 +85,7 @@ public class DocumentController {
     }
 
     private java.util.function.Predicate<OwnershipDocument> buildDocumentVisibilityFilter() {
+        com.bank.cims.model.User actor = authorizationScopeService.currentUser();
         com.bank.cims.service.AuthorizationScopeService.Scope scope = authorizationScopeService.currentScope();
         if (scope == null || scope.isBankWide()) {
             return doc -> doc != null;
@@ -92,15 +111,159 @@ public class DocumentController {
                 .map(LoanAccount::getId)
                 .filter(Objects::nonNull)
                 .collect(java.util.stream.Collectors.toSet());
+        Set<String> linkIds = new HashSet<>();
+        if (loanCollateralLinkRepository != null) {
+            for (LoanCollateralLink l : loanCollateralLinkRepository.findAll()) {
+                if ((l.getCollateralId() != null && collateralIds.contains(l.getCollateralId()))
+                        || (l.getLoanAccountId() != null && facilityIds.contains(l.getLoanAccountId()))
+                        || (l.getFacilityId() != null && facilityIds.contains(l.getFacilityId()))
+                        || (actor != null && workflowAuthorizationService != null
+                                && workflowAuthorizationService.isSamePerson(l.getMakerId(), actor))) {
+                    if (l.getId() != null) linkIds.add(l.getId());
+                    if (l.getCollateralId() != null) collateralIds.add(l.getCollateralId());
+                }
+            }
+        }
+        Set<String> exceptionIds = new HashSet<>();
+        Set<String> workflowDocIds = new HashSet<>();
+        Set<String> workflowEvidenceNames = new HashSet<>();
+        if (cimsExceptionRepository != null) {
+            for (CimsException e : cimsExceptionRepository.findAll()) {
+                if (scope.allowsException(e, customerIds, collateralIds)
+                        || (actor != null && ((e.getAssignedToUserId() != null && e.getAssignedToUserId().equalsIgnoreCase(actor.getId()))
+                                || (e.getAssignedToUserId() != null && e.getAssignedToUserId().equalsIgnoreCase(actor.getUsername()))))) {
+                    if (e.getId() != null) exceptionIds.add(e.getId());
+                    if (e.getEvidenceDocument() != null && !e.getEvidenceDocument().isBlank()) {
+                        workflowEvidenceNames.add(e.getEvidenceDocument().trim().toLowerCase(Locale.ROOT));
+                    }
+                }
+            }
+        }
+        // Grant document access to all authorized workflow participants (makers and checkers across all hierarchy stages)
+        if (actor != null && workflowTaskRepository != null) {
+            String canonicalRole = com.bank.cims.service.RoleHierarchyService.canonicalRole(actor.getRole());
+            Map<String, List<ApprovalHistory>> histMap = new HashMap<>();
+            if (approvalHistoryRepository != null) {
+                for (ApprovalHistory h : approvalHistoryRepository.findAll()) {
+                    if (h.getWorkflowTaskId() != null) {
+                        histMap.computeIfAbsent(h.getWorkflowTaskId(), k -> new ArrayList<>()).add(h);
+                    }
+                }
+            }
+            for (WorkflowTask t : workflowTaskRepository.findAll()) {
+                if (t == null) continue;
+                List<ApprovalHistory> hist = histMap.getOrDefault(t.getId(), List.of());
+                boolean isMaker = workflowAuthorizationService != null && workflowAuthorizationService.isSamePerson(t.getMakerId(), actor);
+                boolean isAssigned = workflowAuthorizationService != null && workflowAuthorizationService.isSamePerson(t.getCandidateUserId(), actor);
+                boolean participated = workflowAuthorizationService != null && hist.stream()
+                        .anyMatch(h -> workflowAuthorizationService.isSamePerson(h.getActorId(), actor));
+                boolean isStageChecker = false;
+                if (roleHierarchyService != null && workflowAuthorizationService != null
+                        && ("Pending".equalsIgnoreCase(t.getStatus()) || "Pending Exception".equalsIgnoreCase(t.getStatus()))
+                        && roleHierarchyService.isAuthorizedToActOn(canonicalRole, t.getCandidateRole())
+                        && workflowAuthorizationService.isTaskBankingTypeAllowed(t, scope)) {
+                    if ("RISK".equalsIgnoreCase(canonicalRole) || "COMPLIANCE".equalsIgnoreCase(canonicalRole)
+                            || "EXEC".equalsIgnoreCase(canonicalRole) || "SYSADMIN".equalsIgnoreCase(canonicalRole)) {
+                        isStageChecker = true;
+                    } else if ("HODEPT".equalsIgnoreCase(canonicalRole)) {
+                        isStageChecker = t.getOriginSegment() == null || t.getOriginSegment().isBlank() || scope.segmentAllowed(t.getOriginSegment());
+                    } else if (com.bank.cims.service.RoleHierarchyService.isDistrictScopedRole(canonicalRole)) {
+                        String td = workflowAuthorizationService.resolveTaskDistrict(t);
+                        Set<String> ud = workflowAuthorizationService.resolveUserDistrictTokens(actor);
+                        isStageChecker = td != null && !ud.isEmpty()
+                                && workflowAuthorizationService.expandDistrictTokens(td).stream().anyMatch(ud::contains);
+                    } else {
+                        try {
+                            workflowAuthorizationService.assertOrganizationalScope(actor, t);
+                            isStageChecker = true;
+                        } catch (IllegalStateException ignored) {}
+                    }
+                }
+                if (!(isMaker || isAssigned || participated || isStageChecker)) continue;
+
+                String et = t.getEntityType() != null ? t.getEntityType().toLowerCase(Locale.ROOT) : "";
+                String eid = t.getEntityId();
+                if (eid != null && !eid.isBlank()) {
+                    if (et.contains("collateral") && !et.contains("link")) {
+                        collateralIds.add(eid);
+                    } else if (et.contains("policy") || et.contains("insurance")) {
+                        policyIds.add(eid);
+                        insurancePolicyRepository.findById(eid).ifPresent(p -> {
+                            if (p.getCollateralId() != null) collateralIds.add(p.getCollateralId());
+                            if (p.getCustomerId() != null) customerIds.add(p.getCustomerId());
+                        });
+                    } else if (et.contains("link") || et.contains("relationship")) {
+                        linkIds.add(eid);
+                        if (loanCollateralLinkRepository != null) {
+                            loanCollateralLinkRepository.findById(eid).ifPresent(l -> {
+                                if (l.getCollateralId() != null) collateralIds.add(l.getCollateralId());
+                                if (l.getLoanAccountId() != null) facilityIds.add(l.getLoanAccountId());
+                                if (l.getConsentDocumentRef() != null) workflowDocIds.add(l.getConsentDocumentRef());
+                                if (l.getFirstDegreeConfirmationDocId() != null) workflowDocIds.add(l.getFirstDegreeConfirmationDocId());
+                                if (l.getFirstDegreeExtractDocId() != null) workflowDocIds.add(l.getFirstDegreeExtractDocId());
+                            });
+                        }
+                    } else if (et.contains("exception")) {
+                        exceptionIds.add(eid);
+                        if (cimsExceptionRepository != null) {
+                            cimsExceptionRepository.findById(eid).ifPresent(exc -> {
+                                if (exc.getCollateralId() != null) collateralIds.add(exc.getCollateralId());
+                                if (exc.getPolicyId() != null) policyIds.add(exc.getPolicyId());
+                                if (exc.getFacilityId() != null) facilityIds.add(exc.getFacilityId());
+                                if (exc.getEntityId() != null) {
+                                    collateralIds.add(exc.getEntityId());
+                                    policyIds.add(exc.getEntityId());
+                                    linkIds.add(exc.getEntityId());
+                                }
+                                if (exc.getEvidenceDocument() != null && !exc.getEvidenceDocument().isBlank()) {
+                                    workflowEvidenceNames.add(exc.getEvidenceDocument().trim().toLowerCase(Locale.ROOT));
+                                }
+                            });
+                        }
+                    } else if (et.contains("customer")) {
+                        customerIds.add(eid);
+                    }
+                }
+                if (t.getPayloadDiffJson() != null && !t.getPayloadDiffJson().isBlank()) {
+                    try {
+                        com.fasterxml.jackson.databind.JsonNode node = new com.fasterxml.jackson.databind.ObjectMapper().readTree(t.getPayloadDiffJson());
+                        for (String key : List.of("documentId", "consentDocumentRef", "firstDegreeConfirmationDocId", "firstDegreeExtractDocId")) {
+                            String v = node.path(key).asText(null);
+                            if (v != null && !v.isBlank()) workflowDocIds.add(v);
+                        }
+                        if (node.path("documentIds").isArray()) {
+                            node.path("documentIds").forEach(item -> {
+                                String v = item.asText(null);
+                                if (v != null && !v.isBlank()) workflowDocIds.add(v);
+                            });
+                        }
+                        String pCol = node.path("collateralId").asText(null);
+                        if (pCol != null && !pCol.isBlank()) collateralIds.add(pCol);
+                        String pPol = node.path("policyId").asText(null);
+                        if (pPol != null && !pPol.isBlank()) policyIds.add(pPol);
+                        String pLink = node.path("linkId").asText(null);
+                        if (pLink != null && !pLink.isBlank()) linkIds.add(pLink);
+                        String pExc = node.path("exceptionId").asText(null);
+                        if (pExc != null && !pExc.isBlank()) exceptionIds.add(pExc);
+                        String pCust = node.path("customerId").asText(null);
+                        if (pCust != null && !pCust.isBlank()) customerIds.add(pCust);
+                    } catch (Exception ignored) {}
+                }
+            }
+        }
 
         return doc -> {
             if (doc == null) return false;
+            if (doc.getId() != null && workflowDocIds.contains(doc.getId())) return true;
             if (doc.getCollateralId() != null && collateralIds.contains(doc.getCollateralId())) return true;
+            if (doc.getName() != null && workflowEvidenceNames.contains(doc.getName().trim().toLowerCase(Locale.ROOT))) return true;
             if (doc.getEntityId() == null) return false;
             return collateralIds.contains(doc.getEntityId())
                     || customerIds.contains(doc.getEntityId())
                     || policyIds.contains(doc.getEntityId())
-                    || facilityIds.contains(doc.getEntityId());
+                    || facilityIds.contains(doc.getEntityId())
+                    || linkIds.contains(doc.getEntityId())
+                    || exceptionIds.contains(doc.getEntityId());
         };
     }
 
@@ -625,6 +788,10 @@ public class DocumentController {
             return ResponseEntity.notFound().build();
         }
         OwnershipDocument doc = docOpt.get();
+        if (!isDocumentVisible(doc)) {
+            return ResponseEntity.status(org.springframework.http.HttpStatus.FORBIDDEN)
+                    .body(Map.of("error", "Access denied", "message", "You are not authorized to download this document."));
+        }
         com.bank.cims.model.User actor = currentActor();
         cimsService.logAudit(actor.getUsername(), actor.getRole(), "DOWNLOAD_DOCUMENT", "Document", doc.getId(), "FileDownload", "Vault", doc.getName(), "Downloaded document: " + doc.getName() + " (v" + doc.getVersion() + ")");
         String fileName = doc.getFileName() != null && !doc.getFileName().isBlank()
@@ -675,11 +842,17 @@ public class DocumentController {
             return ResponseEntity.notFound().build();
         }
         OwnershipDocument doc = docOpt.get();
+        if (!isDocumentVisible(doc)) {
+            return ResponseEntity.status(org.springframework.http.HttpStatus.FORBIDDEN).build();
+        }
         String fileName = doc.getFileName() != null && !doc.getFileName().isBlank()
                 ? doc.getFileName()
                 : (doc.getName().endsWith(".pdf") ? doc.getName() : doc.getName() + ".pdf");
 
         byte[] bytes = tryDecodeBase64File(doc.getFileContent());
+        if (bytes == null && doc.getDmsRef() != null && !doc.getDmsRef().isBlank()) {
+            bytes = dmsStorageService.retrieveDocument(doc.getDmsRef());
+        }
         if (bytes == null) {
             String rootId = doc.getParentDocumentId() != null ? doc.getParentDocumentId() : doc.getId();
             List<OwnershipDocument> versions = ownershipDocumentRepository.findAll().stream()
@@ -715,6 +888,9 @@ public class DocumentController {
             return ResponseEntity.notFound().build();
         }
         OwnershipDocument doc = docOpt.get();
+        if (!isDocumentVisible(doc)) {
+            return ResponseEntity.status(org.springframework.http.HttpStatus.FORBIDDEN).build();
+        }
         byte[] pdfBytes = generateVaultPdfBytes(doc);
         String pdfFileName = "Custody_Record_" + doc.getId() + ".pdf";
         return ResponseEntity.ok()
@@ -732,10 +908,21 @@ public class DocumentController {
             return ResponseEntity.notFound().build();
         }
         OwnershipDocument doc = docOpt.get();
+        if (!isDocumentVisible(doc)) {
+            return ResponseEntity.status(org.springframework.http.HttpStatus.FORBIDDEN)
+                    .body(Map.of("error", "Access denied", "message", "You are not authorized to preview this document."));
+        }
         com.bank.cims.model.User actor = currentActor();
         cimsService.logAudit(actor.getUsername(), actor.getRole(), "PREVIEW_DOCUMENT", "Document", doc.getId(), "FilePreview", "Vault", doc.getName(), "Previewed document: " + doc.getName() + " (v" + doc.getVersion() + ")");
         String fileName = doc.getFileName() != null ? doc.getFileName() : (doc.getName().endsWith(".pdf") ? doc.getName() : doc.getName() + ".pdf");
         String fileContent = doc.getFileContent();
+        if ((fileContent == null || fileContent.isBlank()) && doc.getDmsRef() != null && !doc.getDmsRef().isBlank()) {
+            byte[] storedBytes = dmsStorageService.retrieveDocument(doc.getDmsRef());
+            if (storedBytes != null && storedBytes.length > 0) {
+                String mime = doc.getContentType() != null && !doc.getContentType().isBlank() ? doc.getContentType() : "application/pdf";
+                fileContent = "data:" + mime + ";base64," + java.util.Base64.getEncoder().encodeToString(storedBytes);
+            }
+        }
 
         Map<String, Object> previewData = new java.util.LinkedHashMap<>();
         previewData.put("id", doc.getId());

@@ -182,6 +182,33 @@ public class CollateralFacilityRelationshipService {
         return linkHistoryRepository.findByLinkIdOrderByMakerDtStampDesc(linkId);
     }
 
+    public List<CollateralFacilityLinkDto> getDraftLinksForUser(String username, String userId) {
+        Map<String, LoanCollateralLink> byId = new LinkedHashMap<>();
+        List<String> identities = new ArrayList<>();
+        if (username != null && !username.isBlank()) {
+            identities.add(username.trim());
+            identities.add(username.trim().toLowerCase(Locale.ROOT));
+        }
+        if (userId != null && !userId.isBlank()) {
+            identities.add(userId.trim());
+        }
+        for (String ident : identities.stream().distinct().toList()) {
+            for (LoanCollateralLink l : loanCollateralLinkRepository.findByStatusAndMakerId("Draft", ident)) {
+                if (l.getId() != null) byId.putIfAbsent(l.getId(), l);
+            }
+        }
+        if (byId.isEmpty() && !identities.isEmpty()) {
+            for (String ident : identities.stream().distinct().toList()) {
+                for (LoanCollateralLink l : loanCollateralLinkRepository.findByStatusIgnoreCaseAndMakerIdIgnoreCase("Draft", ident)) {
+                    if (l.getId() != null) byId.putIfAbsent(l.getId(), l);
+                }
+            }
+        }
+        return byId.values().stream()
+                .map(l -> toDto(l, null, null))
+                .collect(Collectors.toList());
+    }
+
     // =========================================================================
     // 2. SUMMARIES FROM BOTH DIRECTIONS (SECTION 18 & 19)
     // =========================================================================
@@ -1246,12 +1273,22 @@ public class CollateralFacilityRelationshipService {
                 : (loan.getApprovedLimit() > 0 ? (req.getAllocatedAmount() / loan.getApprovedLimit()) * 100.0 : 100.0));
 
         // Rule 1: Non-negative and strictly positive allocation amount (Section 18)
-        if (req.getAllocatedAmount() <= 0) {
+        if (req.getAllocatedAmount() < 0 || (!req.isDraft() && req.getAllocatedAmount() <= 0)) {
             ValidationCheckItemDto check = new ValidationCheckItemDto(
                     "VAL-REL-AMT-POS", "Allocation Amount Sign", "Financial", false, false,
-                    "Allocated amount must be greater than zero.", null, "High"
+                    req.getAllocatedAmount() < 0
+                            ? "Allocated amount cannot be negative."
+                            : "Allocated amount must be greater than zero.",
+                    null, "High"
             );
             check.setSeverity("HARD_STOP");
+            result.addCheck(check);
+        } else if (req.isDraft() && req.getAllocatedAmount() == 0) {
+            ValidationCheckItemDto check = new ValidationCheckItemDto(
+                    "VAL-REL-AMT-POS", "Allocation Amount Sign", "Financial", true, true,
+                    "Draft saved with 0.00 allocation; enter a positive amount before final submission.", null, "Low"
+            );
+            check.setSeverity("WARNING");
             result.addCheck(check);
         } else {
             ValidationCheckItemDto check = new ValidationCheckItemDto(
@@ -1437,38 +1474,15 @@ public class CollateralFacilityRelationshipService {
                     || (pledgeRefUsed != null && !pledgeRefUsed.isBlank());
 
             // Check DMS for authentic unexpired pledge agreement / consent document
-            List<OwnershipDocument> colDocs = new ArrayList<>();
-            if (ownershipDocumentRepository != null && col.getId() != null) {
-                colDocs.addAll(ownershipDocumentRepository.findByCollateralId(col.getId()));
-                if (col.getCode() != null && !col.getCode().equalsIgnoreCase(col.getId())) {
-                    colDocs.addAll(ownershipDocumentRepository.findByCollateralId(col.getCode()));
-                }
-            }
-
-            boolean hasAuthenticDmsDoc = colDocs.stream().anyMatch(d -> {
-                if (d == null) return false;
-                String st = d.getStatus() != null ? d.getStatus().trim() : "";
-                if ("Archived".equalsIgnoreCase(st) || "Rejected".equalsIgnoreCase(st) || "Deleted".equalsIgnoreCase(st)) return false;
-                if (d.getExpiryDate() != null && !d.getExpiryDate().isBlank()) {
-                    try {
-                        LocalDate exp = LocalDate.parse(d.getExpiryDate().substring(0, 10));
-                        if (exp.isBefore(LocalDate.now())) return false;
-                    } catch (Exception ignored) {}
-                }
-                String dt = (d.getType() != null ? d.getType().toLowerCase() : "") + " " + (d.getName() != null ? d.getName().toLowerCase() : "");
-                boolean isPledgeType = dt.contains("pledge") || dt.contains("consent") || dt.contains("third-party") || dt.contains("third party");
-                boolean hasContent = (d.getFileContent() != null && !d.getFileContent().isBlank())
-                        || (d.getDmsRef() != null && !d.getDmsRef().isBlank())
-                        || (d.getStoragePath() != null && !d.getStoragePath().isBlank());
-                return isPledgeType && hasContent;
-            });
-
-            if (!hasAuthenticDmsDoc && req.getConsentDocumentRef() != null && !req.getConsentDocumentRef().isBlank()) {
-                if (ownershipDocumentRepository != null) {
-                    hasAuthenticDmsDoc = ownershipDocumentRepository.findById(req.getConsentDocumentRef())
-                            .filter(d -> !"Archived".equalsIgnoreCase(d.getStatus()) && !"Rejected".equalsIgnoreCase(d.getStatus()))
-                            .isPresent();
-                }
+            OwnershipDocument matchedPledgeDoc = findMatchingThirdPartyDmsDoc(col, req);
+            boolean hasAuthenticDmsDoc = matchedPledgeDoc != null;
+            if (matchedPledgeDoc != null) {
+                result.setAttachedDocumentId(matchedPledgeDoc.getId());
+                result.setAttachedDocumentName(
+                        matchedPledgeDoc.getFileName() != null && !matchedPledgeDoc.getFileName().isBlank()
+                                ? matchedPledgeDoc.getFileName()
+                                : matchedPledgeDoc.getName());
+                result.setAttachedDocumentType(matchedPledgeDoc.getType());
             }
 
             // Permitted relationship categories:
@@ -1486,7 +1500,7 @@ public class CollateralFacilityRelationshipService {
                         relLower.contains("other");
             }
 
-            if (!hasThirdPartyContext) {
+            if (!hasThirdPartyContext && !req.isDraft()) {
                 // Third-party required: maker has selected facility of another customer, but hasn't entered pledge details yet
                 result.setValidationState("THIRD_PARTY_REQUIRED");
                 result.setHasRequiredPledgeEvidence(false);
@@ -1500,7 +1514,7 @@ public class CollateralFacilityRelationshipService {
                 );
                 check.setSeverity(isBlocking ? "HARD_STOP" : "INFO");
                 result.addCheck(check);
-            } else if (!recognized) {
+            } else if (!recognized && !req.isDraft()) {
                 result.setValidationState("THIRD_PARTY_INCOMPLETE");
                 result.setHasRequiredPledgeEvidence(false);
                 ValidationCheckItemDto check = new ValidationCheckItemDto(
@@ -1518,11 +1532,14 @@ public class CollateralFacilityRelationshipService {
                 result.setRelationshipToBorrower(rel);
                 result.setPledgeAgreementRef(pledgeRefUsed);
                 result.setConsentStatus(consentUsed);
+                String missingMsg = req.isSubmitWithException()
+                        ? "Exception submission requires an exception justification/reason for missing Third-Party Consent / Pledge Agreement in DMS."
+                        : "Third-party collateral pledge requires mandatory documents: Third-Party Consent and Pledge Agreement / Letter of Consent in DMS. Upload the document or submit with an Exception.";
                 ValidationCheckItemDto check = new ValidationCheckItemDto(
                         "VAL-REL-CUST", "Third-Party Document Verification (DMS)", "Third-Party", hasValidBypass, isOverridablePreview,
                         hasValidBypass
                                 ? "Third-party DMS document missing; proceeding via " + (req.isDraft() ? "Draft save." : "Exception (" + req.getExceptionReason() + ").")
-                                : "Third-party collateral pledge requires mandatory documents: Third-Party Consent and Pledge Agreement / Letter of Consent in DMS. Upload the document or submit with an Exception.",
+                                : missingMsg,
                         "Missing Filed Evidence in DMS", hasValidBypass ? "Medium" : "High"
                 );
                 check.setSeverity(hasValidBypass ? "WARNING" : "HARD_STOP");
@@ -1539,7 +1556,7 @@ public class CollateralFacilityRelationshipService {
                         String.format("Third-Party Pledge Authorized: Collateral owned by %s is pledged for borrower %s with relationship '%s' and verified DMS evidence.",
                                 legalOwnerName != null ? legalOwnerName : "Owner",
                                 result.getBorrowerName() != null ? result.getBorrowerName() : loan.getCustomerId(),
-                                rel),
+                                rel != null && !rel.isBlank() ? rel : "Third-Party"),
                         null, "None"
                 );
                 check.setSeverity("INFO");
@@ -1686,11 +1703,9 @@ public class CollateralFacilityRelationshipService {
 
     @Transactional
     public CollateralFacilityLinkDto createRelationship(RelationshipRequestDto req, String userId) {
-        if (!req.isDraft()) {
-            req.setFinalSubmission(true);
-        } else {
-            req.setFinalSubmission(false);
-        }
+        boolean isDraft = req.isDraft() || "Draft".equalsIgnoreCase(req.getStatus());
+        req.setDraft(isDraft);
+        req.setFinalSubmission(!isDraft);
         RelationshipValidationResultDto val = validateRelationship(req);
         if (!val.isCanProceed()) {
             throw new IllegalArgumentException("Cannot create relationship:\n• " +
@@ -1790,7 +1805,9 @@ public class CollateralFacilityRelationshipService {
         link.setRelationshipToBorrower(isThirdParty ? req.getRelationshipToBorrower() : "Self");
         link.setPledgeAgreementRef(isThirdParty ? req.getPledgeAgreementRef() : null);
         link.setConsentInfo(isThirdParty ? req.getConsentInfo() : null);
-        link.setConsentDocumentRef(isThirdParty ? req.getConsentDocumentRef() : null);
+        String resolvedConsentRef = (req.getConsentDocumentRef() != null && !req.getConsentDocumentRef().isBlank())
+                ? req.getConsentDocumentRef() : val.getAttachedDocumentId();
+        link.setConsentDocumentRef(isThirdParty ? resolvedConsentRef : null);
 
         if (isThirdParty) {
             String desc = "Third-Party Pledge | Borrower: " + loan.getCustomerId();
@@ -1845,17 +1862,21 @@ public class CollateralFacilityRelationshipService {
         // Governance & Status - Dual Control Maker-Checker (Audit Finding 1)
         com.bank.cims.model.User caller = resolveActor(userId);
         boolean systemContext = authorizationScopeService.currentUser() == null;
-        boolean isAutomated = systemContext && ("CBS_SYNC".equalsIgnoreCase(req.getSource())
+        boolean isAutomated = systemContext && !req.isSubmitWithException() && ("CBS_SYNC".equalsIgnoreCase(req.getSource())
                 || "MIGRATION".equalsIgnoreCase(req.getSource())
                 || "SYSTEM".equalsIgnoreCase(req.getSource())
                 || "TEST".equalsIgnoreCase(req.getSource())
                 || "DIRECT".equalsIgnoreCase(req.getSource())
                 || "Active".equalsIgnoreCase(req.getStatus())
                 || req.isDirectActive());
-        boolean isDraft = req.isDraft() || "Draft".equalsIgnoreCase(req.getStatus());
-        String initialStatus = isDraft ? "Draft" : (isAutomated ? "Active" : "Pending Approval");
-        String authStat = (!isDraft && isAutomated) ? "A" : "U";
-        String recordStat = (!isDraft && isAutomated) ? "O" : "U";
+        boolean submitWithException = !isDraft && req.isSubmitWithException();
+        if (submitWithException && (req.getExceptionReason() == null || req.getExceptionReason().isBlank())) {
+            throw new IllegalArgumentException("Exception submission requires a justification/reason.");
+        }
+        String initialStatus = isDraft ? "Draft"
+                : (submitWithException ? "Pending Exception Approval" : (isAutomated ? "Active" : "Pending Approval"));
+        String authStat = (!isDraft && !submitWithException && isAutomated) ? "A" : "U";
+        String recordStat = (!isDraft && !submitWithException && isAutomated) ? "O" : "U";
 
         link.setStatus(initialStatus);
         link.setRelationshipStatus(initialStatus);
@@ -1865,43 +1886,26 @@ public class CollateralFacilityRelationshipService {
         link.setAuthStat(authStat);
         link.setRecordStat(recordStat);
         link.setModNo(1);
-        if (!isDraft && isAutomated) {
+        link.setDraftPayloadJson(isDraft ? req.getDraftPayloadJson() : null);
+        if (!isDraft && !submitWithException && isAutomated) {
             link.setCheckerId(userId != null ? userId : "SYSTEM");
             link.setCheckerDtStamp(LocalDateTime.now().toString());
         }
 
         loanCollateralLinkRepository.save(link);
 
-        // If submitted with Exception for missing mandatory document, log formal Exception record
-        if (!isDraft && req.isSubmitWithException() && cimsExceptionRepository != null) {
-            CimsException exc = new CimsException();
-            exc.setId("exc-" + UUID.randomUUID().toString().substring(0, 8));
-            exc.setExceptionType(req.getExceptionType() != null && !req.getExceptionType().isBlank() ? req.getExceptionType() : "Missing Mandatory Document");
-            exc.setEntityType("Collateral");
-            exc.setEntityId(lockedCol.getId());
-            exc.setSeverity("High");
-            exc.setDescription("Linkage " + lockedCol.getCode() + " ↔ " + loan.getLoanReference() + " submitted with exception: " + req.getExceptionReason());
-            exc.setStatus("Open");
-            exc.setSlaDueDate(req.getExceptionTargetDate() != null && !req.getExceptionTargetDate().isBlank() ? req.getExceptionTargetDate() : LocalDate.now().plusDays(14).toString());
-            exc.setBranch(loan.getBranch());
-            exc.setBusinessSegment(loan.getSegment());
-            exc.setBankingType(loan.getBankingType());
-            exc.setCollateralId(lockedCol.getId());
-            exc.setCollateralCode(lockedCol.getCode());
-            exc.setFacilityId(loan.getId());
-            exc.setAssignedToRole("BRMGR");
-            cimsExceptionRepository.save(exc);
-        }
+        String taskPayloadJson = buildLinkPayloadJson(link, lockedCol, loan, req);
 
-        // Submit to workflow for checker authorization if created by maker (not draft)
-        if (!isDraft && !isAutomated && workflowExecutionService != null) {
+        if (submitWithException) {
+            routeLinkExceptionToWorkflow(link, lockedCol, loan, req, userId, taskPayloadJson);
+        } else if (!isDraft && !isAutomated && workflowExecutionService != null) {
             workflowExecutionService.submitToWorkflow(
                     "LoanCollateralLink",
                     link.getId(),
                     "LINK_CREATION",
                     userId != null ? userId : "MAKER",
                     req.getChangeReason() != null ? req.getChangeReason() : "Collateral-facility link creation pending checker authorization",
-                    null
+                    taskPayloadJson
             );
         }
 
@@ -1930,9 +1934,23 @@ public class CollateralFacilityRelationshipService {
         LoanCollateralLink link = loanCollateralLinkRepository.findById(linkId)
                 .orElseThrow(() -> new IllegalArgumentException("Relationship not found: " + linkId));
 
+        String priorStatus = link.getStatus();
+        boolean wasDraft = "Draft".equalsIgnoreCase(priorStatus) || "Returned".equalsIgnoreCase(priorStatus);
+        boolean isDraftRequest = req.isDraft() || "Draft".equalsIgnoreCase(req.getStatus());
+        if (isDraftRequest && !wasDraft) {
+            throw new IllegalArgumentException("Only existing Draft or Returned relationships can be saved as Draft.");
+        }
+        req.setDraft(isDraftRequest);
+        req.setFinalSubmission(!isDraftRequest);
+
         req.setId(linkId);
-        if (req.getCollateralId() == null) req.setCollateralId(link.getCollateralId());
-        if (req.getLoanAccountId() == null) req.setLoanAccountId(link.getLoanAccountId());
+        if (req.getCollateralId() == null || req.getCollateralId().isBlank()) req.setCollateralId(link.getCollateralId());
+        if ((req.getLoanAccountId() == null || req.getLoanAccountId().isBlank())
+                && (req.getFacilityId() == null || req.getFacilityId().isBlank())) {
+            req.setLoanAccountId(link.getLoanAccountId());
+        } else if (req.getLoanAccountId() == null || req.getLoanAccountId().isBlank()) {
+            req.setLoanAccountId(req.getFacilityId());
+        }
 
         RelationshipValidationResultDto val = validateRelationship(req);
         if (!val.isCanProceed()) {
@@ -1940,8 +1958,8 @@ public class CollateralFacilityRelationshipService {
                     val.getChecks().stream().filter(c -> !c.isPassed()).map(ValidationCheckItemDto::getMessage).collect(Collectors.joining("\n• ")));
         }
 
-        Collateral col = resolveCollateral(link.getCollateralId());
-        LoanAccount loan = resolveFacility(link.getLoanAccountId());
+        Collateral col = resolveCollateral(wasDraft ? req.getCollateralId() : link.getCollateralId());
+        LoanAccount loan = resolveFacility(wasDraft ? req.getLoanAccountId() : link.getLoanAccountId());
 
         // Concurrency Protection: Acquire pessimistic write lock on Collateral to protect capacity
         Collateral lockedCol = collateralRepository.findByIdForUpdate(col.getId()).orElse(col);
@@ -1995,7 +2013,18 @@ public class CollateralFacilityRelationshipService {
         String priorLinkType = link.getLinkageType();
         String priorEffDate = link.getEffectiveDate();
         String priorEndDate = link.getEndDate();
-        String priorStatus = link.getStatus();
+
+        // Update draft-editable target references when editing an existing Draft
+        if (wasDraft) {
+            link.setCollateralId(lockedCol.getId());
+            link.setLoanAccountId(loan.getId());
+            link.setFacilityId(loan.getId());
+            link.setCustomerId(loan.getCustomerId());
+            link.setBorrowerCustomerId(loan.getCustomerId());
+            link.setLegalOwnerCustomerId(lockedCol.getCustomerId());
+            link.setLegalOwnerName(val.getLegalOwnerName());
+            link.setOwnerWithoutCif(lockedCol.isOwnerWithoutCif() || req.isOwnerWithoutCif());
+        }
 
         // Update fields
         link.setAllocatedAmount(req.getAllocatedAmount());
@@ -2033,7 +2062,11 @@ public class CollateralFacilityRelationshipService {
         if (req.getRelationshipToBorrower() != null) link.setRelationshipToBorrower(req.getRelationshipToBorrower());
         if (req.getPledgeAgreementRef() != null) link.setPledgeAgreementRef(req.getPledgeAgreementRef());
         if (req.getConsentInfo() != null) link.setConsentInfo(req.getConsentInfo());
-        if (req.getConsentDocumentRef() != null) link.setConsentDocumentRef(req.getConsentDocumentRef());
+        if (req.getConsentDocumentRef() != null && !req.getConsentDocumentRef().isBlank()) {
+            link.setConsentDocumentRef(req.getConsentDocumentRef());
+        } else if ((link.getConsentDocumentRef() == null || link.getConsentDocumentRef().isBlank()) && val.getAttachedDocumentId() != null) {
+            link.setConsentDocumentRef(val.getAttachedDocumentId());
+        }
         if (req.getRelationshipContext() != null) link.setRelationshipContext(req.getRelationshipContext());
         if (req.isThirdPartyPledge() || "Third-party".equalsIgnoreCase(link.getRelationshipContext())) link.setThirdParty(true);
 
@@ -2042,14 +2075,63 @@ public class CollateralFacilityRelationshipService {
         // Record actual actor role (Finding 83)
         User caller = resolveActor(userId);
         String actorRole = caller != null && caller.getRole() != null ? caller.getRole() : "MAKER";
-        boolean isChecker = isConfiguredLinkApprover(caller, "LINK_UPDATE");
+        boolean isChecker = isConfiguredLinkApprover(caller, wasDraft ? "LINK_CREATION" : "LINK_UPDATE");
+        String taskPayloadJson = buildLinkPayloadJson(link, lockedCol, loan, req);
 
-        if (isChecker) {
+        if (isDraftRequest) {
+            link.setStatus("Draft");
+            link.setRelationshipStatus("Draft");
+            link.setMakerId(userId);
+            link.setMakerDtStamp(LocalDateTime.now().toString());
+            link.setAuthStat("U");
+            link.setRecordStat("U");
+            link.setDraftPayloadJson(req.getDraftPayloadJson());
+        } else if (wasDraft) {
+            link.setDraftPayloadJson(null);
+            if (req.isSubmitWithException()) {
+                if (req.getExceptionReason() == null || req.getExceptionReason().isBlank()) {
+                    throw new IllegalArgumentException("Exception submission requires a justification/reason.");
+                }
+                link.setStatus("Pending Exception Approval");
+                link.setRelationshipStatus("Pending Exception Approval");
+                link.setMakerId(userId);
+                link.setMakerDtStamp(LocalDateTime.now().toString());
+                link.setAuthStat("U");
+                link.setRecordStat("U");
+                routeLinkExceptionToWorkflow(link, lockedCol, loan, req, userId, taskPayloadJson);
+            } else if (isChecker) {
+                link.setStatus("Active");
+                link.setRelationshipStatus("Active");
+                link.setCheckerId(userId);
+                link.setCheckerDtStamp(LocalDateTime.now().toString());
+                link.setAuthStat("A");
+                link.setRecordStat("O");
+            } else {
+                link.setStatus("Pending Approval");
+                link.setRelationshipStatus("Pending Approval");
+                link.setMakerId(userId);
+                link.setMakerDtStamp(LocalDateTime.now().toString());
+                link.setAuthStat("U");
+                link.setRecordStat("U");
+                if (workflowExecutionService != null) {
+                    workflowExecutionService.submitToWorkflow(
+                            "LoanCollateralLink",
+                            link.getId(),
+                            "LINK_CREATION",
+                            userId != null ? userId : "MAKER",
+                            req.getChangeReason() != null ? req.getChangeReason() : "Collateral-facility link draft submitted for checker authorization",
+                            taskPayloadJson
+                    );
+                }
+            }
+        } else if (isChecker) {
+            link.setDraftPayloadJson(null);
             link.setCheckerId(userId);
             link.setCheckerDtStamp(LocalDateTime.now().toString());
             link.setAuthStat("A");
             link.setRecordStat("O");
         } else {
+            link.setDraftPayloadJson(null);
             link.setMakerId(userId);
             link.setMakerDtStamp(LocalDateTime.now().toString());
             link.setAuthStat("U");
@@ -2061,7 +2143,7 @@ public class CollateralFacilityRelationshipService {
                         "LINK_UPDATE",
                         userId != null ? userId : "MAKER",
                         req.getChangeReason() != null ? req.getChangeReason() : "Collateral-facility link update pending checker authorization",
-                        null
+                        taskPayloadJson
                 );
             }
         }
@@ -2368,6 +2450,170 @@ public class CollateralFacilityRelationshipService {
     // 10. HELPER METHODS & ENTITY MAPPINGS
     // =========================================================================
 
+    private OwnershipDocument findMatchingThirdPartyDmsDoc(Collateral col, RelationshipRequestDto req) {
+        if (ownershipDocumentRepository == null || col == null) return null;
+        Map<String, OwnershipDocument> candidates = new LinkedHashMap<>();
+        if (col.getId() != null) {
+            for (OwnershipDocument d : ownershipDocumentRepository.findByCollateralId(col.getId())) {
+                if (d != null && d.getId() != null) candidates.put(d.getId(), d);
+            }
+            for (OwnershipDocument d : ownershipDocumentRepository.findByEntityId(col.getId())) {
+                if (d != null && d.getId() != null) candidates.putIfAbsent(d.getId(), d);
+            }
+        }
+        if (col.getCode() != null && !col.getCode().equalsIgnoreCase(col.getId())) {
+            for (OwnershipDocument d : ownershipDocumentRepository.findByCollateralId(col.getCode())) {
+                if (d != null && d.getId() != null) candidates.putIfAbsent(d.getId(), d);
+            }
+            for (OwnershipDocument d : ownershipDocumentRepository.findByEntityId(col.getCode())) {
+                if (d != null && d.getId() != null) candidates.putIfAbsent(d.getId(), d);
+            }
+        }
+        if (req.getId() != null && !req.getId().isBlank()) {
+            for (OwnershipDocument d : ownershipDocumentRepository.findByEntityId(req.getId())) {
+                if (d != null && d.getId() != null) candidates.putIfAbsent(d.getId(), d);
+            }
+            for (OwnershipDocument d : ownershipDocumentRepository.findByCollateralId(req.getId())) {
+                if (d != null && d.getId() != null) candidates.putIfAbsent(d.getId(), d);
+            }
+        }
+        if (req.getConsentDocumentRef() != null && !req.getConsentDocumentRef().isBlank()) {
+            ownershipDocumentRepository.findById(req.getConsentDocumentRef())
+                    .ifPresent(d -> { if (d.getId() != null) candidates.putIfAbsent(d.getId(), d); });
+        }
+
+        for (OwnershipDocument d : candidates.values()) {
+            if (d == null) continue;
+            String st = d.getStatus() != null ? d.getStatus().trim() : "";
+            if ("Archived".equalsIgnoreCase(st) || "Rejected".equalsIgnoreCase(st) || "Deleted".equalsIgnoreCase(st)) continue;
+            if (d.getExpiryDate() != null && !d.getExpiryDate().isBlank()) {
+                try {
+                    LocalDate exp = LocalDate.parse(d.getExpiryDate().substring(0, 10));
+                    if (exp.isBefore(LocalDate.now())) continue;
+                } catch (Exception ignored) {}
+            }
+            boolean hasContent = (d.getFileContent() != null && !d.getFileContent().isBlank())
+                    || (d.getDmsRef() != null && !d.getDmsRef().isBlank())
+                    || (d.getStoragePath() != null && !d.getStoragePath().isBlank())
+                    || (d.getFileName() != null && !d.getFileName().isBlank())
+                    || (d.getFileUrl() != null && !d.getFileUrl().isBlank());
+            if (!hasContent) continue;
+
+            boolean isExplicitRef = req.getConsentDocumentRef() != null && !req.getConsentDocumentRef().isBlank()
+                    && (req.getConsentDocumentRef().equalsIgnoreCase(d.getId()) || req.getConsentDocumentRef().equalsIgnoreCase(d.getDmsRef()));
+            String dt = ((d.getType() != null ? d.getType() : "") + " "
+                    + (d.getName() != null ? d.getName() : "") + " "
+                    + (d.getFileName() != null ? d.getFileName() : "")).toLowerCase(Locale.ROOT);
+            boolean isPledgeType = dt.contains("pledge") || dt.contains("consent")
+                    || dt.contains("third-party") || dt.contains("third party")
+                    || dt.contains("tripartite") || dt.contains("board resolution")
+                    || dt.contains("cross-pledge") || dt.contains("cross pledge");
+            if (isExplicitRef || isPledgeType) {
+                return d;
+            }
+        }
+        return null;
+    }
+
+    private String buildLinkPayloadJson(LoanCollateralLink link, Collateral col, LoanAccount loan, RelationshipRequestDto req) {
+        try {
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("linkId", link.getId());
+            payload.put("collateralId", col != null ? col.getId() : link.getCollateralId());
+            payload.put("collateralCode", col != null ? col.getCode() : link.getCbsCollateralRef());
+            payload.put("collateralDescription", col != null ? col.getDescription() : link.getDescription());
+            payload.put("collateralCategory", col != null ? col.getCategory() : null);
+            payload.put("collateralType", col != null ? col.getType() : null);
+            payload.put("loanAccountId", loan != null ? loan.getId() : link.getLoanAccountId());
+            payload.put("facilityId", loan != null ? loan.getId() : link.getFacilityId());
+            payload.put("loanReference", loan != null ? loan.getLoanReference() : link.getCbsFacilityRef());
+            payload.put("accountNumber", loan != null ? loan.getAccountNumber() : link.getCbsLoanAccount());
+            payload.put("allocatedAmount", link.getAllocatedAmount());
+            payload.put("linkageType", link.getLinkageType());
+            payload.put("collateralRank", link.getCollateralRank());
+            payload.put("relationshipContext", link.getRelationshipContext());
+            payload.put("legalOwnerName", link.getLegalOwnerName());
+            payload.put("consentDocumentRef", link.getConsentDocumentRef());
+            payload.put("pledgeAgreementRef", link.getPledgeAgreementRef());
+            String custId = loan != null ? loan.getCustomerId() : link.getCustomerId();
+            payload.put("customerId", custId);
+            Customer borrower = (custId != null && customerRepository != null)
+                    ? customerRepository.findById(custId).or(() -> customerRepository.findFirstByCifIgnoreCase(custId)).orElse(null)
+                    : null;
+            String custName = borrower != null ? borrower.getName() : (loan != null ? loan.getCustomerName() : null);
+            String custCif = borrower != null ? borrower.getCif() : null;
+            payload.put("customerName", custName);
+            payload.put("customerCif", custCif);
+            payload.put("borrowerName", custName);
+            payload.put("borrowerCif", custCif);
+            if (req != null && req.isSubmitWithException()) {
+                payload.put("exceptionType", req.getExceptionType());
+                payload.put("exceptionReason", req.getExceptionReason());
+                payload.put("exceptionComments", req.getExceptionComments());
+                payload.put("exceptionTargetDate", req.getExceptionTargetDate());
+            }
+            return new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(payload);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private void routeLinkExceptionToWorkflow(LoanCollateralLink link, Collateral col, LoanAccount loan,
+                                              RelationshipRequestDto req, String userId, String payloadJson) {
+        if (cimsExceptionRepository == null) return;
+        String excType = req.getExceptionType() != null && !req.getExceptionType().isBlank()
+                ? req.getExceptionType().trim() : "Missing Mandatory Document";
+        String reason = req.getExceptionReason() != null ? req.getExceptionReason().trim() : "";
+        String comments = req.getExceptionComments() != null ? req.getExceptionComments().trim() : "";
+        String combinedRemarks = !comments.isBlank() && !comments.equalsIgnoreCase(reason)
+                ? reason + " — " + comments
+                : (!reason.isBlank() ? reason : comments);
+
+        CimsException exc = new CimsException();
+        exc.setId("exc-" + UUID.randomUUID().toString().substring(0, 8));
+        exc.setExceptionType(excType);
+        exc.setEntityType("LoanCollateralLink");
+        exc.setEntityId(link.getId());
+        exc.setSeverity("High");
+        exc.setFailedRequirement("Third-Party Consent and Pledge Agreement / Letter of Consent in DMS");
+        exc.setDescription("Facility Link " + (col != null ? col.getCode() : link.getCollateralId()) + " ↔ "
+                + (loan != null ? loan.getLoanReference() : link.getLoanAccountId())
+                + " submitted with exception (" + excType + "): " + combinedRemarks);
+        exc.setResolutionNotes(combinedRemarks);
+        exc.setStatus("Open");
+        exc.setSlaDueDate(req.getExceptionTargetDate() != null && !req.getExceptionTargetDate().isBlank()
+                ? req.getExceptionTargetDate() : LocalDate.now().plusDays(14).toString());
+        exc.setBranch(col != null && col.getBranch() != null && !col.getBranch().isBlank() ? col.getBranch() : (loan != null ? loan.getBranch() : null));
+        exc.setDistrict(col != null ? col.getDistrict() : null);
+        exc.setBusinessSegment(loan != null && loan.getSegment() != null && !loan.getSegment().isBlank() ? loan.getSegment() : (col != null ? col.getOwningSegment() : null));
+        exc.setBankingType(loan != null && loan.getBankingType() != null && !loan.getBankingType().isBlank() ? loan.getBankingType() : (col != null ? col.getBankingType() : null));
+        exc.setCustomerId(loan != null ? loan.getCustomerId() : link.getCustomerId());
+        final CimsException linkExc = exc;
+        if (linkExc.getCustomerId() != null && customerRepository != null) {
+            customerRepository.findById(linkExc.getCustomerId())
+                    .or(() -> customerRepository.findFirstByCifIgnoreCase(linkExc.getCustomerId()))
+                    .ifPresent(c -> linkExc.setCustomerCif(c.getCif()));
+        }
+        exc.setCollateralId(col != null ? col.getId() : link.getCollateralId());
+        exc.setCollateralCode(col != null ? col.getCode() : link.getCbsCollateralRef());
+        exc.setFacilityId(loan != null ? loan.getId() : link.getLoanAccountId());
+        exc.setLoanReference(loan != null ? loan.getLoanReference() : link.getCbsFacilityRef());
+        exc.setDetectionSource("LINK_CREATION_EXCEPTION");
+        exc = cimsExceptionRepository.save(exc);
+
+        if (workflowExecutionService != null) {
+            workflowExecutionService.submitExceptionToWorkflow(
+                    exc,
+                    "LoanCollateralLink",
+                    link.getId(),
+                    userId != null ? userId : "MAKER",
+                    !combinedRemarks.isBlank() ? combinedRemarks : "Facility linking exception submitted for approval",
+                    payloadJson,
+                    "APPROVE_EXCEPTION"
+            );
+        }
+    }
+
     private CollateralFacilityLinkDto toDto(LoanCollateralLink link, Collateral preCol, LoanAccount preLoan) {
         CollateralFacilityLinkDto dto = new CollateralFacilityLinkDto();
         dto.setId(link.getId());
@@ -2383,6 +2629,7 @@ public class CollateralFacilityRelationshipService {
         dto.setEffectiveDate(link.getEffectiveDate());
         dto.setEndDate(link.getEndDate());
         dto.setRelationshipStatus(link.getRelationshipStatus() != null ? link.getRelationshipStatus() : link.getStatus());
+        dto.setStatus(link.getStatus() != null ? link.getStatus() : link.getRelationshipStatus());
         dto.setReleaseStatus(link.getReleaseStatus());
         dto.setSource(link.getSource());
         dto.setSourceRecordId(link.getSourceRecordId());
@@ -2397,6 +2644,7 @@ public class CollateralFacilityRelationshipService {
         dto.setAuthStat(link.getAuthStat());
         dto.setModNo(link.getModNo());
         dto.setChangeReason(link.getChangeReason());
+        dto.setDraftPayloadJson(link.getDraftPayloadJson());
 
         dto.setCollateralRank(link.getCollateralRank() != null ? link.getCollateralRank() : "1st");
         dto.setFirstDegreeInternal(link.isFirstDegreeInternal());

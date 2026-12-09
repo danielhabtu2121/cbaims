@@ -22,6 +22,8 @@ public interface LoanCollateralLinkRepository extends JpaRepository<LoanCollater
     List<LoanCollateralLink> findByLoanAccountIdAndStatus(String loanAccountId, String status);
     List<LoanCollateralLink> findByFacilityIdAndStatus(String facilityId, String status);
     List<LoanCollateralLink> findByStatus(String status);
+    List<LoanCollateralLink> findByStatusAndMakerId(String status, String makerId);
+    List<LoanCollateralLink> findByStatusIgnoreCaseAndMakerIdIgnoreCase(String status, String makerId);
     boolean existsByCollateralIdAndLoanAccountIdAndStatus(String collateralId, String loanAccountId, String status);
     List<LoanCollateralLink> findByCustomerId(String customerId);
     void deleteByCollateralId(String collateralId);

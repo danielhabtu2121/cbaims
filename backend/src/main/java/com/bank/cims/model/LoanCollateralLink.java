@@ -216,6 +216,9 @@ public class LoanCollateralLink {
     @Column(name = "consent_document_ref")
     private String consentDocumentRef;
 
+    @Column(name = "draft_payload_json", columnDefinition = "TEXT")
+    private String draftPayloadJson;
+
     public LoanCollateralLink() {}
 
     public LoanCollateralLink(String id, String loanAccountId, String collateralId, double allocatedAmount) {
@@ -389,6 +392,8 @@ public class LoanCollateralLink {
     public void setConsentInfo(String consentInfo) { this.consentInfo = consentInfo; }
     public String getConsentDocumentRef() { return consentDocumentRef; }
     public void setConsentDocumentRef(String consentDocumentRef) { this.consentDocumentRef = consentDocumentRef; }
+    public String getDraftPayloadJson() { return draftPayloadJson; }
+    public void setDraftPayloadJson(String draftPayloadJson) { this.draftPayloadJson = draftPayloadJson; }
 
     public boolean isEffectiveActive() {
         String stat = this.status != null ? this.status : this.relationshipStatus;

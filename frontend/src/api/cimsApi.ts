@@ -489,17 +489,18 @@ export const cimsApi = {
     }
   },
 
-  async getUserDrafts(): Promise<{ collaterals: Collateral[]; policies: InsurancePolicy[] }> {
+  async getUserDrafts(): Promise<{ collaterals: Collateral[]; policies: InsurancePolicy[]; links: CollateralFacilityLinkDto[] }> {
     try {
       const res = await authenticatedFetch(`${API_BASE}/workflow/drafts`, { headers: authHeaders() });
-      if (!res.ok) return { collaterals: [], policies: [] };
+      if (!res.ok) return { collaterals: [], policies: [], links: [] };
       const payload = await res.json();
       return {
         collaterals: Array.isArray(payload?.collaterals) ? payload.collaterals : [],
         policies: Array.isArray(payload?.policies) ? payload.policies : [],
+        links: Array.isArray(payload?.links) ? payload.links : [],
       };
     } catch {
-      return { collaterals: [], policies: [] };
+      return { collaterals: [], policies: [], links: [] };
     }
   },
 

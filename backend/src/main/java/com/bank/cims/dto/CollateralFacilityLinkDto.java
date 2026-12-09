@@ -91,7 +91,8 @@ public class CollateralFacilityLinkDto {
     private int reinstateOrder = 1;
     private String effectiveDate;
     private String endDate;
-    private String relationshipStatus; // Active, Inactive, Ended, Historical
+    private String relationshipStatus; // Active, Inactive, Ended, Historical, Draft, Pending Approval
+    private String status;
     private String releaseStatus;      // Eligible, Blocked, Released
 
     // Insurance Context for Linked Collateral
@@ -110,6 +111,7 @@ public class CollateralFacilityLinkDto {
     private String authStat;
     private int modNo = 1;
     private String changeReason;
+    private String draftPayloadJson;
 
     public CollateralFacilityLinkDto() {}
 
@@ -292,6 +294,12 @@ public class CollateralFacilityLinkDto {
 
     public String getChangeReason() { return changeReason; }
     public void setChangeReason(String changeReason) { this.changeReason = changeReason; }
+
+    public String getStatus() { return status != null ? status : relationshipStatus; }
+    public void setStatus(String status) { this.status = status; }
+
+    public String getDraftPayloadJson() { return draftPayloadJson; }
+    public void setDraftPayloadJson(String draftPayloadJson) { this.draftPayloadJson = draftPayloadJson; }
 
     public String getBorrowerCustomerId() { return borrowerCustomerId != null ? borrowerCustomerId : customerId; }
     public void setBorrowerCustomerId(String borrowerCustomerId) { this.borrowerCustomerId = borrowerCustomerId; }

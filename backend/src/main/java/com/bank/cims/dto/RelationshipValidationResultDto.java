@@ -59,6 +59,9 @@ public class RelationshipValidationResultDto {
     private String consentStatus;
     private String pledgeAgreementRef;
     private boolean hasRequiredPledgeEvidence = true;
+    private String attachedDocumentId;
+    private String attachedDocumentName;
+    private String attachedDocumentType;
 
     private String overallDecision = "CAN_PROCEED"; // CAN_PROCEED, REQUIRES_CORRECTION, BLOCKED
     private List<String> warningMessages = new ArrayList<>();
@@ -211,6 +214,15 @@ public class RelationshipValidationResultDto {
 
     public boolean isHasRequiredPledgeEvidence() { return hasRequiredPledgeEvidence; }
     public void setHasRequiredPledgeEvidence(boolean hasRequiredPledgeEvidence) { this.hasRequiredPledgeEvidence = hasRequiredPledgeEvidence; }
+
+    public String getAttachedDocumentId() { return attachedDocumentId; }
+    public void setAttachedDocumentId(String attachedDocumentId) { this.attachedDocumentId = attachedDocumentId; }
+
+    public String getAttachedDocumentName() { return attachedDocumentName; }
+    public void setAttachedDocumentName(String attachedDocumentName) { this.attachedDocumentName = attachedDocumentName; }
+
+    public String getAttachedDocumentType() { return attachedDocumentType; }
+    public void setAttachedDocumentType(String attachedDocumentType) { this.attachedDocumentType = attachedDocumentType; }
 
     public String getOverallDecision() { return overallDecision; }
     public void setOverallDecision(String overallDecision) { this.overallDecision = overallDecision; }

@@ -5,6 +5,7 @@ import {
   LoanAccount,
   Collateral,
   LoanCollateralLink,
+  CollateralFacilityLinkDto,
   InsurancePolicy,
   PolicyEndorsement,
   OwnershipDocument,
@@ -50,9 +51,9 @@ import { CustomerManager } from './components/customers/CustomerManager';
 import { FacilityManager } from './components/facilities/FacilityManager';
 import { CollateralManager } from './components/collateral/CollateralManager';
 import { CollateralRegistrationWizard } from './components/collateral/wizard/CollateralRegistrationWizard';
+import { CollateralFacilityLinkModal } from './components/relationships/CollateralFacilityLinkModal';
 import { PolicyManager } from './components/policies/PolicyManager';
 import { MakerCheckerInbox } from './components/workflow/MakerCheckerInbox';
-import { ExceptionManager } from './components/exceptions/ExceptionManager';
 import { DocumentRepository } from './components/documents/DocumentRepository';
 import { ReportCatalog } from './components/reports/ReportCatalog';
 import { AdminPortal } from './components/admin/AdminPortal';
@@ -72,7 +73,7 @@ function getPageFromUrl(): NavPageId {
   if (route === 'insurance' || route === 'policies' || route === 'policy') return 'insurance';
   if (route === 'customers' || route === 'customer') return 'customers';
   if (route === 'approvals' || route === 'workflow') return 'approvals';
-  if (route === 'exceptions' || route === 'exception') return 'exceptions';
+  if (route === 'exceptions' || route === 'exception') return 'approvals';
   if (route === 'documents' || route === 'dms') return 'documents';
   if (route === 'reports' || route === 'report') return 'reports';
   if (route === 'audit' || route === 'audittrail') return 'audit';
@@ -127,11 +128,25 @@ function AppContent() {
   const [targetCustomerId, setTargetCustomerId] = useState<string | null>(null);
   const [targetDocumentId, setTargetDocumentId] = useState<string | null>(null);
   const [targetExceptionId, setTargetExceptionId] = useState<string | null>(null);
+  const [targetApprovalsTab, setTargetApprovalsTab] = useState<'pending' | 'my-submissions' | 'delegations' | 'drafts' | 'assigned' | 'approved' | 'returned' | 'rejected' | 'exceptions' | undefined>(() => {
+    if (typeof window === 'undefined') return undefined;
+    const path = window.location.pathname.replace(/^\/+|\/+$/g, '').toLowerCase();
+    const hash = window.location.hash.replace(/^#\/?/, '').toLowerCase();
+    return (path === 'exceptions' || path === 'exception' || hash === 'exceptions' || hash === 'exception') ? 'exceptions' : undefined;
+  });
 
   const handleNavigate = (page: string, params?: Record<string, any>) => {
     let targetPage: NavPageId = page as NavPageId;
     if (page === 'policies') targetPage = 'insurance';
     if (page === 'collaterals') targetPage = 'collateral';
+    if (page === 'exceptions' || page === 'exception') {
+      targetPage = 'approvals';
+      setTargetApprovalsTab('exceptions');
+    } else if (targetPage === 'approvals' && params?.tab) {
+      setTargetApprovalsTab(params.tab);
+    } else if (targetPage === 'approvals') {
+      setTargetApprovalsTab('pending');
+    }
 
     // Always clear stale deep links. A detail modal must only open when the
     // caller explicitly supplies an id for this navigation.
@@ -141,7 +156,7 @@ function AppContent() {
     setTargetPolicyId(params?.policyId || (targetPage === 'insurance' ? byPageId : null));
     setTargetCustomerId(params?.customerId || params?.cif || (targetPage === 'customers' ? (params?.selectedCif || byPageId) : null));
     setTargetDocumentId(params?.documentId || (targetPage === 'documents' ? byPageId : null));
-    setTargetExceptionId(params?.exceptionId || (targetPage === 'exceptions' ? byPageId : null));
+    setTargetExceptionId(params?.exceptionId || (page === 'exceptions' || page === 'exception' ? byPageId : null));
 
     setActivePage(targetPage);
     updateUrlForPage(targetPage);
@@ -202,8 +217,10 @@ function AppContent() {
   const [mySubmissionTasks, setMySubmissionTasks] = useState<WorkflowTask[]>([]);
   const [draftCollaterals, setDraftCollaterals] = useState<Collateral[]>([]);
   const [draftPolicies, setDraftPolicies] = useState<InsurancePolicy[]>([]);
+  const [draftLinks, setDraftLinks] = useState<CollateralFacilityLinkDto[]>([]);
   const [editingCollateralDraft, setEditingCollateralDraft] = useState<Collateral | null>(null);
   const [editingPolicyDraft, setEditingPolicyDraft] = useState<InsurancePolicy | null>(null);
+  const [editingLinkDraft, setEditingLinkDraft] = useState<CollateralFacilityLinkDto | null>(null);
   const [dataLoadError, setDataLoadError] = useState<string | null>(null);
   const [loginNotice, setLoginNotice] = useState<string | null>(null);
 
@@ -291,12 +308,13 @@ function AppContent() {
         cimsApi.getCbsSyncLogs().catch(() => []),
         cimsApi.getUsers().catch(() => []),
         cimsApi.getMySubmissions().catch(() => []),
-        cimsApi.getUserDrafts().catch(() => ({ collaterals: [], policies: [] })),
+        cimsApi.getUserDrafts().catch(() => ({ collaterals: [], policies: [], links: [] })),
       ]);
 
       setMySubmissionTasks(mySubRes);
       setDraftCollaterals(userDraftsRes.collaterals);
       setDraftPolicies(userDraftsRes.policies);
+      setDraftLinks(userDraftsRes.links || []);
 
       setCustomers(custRes);
       setFacilities(facRes);
@@ -523,9 +541,11 @@ function AppContent() {
     setTargetExceptionId(null);
     setEditingCollateralDraft(null);
     setEditingPolicyDraft(null);
+    setEditingLinkDraft(null);
     setMySubmissionTasks([]);
     setDraftCollaterals([]);
     setDraftPolicies([]);
+    setDraftLinks([]);
   };
 
   // CBS Simulator Handlers
@@ -1000,27 +1020,61 @@ function AppContent() {
     [draftPolicies]
   );
 
-  const scopedDocuments = useMemo(() => {
-    if (!effectiveSegment || effectiveSegment === 'ALL') return documents;
-    return documents.filter(d => {
-      if (d.collateralId && (scopedCollateralIds.has(d.collateralId) || draftCollateralIds.has(d.collateralId))) return true;
-      if (d.entityId && (
-        scopedCollateralIds.has(d.entityId) ||
-        draftCollateralIds.has(d.entityId) ||
-        draftPolicyIds.has(d.entityId) ||
-        scopedCustomerIds.has(d.entityId)
-      )) return true;
-      return false;
-    });
-  }, [documents, scopedCollateralIds, scopedCustomerIds, draftCollateralIds, draftPolicyIds, effectiveSegment]);
+  const draftLinkIds = useMemo(
+    () => new Set(draftLinks.map((l) => l.id).filter(Boolean)),
+    [draftLinks]
+  );
+
+  const scopedLinkIds = useMemo(
+    () => new Set(scopedLinks.map((l) => l.id).filter(Boolean)),
+    [scopedLinks]
+  );
+
+  const scopedPolicyIds = useMemo(
+    () => new Set(scopedPolicies.map((p) => p.id).filter(Boolean)),
+    [scopedPolicies]
+  );
 
   const scopedExceptions = useMemo(() => {
     if (!effectiveSegment || effectiveSegment === 'ALL') return exceptions;
     return exceptions.filter(e => {
-      if (e.entityId && (scopedCollateralIds.has(e.entityId) || scopedCustomerIds.has(e.entityId))) return true;
+      if (e.entityId && (scopedCollateralIds.has(e.entityId) || scopedCustomerIds.has(e.entityId) || scopedLinkIds.has(e.entityId))) return true;
+      if ((e as any).collateralId && scopedCollateralIds.has((e as any).collateralId)) return true;
       return false;
     });
-  }, [exceptions, scopedCollateralIds, scopedCustomerIds, effectiveSegment]);
+  }, [exceptions, scopedCollateralIds, scopedCustomerIds, scopedLinkIds, effectiveSegment]);
+
+  const scopedExceptionIds = useMemo(
+    () => new Set(scopedExceptions.map((e) => e.id).filter(Boolean)),
+    [scopedExceptions]
+  );
+
+  const workflowEntityIds = useMemo(() => {
+    const ids = new Set<string>();
+    [...workflowTasks, ...mySubmissionTasks].forEach((t) => {
+      if (t?.entityId) ids.add(t.entityId);
+    });
+    return ids;
+  }, [workflowTasks, mySubmissionTasks]);
+
+  const scopedDocuments = useMemo(() => {
+    if (!effectiveSegment || effectiveSegment === 'ALL') return documents;
+    return documents.filter(d => {
+      if (d.collateralId && (scopedCollateralIds.has(d.collateralId) || draftCollateralIds.has(d.collateralId) || workflowEntityIds.has(d.collateralId))) return true;
+      if (d.entityId && (
+        scopedCollateralIds.has(d.entityId) ||
+        draftCollateralIds.has(d.entityId) ||
+        scopedPolicyIds.has(d.entityId) ||
+        draftPolicyIds.has(d.entityId) ||
+        scopedLinkIds.has(d.entityId) ||
+        draftLinkIds.has(d.entityId) ||
+        scopedExceptionIds.has(d.entityId) ||
+        workflowEntityIds.has(d.entityId) ||
+        scopedCustomerIds.has(d.entityId)
+      )) return true;
+      return false;
+    });
+  }, [documents, scopedCollateralIds, scopedCustomerIds, draftCollateralIds, scopedPolicyIds, draftPolicyIds, scopedLinkIds, draftLinkIds, scopedExceptionIds, workflowEntityIds, effectiveSegment]);
 
   const scopedWorkflowTasks = useMemo(() => {
     if (!effectiveSegment || effectiveSegment === 'ALL') return workflowTasks;
@@ -1251,6 +1305,7 @@ function AppContent() {
                 mySubmissionTasks={mySubmissionTasks}
                 draftCollaterals={draftCollaterals}
                 draftPolicies={draftPolicies}
+                draftLinks={draftLinks}
                 delegations={delegations}
                 allUsers={allUsersList}
                 currentUser={effectiveUserSession}
@@ -1263,6 +1318,7 @@ function AppContent() {
                 exceptions={scopedExceptions}
                 branches={branches}
                 insurers={insurers}
+                initialTab={targetApprovalsTab}
                 onApproveTask={handleApproveTask}
                 onRejectTask={handleRejectTask}
                 onReturnTask={handleReturnTask}
@@ -1275,6 +1331,7 @@ function AppContent() {
                   setEditingPolicyDraft(pol);
                   setActivePage('insurance');
                 }}
+                onEditLinkDraft={(lnk) => setEditingLinkDraft(lnk)}
                 onReload={loadData}
               />
             )}
@@ -1327,24 +1384,17 @@ function AppContent() {
               );
             })()}
 
-            {visiblePage === 'exceptions' && (
-              <ExceptionManager
-                exceptions={scopedExceptions}
+            {editingLinkDraft && effectiveUserSession && (
+              <CollateralFacilityLinkModal
+                isOpen={true}
+                mode="edit"
+                existingLink={editingLinkDraft}
                 currentUser={effectiveUserSession}
-                collaterals={scopedCollaterals}
-                facilities={scopedFacilities}
-                policies={scopedPolicies}
-                customers={scopedCustomers}
-                documents={scopedDocuments}
-                mandatoryDocRules={mandatoryDocRules}
-                insurers={insurers}
-                users={allUsersList}
-                initialExceptionId={targetExceptionId}
-                onResolveException={handleResolveException}
-                onEscalateException={handleEscalateException}
-                onScanNow={handleScanExceptions}
-                onNavigate={handleNavigate}
-                onRefreshData={loadData}
+                onClose={() => setEditingLinkDraft(null)}
+                onSuccess={async () => {
+                  await loadData();
+                  setEditingLinkDraft(null);
+                }}
               />
             )}
 

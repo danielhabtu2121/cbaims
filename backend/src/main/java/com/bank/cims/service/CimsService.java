@@ -308,7 +308,7 @@ public class CimsService {
 
     public Map<String, Object> getDraftsForCurrentUser() {
         User actor = resolveCurrentUser();
-        if (actor == null) return Map.of("collaterals", List.of(), "policies", List.of());
+        if (actor == null) return Map.of("collaterals", List.of(), "policies", List.of(), "links", List.of());
         String actorNorm = normalizeActorIdentity(actor.getUsername());
         String actorIdNorm = normalizeActorIdentity(actor.getId());
         List<Collateral> colDrafts = collateralRepository.findAll().stream()
@@ -328,7 +328,10 @@ public class CimsService {
         if (policyCollateralAllocationService != null && !polDrafts.isEmpty()) {
             policyCollateralAllocationService.populateAllocations(polDrafts);
         }
-        return Map.of("collaterals", colDrafts, "policies", polDrafts);
+        List<CollateralFacilityLinkDto> linkDrafts = collateralFacilityRelationshipService != null
+                ? collateralFacilityRelationshipService.getDraftLinksForUser(actor.getUsername(), actor.getId())
+                : List.of();
+        return Map.of("collaterals", colDrafts, "policies", polDrafts, "links", linkDrafts);
     }
 
     @Autowired
@@ -778,12 +781,6 @@ public class CimsService {
                 .filter(e -> e.getPolicyId() == null || policyIds.contains(e.getPolicyId()))
                 .toList();
 
-        List<OwnershipDocument> documents = loadDocumentSummaries().stream()
-                .filter(d -> (d.getCollateralId() != null && collateralIds.contains(d.getCollateralId()))
-                        || (d.getEntityId() != null && (collateralIds.contains(d.getEntityId())
-                        || customerIds.contains(d.getEntityId()) || policyIds.contains(d.getEntityId()))))
-                .toList();
-
         List<CimsException> exceptions = cimsExceptionRepository.findAll(page500).getContent().stream()
                 .filter(e -> scope.allowsException(e, customerIds, collateralIds)
                         || isAssignedToActor(e, currentUser.getId(), currentUser.getUsername()))
@@ -796,6 +793,43 @@ public class CimsService {
                 facilityIds, linkIds, exceptionIds);
         Set<String> taskIds = tasks.stream().map(WorkflowTask::getId).filter(Objects::nonNull)
                 .collect(java.util.stream.Collectors.toSet());
+
+        // Ensure checkers/participants in visible workflow tasks receive all supporting documents referenced by those tasks
+        Set<String> workflowVisibleEntityIds = new HashSet<>();
+        Set<String> workflowVisibleDocIds = new HashSet<>();
+        for (WorkflowTask wt : tasks) {
+            if (wt == null) continue;
+            if (wt.getEntityId() != null && !wt.getEntityId().isBlank()) {
+                workflowVisibleEntityIds.add(wt.getEntityId());
+            }
+            if (wt.getPayloadDiffJson() != null && !wt.getPayloadDiffJson().isBlank()) {
+                try {
+                    com.fasterxml.jackson.databind.JsonNode node = objectMapper.readTree(wt.getPayloadDiffJson());
+                    for (String k : List.of("collateralId", "policyId", "linkId", "exceptionId", "customerId")) {
+                        String v = node.path(k).asText(null);
+                        if (v != null && !v.isBlank()) workflowVisibleEntityIds.add(v);
+                    }
+                    for (String k : List.of("documentId", "consentDocumentRef", "firstDegreeConfirmationDocId", "firstDegreeExtractDocId")) {
+                        String v = node.path(k).asText(null);
+                        if (v != null && !v.isBlank()) workflowVisibleDocIds.add(v);
+                    }
+                    if (node.path("documentIds").isArray()) {
+                        node.path("documentIds").forEach(item -> {
+                            String v = item.asText(null);
+                            if (v != null && !v.isBlank()) workflowVisibleDocIds.add(v);
+                        });
+                    }
+                } catch (Exception ignored) {}
+            }
+        }
+        List<OwnershipDocument> documents = loadDocumentSummaries().stream()
+                .filter(d -> (d.getId() != null && workflowVisibleDocIds.contains(d.getId()))
+                        || (d.getCollateralId() != null && (collateralIds.contains(d.getCollateralId()) || workflowVisibleEntityIds.contains(d.getCollateralId())))
+                        || (d.getEntityId() != null && (collateralIds.contains(d.getEntityId())
+                        || customerIds.contains(d.getEntityId()) || policyIds.contains(d.getEntityId())
+                        || linkIds.contains(d.getEntityId()) || exceptionIds.contains(d.getEntityId())
+                        || workflowVisibleEntityIds.contains(d.getEntityId()))))
+                .toList();
 
         Map<String, Object> state = new HashMap<>();
         state.put("customers", customers);
@@ -2399,6 +2433,12 @@ public class CimsService {
                 if (polOpt.get().getCollateralId() != null) {
                     resolvedCollateralId = polOpt.get().getCollateralId();
                 }
+            }
+        } else if ("LoanCollateralLink".equalsIgnoreCase(entityType) || "Facility Link".equalsIgnoreCase(entityType)) {
+            Optional<LoanCollateralLink> linkOpt = loanCollateralLinkRepository.findById(entityId);
+            if (linkOpt.isPresent()) {
+                resolvedEntityId = linkOpt.get().getId();
+                resolvedCollateralId = linkOpt.get().getCollateralId();
             }
         }
 

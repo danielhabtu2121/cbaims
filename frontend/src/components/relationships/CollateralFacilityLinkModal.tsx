@@ -26,6 +26,9 @@ import {
   Sparkles,
   Send,
   HelpCircle,
+  Eye,
+  Upload,
+  Shield,
 } from 'lucide-react';
 import { cimsApi } from '../../api/cimsApi';
 import {
@@ -39,7 +42,13 @@ import {
   RelationshipValidationResultDto,
   FacilityCollateralSummaryDto,
   UserSession,
+  OwnershipDocument,
+  ApprovalHierarchyConfig,
 } from '../../types';
+import {
+  DocumentAttachmentPreviewModal,
+  PendingDocumentAttachment,
+} from '../documents/DocumentAttachmentPreviewModal';
 
 interface CollateralFacilityLinkModalProps {
   isOpen: boolean;
@@ -75,6 +84,9 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
   const [eligibleBackendFacilities, setEligibleBackendFacilities] = useState<LoanAccount[]>([]);
   const [candidateFacilities, setCandidateFacilities] = useState<FacilityCandidateDto[]>([]);
   const [candidateCollaterals, setCandidateCollaterals] = useState<CollateralCandidateDto[]>([]);
+  const isEditingDraft =
+    mode === 'edit' &&
+    ['draft', 'returned'].includes(String(existingLink?.status || existingLink?.relationshipStatus || '').trim().toLowerCase());
   const [loadingInitial, setLoadingInitial] = useState<boolean>(true);
   const [loadingEligible, setLoadingEligible] = useState<boolean>(false);
   const [loadingCandidates, setLoadingCandidates] = useState<boolean>(false);
@@ -101,6 +113,7 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
   const [relationshipToBorrower, setRelationshipToBorrower] = useState<string>('Guarantor');
   const [pledgeAgreementRef, setPledgeAgreementRef] = useState<string>('');
   const [consentInfo, setConsentInfo] = useState<string>('');
+  const [consentDocumentRef, setConsentDocumentRef] = useState<string>('');
   const [eligibleFacilitiesError, setEligibleFacilitiesError] = useState<string | null>(null);
   const [candidateCollateralsError, setCandidateCollateralsError] = useState<string | null>(null);
   const [eligibleReloadCounter, setEligibleReloadCounter] = useState<number>(0);
@@ -130,12 +143,18 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
   const [firstDegreeExtractDocId, setFirstDegreeExtractDocId] = useState<string>('');
   const [submitWithException, setSubmitWithException] = useState<boolean>(false);
   const [showExceptionForm, setShowExceptionForm] = useState<boolean>(false);
+  const [exceptionType, setExceptionType] = useState<string>('Missing Mandatory Document');
+  const [exceptionFailedRequirement, setExceptionFailedRequirement] = useState<string>('Third-Party Consent and Pledge Agreement / Letter of Consent in DMS');
   const [exceptionReason, setExceptionReason] = useState<string>('');
   const [exceptionComments, setExceptionComments] = useState<string>('');
   const [exceptionTargetDate, setExceptionTargetDate] = useState<string>('');
-  const [inlineDocType, setInlineDocType] = useState<string>('Title Deed / Ownership Certificate');
+  const [approvalConfigs, setApprovalConfigs] = useState<ApprovalHierarchyConfig[]>([]);
+  const [inlineDocType, setInlineDocType] = useState<string>('Third-Party Pledge Agreement');
   const [inlineDocUploading, setInlineDocUploading] = useState<boolean>(false);
   const [docRefreshTick, setDocRefreshTick] = useState<number>(0);
+  const [attachedLinkDocs, setAttachedLinkDocs] = useState<OwnershipDocument[]>([]);
+  const [pendingUpload, setPendingUpload] = useState<(PendingDocumentAttachment & { docType: string }) | null>(null);
+  const [previewAttachedDoc, setPreviewAttachedDoc] = useState<PendingDocumentAttachment | null>(null);
 
   // Guided 8-Step Wizard State (defaults to 'full' single-screen mode for streamlined linking)
   const [wizardStep, setWizardStep] = useState<number>(1);
@@ -165,6 +184,9 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
       setCollateralSearchQuery('');
       setValidationResult(null);
       setErrorMsg(null);
+      setConsentDocumentRef('');
+      setPendingUpload(null);
+      setPreviewAttachedDoc(null);
       return;
     }
 
@@ -183,17 +205,27 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
     setValidationResult(null);
     setFacilityScope('all_bank');
     setWizardStep(1);
+    setConsentDocumentRef('');
+    setSubmitWithException(false);
+    setShowExceptionForm(false);
+    setExceptionType('Missing Mandatory Document');
+    setExceptionFailedRequirement('Third-Party Consent and Pledge Agreement / Letter of Consent in DMS');
+    setExceptionReason('');
+    setExceptionComments('');
+    setExceptionTargetDate('');
 
     Promise.all([
       cimsApi.getCustomers(),
       cimsApi.getFacilities(),
       cimsApi.getCollaterals(),
+      cimsApi.getApprovalConfigs().catch(() => []),
     ])
-      .then(([custRes, facRes, colRes]: [Customer[], LoanAccount[], Collateral[]]) => {
+      .then(([custRes, facRes, colRes, cfgRes]: [Customer[], LoanAccount[], Collateral[], ApprovalHierarchyConfig[]]) => {
         if (!mounted) return;
         setCustomers(custRes || []);
         setFacilities(facRes || []);
         setCollaterals(colRes || []);
+        setApprovalConfigs(cfgRes || []);
         setLoadingInitial(false);
 
         // Pre-populate if editing
@@ -225,6 +257,9 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
           if (existingLink.consentInfo) {
             setConsentInfo(existingLink.consentInfo);
           }
+          if (existingLink.consentDocumentRef) {
+            setConsentDocumentRef(existingLink.consentDocumentRef);
+          }
           if (existingLink.collateralRank) {
             setCollateralRank((existingLink.collateralRank as any) || '1st');
           }
@@ -241,6 +276,44 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
             setBankNotedAsSecondMortgagee(Boolean(existingLink.bankNotedAsSecondMortgagee));
             setFirstDegreeConfirmationDocId(existingLink.firstDegreeConfirmationDocId || '');
             setFirstDegreeExtractDocId(existingLink.firstDegreeExtractDocId || '');
+          }
+          if (existingLink.draftPayloadJson) {
+            try {
+              const draftMeta = JSON.parse(existingLink.draftPayloadJson);
+              if (draftMeta && typeof draftMeta === 'object') {
+                if (draftMeta.allocationMode) setAllocationMode(draftMeta.allocationMode);
+                if (draftMeta.facilityScope) setFacilityScope(draftMeta.facilityScope);
+                if (draftMeta.targetCustomerId !== undefined) setTargetCustomerId(String(draftMeta.targetCustomerId || ''));
+                if (draftMeta.relationshipToBorrower) setRelationshipToBorrower(draftMeta.relationshipToBorrower);
+                if (draftMeta.pledgeAgreementRef !== undefined) setPledgeAgreementRef(String(draftMeta.pledgeAgreementRef || ''));
+                if (draftMeta.consentInfo !== undefined) setConsentInfo(String(draftMeta.consentInfo || ''));
+                if (draftMeta.consentDocumentRef !== undefined) setConsentDocumentRef(String(draftMeta.consentDocumentRef || ''));
+                if (draftMeta.collateralRank) setCollateralRank(draftMeta.collateralRank);
+                if (typeof draftMeta.isFirstDegreeInternal === 'boolean') setIsFirstDegreeInternal(draftMeta.isFirstDegreeInternal);
+                if (draftMeta.firstDegreeCollateralId !== undefined) setFirstDegreeCollateralId(String(draftMeta.firstDegreeCollateralId || ''));
+                if (draftMeta.firstDegreeHolderName !== undefined) setFirstDegreeHolderName(String(draftMeta.firstDegreeHolderName || ''));
+                if (draftMeta.firstDegreeFacilityRef !== undefined) setFirstDegreeFacilityRef(String(draftMeta.firstDegreeFacilityRef || ''));
+                if (draftMeta.firstDegreeOutstandingBalance !== undefined) setFirstDegreeOutstandingBalance(Number(draftMeta.firstDegreeOutstandingBalance || 0));
+                if (draftMeta.firstDegreeBalanceAsOfDate !== undefined) setFirstDegreeBalanceAsOfDate(String(draftMeta.firstDegreeBalanceAsOfDate || ''));
+                if (draftMeta.registeredMortgageAmount !== undefined) setRegisteredMortgageAmount(Number(draftMeta.registeredMortgageAmount || 0));
+                if (draftMeta.mortgageRegistrationNumber !== undefined) setMortgageRegistrationNumber(String(draftMeta.mortgageRegistrationNumber || ''));
+                if (draftMeta.mortgageRegistrationDate !== undefined) setMortgageRegistrationDate(String(draftMeta.mortgageRegistrationDate || ''));
+                if (typeof draftMeta.bankNotedAsSecondMortgagee === 'boolean') setBankNotedAsSecondMortgagee(draftMeta.bankNotedAsSecondMortgagee);
+                if (draftMeta.firstDegreeConfirmationDocId !== undefined) setFirstDegreeConfirmationDocId(String(draftMeta.firstDegreeConfirmationDocId || ''));
+                if (draftMeta.firstDegreeExtractDocId !== undefined) setFirstDegreeExtractDocId(String(draftMeta.firstDegreeExtractDocId || ''));
+                if (typeof draftMeta.submitWithException === 'boolean') {
+                  setSubmitWithException(draftMeta.submitWithException);
+                  setShowExceptionForm(draftMeta.submitWithException);
+                }
+                if (draftMeta.exceptionType) setExceptionType(String(draftMeta.exceptionType));
+                if (draftMeta.exceptionFailedRequirement) setExceptionFailedRequirement(String(draftMeta.exceptionFailedRequirement));
+                if (draftMeta.exceptionReason !== undefined) setExceptionReason(String(draftMeta.exceptionReason || ''));
+                if (draftMeta.exceptionComments !== undefined) setExceptionComments(String(draftMeta.exceptionComments || ''));
+                if (draftMeta.exceptionTargetDate !== undefined) setExceptionTargetDate(String(draftMeta.exceptionTargetDate || ''));
+              }
+            } catch {
+              // Ignore malformed legacy draft metadata and use top-level columns
+            }
           }
         } else if (preselectedCollateralId) {
           setSelectedCollateralId(preselectedCollateralId);
@@ -889,6 +962,7 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
       relationshipToBorrower: allocationMode === 'cross_customer' || isThirdParty ? (relationshipToBorrower || 'Guarantor') : undefined,
       pledgeAgreementRef: allocationMode === 'cross_customer' || isThirdParty ? (pledgeAgreementRef || undefined) : undefined,
       consentInfo: allocationMode === 'cross_customer' || isThirdParty ? (consentInfo || undefined) : undefined,
+      consentDocumentRef: consentDocumentRef || undefined,
       thirdPartyPledge: allocationMode === 'cross_customer' || isThirdParty,
       relationshipContext: isThirdParty ? 'Third-party' : 'Borrower-owned',
       finalSubmission: false,
@@ -906,7 +980,7 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
       firstDegreeConfirmationDocId: collateralRank === '2nd' ? firstDegreeConfirmationDocId : undefined,
       firstDegreeExtractDocId: collateralRank === '2nd' ? firstDegreeExtractDocId : undefined,
       submitWithException,
-      exceptionType: submitWithException ? 'Missing Mandatory Document' : undefined,
+      exceptionType: submitWithException ? (exceptionType || 'Missing Mandatory Document') : undefined,
       exceptionReason: submitWithException ? exceptionReason : undefined,
       exceptionComments: submitWithException ? exceptionComments : undefined,
       exceptionTargetDate: submitWithException ? exceptionTargetDate : undefined,
@@ -967,36 +1041,116 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
     firstDegreeConfirmationDocId,
     firstDegreeExtractDocId,
     submitWithException,
+    exceptionType,
     exceptionReason,
+    consentDocumentRef,
     docRefreshTick,
   ]);
 
-  const handleInlineDocUpload = async (file: File) => {
+  // Fetch attached DMS documents for selected collateral / draft link
+  useEffect(() => {
+    if (!isOpen || !selectedCollateralId) {
+      setAttachedLinkDocs([]);
+      return;
+    }
+    let active = true;
+    const targetCol = collaterals.find((c) => c.id === selectedCollateralId || c.code === selectedCollateralId);
+    const colIds = new Set(
+      [selectedCollateralId, targetCol?.id, targetCol?.code, existingLink?.id].filter(Boolean) as string[]
+    );
+    cimsApi
+      .getDocuments()
+      .then((docs) => {
+        if (!active || !Array.isArray(docs)) return;
+        const matching = docs.filter(
+          (d) =>
+            (d.collateralId && colIds.has(d.collateralId)) ||
+            (d.entityId && colIds.has(d.entityId)) ||
+            (consentDocumentRef && d.id === consentDocumentRef)
+        );
+        setAttachedLinkDocs(matching);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [isOpen, selectedCollateralId, collaterals, existingLink?.id, consentDocumentRef, docRefreshTick]);
+
+  const adminExceptionTypes = useMemo(() => {
+    const defaults = [
+      'Missing Mandatory Document',
+      'Third-Party Pledge Waiver',
+      'Valuation Delay',
+      'Capacity Overflow',
+      'Unapproved Insurer',
+      'Underinsured Collateral',
+    ];
+    const configured = (approvalConfigs || [])
+      .filter((cfg) => (cfg.workflowKind || '').toUpperCase() === 'EXCEPTION')
+      .map((cfg) => cfg.exceptionType || cfg.transactionType || cfg.workflowName)
+      .filter((v): v is string => Boolean(v && v.trim() && !['EXCEPTION', 'APPROVE_EXCEPTION', 'CimsException', 'Exception Request'].includes(v.trim())));
+    return Array.from(new Set([...defaults, ...configured]));
+  }, [approvalConfigs]);
+
+  const hasVerifiedThirdPartyDoc = useMemo(() => {
+    if (validationResult?.attachedDocumentId || validationResult?.attachedDocumentName) return true;
+    if (consentDocumentRef) return true;
+    return attachedLinkDocs.some((d) => {
+      const txt = `${d.type || ''} ${d.name || ''} ${d.fileName || ''}`.toLowerCase();
+      return txt.includes('pledge') || txt.includes('consent') || txt.includes('third-party') || txt.includes('third party') || txt.includes('tripartite') || txt.includes('board resolution');
+    });
+  }, [validationResult, consentDocumentRef, attachedLinkDocs]);
+
+  const handleInlineDocSelect = (file: File, explicitDocType?: string) => {
+    const targetCol = selectedCollateral || collaterals.find((c) => c.id === selectedCollateralId || c.code === selectedCollateralId);
+    if (!targetCol?.id) {
+      setErrorMsg('Please select a collateral asset before attaching a document.');
+      return;
+    }
+    setErrorMsg(null);
+    const chosenType = (explicitDocType || inlineDocType || 'Third-Party Pledge Agreement').trim();
+    const reader = new FileReader();
+    reader.onload = () => {
+      const raw = String(reader.result || '');
+      const base64 = raw.includes(',') ? raw.split(',')[1] : raw;
+      setPendingUpload({
+        fileName: file.name,
+        fileSize: file.size,
+        fileContent: base64,
+        mimeType: file.type || 'application/pdf',
+        requirementName: chosenType,
+        docType: chosenType,
+      });
+    };
+    reader.onerror = () => setErrorMsg('Could not read the selected file for preview.');
+    reader.readAsDataURL(file);
+  };
+
+  const confirmPendingLinkDocUpload = async () => {
+    if (!pendingUpload) return;
     const targetCol = selectedCollateral || collaterals.find((c) => c.id === selectedCollateralId || c.code === selectedCollateralId);
     if (!targetCol?.id) return;
     setInlineDocUploading(true);
     setErrorMsg(null);
     try {
-      const reader = new FileReader();
-      const base64: string = await new Promise((resolve, reject) => {
-        reader.onload = () => resolve(String(reader.result || ''));
-        reader.onerror = reject;
-        reader.readAsDataURL(file);
-      });
-      await cimsApi.uploadDocument(
+      const uploaded = await cimsApi.uploadDocument(
         'Collateral',
         targetCol.id,
-        file.name,
-        inlineDocType || 'Mandatory Supporting Document',
+        pendingUpload.fileName,
+        pendingUpload.docType || 'Third-Party Pledge Agreement',
         undefined,
         currentUser?.userId || currentUser?.username || 'CRO_OFFICER',
         {
-          fileName: file.name,
-          fileSize: file.size,
-          contentType: file.type || 'application/pdf',
-          fileContent: base64,
+          fileName: pendingUpload.fileName,
+          fileSize: pendingUpload.fileSize,
+          contentType: pendingUpload.mimeType || 'application/pdf',
+          fileContent: pendingUpload.fileContent,
         }
       );
+      if (uploaded?.id) {
+        setConsentDocumentRef(uploaded.id);
+      }
+      setPendingUpload(null);
       setDocRefreshTick((t) => t + 1);
     } catch (err: any) {
       setErrorMsg(err?.message || 'Failed to upload missing document.');
@@ -1028,10 +1182,39 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
       status: 'Draft',
       isDraft: true,
       finalSubmission: false,
+      draftPayloadJson: JSON.stringify({
+        allocationMode,
+        facilityScope,
+        targetCustomerId,
+        relationshipToBorrower: isThirdParty ? (relationshipToBorrower || 'Guarantor') : undefined,
+        pledgeAgreementRef: isThirdParty ? (pledgeAgreementRef || undefined) : undefined,
+        consentInfo: isThirdParty ? (consentInfo || undefined) : undefined,
+        consentDocumentRef: consentDocumentRef || undefined,
+        collateralRank,
+        isFirstDegreeInternal: collateralRank === '2nd' ? isFirstDegreeInternal : undefined,
+        firstDegreeCollateralId: (collateralRank === '2nd' && isFirstDegreeInternal) ? firstDegreeCollateralId : undefined,
+        firstDegreeHolderName: (collateralRank === '2nd' && !isFirstDegreeInternal) ? firstDegreeHolderName : undefined,
+        firstDegreeFacilityRef: collateralRank === '2nd' ? firstDegreeFacilityRef : undefined,
+        firstDegreeOutstandingBalance: collateralRank === '2nd' ? firstDegreeOutstandingBalance : undefined,
+        firstDegreeBalanceAsOfDate: collateralRank === '2nd' ? firstDegreeBalanceAsOfDate : undefined,
+        registeredMortgageAmount: collateralRank === '2nd' ? registeredMortgageAmount : undefined,
+        mortgageRegistrationNumber: collateralRank === '2nd' ? mortgageRegistrationNumber : undefined,
+        mortgageRegistrationDate: collateralRank === '2nd' ? mortgageRegistrationDate : undefined,
+        bankNotedAsSecondMortgagee: collateralRank === '2nd' ? bankNotedAsSecondMortgagee : undefined,
+        firstDegreeConfirmationDocId: collateralRank === '2nd' ? firstDegreeConfirmationDocId : undefined,
+        firstDegreeExtractDocId: collateralRank === '2nd' ? firstDegreeExtractDocId : undefined,
+        submitWithException,
+        exceptionType: submitWithException ? exceptionType : undefined,
+        exceptionFailedRequirement: submitWithException ? exceptionFailedRequirement : undefined,
+        exceptionReason: submitWithException ? exceptionReason : undefined,
+        exceptionComments: submitWithException ? exceptionComments : undefined,
+        exceptionTargetDate: submitWithException ? exceptionTargetDate : undefined,
+      }),
       borrowerCustomerId: selectedFacility?.customerId,
       relationshipToBorrower: isThirdParty ? (relationshipToBorrower || 'Guarantor') : undefined,
       pledgeAgreementRef: isThirdParty ? (pledgeAgreementRef || undefined) : undefined,
       consentInfo: isThirdParty ? (consentInfo || undefined) : undefined,
+      consentDocumentRef: consentDocumentRef || undefined,
       thirdPartyPledge: isThirdParty,
       relationshipContext: isThirdParty ? 'Third-party' : 'Borrower-owned',
       collateralRank,
@@ -1069,40 +1252,15 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
       setErrorMsg('Allocated collateral amount must be greater than zero.');
       return;
     }
-    if (allocatedAmount > netCollateralValue) {
-      setErrorMsg(
-        `Allocated amount (ETB ${formatEtbNumber(allocatedAmount)}) cannot exceed Net Collateral Value (ETB ${formatEtbNumber(netCollateralValue)}).`
-      );
+    if (isThirdParty && !hasVerifiedThirdPartyDoc && !submitWithException) {
+      setErrorMsg('Missing required document: Please attach a Third-Party Pledge Agreement / Letter of Consent in DMS (and preview to confirm), or choose Submit with Exception.');
       return;
     }
-    if (collateralRank === '2nd') {
-      if (!isFirstDegreeInternal) {
-        if (!firstDegreeHolderName.trim()) {
-          setErrorMsg('Please specify the External 1st-Degree Holder Name.');
-          return;
-        }
-        if (!firstDegreeFacilityRef.trim()) {
-          setErrorMsg('Please specify the External 1st-Degree Facility Reference.');
-          return;
-        }
-        if (!firstDegreeOutstandingBalance || firstDegreeOutstandingBalance <= 0) {
-          setErrorMsg('External 1st-Degree Outstanding Balance must be greater than zero.');
-          return;
-        }
-        if (!mortgageRegistrationNumber.trim()) {
-          setErrorMsg('Cadastral / Mortgage Registration Number is mandatory for 2nd-degree charges.');
-          return;
-        }
-      }
-      if (isSecondDegreeCeilingExceeded) {
-        const rankCeiling = Math.max(0, netCollateralValue - priorChargeDeduction);
-        setErrorMsg(
-          `Allocation exceeds 2nd-degree capacity ceiling (ETB ${formatEtbNumber(rankCeiling)}) after deducting 1st-degree prior charge exposure (ETB ${formatEtbNumber(priorChargeDeduction)}).`
-        );
-        return;
-      }
+    if (submitWithException && !exceptionReason.trim()) {
+      setErrorMsg('Please provide a business justification/reason for the exception request.');
+      return;
     }
-    if (mode === 'edit' && !changeReason.trim()) {
+    if (mode === 'edit' && !isEditingDraft && !changeReason.trim()) {
       setErrorMsg('Please specify a valid Change Reason for auditing relationship modifications.');
       return;
     }
@@ -1126,9 +1284,12 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
       relationshipToBorrower: allocationMode === 'cross_customer' || isThirdParty ? (relationshipToBorrower || 'Guarantor') : undefined,
       pledgeAgreementRef: allocationMode === 'cross_customer' || isThirdParty ? (pledgeAgreementRef || undefined) : undefined,
       consentInfo: allocationMode === 'cross_customer' || isThirdParty ? (consentInfo || undefined) : undefined,
+      consentDocumentRef: consentDocumentRef || validationResult?.attachedDocumentId || undefined,
       thirdPartyPledge: allocationMode === 'cross_customer' || isThirdParty,
       relationshipContext: isThirdParty ? 'Third-party' : 'Borrower-owned',
       finalSubmission: true,
+      isDraft: false,
+      draftPayloadJson: undefined,
       collateralRank,
       isFirstDegreeInternal: collateralRank === '2nd' ? isFirstDegreeInternal : undefined,
       firstDegreeCollateralId: (collateralRank === '2nd' && isFirstDegreeInternal) ? firstDegreeCollateralId : undefined,
@@ -1143,7 +1304,7 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
       firstDegreeConfirmationDocId: collateralRank === '2nd' ? firstDegreeConfirmationDocId : undefined,
       firstDegreeExtractDocId: collateralRank === '2nd' ? firstDegreeExtractDocId : undefined,
       submitWithException,
-      exceptionType: submitWithException ? 'Missing Mandatory Document' : undefined,
+      exceptionType: submitWithException ? (exceptionType || 'Missing Mandatory Document') : undefined,
       exceptionReason: submitWithException ? exceptionReason : undefined,
       exceptionComments: submitWithException ? exceptionComments : undefined,
       exceptionTargetDate: submitWithException ? exceptionTargetDate : undefined,
@@ -2263,34 +2424,99 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
                             </div>
                           </div>
 
-                          <div className="p-3 bg-white dark:bg-slate-800 border border-amber-200 dark:border-amber-700 rounded-lg text-xs space-y-2">
-                            <div className="flex items-center justify-between">
-                              <span className="text-amber-900 dark:text-amber-300 font-medium">Upload Third-Party Pledge / Consent Document</span>
-                              <span className="text-[10px] px-2 py-0.5 rounded font-extrabold bg-amber-100 text-amber-800 dark:bg-amber-900/60 dark:text-amber-200">
-                                REQUIRED FOR 3RD-PARTY
+                          <div className="p-3 bg-white dark:bg-slate-800 border border-amber-200 dark:border-amber-700 rounded-lg text-xs space-y-2.5">
+                            <div className="flex items-center justify-between gap-2 flex-wrap">
+                              <span className="text-amber-900 dark:text-amber-300 font-semibold">
+                                Attach Third-Party Pledge / Consent Document (Preview Before Upload)
                               </span>
+                              <div className="flex items-center gap-2">
+                                <span className="text-[10px] px-2 py-0.5 rounded font-extrabold bg-amber-100 text-amber-800 dark:bg-amber-900/60 dark:text-amber-200">
+                                  REQUIRED FOR 3RD-PARTY
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setShowExceptionForm((v) => !v);
+                                    setSubmitWithException(true);
+                                  }}
+                                  className="text-[10px] px-2 py-0.5 rounded font-bold bg-amber-600 hover:bg-amber-700 text-white flex items-center gap-1"
+                                >
+                                  <Shield className="w-3 h-3" />
+                                  Submit with Exception
+                                </button>
+                              </div>
                             </div>
                             <div className="flex flex-wrap items-center gap-2">
-                              <input
-                                type="text"
-                                value={inlineDocType === 'Title Deed / Ownership Certificate' ? 'Third-Party Pledge Agreement' : inlineDocType}
+                              <select
+                                value={inlineDocType}
                                 onChange={(e) => setInlineDocType(e.target.value)}
-                                placeholder="e.g. Third-Party Pledge Agreement / Consent Letter"
-                                className="px-2.5 py-1.5 rounded-lg border border-amber-300 bg-white dark:bg-slate-900 text-xs flex-1 min-w-[200px]"
-                              />
-                              <label className="px-3 py-1.5 rounded-lg bg-[#1F4E7A] hover:bg-[#163A5C] text-white font-semibold cursor-pointer">
-                                {inlineDocUploading ? 'Uploading...' : 'Upload Pledge Document'}
+                                className="px-2.5 py-1.5 rounded-lg border border-amber-300 bg-white dark:bg-slate-900 text-xs flex-1 min-w-[220px]"
+                              >
+                                <option value="Third-Party Pledge Agreement">Third-Party Pledge Agreement</option>
+                                <option value="Third-Party Consent / Letter of Consent">Third-Party Consent / Letter of Consent</option>
+                                <option value="Board Resolution">Board Resolution</option>
+                                <option value="Cross-Pledge Contract">Cross-Pledge Contract</option>
+                                <option value="Mandatory Supporting Document">Other Supporting Document</option>
+                              </select>
+                              <label className="px-3 py-1.5 rounded-lg bg-[#1F4E7A] hover:bg-[#163A5C] text-white font-semibold cursor-pointer inline-flex items-center gap-1.5">
+                                <Upload className="w-3.5 h-3.5" />
+                                {inlineDocUploading ? 'Uploading...' : 'Preview & Upload Pledge Doc'}
                                 <input
                                   type="file"
+                                  accept=".pdf,.png,.jpg,.jpeg,.tiff"
                                   className="hidden"
                                   disabled={inlineDocUploading}
                                   onChange={(e) => {
                                     const f = e.target.files?.[0];
-                                    if (f) handleInlineDocUpload(f);
+                                    e.target.value = '';
+                                    if (f) handleInlineDocSelect(f, inlineDocType);
                                   }}
                                 />
                               </label>
                             </div>
+
+                            {attachedLinkDocs.length > 0 && (
+                              <div className="space-y-1.5 pt-1 border-t border-amber-100">
+                                <div className="text-[11px] font-bold text-slate-700 dark:text-slate-300">
+                                  Attached DMS Documents ({attachedLinkDocs.length}):
+                                </div>
+                                {attachedLinkDocs.map((doc) => (
+                                  <div
+                                    key={doc.id}
+                                    className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800"
+                                  >
+                                    <div className="min-w-0 flex items-center gap-2">
+                                      <CheckCircle className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                                      <div className="truncate">
+                                        <span className="font-semibold text-slate-900 dark:text-white">
+                                          {doc.fileName || doc.name}
+                                        </span>
+                                        <span className="ml-2 text-[10px] text-slate-500">
+                                          ({doc.type || 'DMS Document'})
+                                        </span>
+                                      </div>
+                                    </div>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setPreviewAttachedDoc({
+                                          documentId: doc.id,
+                                          fileName: doc.fileName || doc.name,
+                                          fileSize: doc.fileSize || 0,
+                                          fileContent: doc.fileContent || '',
+                                          mimeType: doc.contentType || 'application/pdf',
+                                          requirementName: doc.type || doc.name,
+                                        })
+                                      }
+                                      className="px-2 py-0.5 rounded border border-blue-300 bg-white text-[#00205B] font-semibold text-[11px] hover:bg-blue-50 flex items-center gap-1 shrink-0"
+                                    >
+                                      <Eye className="w-3 h-3" />
+                                      Preview
+                                    </button>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
                           </div>
                         </div>
                       )}
@@ -2726,194 +2952,187 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
 
                         <div className="sm:col-span-3">
                           <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">
-                            Change Reason / Audit Justification {mode === 'edit' && '*'}
+                            Change Reason / Audit Justification {mode === 'edit' && !isEditingDraft && '*'}
                           </label>
                           <textarea
                             rows={2}
                             value={changeReason}
                             onChange={(e) => setChangeReason(e.target.value)}
                             placeholder={
-                              mode === 'edit'
+                              mode === 'edit' && !isEditingDraft
                                 ? 'Mandatory: Explain the reason for adjusting the collateral allocation or relationship terms.'
                                 : 'Optional justification note for relationship link auditing.'
                             }
                             className="w-full px-3 py-2 text-xs rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 focus:ring-2 focus:ring-blue-500 text-slate-900 dark:text-white"
-                            required={mode === 'edit'}
+                            required={mode === 'edit' && !isEditingDraft}
                           />
                         </div>
                       </div>
                     </div>
                   )}
 
-                  {/* STEP 6: DOCUMENTS & DMS EVIDENCE CHECKLIST (hidden in streamlined view; 3rd-party upload is inline above) */}
-
-                  {/* STEP 7: AUTHORITATIVE BACKEND PRE-VALIDATION */}
-                  {(wizardViewMode === 'full' || wizardStep === 7) && validationResult && (
-                    <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-800/60 space-y-3">
-                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-700/60 pb-2">
-                        <span className="text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider flex items-center gap-2">
-                          <ShieldCheck className="w-4 h-4 text-blue-600" />
-                          Step 7: Pre-Validation Check
-                          {validating && <span className="text-[10px] text-blue-500 animate-pulse">(re-checking...)</span>}
-                        </span>
-                        <div className="flex items-center gap-2">
-                          <span
-                            className={`text-xs font-bold px-3 py-1 rounded-full flex items-center gap-1.5 ${validationResult.overallDecision === 'CAN_PROCEED' || validationResult.canProceed
-                                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800'
-                                : validationResult.overallDecision === 'REQUIRES_CORRECTION'
-                                  ? 'bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800'
-                                  : 'bg-red-50 text-red-700 border border-red-200 dark:bg-red-950/40 dark:text-red-300 dark:border-red-800'
-                              }`}
-                          >
-                            {validationResult.overallDecision === 'CAN_PROCEED' || validationResult.canProceed ? (
-                              <>
-                                <CheckCircle className="w-3.5 h-3.5" /> CAN PROCEED
-                              </>
-                            ) : validationResult.overallDecision === 'REQUIRES_CORRECTION' ? (
-                              <>
-                                <AlertTriangle className="w-3.5 h-3.5" /> REQUIRES CORRECTION
-                              </>
-                            ) : (
-                              <>
-                                <AlertOctagon className="w-3.5 h-3.5" /> BLOCKED (HARD STOP)
-                              </>
+                  {/* STEP 6 & 7: ATTACHED DOCUMENTS, MISSING MANDATORY DOCUMENTS & EXCEPTION WORKFLOW */}
+                  {(wizardViewMode === 'full' || wizardStep >= 6) && (
+                    <div className="space-y-3">
+                      {attachedLinkDocs.length > 0 && (
+                        <div className="p-3.5 rounded-xl border border-emerald-200 bg-emerald-50/50 space-y-2">
+                          <div className="flex items-center justify-between text-xs font-bold text-emerald-900">
+                            <span className="flex items-center gap-1.5">
+                              <FileText className="w-4 h-4 text-emerald-600" />
+                              Attached DMS Supporting Documents ({attachedLinkDocs.length})
+                            </span>
+                            {validationResult?.attachedDocumentName && (
+                              <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
+                                Verified: {validationResult.attachedDocumentName}
+                              </span>
                             )}
-                          </span>
-                        </div>
-                      </div>
-
-                      {validationResult.summaryMessage && (
-                        <div
-                          className={`p-2.5 rounded-lg text-xs font-medium flex items-center gap-2 ${validationResult.canProceed
-                              ? 'bg-emerald-50/60 text-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-300'
-                              : 'bg-red-50/60 text-red-800 dark:bg-red-950/30 dark:text-red-300'
-                            }`}
-                        >
-                          <Info className="w-4 h-4 shrink-0" />
-                          <span>{validationResult.summaryMessage}</span>
+                          </div>
+                          <div className="space-y-1.5">
+                            {attachedLinkDocs.map((doc) => (
+                              <div key={doc.id} className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-white border border-emerald-200 text-xs">
+                                <div className="min-w-0 truncate">
+                                  <span className="font-semibold text-slate-900">{doc.fileName || doc.name}</span>
+                                  <span className="ml-2 text-[10px] text-slate-500">({doc.type || 'Document'} · {doc.verificationStatus || doc.status || 'Active'})</span>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setPreviewAttachedDoc({
+                                      documentId: doc.id,
+                                      fileName: doc.fileName || doc.name,
+                                      fileSize: doc.fileSize || 0,
+                                      fileContent: doc.fileContent || '',
+                                      mimeType: doc.contentType || 'application/pdf',
+                                      requirementName: doc.type || doc.name,
+                                    })
+                                  }
+                                  className="px-2.5 py-1 rounded border border-blue-300 text-[#00205B] font-semibold text-[11px] hover:bg-blue-50 flex items-center gap-1 shrink-0"
+                                >
+                                  <Eye className="w-3 h-3" />
+                                  Preview
+                                </button>
+                              </div>
+                            ))}
+                          </div>
                         </div>
                       )}
 
-                      {/* STRUCTURED CHECKS TABLE WITH SEVERITY PILLS */}
-                      <div className="space-y-1.5 pt-1">
-                        {validationResult.checks.map((c, i) => {
-                          const severity = c.severity || (!c.passed ? 'HARD_STOP' : 'INFO');
-                          return (
-                            <div
-                              key={i}
-                              className={`p-2.5 rounded-lg text-xs flex flex-wrap items-center justify-between gap-2 ${c.passed
-                                  ? 'bg-emerald-50/40 dark:bg-emerald-950/20 text-emerald-800 dark:text-emerald-300 border border-emerald-100 dark:border-emerald-900/40'
-                                  : severity === 'HARD_STOP'
-                                    ? 'bg-red-50/70 dark:bg-red-950/40 text-red-900 dark:text-red-200 border border-red-200 dark:border-red-900/60'
-                                    : 'bg-amber-50/70 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200 border border-amber-200 dark:border-amber-900/60'
-                                }`}
-                            >
-                              <div className="flex items-center gap-2.5">
-                                <span className="font-bold text-sm shrink-0">{c.passed ? '✓' : '✕'}</span>
-                                <div>
-                                  <div className="flex items-center gap-2">
-                                    <span className="font-bold text-slate-900 dark:text-white">
-                                      {c.ruleName || c.checkName || c.ruleKey}
-                                    </span>
-                                    <span className="text-[10px] px-1.5 py-0.2 rounded font-mono bg-slate-200/80 dark:bg-slate-700 text-slate-700 dark:text-slate-300">
-                                      {c.category}
-                                    </span>
-                                  </div>
-                                  <div className="text-[11px] mt-0.5 opacity-90">{c.message}</div>
-                                </div>
-                              </div>
-                              <div className="flex items-center gap-2 shrink-0">
-                                <span
-                                  className={`text-[10px] px-2 py-0.5 rounded-full font-extrabold uppercase ${severity === 'HARD_STOP'
-                                      ? 'bg-red-200 text-red-900 dark:bg-red-900 dark:text-red-100'
-                                      : severity === 'WARNING'
-                                        ? 'bg-amber-200 text-amber-900 dark:bg-amber-900 dark:text-amber-100'
-                                        : 'bg-blue-100 text-blue-900 dark:bg-blue-900 dark:text-blue-100'
-                                    }`}
-                                >
-                                  {severity === 'HARD_STOP' ? 'HARD STOP' : severity}
-                                </span>
-                                {!c.passed && c.overrideable && (
-                                  <span className="text-[10px] bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-300 px-1.5 py-0.5 rounded font-semibold">
-                                    Overrideable
-                                  </span>
-                                )}
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-
-                      {/* Missing Mandatory Document Resolution: Upload Inline OR Submit with Exception */}
-                      {validationResult.checks?.some((c) => !c.passed && c.overrideable) && (
-                        <div className="mt-3 p-3.5 rounded-xl border border-amber-300 bg-amber-50/70 space-y-3">
+                      {((validationResult && !validationResult.canProceed) || showExceptionForm || submitWithException) && (
+                        <div className="p-4 rounded-xl border border-amber-300 bg-amber-50/70 space-y-3">
                           <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="text-xs font-bold text-amber-900">
-                              Mandatory Document Missing — Upload Now or Submit with Exception
+                            <div className="text-xs font-bold text-amber-900 flex items-center gap-1.5">
+                              <AlertTriangle className="w-4 h-4 text-amber-600" />
+                              {validationResult && !validationResult.canProceed
+                                ? (validationResult.blockingMessages?.join(' ') || validationResult.summaryMessage || 'Required document missing — attach document or submit with an Exception.')
+                                : 'Exception Request Configuration'}
                             </div>
-                            <div className="flex items-center gap-2">
-                              <button
-                                type="button"
-                                onClick={() => setShowExceptionForm((v) => !v)}
-                                className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-amber-600 hover:bg-amber-700 text-white"
-                              >
-                                {showExceptionForm ? 'Hide Exception Form' : 'Submit with Exception'}
-                              </button>
-                            </div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const next = !showExceptionForm;
+                                setShowExceptionForm(next);
+                                if (!next) setSubmitWithException(false);
+                              }}
+                              className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-amber-600 hover:bg-amber-700 text-white"
+                            >
+                              {showExceptionForm ? 'Hide Exception Form' : 'Submit with Exception'}
+                            </button>
                           </div>
 
-                          {/* Inline Missing Document Upload */}
                           <div className="flex flex-wrap items-center gap-2 text-xs">
-                            <input
-                              type="text"
+                            <select
                               value={inlineDocType}
                               onChange={(e) => setInlineDocType(e.target.value)}
-                              placeholder="Document Type (e.g. Title Deed, Pledge Agreement)"
                               className="px-2.5 py-1.5 rounded-lg border border-amber-300 bg-white text-xs flex-1 min-w-[200px]"
-                            />
-                            <label className="px-3 py-1.5 rounded-lg bg-[#1F4E7A] hover:bg-[#163A5C] text-white font-semibold cursor-pointer">
-                              {inlineDocUploading ? 'Uploading...' : 'Upload Document'}
+                            >
+                              <option value="Third-Party Pledge Agreement">Third-Party Pledge Agreement</option>
+                              <option value="Third-Party Consent / Letter of Consent">Third-Party Consent / Letter of Consent</option>
+                              <option value="Board Resolution">Board Resolution</option>
+                              <option value="Mandatory Supporting Document">Mandatory Supporting Document</option>
+                            </select>
+                            <label className="px-3 py-1.5 rounded-lg bg-[#1F4E7A] hover:bg-[#163A5C] text-white font-semibold cursor-pointer inline-flex items-center gap-1.5">
+                              <Upload className="w-3.5 h-3.5" />
+                              {inlineDocUploading ? 'Uploading...' : 'Preview & Upload Document'}
                               <input
                                 type="file"
+                                accept=".pdf,.png,.jpg,.jpeg,.tiff"
                                 className="hidden"
                                 disabled={inlineDocUploading}
                                 onChange={(e) => {
                                   const f = e.target.files?.[0];
-                                  if (f) handleInlineDocUpload(f);
+                                  e.target.value = '';
+                                  if (f) handleInlineDocSelect(f, inlineDocType);
                                 }}
                               />
                             </label>
                           </div>
 
-                          {/* Exception Justification Form */}
                           {showExceptionForm && (
-                            <div className="p-3 rounded-lg bg-white border border-amber-200 space-y-2 text-xs">
-                              <div className="font-bold text-slate-800">Missing Mandatory Document Exception</div>
-                              <input
-                                type="text"
-                                value={exceptionReason}
-                                onChange={(e) => {
-                                  setExceptionReason(e.target.value);
-                                  if (e.target.value.trim()) setSubmitWithException(true);
-                                }}
-                                placeholder="Mandatory Exception Reason / Justification..."
-                                className="w-full px-2.5 py-1.5 rounded border border-slate-300 text-xs"
-                              />
-                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                                <input
-                                  type="text"
-                                  value={exceptionComments}
-                                  onChange={(e) => setExceptionComments(e.target.value)}
-                                  placeholder="Additional comments (optional)"
-                                  className="px-2.5 py-1.5 rounded border border-slate-300 text-xs"
+                            <div className="p-3.5 rounded-lg bg-white border border-amber-200 space-y-3 text-xs">
+                              <div className="font-bold text-[#00205B] flex items-center gap-1.5 border-b border-slate-100 pb-1.5">
+                                <Shield className="w-4 h-4 text-amber-600" />
+                                Exception Request &amp; Management (Routed to Configured Exception Approvers)
+                              </div>
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                <div>
+                                  <label className="block font-semibold text-slate-700 mb-1">Exception Type *</label>
+                                  <select
+                                    value={exceptionType}
+                                    onChange={(e) => {
+                                      setExceptionType(e.target.value);
+                                      setSubmitWithException(true);
+                                    }}
+                                    className="w-full px-2.5 py-1.5 rounded border border-slate-300 text-xs font-semibold"
+                                  >
+                                    {adminExceptionTypes.map((opt) => (
+                                      <option key={opt} value={opt}>{opt}</option>
+                                    ))}
+                                  </select>
+                                </div>
+                                <div>
+                                  <label className="block font-semibold text-slate-700 mb-1">Target Requirement</label>
+                                  <input
+                                    type="text"
+                                    value={exceptionFailedRequirement}
+                                    onChange={(e) => setExceptionFailedRequirement(e.target.value)}
+                                    placeholder="e.g. Third-Party Consent / Pledge Agreement"
+                                    className="w-full px-2.5 py-1.5 rounded border border-slate-300 text-xs"
+                                  />
+                                </div>
+                              </div>
+                              <div>
+                                <label className="block font-semibold text-slate-700 mb-1">Business Justification / Reason *</label>
+                                <textarea
+                                  rows={2}
+                                  value={exceptionReason}
+                                  onChange={(e) => {
+                                    setExceptionReason(e.target.value);
+                                    if (e.target.value.trim()) setSubmitWithException(true);
+                                  }}
+                                  placeholder="Explain why this facility link should enter Exception Approval before attaching the missing document..."
+                                  className="w-full px-2.5 py-1.5 rounded border border-slate-300 text-xs"
                                 />
-                                <input
-                                  type="date"
-                                  value={exceptionTargetDate}
-                                  onChange={(e) => setExceptionTargetDate(e.target.value)}
-                                  title="Target document submission date"
-                                  className="px-2.5 py-1.5 rounded border border-slate-300 text-xs"
-                                />
+                              </div>
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                <div>
+                                  <label className="block font-semibold text-slate-700 mb-1">Risk Mitigation Comments</label>
+                                  <input
+                                    type="text"
+                                    value={exceptionComments}
+                                    onChange={(e) => setExceptionComments(e.target.value)}
+                                    placeholder="Undertaking details or mitigation remarks"
+                                    className="w-full px-2.5 py-1.5 rounded border border-slate-300 text-xs"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block font-semibold text-slate-700 mb-1">Target Resolution Date</label>
+                                  <input
+                                    type="date"
+                                    value={exceptionTargetDate}
+                                    onChange={(e) => setExceptionTargetDate(e.target.value)}
+                                    className="w-full px-2.5 py-1.5 rounded border border-slate-300 text-xs"
+                                  />
+                                </div>
                               </div>
                               <label className="flex items-center gap-2 text-[11px] font-semibold text-amber-900">
                                 <input
@@ -2921,7 +3140,7 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
                                   checked={submitWithException}
                                   onChange={(e) => setSubmitWithException(e.target.checked)}
                                 />
-                                Confirm submitting linkage with formal Missing Mandatory Document exception
+                                Route link to Exception Approval Workflow before normal activation
                               </label>
                             </div>
                           )}
@@ -2962,7 +3181,7 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
             </div>
 
             <div className="flex items-center gap-2">
-              {selectedLoanAccountId && selectedCollateralId && (
+              {(mode !== 'edit' || isEditingDraft) && selectedLoanAccountId && selectedCollateralId && (
                 <button
                   type="button"
                   onClick={handleSaveDraft}
@@ -2989,21 +3208,33 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
                     loadingInitial ||
                     !selectedLoanAccountId ||
                     !selectedCollateralId ||
-                    allocatedAmount <= 0 ||
-                    (validationResult !== null && !validationResult.canProceed)
+                    allocatedAmount <= 0
                   }
                   className="px-5 py-2 text-xs font-bold rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white shadow-md shadow-emerald-500/20 flex items-center gap-2 transition-colors disabled:opacity-50"
                 >
                   {submitting && <div className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />}
                   <Send className="w-3.5 h-3.5" />
-                  {mode === 'edit'
-                    ? 'Update Relationship'
-                    : 'Submit for Checker Authorization'}
+                  {isEditingDraft
+                    ? 'Submit Draft for Checker Authorization'
+                    : mode === 'edit'
+                      ? 'Update Relationship'
+                      : 'Submit for Checker Authorization'}
                 </button>
               )}
             </div>
           </div>
         </form>
+
+        <DocumentAttachmentPreviewModal
+          attachment={pendingUpload || previewAttachedDoc}
+          onCancel={() => {
+            setPendingUpload(null);
+            setPreviewAttachedDoc(null);
+          }}
+          onConfirm={pendingUpload ? confirmPendingLinkDocUpload : undefined}
+          confirmDisabled={inlineDocUploading}
+          confirmLabel={inlineDocUploading ? 'Uploading...' : 'Confirm & Upload to DMS'}
+        />
       </div>
     </div>
   );

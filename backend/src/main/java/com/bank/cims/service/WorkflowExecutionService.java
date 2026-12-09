@@ -764,6 +764,7 @@ public class WorkflowExecutionService {
                 link.setStatus("Active"); link.setRelationshipStatus("Active");
                 link.setAuthStat("A"); link.setRecordStat("O");
                 link.setCheckerId(checkerId); link.setCheckerDtStamp(now);
+                link.setDraftPayloadJson(null);
                 loanCollateralLinkRepository.save(link);
                 Collateral col = collateralRepository.findById(link.getCollateralId()).orElse(null);
                 if (col != null) {
@@ -854,6 +855,16 @@ public class WorkflowExecutionService {
                 col.setRecordStat("U");
                 collateralRepository.save(col);
             }
+        } else if ("LoanCollateralLink".equalsIgnoreCase(exc.getEntityType()) || "Collateral Link".equalsIgnoreCase(exc.getEntityType())
+                || "Collateral-to-Loan Link".equalsIgnoreCase(exc.getEntityType()) || "COLLATERAL_LINK".equalsIgnoreCase(exc.getEntityType())) {
+            LoanCollateralLink link = loanCollateralLinkRepository.findById(exc.getEntityId()).orElse(null);
+            if (link != null) {
+                link.setStatus("Pending Approval");
+                link.setRelationshipStatus("Pending Approval");
+                link.setAuthStat("U");
+                link.setRecordStat("U");
+                loanCollateralLinkRepository.save(link);
+            }
         }
 
         if (parent != null) {
@@ -899,7 +910,11 @@ public class WorkflowExecutionService {
                     excTask.getMakerId(), "Policy registration resumed following exception approval: " + comments, null);
         } else if ("Collateral".equalsIgnoreCase(exc.getEntityType()) || "Collateral Asset".equalsIgnoreCase(exc.getEntityType())) {
             submitToWorkflow("Collateral", exc.getEntityId(), "COLLATERAL_REGISTRATION",
-                    excTask.getMakerId(), "Collateral registration resumed following exception approval: " + comments, null);
+                    excTask.getMakerId(), "Collateral registration resumed following exception approval: " + comments, excTask.getPayloadDiffJson());
+        } else if ("LoanCollateralLink".equalsIgnoreCase(exc.getEntityType()) || "Collateral Link".equalsIgnoreCase(exc.getEntityType())
+                || "Collateral-to-Loan Link".equalsIgnoreCase(exc.getEntityType()) || "COLLATERAL_LINK".equalsIgnoreCase(exc.getEntityType())) {
+            submitToWorkflow("LoanCollateralLink", exc.getEntityId(), "LINK_CREATION",
+                    excTask.getMakerId(), "Facility-collateral linking resumed following exception approval: " + comments, excTask.getPayloadDiffJson());
         }
     }
 
@@ -977,6 +992,14 @@ public class WorkflowExecutionService {
                     if (col != null) {
                         col.setStatus("Draft"); col.setAuthStat("U"); col.setRecordStat("U");
                         collateralRepository.save(col);
+                    }
+                } else if ("LoanCollateralLink".equalsIgnoreCase(exc.getEntityType()) || "Collateral Link".equalsIgnoreCase(exc.getEntityType())
+                        || "Collateral-to-Loan Link".equalsIgnoreCase(exc.getEntityType()) || "COLLATERAL_LINK".equalsIgnoreCase(exc.getEntityType())) {
+                    LoanCollateralLink link = loanCollateralLinkRepository.findById(exc.getEntityId()).orElse(null);
+                    if (link != null) {
+                        link.setStatus("Draft"); link.setRelationshipStatus("Draft");
+                        link.setAuthStat("U"); link.setRecordStat("U");
+                        loanCollateralLinkRepository.save(link);
                     }
                 }
             }
@@ -1107,6 +1130,15 @@ public class WorkflowExecutionService {
                     if (col != null) {
                         col.setStatus("Draft"); col.setAuthStat("U"); col.setRecordStat("U");
                         collateralRepository.save(col);
+                    }
+                } else if ("LoanCollateralLink".equalsIgnoreCase(exc.getEntityType()) || "Collateral Link".equalsIgnoreCase(exc.getEntityType())
+                        || "Collateral-to-Loan Link".equalsIgnoreCase(exc.getEntityType()) || "COLLATERAL_LINK".equalsIgnoreCase(exc.getEntityType())) {
+                    LoanCollateralLink link = loanCollateralLinkRepository.findById(exc.getEntityId()).orElse(null);
+                    if (link != null) {
+                        link.setStatus("Rejected"); link.setRelationshipStatus("Rejected");
+                        link.setAuthStat("R"); link.setRecordStat("R");
+                        link.setCheckerId(checkerId); link.setCheckerDtStamp(now);
+                        loanCollateralLinkRepository.save(link);
                     }
                 }
             }
@@ -1383,12 +1415,21 @@ public class WorkflowExecutionService {
                 }
             } else if ("LoanCollateralLink".equalsIgnoreCase(entityType) || entityType.toLowerCase(Locale.ROOT).contains("link")) {
                 LoanCollateralLink link = loanCollateralLinkRepository.findById(entityId).orElse(null);
-                if (link != null && link.getCollateralId() != null) {
-                    Collateral col = findCollateral(link.getCollateralId());
-                    if (col != null) {
-                        ctx.branch = col.getBranch();
-                        ctx.district = col.getDistrict();
-                        ctx.segment = col.getOwningSegment();
+                if (link != null) {
+                    if (link.getCollateralId() != null) {
+                        Collateral col = findCollateral(link.getCollateralId());
+                        if (col != null) {
+                            ctx.branch = col.getBranch();
+                            ctx.district = col.getDistrict();
+                            ctx.segment = col.getOwningSegment();
+                        }
+                    }
+                    if ((ctx.branch == null || ctx.branch.isBlank() || ctx.segment == null || ctx.segment.isBlank()) && link.getLoanAccountId() != null) {
+                        LoanAccount loan = loanAccountRepository.findById(link.getLoanAccountId()).orElse(null);
+                        if (loan != null) {
+                            if (ctx.branch == null || ctx.branch.isBlank()) ctx.branch = loan.getBranch();
+                            if (ctx.segment == null || ctx.segment.isBlank()) ctx.segment = loan.getSegment();
+                        }
                     }
                 }
             } else if ("CimsException".equalsIgnoreCase(entityType) || "Exception".equalsIgnoreCase(entityType)) {
@@ -1600,6 +1641,11 @@ public class WorkflowExecutionService {
             InsurancePolicy pol = findInsurancePolicy(entityId);
             return pol != null && "A".equalsIgnoreCase(pol.getAuthStat()) && "Active".equalsIgnoreCase(pol.getStatus());
         }
+        if ("LoanCollateralLink".equalsIgnoreCase(entityType) || "Collateral Link".equalsIgnoreCase(entityType)
+                || "Collateral-to-Loan Link".equalsIgnoreCase(entityType) || "COLLATERAL_LINK".equalsIgnoreCase(entityType)) {
+            LoanCollateralLink link = loanCollateralLinkRepository.findById(entityId).orElse(null);
+            return link != null && "A".equalsIgnoreCase(link.getAuthStat()) && "Active".equalsIgnoreCase(link.getStatus());
+        }
         return false;
     }
 
@@ -1709,6 +1755,8 @@ public class WorkflowExecutionService {
         } else if ("LoanCollateralLink".equalsIgnoreCase(entityType) || (entityType != null && entityType.toLowerCase(Locale.ROOT).contains("link"))) {
             loanCollateralLinkRepository.findById(entityId).ifPresent(l -> {
                 l.setAuthStat("U"); l.setRecordStat("U"); l.setStatus("Pending Approval");
+                l.setRelationshipStatus("Pending Approval");
+                l.setDraftPayloadJson(null);
                 loanCollateralLinkRepository.save(l);
             });
         }

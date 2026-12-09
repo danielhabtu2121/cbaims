@@ -357,6 +357,7 @@ export interface LoanCollateralLink {
   checkerDtStamp?: string;
   recordStat?: string;
   authStat?: string;
+  draftPayloadJson?: string;
   // Link-level Charge Priority & Ownership Separation
   collateralRank?: '1st' | '2nd' | string;
   isFirstDegreeInternal?: boolean;
@@ -2230,6 +2231,7 @@ export interface CollateralFacilityLinkDto {
   effectiveDate?: string;
   endDate?: string;
   relationshipStatus: string;
+  status?: string;
   releaseStatus?: string;
 
   activeInsuranceAmount: number;
@@ -2246,6 +2248,7 @@ export interface CollateralFacilityLinkDto {
   authStat?: string;
   modNo?: number;
   changeReason?: string;
+  draftPayloadJson?: string;
 
   // Link-level Charge Priority & Ownership Separation
   collateralRank?: string;
@@ -2337,6 +2340,7 @@ export interface RelationshipRequestDto {
   id?: string;
   status?: string;
   isDraft?: boolean;
+  draftPayloadJson?: string;
   submitWithException?: boolean;
   exceptionType?: string;
   exceptionReason?: string;
@@ -2433,6 +2437,9 @@ export interface RelationshipValidationResultDto {
   consentStatus?: string;
   pledgeAgreementRef?: string;
   hasRequiredPledgeEvidence?: boolean;
+  attachedDocumentId?: string;
+  attachedDocumentName?: string;
+  attachedDocumentType?: string;
 
   overallDecision?: 'CAN_PROCEED' | 'REQUIRES_CORRECTION' | 'BLOCKED' | string;
   warningMessages?: string[];
