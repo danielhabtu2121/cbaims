@@ -27,13 +27,13 @@ WHERE UPPER(COALESCE(segment, '')) LIKE '%IFB%'
    OR UPPER(COALESCE(segment, '')) LIKE '%INTEREST FREE%';
 
 -- 2. Normalize Approval Hierarchy & Mandatory Document rules targeting IFB as a segment
-UPDATE cims_approval_configs
+UPDATE cims_approval_hierarchy_configs
 SET segment = 'All Segments'
 WHERE UPPER(COALESCE(segment, '')) LIKE '%IFB%'
    OR UPPER(COALESCE(segment, '')) LIKE '%INTEREST-FREE%'
    OR UPPER(COALESCE(segment, '')) LIKE '%INTEREST FREE%';
 
-UPDATE cims_mandatory_doc_rules
+UPDATE cims_mandatory_document_rules
 SET segment = 'All Segments'
 WHERE UPPER(COALESCE(segment, '')) LIKE '%IFB%'
    OR UPPER(COALESCE(segment, '')) LIKE '%INTEREST-FREE%'
