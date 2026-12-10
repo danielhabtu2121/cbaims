@@ -5418,7 +5418,7 @@ public class CimsService {
                     .filter(l -> "Draft".equalsIgnoreCase(l.getStatus()))
                     .toList();
             if (!oldDraftLinks.isEmpty()) {
-                loanCollateralLinkRepository.deleteAllInBatch(oldDraftLinks);
+                loanCollateralLinkRepository.deleteAll(oldDraftLinks);
             }
         }
 
@@ -6407,7 +6407,7 @@ public class CimsService {
                     .filter(d -> d.getId() != null && !keptIds.contains(d.getId()))
                     .toList();
             if (!removed.isEmpty()) {
-                ownershipDocumentRepository.deleteAllInBatch(removed);
+                ownershipDocumentRepository.deleteAll(removed);
             }
         }
 
