@@ -511,6 +511,17 @@ export const cimsApi = {
     return Array.isArray(payload) ? payload : [];
   },
 
+  async getCollateralById(idOrCode: string): Promise<Collateral | null> {
+    if (!idOrCode) return null;
+    try {
+      const res = await authenticatedFetch(`${API_BASE}/collateral/${encodeURIComponent(idOrCode)}`, { headers: authHeaders() });
+      if (!res.ok) return null;
+      return await res.json();
+    } catch {
+      return null;
+    }
+  },
+
   async getDelegations(): Promise<Delegation[]> {
     try {
       const state = await this.fetchFullState();

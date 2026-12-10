@@ -234,6 +234,26 @@ function parseDraftPayload(raw?: string): Record<string, any> {
   }
 }
 
+async function parseJsonResponse<T = any>(res: Response, fallbackMessage: string): Promise<T> {
+  const text = await res.text();
+  let parsed: any = null;
+  if (text) {
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      if (res.status === 413) {
+        throw new Error('Uploaded attachments exceed the server request size limit (HTTP 413). Please upload smaller files or fewer documents at once.');
+      }
+      const snippet = text.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 180);
+      throw new Error(`${fallbackMessage} (HTTP ${res.status}${snippet ? `: ${snippet}` : ''})`);
+    }
+  }
+  if (!res.ok || parsed?.success === false) {
+    throw new Error(parsed?.error || parsed?.message || `${fallbackMessage} (HTTP ${res.status})`);
+  }
+  return (parsed ?? {}) as T;
+}
+
 export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizardProps> = ({
   currentUser,
   customers,
@@ -1260,12 +1280,7 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
         }),
       });
 
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({ message: 'Validation request failed' }));
-        throw new Error(err.message || `Validation failed (${res.status})`);
-      }
-
-      const valResult: PolicyPreValidationResultDto = await res.json();
+      const valResult = await parseJsonResponse<PolicyPreValidationResultDto>(res, 'Validation request failed');
       setPreValidationResult(valResult);
 
       // Auto-populate exception target if there are overrideable failures
@@ -1378,10 +1393,7 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
         }),
       });
 
-      const data = await res.json();
-      if (!res.ok || data.success === false) {
-        throw new Error(data.message || 'Failed to save draft');
-      }
+      const data = await parseJsonResponse(res, 'Failed to save draft');
 
       if (data.collateral?.id) {
         setDraftCollateralId(data.collateral.id);
@@ -1439,10 +1451,7 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
         }),
       });
 
-      const data = await res.json();
-      if (!res.ok || data.success === false) {
-        throw new Error(data.error || data.message || 'Registration failed');
-      }
+      const data = await parseJsonResponse(res, 'Registration failed');
 
       setRegStatus(targetStatus);
       setSubmissionResult(data);

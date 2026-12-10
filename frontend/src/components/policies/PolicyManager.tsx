@@ -529,6 +529,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
   const nonDraftPolicies = useMemo(() => policies.filter((p) => isNonDraftRecord(p)), [policies]);
   const [searchedCustomers, setSearchedCustomers] = useState<Customer[]>([]);
   const [searchedCollaterals, setSearchedCollaterals] = useState<Collateral[]>([]);
+  const [selectedCollateralsCache, setSelectedCollateralsCache] = useState<Record<string, Collateral>>({});
 
   useEffect(() => {
     const q = customerSearchQuery.trim();
@@ -572,18 +573,19 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
   const approvedEligibleCollaterals = useMemo(() => {
     const base = eligibleCollateralsFromApi !== null ? eligibleCollateralsFromApi : collaterals;
     const map = new Map<string, Collateral>();
-    [...base, ...searchedCollaterals].forEach((c) => {
+    [...base, ...searchedCollaterals, ...Object.values(selectedCollateralsCache)].forEach((c) => {
       const k = c.id || c.code;
       if (k && !map.has(k)) map.set(k, c);
     });
     return Array.from(map.values()).filter((c) => isApprovedRecord(c) && c.status !== 'Released');
-  }, [eligibleCollateralsFromApi, collaterals, searchedCollaterals]);
+  }, [eligibleCollateralsFromApi, collaterals, searchedCollaterals, selectedCollateralsCache]);
 
   const findCollateralById = (idOrCode?: string | null): Collateral | undefined => {
     if (!idOrCode) return undefined;
     return (
       approvedEligibleCollaterals.find((c) => c.id === idOrCode || c.code === idOrCode) ||
       searchedCollaterals.find((c) => c.id === idOrCode || c.code === idOrCode) ||
+      Object.values(selectedCollateralsCache).find((c) => c.id === idOrCode || c.code === idOrCode) ||
       (eligibleCollateralsFromApi || []).find((c) => c.id === idOrCode || c.code === idOrCode) ||
       collaterals.find((c) => c.id === idOrCode || c.code === idOrCode)
     );
@@ -1543,7 +1545,14 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
 
     setWizardSubmitting(true);
     try {
-      const selectedCol = findCollateralById(wizardColId);
+      let selectedCol = findCollateralById(wizardColId);
+      if (!selectedCol) {
+        const fetched = await cimsApi.getCollateralById(wizardColId);
+        if (fetched) {
+          selectedCol = fetched;
+          setSelectedCollateralsCache((prev) => ({ ...prev, [fetched.id]: fetched }));
+        }
+      }
       if (!selectedCol || !isApprovedRecord(selectedCol)) {
         alert('Selected collateral asset is not found or has not completed final approval.');
         return;
@@ -2753,6 +2762,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                                 key={c.id}
                                 onClick={() => {
                                   if (isDifferentBranch) return;
+                                  setSelectedCollateralsCache((prev) => ({ ...prev, [c.id]: c }));
                                   setWizardCollateralAllocations((prev) => {
                                     const next = { ...prev };
                                     if (next[c.id] !== undefined) {
