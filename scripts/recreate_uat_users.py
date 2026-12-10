@@ -34,7 +34,7 @@ DISTRICT_ROLES = ["DISTDIR", "SRMGMT", "RISK", "COMPLIANCE", "AUDITOR"]
 HO_ROLES       = ["HODEPT", "EXEC"]
 
 
-def req(method: str, path: str, payload=None, token: str | None = None):
+def req(method, path, payload=None, token=None):
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
     headers = {"Content-Type": "application/json"}
     if token:
