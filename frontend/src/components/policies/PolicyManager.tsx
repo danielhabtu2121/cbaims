@@ -1115,7 +1115,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
         fileSizeNum: 0,
         contentType: 'application/pdf',
         fileContent: '',
-        isMandatory: true,
+        isMandatory: false,
       },
     ];
     persistedDocs.forEach((pDoc) => {
@@ -1134,7 +1134,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
         fileSizeNum: Number(pDoc.fileSize || 0),
         contentType: pDoc.contentType || 'application/pdf',
         fileContent: '',
-        isMandatory: slotIdx >= 0,
+        isMandatory: slotIdx >= 0 ? Boolean(baseSlots[slotIdx].isMandatory) : false,
       };
       if (slotIdx >= 0) {
         baseSlots[slotIdx] = mapped;
@@ -1206,7 +1206,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
         fileSizeNum: 0,
         contentType: 'application/pdf',
         fileContent: '',
-        isMandatory: true,
+        isMandatory: false,
       },
     ]);
     setShowWizardModal(true);
@@ -3161,7 +3161,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                           Mandatory &amp; Supporting Policy Documents ({wizardDocuments.length})
                         </h5>
                         <p className="text-[#5B6472] text-[11px]">
-                          Mandatory: Insurance Policy Schedule &amp; Premium Payment Settlement Receipt.
+                          Mandatory: Insurance Policy Schedule (Premium Payment Settlement Receipt is optional).
                         </p>
                       </div>
                       <button

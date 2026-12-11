@@ -56,6 +56,9 @@ public class WorkflowController {
     @Autowired(required = false)
     private CimsExceptionRepository cimsExceptionRepository;
 
+    @Autowired(required = false)
+    private InsurancePolicyRepository insurancePolicyRepository;
+
     /** Resolves the checker from the verified token only - client supplied IDs are ignored. */
     private User currentActor() {
         return authorizationScopeService.currentUser();
@@ -191,9 +194,6 @@ public class WorkflowController {
     private void enrichTaskPayloadCustomerContext(WorkflowTask t) {
         if (t == null || t.getEntityId() == null) return;
         String payloadJson = t.getPayloadDiffJson();
-        if (payloadJson != null && payloadJson.contains("\"customerName\"") && payloadJson.contains("\"customerCif\"")) {
-            return;
-        }
         try {
             com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
             Map<String, Object> payload = new LinkedHashMap<>();
@@ -202,7 +202,14 @@ public class WorkflowController {
                     payload.putAll(mapper.readValue(payloadJson, Map.class));
                 } catch (Exception ignored) {}
             }
+            Object existingName = payload.get("customerName");
+            Object existingCif = payload.get("customerCif");
+            if (existingName != null && !String.valueOf(existingName).isBlank()
+                    && existingCif != null && !String.valueOf(existingCif).isBlank()) {
+                return;
+            }
             String entityType = t.getEntityType() != null ? t.getEntityType() : "";
+            String entityTypeLower = entityType.toLowerCase(Locale.ROOT);
             LoanCollateralLink link = null;
             Collateral col = null;
             LoanAccount loan = null;
@@ -225,8 +232,17 @@ public class WorkflowController {
                         link = loanCollateralLinkRepository.findById(exc.getEntityId()).orElse(null);
                     }
                 }
-            } else if (entityType.toLowerCase(Locale.ROOT).contains("link") && loanCollateralLinkRepository != null) {
+            } else if (entityTypeLower.contains("link") && loanCollateralLinkRepository != null) {
                 link = loanCollateralLinkRepository.findById(t.getEntityId()).orElse(null);
+            } else if (entityTypeLower.contains("collateral")) {
+                payload.putIfAbsent("collateralId", t.getEntityId());
+            } else if ((entityTypeLower.contains("policy") || entityTypeLower.contains("insurance")) && insurancePolicyRepository != null) {
+                InsurancePolicy policy = insurancePolicyRepository.findById(t.getEntityId()).orElse(null);
+                if (policy != null) {
+                    if (policy.getPolicyNumber() != null) payload.putIfAbsent("policyNumber", policy.getPolicyNumber());
+                    if (policy.getCollateralId() != null) payload.putIfAbsent("collateralId", policy.getCollateralId());
+                    if (policy.getCustomerId() != null) payload.putIfAbsent("customerId", policy.getCustomerId());
+                }
             }
 
             if (link != null) {
@@ -261,10 +277,18 @@ public class WorkflowController {
                 if (loan.getCustomerName() != null) payload.putIfAbsent("customerName", loan.getCustomerName());
             }
 
-            String custRef = payload.get("customerId") != null ? String.valueOf(payload.get("customerId")) : null;
+            String custRef = null;
+            for (String key : List.of("customerId", "borrowerCustomerId", "customerCif", "borrowerCif")) {
+                Object val = payload.get(key);
+                if (val != null && !String.valueOf(val).isBlank()) {
+                    custRef = String.valueOf(val).trim();
+                    break;
+                }
+            }
             if (custRef != null && customerRepository != null) {
-                Customer cust = customerRepository.findById(custRef)
-                        .or(() -> customerRepository.findFirstByCifIgnoreCase(custRef))
+                final String custLookup = custRef;
+                Customer cust = customerRepository.findById(custLookup)
+                        .or(() -> customerRepository.findFirstByCifIgnoreCase(custLookup))
                         .orElse(null);
                 if (cust != null) {
                     if (cust.getName() != null) payload.put("customerName", cust.getName());
