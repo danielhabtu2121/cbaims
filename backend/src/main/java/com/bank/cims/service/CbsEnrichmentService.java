@@ -129,7 +129,11 @@ public class CbsEnrichmentService {
         if (req.getHaircut() != null) col.setHaircut(req.getHaircut());
         if (req.getLimitContribution() != null) col.setLimitContribution(req.getLimitContribution());
         if (req.getInsurableValue() != null) col.setInsurableValue(req.getInsurableValue());
-        if (req.getLandValue() != null) col.setLandValue(req.getLandValue());
+        if (!CimsService.supportsLandValuation(col.getCategory())) {
+            col.setLandValue(null);
+        } else if (req.getLandValue() != null) {
+            col.setLandValue(req.getLandValue());
+        }
 
         if (req.getIsUnderConstruction() != null) col.setUnderConstruction(req.getIsUnderConstruction());
         if (req.getConstructionCompletionPct() != null) col.setConstructionCompletionPct(req.getConstructionCompletionPct());

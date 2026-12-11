@@ -30,6 +30,9 @@ public class InsuranceRequirementService {
     @Autowired private InsurancePolicyRepository insurancePolicyRepository;
     @Autowired private ConfigurationService configurationService;
     @Autowired @org.springframework.context.annotation.Lazy private ValidationService validationService;
+    @Autowired(required = false) private EffectiveInsuranceService effectiveInsuranceService;
+    @Autowired(required = false) private InsuranceCoverageRuleService insuranceCoverageRuleService;
+    @Autowired(required = false) private PolicyCollateralAllocationService policyCollateralAllocationService;
 
     /**
      * Authoritative calculation of insurance requirement and compliance for a collateral and policy.
@@ -81,8 +84,24 @@ public class InsuranceRequirementService {
         double allocatedExposure = calculateAllocatedSecuredExposure(collateral);
         dto.setOutstandingExposure(allocatedExposure);
 
-        // Required Insurance = MAX(Allocated Secured Exposure, Collateral Value)
-        double requiredAmount = mandatory ? Math.max(allocatedExposure, collateral.getValuationAmount()) : 0.0;
+        // Required Insurance = MAX(Allocated Secured Exposure, Insurable Structure Value * Credit Policy %)
+        double reqPct = 100.0;
+        double tolerancePct = 10.0;
+        if (insuranceCoverageRuleService != null) {
+            Optional<InsuranceCoverageRule> ruleOpt = insuranceCoverageRuleService.resolveApplicableRule(collateral.getType(), collateral.getOwningSegment());
+            if (ruleOpt.isPresent()) {
+                reqPct = ruleOpt.get().getRequiredCoveragePercentage();
+                tolerancePct = ruleOpt.get().getOverInsuranceTolerancePct();
+            } else if (configurationService != null) {
+                reqPct = configurationService.getMinimumCoverageAdequacyPct();
+            }
+        } else if (configurationService != null) {
+            reqPct = configurationService.getMinimumCoverageAdequacyPct();
+        }
+        double baseAssetVal = (collateral.getInsurableValue() != null && collateral.getInsurableValue() > 0)
+                ? collateral.getInsurableValue()
+                : collateral.getValuationAmount();
+        double requiredAmount = mandatory ? Math.max(allocatedExposure, baseAssetVal * (reqPct / 100.0)) : 0.0;
         dto.setRequiredInsuranceAmount(requiredAmount);
 
         // If no policy provided, evaluate as unattached/uninsured
@@ -98,21 +117,21 @@ public class InsuranceRequirementService {
             return dto;
         }
 
-        // 3. Evaluate Provided Policy
-        double insuredAmt = policy.getInsuredAmount();
+        // 3. Evaluate Provided Policy (using explicit per-collateral allocation when multi-collateral + co-policies if applicable)
+        double insuredAmt = resolveAllocatedInsuredAmountForCollateral(policy, collateral);
         dto.setInsuredAmount(insuredAmt);
 
         if (requiredAmount > 0) {
             double covPct = Math.round((insuredAmt / requiredAmount) * 1000.0) / 10.0;
             dto.setCoveragePercentage(covPct);
-            if (insuredAmt < requiredAmount) {
-                dto.setCoverageGap(requiredAmount - insuredAmt);
+            if (insuredAmt + 1e-6 < requiredAmount) {
+                dto.setCoverageGap(Math.max(0.0, requiredAmount - insuredAmt));
                 dto.setCoverageExcess(0.0);
                 dto.setCoverageStatus("UNDERINSURED");
                 dto.getValidationErrors().add(String.format(Locale.ROOT,
                         "Policy is underinsured. Insured Amount (ETB %,.2f) is below the required coverage (ETB %,.2f). Under-insurance is prohibited.",
                         insuredAmt, requiredAmount));
-            } else if (insuredAmt > requiredAmount) {
+            } else if (insuredAmt > requiredAmount * (1.0 + tolerancePct / 100.0) + 1e-6) {
                 dto.setCoverageGap(0.0);
                 dto.setCoverageExcess(insuredAmt - requiredAmount);
                 dto.setCoverageStatus("EXCESS_INSURANCE");
@@ -183,6 +202,9 @@ public class InsuranceRequirementService {
      */
     public double calculateAllocatedSecuredExposure(Collateral collateral) {
         if (collateral == null) return 0.0;
+        if (effectiveInsuranceService != null) {
+            return effectiveInsuranceService.calculateAllocatedSecuredExposure(collateral, loanCollateralLinkRepository, loanAccountRepository);
+        }
         List<LoanCollateralLink> links = loanCollateralLinkRepository.findByCollateralId(collateral.getId());
         if (collateral.getCode() != null && !collateral.getCode().equalsIgnoreCase(collateral.getId())) {
             List<LoanCollateralLink> codeLinks = loanCollateralLinkRepository.findByCollateralId(collateral.getCode());
@@ -224,6 +246,39 @@ public class InsuranceRequirementService {
             }
         }
         return totalExposure;
+    }
+
+    private double resolveAllocatedInsuredAmountForCollateral(InsurancePolicy policy, Collateral collateral) {
+        double baseAmt = policy.getInsuredAmount();
+        if (policy.getCollateralAllocations() != null && !policy.getCollateralAllocations().isEmpty()) {
+            for (PolicyCollateralLink alloc : policy.getCollateralAllocations()) {
+                if (alloc.getCollateralId() != null && (alloc.getCollateralId().equalsIgnoreCase(collateral.getId())
+                        || (collateral.getCode() != null && alloc.getCollateralId().equalsIgnoreCase(collateral.getCode())))) {
+                    baseAmt = alloc.getAllocatedInsuredAmount();
+                    break;
+                }
+            }
+        } else if (policy.getId() != null && !policy.getId().isBlank() && policyCollateralAllocationService != null) {
+            PolicyCollateralAllocationService.ResolvedCollateralPolicies resolved =
+                    policyCollateralAllocationService.getPoliciesForCollateral(collateral.getId(), collateral.getCode());
+            if (resolved.allocatedAmountByPolicyId.containsKey(policy.getId())) {
+                baseAmt = resolved.allocatedAmountByPolicyId.get(policy.getId());
+            }
+        }
+        if (policyCollateralAllocationService != null) {
+            PolicyCollateralAllocationService.ResolvedCollateralPolicies resolved =
+                    policyCollateralAllocationService.getPoliciesForCollateral(collateral.getId(), collateral.getCode());
+            String today = LocalDate.now().toString();
+            for (InsurancePolicy other : resolved.policies) {
+                if (policy.getId() != null && policy.getId().equalsIgnoreCase(other.getId())) continue;
+                if (policy.getPolicyNumber() != null && policy.getPolicyNumber().equalsIgnoreCase(other.getPolicyNumber())) continue;
+                String st = other.getStatus() != null ? other.getStatus().trim() : "";
+                if (!"Active".equalsIgnoreCase(st) && !"Approved".equalsIgnoreCase(st) && !"Expiring Soon".equalsIgnoreCase(st)) continue;
+                if (other.getExpiryDate() != null && other.getExpiryDate().compareTo(today) < 0) continue;
+                baseAmt += resolved.allocatedAmountByPolicyId.getOrDefault(other.getId(), other.getInsuredAmount());
+            }
+        }
+        return baseAmt;
     }
 
     public boolean isInsuranceMandatory(String category, String type) {

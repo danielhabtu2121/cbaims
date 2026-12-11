@@ -235,7 +235,15 @@ public class InsuranceAdequacyService {
 
             if (facility != null) {
                 if (distinctFacilityIds.add(facility.getId())) {
-                    aggregateExposure += facility.getOutstandingBalance();
+                    double balance = Math.max(0.0, facility.getOutstandingBalance());
+                    double nomAlloc = effectiveInsuranceService.resolveLinkAllocationAmount(link, balance);
+                    List<LoanCollateralLink> facLinks = new ArrayList<>(loanCollateralLinkRepository.findByLoanAccountId(facility.getId()));
+                    if (facility.getLoanReference() != null) {
+                        for (LoanCollateralLink fl : loanCollateralLinkRepository.findByLoanAccountId(facility.getLoanReference())) {
+                            if (facLinks.stream().noneMatch(x -> x.getId().equalsIgnoreCase(fl.getId()))) facLinks.add(fl);
+                        }
+                    }
+                    aggregateExposure += effectiveInsuranceService.computeApportionedLinkExposure(balance, nomAlloc, facLinks);
                     if (facility.getOutstandingBalance() < 0) {
                         missingBalances = true;
                         dto.getStaleOrMissingFacilities().add(facility.getLoanReference() + " (Invalid balance)");
@@ -277,7 +285,7 @@ public class InsuranceAdequacyService {
             if (totalInsured + 1e-6 < aggregateExposure) {
                 dto.setSecondaryTestStatus("Underinsured");
                 dto.setSecondaryTestPassed(false);
-            } else if (totalInsured > aggregateExposure * (1.0 + tolerancePct / 100.0)) {
+            } else if (totalInsured > aggregateExposure * (1.0 + tolerancePct / 100.0) + 1e-6) {
                 dto.setSecondaryTestStatus("Over insured");
                 dto.setSecondaryTestPassed(true);
             } else {

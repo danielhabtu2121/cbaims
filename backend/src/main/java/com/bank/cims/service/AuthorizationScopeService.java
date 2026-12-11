@@ -514,6 +514,50 @@ public class AuthorizationScopeService {
         }
     }
 
+    /**
+     * Checks whether a collateral's own branch is permitted for an insurance policy registration
+     * action by the given actor. Bank-wide or non-branch-restricted actors are unrestricted;
+     * branch/district-restricted actors must match collateral.getBranch() against allowedBranches.
+     */
+    public boolean isCollateralInUserBranch(User actor, Collateral collateral) {
+        if (actor == null || collateral == null) return true;
+        Scope scope = resolve(actor);
+        if (scope.isBankWide() || !scope.isRestricted() || scope.getAllowedBranches().isEmpty()) {
+            return true;
+        }
+        String colBranch = collateral.getBranch();
+        if (isBlank(colBranch)) {
+            return true;
+        }
+        return scope.branchAllowed(colBranch);
+    }
+
+    /**
+     * Enforces strict collateral branch scoping for insurance policy registration.
+     */
+    public void assertCollateralBranchForInsurance(User actor, Collateral collateral) {
+        if (actor == null || collateral == null) return;
+        Scope scope = resolve(actor);
+        if (scope.isBankWide() || !scope.isRestricted() || scope.getAllowedBranches().isEmpty()) {
+            return;
+        }
+        String colBranch = collateral.getBranch();
+        if (isBlank(colBranch)) {
+            return;
+        }
+        if (!scope.branchAllowed(colBranch)) {
+            String userBranchLabel = !isBlank(scope.getBranch())
+                    ? scope.getBranch()
+                    : String.join(", ", scope.getAllowedBranches());
+            String colRef = collateral.getCode() != null && !collateral.getCode().isBlank()
+                    ? collateral.getCode()
+                    : collateral.getId();
+            throw new IllegalArgumentException(String.format(
+                    "Branch Authorization Error: Collateral %s belongs to branch '%s', which is outside your assigned branch (%s). Select an eligible collateral belonging to your branch.",
+                    colRef, colBranch, userBranchLabel));
+        }
+    }
+
     private static boolean isHeadOffice(String value) {
         if (isBlank(value)) return false;
         String v = value.trim().toLowerCase(Locale.ROOT);

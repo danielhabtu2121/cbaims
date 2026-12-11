@@ -272,14 +272,37 @@ public class CimsController {
             @RequestParam(required = false) String search,
             @RequestParam(required = false) String segment,
             @RequestParam(required = false) String origin,
+            @RequestParam(required = false, defaultValue = "false") boolean branchOnly,
             jakarta.servlet.http.HttpServletRequest request) {
         PagedScope pScope = resolvePagedScope(request, segment);
         String orig = (origin != null && !"ALL".equalsIgnoreCase(origin)) ? origin.trim() : null;
         String q = (search != null && !search.isBlank()) ? search.trim() : null;
         int safeSize = Math.min(Math.max(size, 1), 200);
-        return ResponseEntity.ok(collateralRepository.findPaged(
+        Page<Collateral> res = collateralRepository.findPaged(
                 q, pScope.segment(), pScope.bankingType(), orig, pScope.applyBranchFilter(), pScope.branches(), false, true,
-                PageRequest.of(Math.max(page, 0), safeSize)));
+                PageRequest.of(Math.max(page, 0), safeSize));
+        if (branchOnly && pScope.applyBranchFilter()) {
+            List<Collateral> strict = filterStrictCollateralBranch(res.getContent(), pScope);
+            return ResponseEntity.ok(new org.springframework.data.domain.PageImpl<>(strict, res.getPageable(), strict.size()));
+        }
+        return ResponseEntity.ok(res);
+    }
+
+    private List<Collateral> filterStrictCollateralBranch(List<Collateral> candidates, PagedScope pScope) {
+        if (candidates == null || candidates.isEmpty() || !pScope.applyBranchFilter() || authorizationScopeService == null) {
+            return candidates != null ? candidates : List.of();
+        }
+        User actor = authorizationScopeService.currentUser();
+        if (actor == null) {
+            return candidates;
+        }
+        com.bank.cims.service.AuthorizationScopeService.Scope authScope = authorizationScopeService.resolve(actor);
+        if (authScope.isBankWide() || !authScope.isRestricted() || authScope.getAllowedBranches().isEmpty()) {
+            return candidates;
+        }
+        return candidates.stream()
+                .filter(c -> c.getBranch() != null && !c.getBranch().isBlank() && authScope.branchAllowed(c.getBranch()))
+                .toList();
     }
 
     @GetMapping("/config/system-date")
@@ -572,12 +595,17 @@ public class CimsController {
 
     @GetMapping({"/collaterals/approved", "/insurance/eligible-collaterals"})
     public ResponseEntity<List<Collateral>> getApprovedCollateralsForInsurance(
+            @RequestParam(required = false) String search,
             jakarta.servlet.http.HttpServletRequest request) {
-        return ResponseEntity.ok(
-                getAllCollateral(null, true, request).getBody().stream()
-                        .filter(c -> !"Released".equalsIgnoreCase(c.getStatus()))
-                        .toList()
-        );
+        PagedScope pScope = resolvePagedScope(request, null);
+        String q = (search != null && !search.isBlank()) ? search.trim() : null;
+        List<Collateral> candidates = collateralRepository.findPaged(
+                q, pScope.segment(), pScope.bankingType(), null,
+                pScope.applyBranchFilter(), pScope.branches(), false, true,
+                PageRequest.of(0, 500)).getContent().stream()
+                .filter(c -> !"Released".equalsIgnoreCase(c.getStatus()))
+                .toList();
+        return ResponseEntity.ok(filterStrictCollateralBranch(candidates, pScope));
     }
 
     @GetMapping("/policies")

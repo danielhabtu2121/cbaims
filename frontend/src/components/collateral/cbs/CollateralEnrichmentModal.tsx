@@ -41,6 +41,7 @@ import {
 } from '../../../types';
 import { authenticatedFetch, cimsApi } from '../../../api/cimsApi';
 import { DocumentAttachmentPreviewModal, PendingDocumentAttachment } from '../../documents/DocumentAttachmentPreviewModal';
+import { EthiopianLocationFields } from '../../common/EthiopianLocationFields';
 
 interface CollateralEnrichmentModalProps {
   collateral: Collateral;
@@ -533,7 +534,7 @@ export const CollateralEnrichmentModal: React.FC<CollateralEnrichmentModalProps>
         haircut,
         limitContribution,
         insurableValue,
-        landValue,
+        landValue: category === 'Immovable Properties' ? landValue : 0,
         vehiclePlateNumber,
         vehicleChassisNumber,
         machinerySerialNo,
@@ -943,54 +944,30 @@ export const CollateralEnrichmentModal: React.FC<CollateralEnrichmentModalProps>
                 />
               </div>
 
-              <div className="space-y-1">
-                <label className="font-semibold text-slate-700">City / Town</label>
-                <input
-                  type="text"
-                  value={locationCity}
-                  onChange={(e) => setLocationCity(e.target.value)}
-                  className="w-full px-3 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-xs"
-                />
-              </div>
+              <EthiopianLocationFields
+                region={locationRegion}
+                city={locationCity}
+                subcity={locationSubcity}
+                woreda={locationWoreda}
+                onChange={(patch) => {
+                  if (patch.locationRegion !== undefined) setLocationRegion(patch.locationRegion);
+                  if (patch.locationCity !== undefined) setLocationCity(patch.locationCity);
+                  if (patch.locationSubcity !== undefined) setLocationSubcity(patch.locationSubcity);
+                  if (patch.locationWoreda !== undefined) setLocationWoreda(patch.locationWoreda);
+                }}
+                inputClassName="w-full px-3 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-xs"
+                labelClassName="font-semibold text-slate-700 block mb-1"
+              />
 
               <div className="space-y-1">
-                <label className="font-semibold text-slate-700">Region</label>
+                <label className="font-semibold text-slate-700">Kebele</label>
                 <input
                   type="text"
-                  value={locationRegion}
-                  onChange={(e) => setLocationRegion(e.target.value)}
+                  placeholder="Kebele"
+                  value={locationKebele}
+                  onChange={(e) => setLocationKebele(e.target.value)}
                   className="w-full px-3 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-xs"
                 />
-              </div>
-
-              <div className="space-y-1">
-                <label className="font-semibold text-slate-700">Subcity / Zone</label>
-                <input
-                  type="text"
-                  value={locationSubcity}
-                  onChange={(e) => setLocationSubcity(e.target.value)}
-                  className="w-full px-3 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-xs"
-                />
-              </div>
-
-              <div className="space-y-1">
-                <label className="font-semibold text-slate-700">Woreda / Kebele</label>
-                <div className="grid grid-cols-2 gap-2">
-                  <input
-                    type="text"
-                    placeholder="Woreda"
-                    value={locationWoreda}
-                    onChange={(e) => setLocationWoreda(e.target.value)}
-                    className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-300 rounded text-xs"
-                  />
-                  <input
-                    type="text"
-                    placeholder="Kebele"
-                    value={locationKebele}
-                    onChange={(e) => setLocationKebele(e.target.value)}
-                    className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-300 rounded text-xs"
-                  />
-                </div>
               </div>
 
               {/* Movable Specific Identifiers */}
@@ -1078,16 +1055,18 @@ export const CollateralEnrichmentModal: React.FC<CollateralEnrichmentModalProps>
                 />
               </div>
 
-              <div className="space-y-1">
-                <label className="font-semibold text-slate-700">Land Value</label>
-                <input
-                  type="number"
-                  min="0"
-                  value={landValue ?? ''}
-                  onChange={(e) => setLandValue(Number(e.target.value))}
-                  className="w-full px-3 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-xs"
-                />
-              </div>
+              {category === 'Immovable Properties' && (
+                <div className="space-y-1">
+                  <label className="font-semibold text-slate-700">Land Value</label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={landValue ?? ''}
+                    onChange={(e) => setLandValue(Number(e.target.value))}
+                    className="w-full px-3 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-xs"
+                  />
+                </div>
+              )}
             </div>
           )}
 

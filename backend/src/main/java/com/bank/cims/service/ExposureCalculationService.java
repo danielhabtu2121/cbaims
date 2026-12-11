@@ -33,6 +33,12 @@ public class ExposureCalculationService {
     @Autowired
     private ConfigurationService configurationService;
 
+    @Autowired(required = false)
+    private PolicyCollateralAllocationService policyCollateralAllocationService;
+
+    @Autowired(required = false)
+    private InsuranceCoverageRuleService insuranceCoverageRuleService;
+
     public ExposureAdequacySummaryDto calculateExposureAndAdequacy(String collateralId) {
         ExposureAdequacySummaryDto summary = new ExposureAdequacySummaryDto();
         summary.setCollateralId(collateralId);
@@ -94,7 +100,15 @@ public class ExposureCalculationService {
             if (facility != null) {
                 if (processedFacilityIds.add(facility.getId())) {
                     totalLimit += facility.getApprovedLimit();
-                    totalOutstanding += facility.getOutstandingBalance();
+                    double balance = Math.max(0.0, facility.getOutstandingBalance());
+                    double nomAlloc = effectiveInsuranceService.resolveLinkAllocationAmount(link, balance);
+                    List<LoanCollateralLink> facLinks = new ArrayList<>(loanCollateralLinkRepository.findByLoanAccountId(facility.getId()));
+                    if (facility.getLoanReference() != null) {
+                        for (LoanCollateralLink fl : loanCollateralLinkRepository.findByLoanAccountId(facility.getLoanReference())) {
+                            if (facLinks.stream().noneMatch(x -> x.getId().equalsIgnoreCase(fl.getId()))) facLinks.add(fl);
+                        }
+                    }
+                    totalOutstanding += effectiveInsuranceService.computeApportionedLinkExposure(balance, nomAlloc, facLinks);
                 }
                 bMap.put("loanReference", facility.getLoanReference());
                 bMap.put("facilityType", facility.getFacilityType());
@@ -143,19 +157,35 @@ public class ExposureCalculationService {
         // Required Insurance Rule: Tested against combined exposure for second-degree collateral
         boolean isMandatory = effectiveInsuranceService.isInsuranceMandatory(collateral.getCategory(), collateral.getType());
         double thresholdPct = configurationService.getMinimumCoverageAdequacyPct();
+        double tolerancePct = 10.0;
+        if (insuranceCoverageRuleService != null) {
+            Optional<InsuranceCoverageRule> ruleOpt = insuranceCoverageRuleService.resolveApplicableRule(collateral.getType(), collateral.getOwningSegment());
+            if (ruleOpt.isPresent()) {
+                thresholdPct = ruleOpt.get().getRequiredCoveragePercentage();
+                tolerancePct = ruleOpt.get().getOverInsuranceTolerancePct();
+            }
+        }
         double effectiveExposureForInsurance = isSecondDegree ? combinedExposure : totalOutstanding;
         double baseAssetVal = (collateral.getInsurableValue() != null && collateral.getInsurableValue() > 0)
                 ? collateral.getInsurableValue()
                 : collateral.getValuationAmount();
-        double baseRequired = Math.max(effectiveExposureForInsurance, baseAssetVal);
-        double reqAmount = isMandatory ? (baseRequired * (thresholdPct / 100.0)) : 0.0;
+        double reqAmount = isMandatory ? Math.max(effectiveExposureForInsurance, baseAssetVal * (thresholdPct / 100.0)) : 0.0;
         summary.setRequiredInsurancePercentage(isMandatory ? thresholdPct : 0.0);
         summary.setRequiredInsuranceAmount(reqAmount);
 
-        // Fetch Policies
-        List<InsurancePolicy> policies = insurancePolicyRepository.findByCollateralId(collateral.getId());
-        if (policies.isEmpty() && collateral.getCode() != null) {
-            policies = insurancePolicyRepository.findByCollateralId(collateral.getCode());
+        // Fetch Policies (explicit per-collateral allocation when multi-collateral)
+        List<InsurancePolicy> policies;
+        Map<String, Double> allocatedByPolicyId = null;
+        if (policyCollateralAllocationService != null) {
+            PolicyCollateralAllocationService.ResolvedCollateralPolicies resolved =
+                    policyCollateralAllocationService.getPoliciesForCollateral(collateral.getId(), collateral.getCode());
+            policies = resolved.policies;
+            allocatedByPolicyId = resolved.allocatedAmountByPolicyId;
+        } else {
+            policies = insurancePolicyRepository.findByCollateralId(collateral.getId());
+            if (policies.isEmpty() && collateral.getCode() != null) {
+                policies = insurancePolicyRepository.findByCollateralId(collateral.getCode());
+            }
         }
 
         double currentInsured = 0;
@@ -163,11 +193,14 @@ public class ExposureCalculationService {
         String todayStr = LocalDate.now().toString();
 
         for (InsurancePolicy policy : policies) {
-            if ("Active".equalsIgnoreCase(policy.getStatus()) || "Approved".equalsIgnoreCase(policy.getStatus())) {
+            if ("Active".equalsIgnoreCase(policy.getStatus()) || "Approved".equalsIgnoreCase(policy.getStatus()) || "Expiring Soon".equalsIgnoreCase(policy.getStatus())) {
                 if (policy.getExpiryDate() != null && policy.getExpiryDate().compareTo(todayStr) < 0) {
                     hasExpiredPolicy = true;
                 } else {
-                    currentInsured += policy.getInsuredAmount();
+                    double allocAmt = (allocatedByPolicyId != null && allocatedByPolicyId.containsKey(policy.getId()))
+                            ? allocatedByPolicyId.get(policy.getId())
+                            : policy.getInsuredAmount();
+                    currentInsured += allocAmt;
                 }
             }
         }
@@ -180,13 +213,13 @@ public class ExposureCalculationService {
         String status;
         if (!isMandatory) {
             status = "NOT REQUIRED";
-        } else if (hasExpiredPolicy && currentInsured < reqAmount) {
+        } else if (hasExpiredPolicy && currentInsured + 1e-6 < reqAmount) {
             status = "EXPIRED";
-        } else if (isSecondDegree && currentInsured < combinedExposure) {
+        } else if (isSecondDegree && currentInsured + 1e-6 < combinedExposure) {
             // Insured amount is tested directly against combined exposure
             status = "UNDERINSURED";
-        } else if (currentInsured >= reqAmount && reqAmount > 0) {
-            if (currentInsured > reqAmount * 1.10) {
+        } else if (currentInsured + 1e-6 >= reqAmount && reqAmount > 0) {
+            if (currentInsured > reqAmount * (1.0 + tolerancePct / 100.0) + 1e-6) {
                 status = "EXCESS";
             } else {
                 status = "ADEQUATE";

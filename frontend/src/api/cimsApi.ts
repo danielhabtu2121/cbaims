@@ -409,12 +409,13 @@ export const cimsApi = {
     return requestJson(`${API_BASE}/facilities/paged?${params.toString()}`);
   },
 
-  async getPagedCollaterals(page = 0, size = 25, search = '', segment = '', origin = '', bankingType = ''): Promise<{ content: Collateral[]; totalElements: number; totalPages: number; number: number; size: number }> {
+  async getPagedCollaterals(page = 0, size = 25, search = '', segment = '', origin = '', bankingType = '', branchOnly = false): Promise<{ content: Collateral[]; totalElements: number; totalPages: number; number: number; size: number }> {
     const params = new URLSearchParams({ page: String(page), size: String(size) });
     if (search.trim()) params.set('search', search.trim());
     if (segment && segment !== 'ALL') params.set('segment', segment);
     if (origin && origin !== 'ALL') params.set('origin', origin);
     if (bankingType && bankingType !== 'ALL') params.set('bankingType', bankingType);
+    if (branchOnly) params.set('branchOnly', 'true');
     return requestJson(`${API_BASE}/collaterals/paged?${params.toString()}`);
   },
 
@@ -504,8 +505,9 @@ export const cimsApi = {
     }
   },
 
-  async getApprovedCollateralsForInsurance(): Promise<Collateral[]> {
-    const res = await authenticatedFetch(`${API_BASE}/insurance/eligible-collaterals`, { headers: authHeaders() });
+  async getApprovedCollateralsForInsurance(search = ''): Promise<Collateral[]> {
+    const query = search.trim() ? `?search=${encodeURIComponent(search.trim())}` : '';
+    const res = await authenticatedFetch(`${API_BASE}/insurance/eligible-collaterals${query}`, { headers: authHeaders() });
     const payload = await res.json();
     if (!res.ok) throw new Error(payload?.message || 'Unable to load approved collaterals.');
     return Array.isArray(payload) ? payload : [];

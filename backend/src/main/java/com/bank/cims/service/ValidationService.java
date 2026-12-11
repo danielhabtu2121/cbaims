@@ -31,6 +31,8 @@ public class ValidationService {
     @Autowired @org.springframework.context.annotation.Lazy private FirstDegreeSecondDegreeService firstDegreeSecondDegreeService;
     @Autowired @org.springframework.context.annotation.Lazy private InsuranceCoverageRuleService insuranceCoverageRuleService;
     @Autowired @org.springframework.context.annotation.Lazy private InsuranceRequirementService insuranceRequirementService;
+    @Autowired(required = false) @org.springframework.context.annotation.Lazy private PolicyCollateralAllocationService policyCollateralAllocationService;
+    @Autowired(required = false) private AuthorizationScopeService authorizationScopeService;
 
     public void validatePolicy(InsurancePolicy policy) {
         validateBasicPolicy(policy);
@@ -863,12 +865,40 @@ public class ValidationService {
             insurableVal = collateral.getValuationAmount();
         }
         double requiredCoverageAmt = insurableVal * (reqPct / 100.0);
+        double effectiveInsuredAmt = resolvePolicyCoverageForCollateral(policy, collateral);
 
-        if (policy.getInsuredAmount() + 1e-6 < requiredCoverageAmt) {
+        if (effectiveInsuredAmt + 1e-6 < requiredCoverageAmt) {
             throw new IllegalArgumentException(String.format(Locale.ROOT,
                 "Underinsured: Insured amount ETB %,.2f is below the configured coverage requirement of ETB %,.2f (Insurable structure value ETB %,.2f, required coverage %.1f%%, aggregate facility exposure ETB %,.2f).",
-                policy.getInsuredAmount(), requiredCoverageAmt, insurableVal, reqPct, aggregateExposure));
+                effectiveInsuredAmt, requiredCoverageAmt, insurableVal, reqPct, aggregateExposure));
         }
+    }
+
+    private double resolvePolicyCoverageForCollateral(InsurancePolicy policy, Collateral collateral) {
+        double insuredAmt = policy.getInsuredAmount();
+        if (policy.getCollateralAllocations() != null && !policy.getCollateralAllocations().isEmpty()) {
+            for (PolicyCollateralLink alloc : policy.getCollateralAllocations()) {
+                if (alloc.getCollateralId() != null && (alloc.getCollateralId().equalsIgnoreCase(collateral.getId())
+                        || (collateral.getCode() != null && alloc.getCollateralId().equalsIgnoreCase(collateral.getCode())))) {
+                    insuredAmt = alloc.getAllocatedInsuredAmount();
+                    break;
+                }
+            }
+        }
+        if (policyCollateralAllocationService != null) {
+            PolicyCollateralAllocationService.ResolvedCollateralPolicies resolved =
+                    policyCollateralAllocationService.getPoliciesForCollateral(collateral.getId(), collateral.getCode());
+            String today = LocalDate.now().toString();
+            for (InsurancePolicy other : resolved.policies) {
+                if (policy.getId() != null && policy.getId().equalsIgnoreCase(other.getId())) continue;
+                if (policy.getPolicyNumber() != null && policy.getPolicyNumber().equalsIgnoreCase(other.getPolicyNumber())) continue;
+                String st = other.getStatus() != null ? other.getStatus().trim() : "";
+                if (!"Active".equalsIgnoreCase(st) && !"Approved".equalsIgnoreCase(st) && !"Expiring Soon".equalsIgnoreCase(st)) continue;
+                if (other.getExpiryDate() != null && other.getExpiryDate().compareTo(today) < 0) continue;
+                insuredAmt += resolved.allocatedAmountByPolicyId.getOrDefault(other.getId(), other.getInsuredAmount());
+            }
+        }
+        return insuredAmt;
     }
 
     private void validatePolicyTerm(InsurancePolicy policy, Collateral collateral) {
@@ -1586,8 +1616,9 @@ public class ValidationService {
             return result;
         }
 
-        // 1. Collateral Completeness
+        // 1. Collateral Completeness & Branch Scope
         Collateral collateral = null;
+        boolean branchAuthorized = true;
         if (policy.getCollateralId() == null || policy.getCollateralId().isBlank()) {
             result.addCheck(new ValidationCheckItemDto("Collateral", "Collateral Association", false,
                     "A valid collateral asset must be linked to register an insurance policy.", false, null, null, "COLLATERAL_REQUIRED"));
@@ -1601,6 +1632,21 @@ public class ValidationService {
             } else {
                 result.addCheck(new ValidationCheckItemDto("Collateral", "Collateral Asset Validated", true,
                         "Collateral " + collateral.getCode() + " (" + collateral.getCategory() + " / " + (collateral.getType() != null ? collateral.getType() : "") + ") is active and verified.", false, null, null, "COLLATERAL_VALID"));
+                if (authorizationScopeService != null) {
+                    User actor = authorizationScopeService.currentUser();
+                    if (actor != null && !authorizationScopeService.isCollateralInUserBranch(actor, collateral)) {
+                        branchAuthorized = false;
+                        AuthorizationScopeService.Scope userScope = authorizationScopeService.resolve(actor);
+                        String userBranch = userScope.getBranch() != null && !userScope.getBranch().isBlank()
+                                ? userScope.getBranch()
+                                : String.join(", ", userScope.getAllowedBranches());
+                        result.addCheck(new ValidationCheckItemDto("Branch Scope", "Collateral Branch Authorization", false,
+                                "Branch Authorization Error: Collateral " + collateral.getCode() + " belongs to branch '"
+                                        + collateral.getBranch() + "', which is outside your assigned branch (" + userBranch
+                                        + "). Select an eligible collateral belonging to your branch.",
+                                false, null, null, "COLLATERAL_BRANCH_RESTRICTED"));
+                    }
+                }
             }
         }
 
@@ -1727,18 +1773,7 @@ public class ValidationService {
                     result.addCheck(new ValidationCheckItemDto("Coverage", "Insured Amount", false,
                             "Insured amount must be greater than zero.", false, null, null, "INSURED_AMOUNT_ZERO"));
                 } else {
-                    double exposure = 0;
-                    for (LoanCollateralLink link : loanCollateralLinkRepository.findAll()) {
-                        if (!same(link.getCollateralId(), collateral.getId()) && !same(link.getCollateralId(), collateral.getCode())) continue;
-                        String fId = link.getLoanAccountId() != null ? link.getLoanAccountId() : link.getFacilityId();
-                        if (fId != null) {
-                            Optional<LoanAccount> loan = loanAccountRepository.findById(fId)
-                                    .or(() -> loanAccountRepository.findFirstByLoanReferenceIgnoreCase(fId));
-                            if (loan.isPresent()) {
-                                exposure += Math.max(0, loan.get().getOutstandingBalance());
-                            }
-                        }
-                    }
+                    double exposure = effectiveInsuranceService.calculateAllocatedSecuredExposure(collateral, loanCollateralLinkRepository, loanAccountRepository);
                     double reqPct = 100.0;
                     if (insuranceCoverageRuleService != null) {
                         Optional<InsuranceCoverageRule> ruleOpt = insuranceCoverageRuleService.resolveApplicableRule(collateral.getType(), collateral.getOwningSegment());
@@ -1755,17 +1790,18 @@ public class ValidationService {
                         insurableVal = collateral.getValuationAmount();
                     }
                     double requiredWithThreshold = insurableVal * (reqPct / 100.0);
+                    double effectiveInsuredAmt = resolvePolicyCoverageForCollateral(policy, collateral);
 
-                    if (policy.getInsuredAmount() + 1e-9 < requiredWithThreshold) {
-                        double deficit = requiredWithThreshold - policy.getInsuredAmount();
+                    if (effectiveInsuredAmt + 1e-6 < requiredWithThreshold) {
+                        double deficit = requiredWithThreshold - effectiveInsuredAmt;
                         result.addCheck(new ValidationCheckItemDto("Coverage", "Coverage Adequacy Threshold", false,
-                                "Insured amount ETB " + String.format(Locale.ROOT, "%,.2f", policy.getInsuredAmount()) +
+                                "Insured amount ETB " + String.format(Locale.ROOT, "%,.2f", effectiveInsuredAmt) +
                                 " is below required ETB " + String.format(Locale.ROOT, "%,.2f", requiredWithThreshold) +
                                 " (Insurable structure value ETB " + String.format(Locale.ROOT, "%,.2f", insurableVal) + ", required " + reqPct + "%, deficit: ETB " + String.format(Locale.ROOT, "%,.2f", deficit) + ").",
                                 true, "Underinsured Collateral", "Coverage Adequacy Deficit", "COVERAGE_ADEQUACY"));
                     } else {
                         result.addCheck(new ValidationCheckItemDto("Coverage", "Coverage Adequacy Threshold", true,
-                                "Insured amount ETB " + String.format(Locale.ROOT, "%,.2f", policy.getInsuredAmount()) +
+                                "Insured amount ETB " + String.format(Locale.ROOT, "%,.2f", effectiveInsuredAmt) +
                                 " satisfies adequacy requirement (ETB " + String.format(Locale.ROOT, "%,.2f", requiredWithThreshold) + " at " + reqPct + "%).",
                                 false, null, null, "COVERAGE_ADEQUATE"));
                     }
@@ -1798,8 +1834,8 @@ public class ValidationService {
                     true, "Missing Mandatory Document", "Policy Schedule / Certificate", "MANDATORY_DOC_POLICY_SCHEDULE"));
         }
 
-        // 8. Collateral Mandatory Documents (e.g. Title Deed, Vehicle Registration)
-        if (collateral != null && configurationService.areMandatoryDocumentRulesEnabled()) {
+        // 8. Collateral Mandatory Documents (skip when collateral belongs to another branch to avoid misleading doc errors)
+        if (branchAuthorized && collateral != null && configurationService.areMandatoryDocumentRulesEnabled()) {
             final Collateral targetCol = collateral;
             List<MandatoryDocumentRule> rules = mandatoryDocumentRuleRepository.findAll();
             List<OwnershipDocument> existingDocs = ownershipDocumentRepository.findAll();

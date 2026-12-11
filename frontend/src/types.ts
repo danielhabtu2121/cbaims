@@ -1054,6 +1054,8 @@ export interface InsurancePolicy {
   collateralId: string;
   collateralAllocations?: PolicyCollateralAllocation[];
   customerId?: string;
+  customerName?: string;
+  customerCif?: string;
   insurerId?: string;
   insurerName: string;
   coverageType: string;

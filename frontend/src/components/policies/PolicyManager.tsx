@@ -525,7 +525,35 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
   );
   const isMaker = !isReadOnlyUser(currentUser) && (isOriginalDraftPolicyCreator || canMutate(currentUser, 'canCreate'));
   const coverageThreshold = Number(systemParameters.find((p) => p.paramKey === 'min_coverage_adequacy_pct')?.paramValue ?? 100);
-  const nonDraftPolicies = useMemo(() => policies.filter((p) => isNonDraftRecord(p)), [policies]);
+
+  const resolvePolicyCustomer = (p: InsurancePolicy): { name: string; cif: string } => {
+    const col = !p.customerId && p.collateralId
+      ? collaterals.find((c) => c.id === p.collateralId || c.code === p.collateralId)
+      : undefined;
+    const custKey = p.customerId || col?.customerId || '';
+    const cust = custKey
+      ? customers.find((cu) => cu.id === custKey || cu.cif === custKey)
+      : undefined;
+    const name = p.customerName || cust?.name || '';
+    const cif = p.customerCif || cust?.cif || cust?.id || custKey || '';
+    return { name, cif };
+  };
+
+  const nonDraftPolicies = useMemo(
+    () =>
+      policies
+        .filter((p) => isNonDraftRecord(p))
+        .map((p) => {
+          if (p.customerName && p.customerCif) return p;
+          const info = resolvePolicyCustomer(p);
+          return {
+            ...p,
+            customerName: info.name || p.customerName,
+            customerCif: info.cif || p.customerCif,
+          };
+        }),
+    [policies, customers, collaterals]
+  );
   const [searchedCustomers, setSearchedCustomers] = useState<Customer[]>([]);
   const [searchedCollaterals, setSearchedCollaterals] = useState<Collateral[]>([]);
   const [selectedCollateralsCache, setSelectedCollateralsCache] = useState<Record<string, Collateral>>({});
@@ -553,12 +581,27 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
     }
     let cancelled = false;
     const timer = setTimeout(() => {
-      cimsApi.getPagedCollaterals(0, 50, q)
-        .then((res) => { if (!cancelled) setSearchedCollaterals(res?.content || []); })
+      cimsApi.getApprovedCollateralsForInsurance(q)
+        .then((res) => { if (!cancelled) setSearchedCollaterals(Array.isArray(res) ? res : []); })
         .catch(() => {});
     }, 250);
     return () => { cancelled = true; clearTimeout(timer); };
   }, [collateralSearchQuery]);
+
+  const userBranchNorm = (currentUser?.branch || '').trim().toLowerCase();
+  const userRoleUpper = String(currentUser?.role || '').toUpperCase();
+  const isUserBankWideOrHo =
+    !userBranchNorm ||
+    ['head office', 'ho', 'hq'].includes(userBranchNorm) ||
+    ['SYSADMIN', 'EXEC', 'RISK', 'COMPLIANCE', 'AUDITOR', 'AUDIT', 'RDONLY', 'DISTDIR', 'SRMGMT'].some((r) =>
+      userRoleUpper.includes(r)
+    );
+  const isCollateralInCurrentUserBranch = (c: Collateral): boolean => {
+    if (isUserBankWideOrHo) return true;
+    const cb = (c.branch || '').trim().toLowerCase();
+    if (!cb) return true;
+    return cb === userBranchNorm || cb.includes(userBranchNorm) || userBranchNorm.includes(cb);
+  };
 
   const mergedCustomers = useMemo(() => {
     const map = new Map<string, Customer>();
@@ -570,14 +613,16 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
   }, [customers, searchedCustomers]);
 
   const approvedEligibleCollaterals = useMemo(() => {
-    const base = eligibleCollateralsFromApi !== null ? eligibleCollateralsFromApi : collaterals;
+    const base = eligibleCollateralsFromApi !== null ? eligibleCollateralsFromApi : collaterals.filter(isCollateralInCurrentUserBranch);
     const map = new Map<string, Collateral>();
     [...base, ...searchedCollaterals, ...Object.values(selectedCollateralsCache)].forEach((c) => {
       const k = c.id || c.code;
       if (k && !map.has(k)) map.set(k, c);
     });
-    return Array.from(map.values()).filter((c) => isApprovedRecord(c) && c.status !== 'Released');
-  }, [eligibleCollateralsFromApi, collaterals, searchedCollaterals, selectedCollateralsCache]);
+    return Array.from(map.values()).filter(
+      (c) => isApprovedRecord(c) && c.status !== 'Released' && isCollateralInCurrentUserBranch(c)
+    );
+  }, [eligibleCollateralsFromApi, collaterals, searchedCollaterals, selectedCollateralsCache, userBranchNorm, userRoleUpper]);
 
   const findCollateralById = (idOrCode?: string | null): Collateral | undefined => {
     if (!idOrCode) return undefined;
@@ -769,15 +814,24 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
   const existingActiveInsurance = wizardAdequacy?.totalInsuredAmount || 0;
 
   const wizardInsAmount = Number(wizardPolicy.insuredAmount || 0);
-  const totalActiveCoverage = existingActiveInsurance + wizardInsAmount;
+  const selectedCollateralCount = Object.keys(wizardCollateralAllocations).length;
+  const wizardAllocatedInsuredAmount =
+    selectedCollateralCount > 1 && wizardCol && wizardCollateralAllocations[wizardCol.id] !== undefined
+      ? Number(wizardCollateralAllocations[wizardCol.id] || 0)
+      : wizardInsAmount;
+  const totalActiveCoverage = existingActiveInsurance + wizardAllocatedInsuredAmount;
   const wizardCoveragePct =
     requiredInsuranceAmount > 0
       ? (totalActiveCoverage / requiredInsuranceAmount) * 100
-      : wizardInsAmount > 0
+      : wizardAllocatedInsuredAmount > 0
         ? 100
         : 0;
 
-  const isUnderinsured = requiredInsuranceAmount > 0 && wizardCoveragePct < coverageThreshold;
+  const effectiveCoverageThreshold =
+    wizardAdequacy?.requiredCoverageAmount !== undefined && wizardAdequacy?.requiredCoverageAmount !== null
+      ? 100
+      : coverageThreshold;
+  const isUnderinsured = requiredInsuranceAmount > 0 && (wizardCoveragePct + 1e-6) < effectiveCoverageThreshold;
 
   // Duplicate policy detector
   const isDuplicatePolicy = (polNumber?: string): boolean => {
@@ -879,6 +933,14 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
       const selectedCol = collaterals.find((c) => c.id === wizardColId || c.code === wizardColId);
       const custId = wizardCustomerId || selectedCol?.customerId;
 
+      const selectedIds = Object.keys(wizardCollateralAllocations);
+      const allocPayload = selectedIds.length > 0
+        ? selectedIds.map((cid) => ({
+            collateralId: cid,
+            allocatedInsuredAmount: Number(wizardCollateralAllocations[cid] || 0),
+          }))
+        : undefined;
+
       const draftPol: Partial<InsurancePolicy> = {
         policyNumber: wizardPolicy.policyNumber,
         insurerName: wizardPolicy.insurerName,
@@ -888,6 +950,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
         effectiveDate: wizardPolicy.effectiveDate || defaultEffectiveDate,
         expiryDate: wizardPolicy.expiryDate || defaultExpiryDate,
         collateralId: wizardColId,
+        collateralAllocations: allocPayload as any,
         customerId: custId,
       };
 
@@ -1607,6 +1670,21 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
       ),
     },
     {
+      header: 'Customer Name',
+      accessorKey: 'customerName',
+      cell: (p) => {
+        const info = resolvePolicyCustomer(p);
+        return (
+          <div>
+            <div className="font-semibold text-[#101828]">{info.name || '—'}</div>
+            <div className="text-[11px] font-mono text-[#5B6472]">
+              {info.cif ? `CIF: ${info.cif}` : '—'}
+            </div>
+          </div>
+        );
+      },
+    },
+    {
       header: 'Insurer Name',
       accessorKey: 'insurerName',
       cell: (p) => <div className="font-semibold text-[#101828]">{p.insurerName}</div>,
@@ -2104,7 +2182,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                       <div>
                         <span className="text-[#5B6472] block text-[10px] font-semibold">COVERAGE ADEQUACY</span>
                         <strong
-                          className={`text-sm ${(detailCompliance?.coveragePercentage ?? 0) < 100
+                          className={`text-sm ${(detailCompliance?.coveragePercentage ?? 0) + 1e-6 < 100
                             ? 'text-red-700 font-bold'
                             : 'text-emerald-700 font-bold'
                             }`}
@@ -2191,26 +2269,38 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                           <strong>—</strong>
                         )}
                       </div>
-                      <div>
-                        <span className="text-[#5B6472]">Customer CIF:</span>{' '}
-                        {selectedPolicy.customerId ? (
-                          <button
-                            onClick={() => {
-                              if (onNavigate) {
-                                setShowDetailModal(false);
-                                onNavigate('customers', { customerId: selectedPolicy.customerId, cif: selectedPolicy.customerId, id: selectedPolicy.customerId });
-                              }
-                            }}
-                            className="font-bold text-blue-700 hover:text-blue-900 underline ml-1 inline-flex items-center gap-1 cursor-pointer"
-                            title="Click to view Customer 360"
-                          >
-                            {selectedPolicy.customerId}
-                            <ArrowUpRight className="w-3 h-3 opacity-70" />
-                          </button>
-                        ) : (
-                          <strong>—</strong>
-                        )}
-                      </div>
+                      {(() => {
+                        const custInfo = resolvePolicyCustomer(selectedPolicy);
+                        const cifTarget = custInfo.cif || selectedPolicy.customerId;
+                        return (
+                          <>
+                            <div>
+                              <span className="text-[#5B6472]">Customer Name:</span>{' '}
+                              <strong className="text-[#101828]">{custInfo.name || '—'}</strong>
+                            </div>
+                            <div>
+                              <span className="text-[#5B6472]">Customer CIF:</span>{' '}
+                              {cifTarget ? (
+                                <button
+                                  onClick={() => {
+                                    if (onNavigate) {
+                                      setShowDetailModal(false);
+                                      onNavigate('customers', { customerId: selectedPolicy.customerId || cifTarget, cif: cifTarget, id: selectedPolicy.customerId || cifTarget });
+                                    }
+                                  }}
+                                  className="font-bold text-blue-700 hover:text-blue-900 underline ml-1 inline-flex items-center gap-1 cursor-pointer"
+                                  title="Click to view Customer 360"
+                                >
+                                  {cifTarget}
+                                  <ArrowUpRight className="w-3 h-3 opacity-70" />
+                                </button>
+                              ) : (
+                                <strong>—</strong>
+                              )}
+                            </div>
+                          </>
+                        );
+                      })()}
                     </div>
                     <div className="cims-card p-4 space-y-2">
                       <h4 className="font-bold text-[#101828] border-b border-[#E2E8F0] pb-1">Governance & Audit</h4>
@@ -2767,7 +2857,8 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                                         setWizardColId('');
                                       }
                                     } else {
-                                      const defaultAmt = Object.keys(next).length === 0 ? (Number(wizardPolicy.insuredAmount) || c.valuationAmount || 0) : 0;
+                                      const baseColVal = (c.insurableValue && c.insurableValue > 0 ? c.insurableValue : c.valuationAmount) || 0;
+                                      const defaultAmt = Object.keys(next).length === 0 ? (Number(wizardPolicy.insuredAmount) || baseColVal) : 0;
                                       next[c.id] = defaultAmt;
                                       if (!wizardColId || Object.keys(prev).length === 0) {
                                         setWizardColId(c.id);
@@ -3098,11 +3189,11 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                     <div>
                       <div className="text-[10px] font-bold text-[#5B6472] uppercase">Coverage Adequacy Percentage</div>
                       <div className="text-base font-extrabold text-[#00205B] tabular-nums">
-                        {wizardCoveragePct.toFixed(1)}% (Required Threshold: {coverageThreshold}%)
+                        {wizardCoveragePct.toFixed(1)}% (Required Threshold: {effectiveCoverageThreshold}%)
                       </div>
                       {isUnderinsured && (
                         <div className="text-[11px] text-red-600 font-semibold mt-0.5">
-                          ⚠️ Shortfall: Deficit of ETB {formatEtbNumber((requiredInsuranceAmount - wizardInsAmount))}. Under-insurance is strictly prohibited.
+                          ⚠️ Shortfall: Deficit of ETB {formatEtbNumber(Math.max(0, requiredInsuranceAmount - totalActiveCoverage))}. Under-insurance is strictly prohibited.
                         </div>
                       )}
                     </div>

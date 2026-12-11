@@ -260,18 +260,7 @@ public class EffectiveInsuranceService {
                 }
 
                 // Compute nominal link allocation
-                double nomAlloc = 0.0;
-                if (matchingLink.getAllocatedAmount() > 0) {
-                    nomAlloc = matchingLink.getAllocatedAmount();
-                } else if (matchingLink.getLinkedAmount() > 0) {
-                    nomAlloc = matchingLink.getLinkedAmount();
-                } else if (matchingLink.getLinkedPercent() > 0) {
-                    nomAlloc = (matchingLink.getLinkedPercent() / 100.0) * balance;
-                } else if (matchingLink.getUtilAmount() > 0) {
-                    nomAlloc = matchingLink.getUtilAmount();
-                } else if (matchingLink.getUtilizationPct() > 0) {
-                    nomAlloc = (matchingLink.getUtilizationPct() / 100.0) * balance;
-                }
+                double nomAlloc = resolveLinkAllocationAmount(matchingLink, balance);
 
                 totalNominalAllocSecurity += nomAlloc;
 
@@ -287,33 +276,7 @@ public class EffectiveInsuranceService {
                     }
                 }
 
-                double totalFacNomAlloc = 0.0;
-                int facLinkCount = 1;
-                if (facLinks != null && !facLinks.isEmpty()) {
-                    facLinkCount = facLinks.size();
-                    for (LoanCollateralLink fl : facLinks) {
-                        if (!isLinkActive(fl)) continue;
-                        double fa = fl.getAllocatedAmount() > 0 ? fl.getAllocatedAmount()
-                                : (fl.getLinkedAmount() > 0 ? fl.getLinkedAmount()
-                                : (fl.getLinkedPercent() > 0 ? (fl.getLinkedPercent() / 100.0) * balance
-                                : (fl.getUtilAmount() > 0 ? fl.getUtilAmount()
-                                : (fl.getUtilizationPct() > 0 ? (fl.getUtilizationPct() / 100.0) * balance : 0.0))));
-                        totalFacNomAlloc += fa;
-                    }
-                }
-
-                double linkExposure;
-                if (totalFacNomAlloc > 0 && nomAlloc > 0) {
-                    double ratio = nomAlloc / totalFacNomAlloc;
-                    linkExposure = balance * Math.min(1.0, ratio);
-                } else if (facLinkCount > 1) {
-                    // Shared collateral without explicit allocation amounts: equal proportional split
-                    linkExposure = balance / facLinkCount;
-                } else if (nomAlloc > 0) {
-                    linkExposure = Math.min(balance, nomAlloc);
-                } else {
-                    linkExposure = balance;
-                }
+                double linkExposure = computeApportionedLinkExposure(balance, nomAlloc, facLinks);
 
                 allocatedSecuredExp += linkExposure;
             }
@@ -380,6 +343,94 @@ public class EffectiveInsuranceService {
         res.activePolicyCount = res.activePolicyNumbers.size();
 
         return res;
+    }
+
+    /**
+     * Resolves nominal link allocation amount from allocated/linked/utilization fields.
+     */
+    public double resolveLinkAllocationAmount(LoanCollateralLink link, double facilityBalance) {
+        if (link == null) return 0.0;
+        if (link.getAllocatedAmount() > 0) return link.getAllocatedAmount();
+        if (link.getLinkedAmount() > 0) return link.getLinkedAmount();
+        if (link.getLinkedPercent() > 0) return (link.getLinkedPercent() / 100.0) * facilityBalance;
+        if (link.getUtilAmount() > 0) return link.getUtilAmount();
+        if (link.getUtilizationPct() > 0) return (link.getUtilizationPct() / 100.0) * facilityBalance;
+        return 0.0;
+    }
+
+    /**
+     * Apportions facility outstanding balance for a single collateral link without double-counting
+     * shared multi-collateral facilities and never exceeding the link's explicit allocated cap.
+     */
+    public double computeApportionedLinkExposure(
+            double facilityBalance,
+            double nominalAllocation,
+            List<LoanCollateralLink> allFacilityLinks) {
+        double balance = Math.max(0.0, facilityBalance);
+        double totalFacNomAlloc = 0.0;
+        int activeFacLinkCount = 0;
+
+        if (allFacilityLinks != null && !allFacilityLinks.isEmpty()) {
+            for (LoanCollateralLink fl : allFacilityLinks) {
+                if (!isLinkActive(fl)) continue;
+                activeFacLinkCount++;
+                totalFacNomAlloc += resolveLinkAllocationAmount(fl, balance);
+            }
+        }
+        if (activeFacLinkCount <= 0) {
+            activeFacLinkCount = 1;
+        }
+
+        if (totalFacNomAlloc > 0 && nominalAllocation > 0) {
+            double ratio = Math.min(1.0, nominalAllocation / totalFacNomAlloc);
+            return Math.min(nominalAllocation, balance * ratio);
+        } else if (activeFacLinkCount > 1) {
+            return balance / activeFacLinkCount;
+        } else if (nominalAllocation > 0) {
+            return Math.min(balance, nominalAllocation);
+        }
+        return balance;
+    }
+
+    /**
+     * Computes total apportioned secured facility exposure for a collateral across its active links.
+     */
+    public double calculateAllocatedSecuredExposure(
+            Collateral collateral,
+            LoanCollateralLinkRepository linkRepo,
+            LoanAccountRepository loanRepo) {
+        if (collateral == null || linkRepo == null || loanRepo == null) return 0.0;
+        List<LoanCollateralLink> links = new ArrayList<>(linkRepo.findByCollateralId(collateral.getId()));
+        if (collateral.getCode() != null && !collateral.getCode().equalsIgnoreCase(collateral.getId())) {
+            for (LoanCollateralLink cl : linkRepo.findByCollateralId(collateral.getCode())) {
+                if (links.stream().noneMatch(l -> l.getId().equalsIgnoreCase(cl.getId()))) {
+                    links.add(cl);
+                }
+            }
+        }
+        double totalExposure = 0.0;
+        Set<String> seenFacilityIds = new HashSet<>();
+        for (LoanCollateralLink link : links) {
+            if (!isLinkActive(link)) continue;
+            String facId = link.getLoanAccountId() != null ? link.getLoanAccountId() : link.getFacilityId();
+            if (facId == null || facId.isBlank()) continue;
+            Optional<LoanAccount> facOpt = loanRepo.findById(facId)
+                    .or(() -> loanRepo.findFirstByLoanReferenceIgnoreCase(facId))
+                    .or(() -> loanRepo.findFirstByLineCodeIgnoreCase(facId));
+            if (facOpt.isEmpty()) continue;
+            LoanAccount facility = facOpt.get();
+            if (!seenFacilityIds.add(facility.getId())) continue;
+            double balance = Math.max(0.0, facility.getOutstandingBalance());
+            double nomAlloc = resolveLinkAllocationAmount(link, balance);
+            List<LoanCollateralLink> facLinks = new ArrayList<>(linkRepo.findByLoanAccountId(facility.getId()));
+            if (facility.getLoanReference() != null) {
+                for (LoanCollateralLink fl : linkRepo.findByLoanAccountId(facility.getLoanReference())) {
+                    if (facLinks.stream().noneMatch(x -> x.getId().equalsIgnoreCase(fl.getId()))) facLinks.add(fl);
+                }
+            }
+            totalExposure += computeApportionedLinkExposure(balance, nomAlloc, facLinks);
+        }
+        return totalExposure;
     }
 
     /**

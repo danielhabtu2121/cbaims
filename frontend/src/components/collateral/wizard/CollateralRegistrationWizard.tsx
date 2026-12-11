@@ -60,6 +60,7 @@ import {
   PendingDocumentAttachment,
   SUPPORTED_ATTACHMENT_EXTENSIONS,
 } from '../../documents/DocumentAttachmentPreviewModal';
+import { EthiopianLocationFields } from '../../common/EthiopianLocationFields';
 
 export interface CollateralRegistrationWizardProps {
   currentUser: UserSession;
@@ -2364,33 +2365,15 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                   </div>
 
                   <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-                    <div>
-                      <label className="block font-semibold mb-1">Region</label>
-                      <input
-                        type="text"
-                        value={assetDetails.locationRegion || ''}
-                        onChange={(e) => setAssetDetails({ ...assetDetails, locationRegion: e.target.value })}
-                        className="w-full p-2 border border-slate-300 rounded"
-                      />
-                    </div>
-                    <div>
-                      <label className="block font-semibold mb-1">City / Town</label>
-                      <input
-                        type="text"
-                        value={assetDetails.locationCity || ''}
-                        onChange={(e) => setAssetDetails({ ...assetDetails, locationCity: e.target.value })}
-                        className="w-full p-2 border border-slate-300 rounded"
-                      />
-                    </div>
-                    <div>
-                      <label className="block font-semibold mb-1">Sub-City / Woreda</label>
-                      <input
-                        type="text"
-                        value={assetDetails.locationSubcity || ''}
-                        onChange={(e) => setAssetDetails({ ...assetDetails, locationSubcity: e.target.value })}
-                        className="w-full p-2 border border-slate-300 rounded"
-                      />
-                    </div>
+                    <EthiopianLocationFields
+                      region={assetDetails.locationRegion || ''}
+                      city={assetDetails.locationCity || ''}
+                      subcity={assetDetails.locationSubcity || ''}
+                      woreda={assetDetails.locationWoreda || ''}
+                      onChange={(patch) => setAssetDetails({ ...assetDetails, ...patch })}
+                      inputClassName="w-full p-2 border border-slate-300 rounded text-xs bg-white"
+                      labelClassName="block font-semibold mb-1"
+                    />
                     <div>
                       <label className="block font-semibold mb-1">GPS Coordinates</label>
                       <input
@@ -3632,7 +3615,9 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                     ETB {formatEtbNumber(collateralValueForAllocation)}
                   </span>
                   <span className="text-[10px] text-slate-500 block mt-0.5">
-                    Net {formatEtbNumber(netCollateralValue)} + Location {formatEtbNumber(locationValue)}
+                    {selectedCategory === 'Immovable Properties'
+                      ? `Net ${formatEtbNumber(netCollateralValue)} + Location ${formatEtbNumber(locationValue)}`
+                      : `Net Security Value ${formatEtbNumber(netCollateralValue)}`}
                   </span>
                 </div>
               </div>

@@ -262,6 +262,7 @@ public class CimsService {
             if (policyCollateralAllocationService != null) {
                 policyCollateralAllocationService.populateAllocations(allPolicies);
             }
+            enrichPoliciesCustomerMetadata(allPolicies);
             return allPolicies;
         }
         Set<String> customerIds = customerRepository.findAll().stream()
@@ -284,7 +285,64 @@ public class CimsService {
         if (policyCollateralAllocationService != null) {
             policyCollateralAllocationService.populateAllocations(scopedPolicies);
         }
+        enrichPoliciesCustomerMetadata(scopedPolicies);
         return scopedPolicies;
+    }
+
+    public static boolean supportsLandValuation(String category) {
+        if (category == null || category.isBlank()) return true;
+        String catNorm = category.trim().toLowerCase(Locale.ROOT);
+        return catNorm.contains("immovable")
+                || catNorm.contains("real estate")
+                || catNorm.contains("building")
+                || catNorm.contains("land");
+    }
+
+    public void enrichPoliciesCustomerMetadata(List<InsurancePolicy> policies) {
+        if (policies == null || policies.isEmpty()) return;
+        Map<String, Customer> customerByKey = new HashMap<>();
+        for (Customer c : customerRepository.findAll()) {
+            if (c.getId() != null && !c.getId().isBlank()) {
+                customerByKey.put(c.getId().trim().toLowerCase(Locale.ROOT), c);
+            }
+            if (c.getCif() != null && !c.getCif().isBlank()) {
+                customerByKey.put(c.getCif().trim().toLowerCase(Locale.ROOT), c);
+            }
+        }
+        Map<String, Collateral> collateralByKey = new HashMap<>();
+        boolean needsCollateralFallback = policies.stream()
+                .anyMatch(p -> p != null && (p.getCustomerId() == null || p.getCustomerId().isBlank())
+                        && p.getCollateralId() != null && !p.getCollateralId().isBlank());
+        if (needsCollateralFallback) {
+            for (Collateral col : collateralRepository.findAll()) {
+                if (col.getId() != null && !col.getId().isBlank()) {
+                    collateralByKey.put(col.getId().trim().toLowerCase(Locale.ROOT), col);
+                }
+                if (col.getCode() != null && !col.getCode().isBlank()) {
+                    collateralByKey.put(col.getCode().trim().toLowerCase(Locale.ROOT), col);
+                }
+            }
+        }
+        for (InsurancePolicy p : policies) {
+            if (p == null) continue;
+            String custKey = p.getCustomerId();
+            if ((custKey == null || custKey.isBlank()) && p.getCollateralId() != null && !p.getCollateralId().isBlank()) {
+                Collateral col = collateralByKey.get(p.getCollateralId().trim().toLowerCase(Locale.ROOT));
+                if (col != null && col.getCustomerId() != null) {
+                    custKey = col.getCustomerId();
+                    p.setCustomerId(custKey);
+                }
+            }
+            if (custKey != null && !custKey.isBlank()) {
+                Customer cust = customerByKey.get(custKey.trim().toLowerCase(Locale.ROOT));
+                if (cust != null) {
+                    p.setCustomerName(cust.getName());
+                    p.setCustomerCif(cust.getCif() != null && !cust.getCif().isBlank() ? cust.getCif() : cust.getId());
+                } else {
+                    p.setCustomerCif(custKey);
+                }
+            }
+        }
     }
 
     private Set<String> resolveLinkedPolicyIdsForCollaterals(Set<String> collateralIds) {
@@ -328,6 +386,7 @@ public class CimsService {
         if (policyCollateralAllocationService != null && !polDrafts.isEmpty()) {
             policyCollateralAllocationService.populateAllocations(polDrafts);
         }
+        enrichPoliciesCustomerMetadata(polDrafts);
         List<CollateralFacilityLinkDto> linkDrafts = collateralFacilityRelationshipService != null
                 ? collateralFacilityRelationshipService.getDraftLinksForUser(actor.getUsername(), actor.getId())
                 : List.of();
@@ -772,6 +831,7 @@ public class CimsService {
         if (policyCollateralAllocationService != null) {
             policyCollateralAllocationService.populateAllocations(policies);
         }
+        enrichPoliciesCustomerMetadata(policies);
         Set<String> policyIds = policies.stream().map(InsurancePolicy::getId).filter(Objects::nonNull)
                 .collect(java.util.stream.Collectors.toSet());
         Set<String> policyNumbers = policies.stream().map(InsurancePolicy::getPolicyNumber).filter(Objects::nonNull)
@@ -2057,9 +2117,12 @@ public class CimsService {
         if (collateral.getCurrency() == null || collateral.getCurrency().isBlank()) {
             collateral.setCurrency(configurationService.getDefaultCurrency());
         }
+        if (!supportsLandValuation(collateral.getCategory())) {
+            collateral.setLandValue(null);
+        }
         if (collateral.getLimitContribution() == 0 && collateral.getValuationAmount() > 0) {
             double net = collateral.getValuationAmount() * (1.0 - (collateral.getHaircut() / 100.0));
-            double location = collateral.getLandValue() == null ? 0.0 : collateral.getLandValue();
+            double location = (supportsLandValuation(collateral.getCategory()) && collateral.getLandValue() != null) ? collateral.getLandValue() : 0.0;
             collateral.setLimitContribution(Math.round((net + location) * 100.0) / 100.0);
         }
 
@@ -5332,8 +5395,11 @@ public class CimsService {
 
         double netValue = Math.round(collateral.getValuationAmount() * (1.0 - (collateral.getHaircut() / 100.0)) * 100.0) / 100.0;
         // Facility-linking capacity is the net security value plus the land/location
-        // value. Keep NSV as the pure net valuation metric.
-        double locationValue = collateral.getLandValue() == null ? 0.0 : collateral.getLandValue();
+        // value (for immovable property). Keep NSV as the pure net valuation metric.
+        if (!supportsLandValuation(collateral.getCategory())) {
+            collateral.setLandValue(null);
+        }
+        double locationValue = (supportsLandValuation(collateral.getCategory()) && collateral.getLandValue() != null) ? collateral.getLandValue() : 0.0;
         double allocationCapacity = Math.round((netValue + locationValue) * 100.0) / 100.0;
         collateral.setNsv(netValue);
         collateral.setLimitContribution(allocationCapacity);
@@ -5914,6 +5980,9 @@ public class CimsService {
                         + (collateral.getCode() != null ? collateral.getCode() : collateral.getId())
                         + " is currently '" + collateral.getStatus() + "' (authStat=" + collateral.getAuthStat() + ").");
             }
+            if (authorizationScopeService != null) {
+                authorizationScopeService.assertCollateralBranchForInsurance(actorUser, collateral);
+            }
             policy.setCollateralId(collateral.getId());
         } else if (!isDraft) {
             throw new IllegalArgumentException("A collateral must be linked to register an insurance policy.");
@@ -6015,6 +6084,7 @@ public class CimsService {
             }
             logAudit(userId, "CRO", "SAVE_POLICY_DRAFT", "Insurance Policy", policy.getId(), "Status",
                     isEditingDraft ? "Draft" : "None", "Draft", "Saved policy draft: " + policy.getPolicyNumber());
+            enrichPoliciesCustomerMetadata(List.of(policy));
             Map<String, Object> result = new HashMap<>();
             result.put("success", true);
             result.put("submissionType", "DRAFT");
@@ -6053,6 +6123,7 @@ public class CimsService {
                 LocalDateTime.now().toString(), "Policy registered and submitted for approval", wfResult.getWorkflowTaskId(), initialHistory);
         policyHistoryRepository.save(ph);
 
+        enrichPoliciesCustomerMetadata(List.of(policy));
         Map<String, Object> result = new HashMap<>();
         result.put("success", true);
         result.put("policy", policy);
@@ -6125,6 +6196,10 @@ public class CimsService {
                 throw new IllegalArgumentException("Only fully approved collaterals can be linked to an insurance policy. Collateral "
                         + (col.getCode() != null ? col.getCode() : col.getId())
                         + " is currently '" + col.getStatus() + "' (authStat=" + col.getAuthStat() + ").");
+            }
+            if (authorizationScopeService != null) {
+                User exceptionActor = actor != null ? actor : findUser(userId);
+                authorizationScopeService.assertCollateralBranchForInsurance(exceptionActor, col);
             }
 
             policy.setCollateralId(col.getId());
