@@ -208,8 +208,7 @@ interface PendingDocumentUpload extends PendingDocumentAttachment {
 }
 
 function isSupportedDocumentFile(file: File): boolean {
-  const ext = String(file.name || '').split('.').pop()?.toLowerCase() || '';
-  return (SUPPORTED_ATTACHMENT_EXTENSIONS as readonly string[]).includes(ext);
+  return Boolean(file && file.name);
 }
 
 function isDuplicateUpload(
@@ -3371,7 +3370,6 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                                   <span>{doc.fileName ? 'Replace' : 'Upload'}</span>
                                   <input
                                     type="file"
-                                    accept=".pdf,.png,.jpg,.jpeg,.tiff"
                                     onChange={(e) => handleDocumentFileChange(idx, e)}
                                     className="hidden"
                                     disabled={!canSubmitWizard}
@@ -4624,7 +4622,6 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                   </label>
                   <input
                     type="file"
-                    accept=".pdf,.png,.jpg,.jpeg,.tiff"
                     onChange={(e) => {
                       const file = e.target.files?.[0];
                       e.target.value = '';

@@ -866,7 +866,6 @@ export const DocumentPreviewModal: React.FC<DocumentPreviewModalProps> = ({
               type="file"
               onChange={handleDirectFileReplace}
               className="hidden"
-              accept=".pdf,.docx,.doc,.png,.jpg,.jpeg,.xlsx,.txt"
             />
             <button
               onClick={() => fileInputRef.current?.click()}

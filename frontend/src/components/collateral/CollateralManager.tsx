@@ -4872,7 +4872,6 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
                     type="file"
                     id="col-exception-evidence-file"
                     className="hidden"
-                    accept=".pdf,.doc,.docx,.jpg,.png"
                     onChange={(e) => {
                       if (e.target.files && e.target.files[0]) {
                         const file = e.target.files[0];

@@ -2463,7 +2463,6 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
                                 {inlineDocUploading ? 'Uploading...' : 'Preview & Upload Pledge Doc'}
                                 <input
                                   type="file"
-                                  accept=".pdf,.png,.jpg,.jpeg,.tiff"
                                   className="hidden"
                                   disabled={inlineDocUploading}
                                   onChange={(e) => {
@@ -3055,7 +3054,6 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
                               {inlineDocUploading ? 'Uploading...' : 'Preview & Upload Document'}
                               <input
                                 type="file"
-                                accept=".pdf,.png,.jpg,.jpeg,.tiff"
                                 className="hidden"
                                 disabled={inlineDocUploading}
                                 onChange={(e) => {

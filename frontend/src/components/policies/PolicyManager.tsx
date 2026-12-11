@@ -175,7 +175,6 @@ const DocumentAttachmentZone: React.FC<DocumentAttachmentZoneProps> = ({
             id={inputId}
             type="file"
             className="hidden"
-            accept=".pdf,.doc,.docx,.jpg,.jpeg,.png,.tif,.tiff"
             multiple={maxFiles > 1}
             onChange={(e) => handleFiles(e.target.files)}
           />
@@ -1214,12 +1213,6 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
 
   const validateAndReadSlotFile = (file: File, targetSlotIndex: number, addNewSlot = false) => {
     setPolicyDocUploadError('');
-    const ext = String(file.name || '').split('.').pop()?.toLowerCase() || '';
-    const accepted = [...SUPPORTED_ATTACHMENT_EXTENSIONS, 'doc', 'docx'];
-    if (!accepted.includes(ext)) {
-      setPolicyDocUploadError(`Unsupported format "${file.name}". Supported formats: PDF, PNG, JPG, JPEG, TIFF, DOC, DOCX.`);
-      return;
-    }
 
     const reader = new FileReader();
     reader.onload = () => {
@@ -3223,7 +3216,6 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                           id="batch-policy-file-input"
                           type="file"
                           multiple
-                          accept=".pdf,.doc,.docx,.jpg,.jpeg,.png,.tiff"
                           className="hidden"
                           onChange={(e) => {
                             if (e.target.files && e.target.files.length > 0) {
@@ -3360,7 +3352,6 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                                   type="file"
                                   id={`file-pol-wizard-${doc.id}`}
                                   className="hidden"
-                                  accept=".pdf,.doc,.docx,.jpg,.jpeg,.png,.tiff"
                                   onChange={(e) => {
                                     if (e.target.files && e.target.files[0]) {
                                       handleFileForSlot(e.target.files[0], idx);
@@ -3756,7 +3747,6 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                     type="file"
                     id="exception-evidence-file"
                     className="hidden"
-                    accept=".pdf,.doc,.docx,.jpg,.png"
                     onChange={(e) => {
                       if (e.target.files && e.target.files[0]) {
                         const file = e.target.files[0];
@@ -3894,7 +3884,6 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                     id="upload-modal-file-input"
                     type="file"
                     className="hidden"
-                    accept=".pdf,.doc,.docx,.jpg,.jpeg,.png,.tif,.tiff"
                     onChange={(e) => {
                       if (e.target.files && e.target.files[0]) {
                         const f = e.target.files[0];

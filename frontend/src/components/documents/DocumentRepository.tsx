@@ -1365,7 +1365,6 @@ export const DocumentRepository: React.FC<DocumentRepositoryProps> = ({
                   ref={fileInputRef}
                   onChange={handleFileChange}
                   className="hidden"
-                  accept=".pdf,.doc,.docx,.jpg,.jpeg,.png,.tif,.tiff"
                 />
                 {selectedFile ? (
                   <div className="space-y-2">
@@ -1704,7 +1703,6 @@ export const DocumentRepository: React.FC<DocumentRepositoryProps> = ({
                   ref={versionFileInputRef}
                   onChange={handleVersionFileChange}
                   className="hidden"
-                  accept=".pdf,.doc,.docx,.jpg,.jpeg,.png,.tif,.tiff"
                 />
                 {versionFile ? (
                   <div className="flex items-center justify-between p-2.5 bg-white border border-[#E2E8F0] rounded-lg text-left">

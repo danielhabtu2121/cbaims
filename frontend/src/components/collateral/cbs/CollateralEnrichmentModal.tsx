@@ -1646,7 +1646,6 @@ export const CollateralEnrichmentModal: React.FC<CollateralEnrichmentModalProps>
                 <label className="font-semibold text-slate-700">Select File (PDF, DOCX, PNG, JPG) *</label>
                 <input
                   type="file"
-                  accept=".pdf,.doc,.docx,.png,.jpg,.jpeg"
                   onChange={handleFileSelect}
                   className="w-full px-3 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-xs file:mr-2 file:py-1 file:px-2 file:rounded-md file:border-0 file:text-[11px] file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100"
                 />
