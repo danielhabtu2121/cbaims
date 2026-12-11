@@ -512,7 +512,10 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
   const [valuatorOfficer, setValuatorOfficer] = useState<string>(() => draftState.valuatorOfficer || '');
   const [valuationReviewDate, setValuationReviewDate] = useState<string>(() => draftState.valuationReviewDate || '');
 
-  const landValue = useMemo(() => parseEtb(landValueInput), [landValueInput]);
+  const landValue = useMemo(
+    () => (selectedCategory === 'Immovable Properties' ? parseEtb(landValueInput) : 0),
+    [landValueInput, selectedCategory]
+  );
 
   // Net Collateral Value Calculation: Valuation Amount * (1 - Haircut / 100)
   const netCollateralValue = useMemo(() => {
@@ -2930,7 +2933,9 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                     6.2 Bank-Assessed Insurable Value <span className="text-red-500">*</span>
                   </span>
                   <p className="text-[10px] text-slate-500">
-                    Represents insurable structure value (excluding land value for real estate buildings).
+                    {selectedCategory === 'Immovable Properties'
+                      ? 'Represents insurable structure value (excluding land value for real estate buildings).'
+                      : 'Represents bank-assessed insurable value of the collateral asset.'}
                   </p>
                   <div>
                     <label className="block text-[10px] font-semibold text-slate-700 mb-1">Insurable Value (ETB)</label>
@@ -2941,17 +2946,19 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                       required
                     />
                   </div>
-                  <div>
-                    <label className="block text-[10px] font-semibold text-slate-600 mb-1">Land Value (ETB, Excluded from Insurable Value)</label>
-                    <AmountInput
-                      value={landValue || undefined}
-                      onChange={(val) => {
-                        setLandValueInput(val !== undefined ? String(val) : '');
-                      }}
-                      placeholder="Enter amount"
-                    />
-                    <p className="text-[10px] text-slate-500 mt-0.5">Pasted values such as 1,250,000 are accepted.</p>
-                  </div>
+                  {selectedCategory === 'Immovable Properties' && (
+                    <div>
+                      <label className="block text-[10px] font-semibold text-slate-600 mb-1">Land Value (ETB, Excluded from Insurable Value)</label>
+                      <AmountInput
+                        value={landValue || undefined}
+                        onChange={(val) => {
+                          setLandValueInput(val !== undefined ? String(val) : '');
+                        }}
+                        placeholder="Enter amount"
+                      />
+                      <p className="text-[10px] text-slate-500 mt-0.5">Pasted values such as 1,250,000 are accepted.</p>
+                    </div>
+                  )}
                 </div>
 
                 {/* 6.3 Insurance Value Card */}
@@ -4206,7 +4213,9 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                       </span>
                       <div className="space-y-1 text-[11px] text-slate-700">
                         <div>Assessed: <strong>ETB {formatEtbNumber(bankAssessedValue)}</strong></div>
-                        <div>Location / Land Value: <strong>ETB {formatEtbNumber(locationValue)}</strong></div>
+                        {selectedCategory === 'Immovable Properties' && (
+                          <div>Location / Land Value: <strong>ETB {formatEtbNumber(locationValue)}</strong></div>
+                        )}
                         <div>Haircut: <strong>{haircutPct}%</strong></div>
                         <div className="pt-1 border-t border-slate-100 flex justify-between font-bold">
                           <span>Available Capacity:</span>

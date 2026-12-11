@@ -1618,7 +1618,7 @@ public class CollateralFacilityRelationshipService {
             }
         }
 
-        // Rule 7: Mandatory Collateral Document Completeness (Blocks unless Draft or Exception)
+        // Rule 7: Mandatory Collateral Document Advisory (Non-blocking when linking an existing collateral to a facility)
         if (cimsService != null && col != null && !"CBS_SYNC".equalsIgnoreCase(req.getSource()) && !"MIGRATION".equalsIgnoreCase(req.getSource())) {
             try {
                 List<Collateral360Dto.DocumentChecklistItemDto> checklist = cimsService.getMandatoryDocumentChecklist(col.getId());
@@ -1627,22 +1627,18 @@ public class CollateralFacilityRelationshipService {
                         .map(Collateral360Dto.DocumentChecklistItemDto::getDocumentType)
                         .toList();
                 if (!missingDocs.isEmpty()) {
-                    boolean hasBypass = req.isDraft() || (req.isSubmitWithException() && req.getExceptionReason() != null && !req.getExceptionReason().isBlank());
-                    boolean isOverridablePreview = !req.isFinalSubmission() || hasBypass;
                     String missingList = String.join(", ", missingDocs);
                     ValidationCheckItemDto docCheck = new ValidationCheckItemDto(
                             "VAL-REL-MAND-DOC",
-                            "Mandatory Collateral Documents",
+                            "Collateral Document Advisory",
                             "Documents",
-                            hasBypass,
-                            isOverridablePreview,
-                            hasBypass
-                                    ? "Missing mandatory document(s) [" + missingList + "] — allowed via " + (req.isDraft() ? "Draft save." : "Exception (" + req.getExceptionReason() + ").")
-                                    : "Missing mandatory collateral document(s): " + missingList + ". Upload the missing document(s) or submit with an Exception.",
-                            "Missing Mandatory Document",
-                            hasBypass ? "Medium" : "High"
+                            true,
+                            false,
+                            "Note: Collateral " + col.getCode() + " has no DMS upload(s) for [" + missingList + "]; facility linkage is permitted for existing collateral.",
+                            null,
+                            "Low"
                     );
-                    docCheck.setSeverity(hasBypass ? "WARNING" : "HARD_STOP");
+                    docCheck.setSeverity("INFO");
                     result.addCheck(docCheck);
                 } else {
                     ValidationCheckItemDto docCheck = new ValidationCheckItemDto(
