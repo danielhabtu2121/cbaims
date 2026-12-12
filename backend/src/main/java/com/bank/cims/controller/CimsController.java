@@ -589,7 +589,7 @@ public class CimsController {
                 : null;
         return ResponseEntity.ok(collateralRepository.findPaged(
                 null, pScope.segment(), pScope.bankingType(), orig,
-                pScope.applyBranchFilter(), pScope.branches(), false, approvedOnly,
+                pScope.applyBranchFilter(), pScope.branches(), approvedOnly, true,
                 PageRequest.of(0, 500)).getContent());
     }
 
@@ -601,7 +601,7 @@ public class CimsController {
         String q = (search != null && !search.isBlank()) ? search.trim() : null;
         List<Collateral> candidates = collateralRepository.findPaged(
                 q, pScope.segment(), pScope.bankingType(), null,
-                pScope.applyBranchFilter(), pScope.branches(), false, true,
+                pScope.applyBranchFilter(), pScope.branches(), true, true,
                 PageRequest.of(0, 500)).getContent().stream()
                 .filter(c -> !"Released".equalsIgnoreCase(c.getStatus()))
                 .toList();
