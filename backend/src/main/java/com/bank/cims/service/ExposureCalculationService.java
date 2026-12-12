@@ -34,9 +34,11 @@ public class ExposureCalculationService {
     private ConfigurationService configurationService;
 
     @Autowired(required = false)
+    @org.springframework.context.annotation.Lazy
     private PolicyCollateralAllocationService policyCollateralAllocationService;
 
     @Autowired(required = false)
+    @org.springframework.context.annotation.Lazy
     private InsuranceCoverageRuleService insuranceCoverageRuleService;
 
     public ExposureAdequacySummaryDto calculateExposureAndAdequacy(String collateralId) {

@@ -32,7 +32,7 @@ public class ValidationService {
     @Autowired @org.springframework.context.annotation.Lazy private InsuranceCoverageRuleService insuranceCoverageRuleService;
     @Autowired @org.springframework.context.annotation.Lazy private InsuranceRequirementService insuranceRequirementService;
     @Autowired(required = false) @org.springframework.context.annotation.Lazy private PolicyCollateralAllocationService policyCollateralAllocationService;
-    @Autowired(required = false) private AuthorizationScopeService authorizationScopeService;
+    @Autowired(required = false) @org.springframework.context.annotation.Lazy private AuthorizationScopeService authorizationScopeService;
 
     public void validatePolicy(InsurancePolicy policy) {
         validateBasicPolicy(policy);

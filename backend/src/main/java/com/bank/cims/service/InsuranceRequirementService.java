@@ -30,9 +30,9 @@ public class InsuranceRequirementService {
     @Autowired private InsurancePolicyRepository insurancePolicyRepository;
     @Autowired private ConfigurationService configurationService;
     @Autowired @org.springframework.context.annotation.Lazy private ValidationService validationService;
-    @Autowired(required = false) private EffectiveInsuranceService effectiveInsuranceService;
-    @Autowired(required = false) private InsuranceCoverageRuleService insuranceCoverageRuleService;
-    @Autowired(required = false) private PolicyCollateralAllocationService policyCollateralAllocationService;
+    @Autowired(required = false) @org.springframework.context.annotation.Lazy private EffectiveInsuranceService effectiveInsuranceService;
+    @Autowired(required = false) @org.springframework.context.annotation.Lazy private InsuranceCoverageRuleService insuranceCoverageRuleService;
+    @Autowired(required = false) @org.springframework.context.annotation.Lazy private PolicyCollateralAllocationService policyCollateralAllocationService;
 
     /**
      * Authoritative calculation of insurance requirement and compliance for a collateral and policy.

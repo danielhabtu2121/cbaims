@@ -593,7 +593,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
   const isUserBankWideOrHo =
     !userBranchNorm ||
     ['head office', 'ho', 'hq'].includes(userBranchNorm) ||
-    ['SYSADMIN', 'EXEC', 'RISK', 'COMPLIANCE', 'AUDITOR', 'AUDIT', 'RDONLY', 'DISTDIR', 'SRMGMT'].some((r) =>
+    ['SYSADMIN', 'EXEC', 'HODEPT', 'RISK', 'COMPLIANCE', 'AUDITOR', 'AUDIT', 'RDONLY', 'DISTDIR', 'SRMGMT'].some((r) =>
       userRoleUpper.includes(r)
     );
   const isCollateralInCurrentUserBranch = (c: Collateral): boolean => {
@@ -620,7 +620,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
       if (k && !map.has(k)) map.set(k, c);
     });
     return Array.from(map.values()).filter(
-      (c) => isApprovedRecord(c) && c.status !== 'Released' && isCollateralInCurrentUserBranch(c)
+      (c) => isApprovedRecord(c) && c.status !== 'Released'
     );
   }, [eligibleCollateralsFromApi, collaterals, searchedCollaterals, selectedCollateralsCache, userBranchNorm, userRoleUpper]);
 
@@ -930,7 +930,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
     if (!wizardColId) return;
     setIsValidating(true);
     try {
-      const selectedCol = collaterals.find((c) => c.id === wizardColId || c.code === wizardColId);
+      const selectedCol = findCollateralById(wizardColId);
       const custId = wizardCustomerId || selectedCol?.customerId;
 
       const selectedIds = Object.keys(wizardCollateralAllocations);

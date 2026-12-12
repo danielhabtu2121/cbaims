@@ -23,6 +23,7 @@ public class InsuranceCoverageRuleService {
     private InsuranceCoverageRuleRepository insuranceCoverageRuleRepository;
 
     @Autowired
+    @org.springframework.context.annotation.Lazy
     private CimsService cimsService;
 
     @Autowired
