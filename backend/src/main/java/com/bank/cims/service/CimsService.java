@@ -254,38 +254,65 @@ public class CimsService {
         java.util.function.Predicate<InsurancePolicy> statusFilter = approvedOnly
                 ? CimsService::isApprovedPolicyRecord
                 : p -> p != null && !"Draft".equalsIgnoreCase(p.getStatus() != null ? p.getStatus().trim() : "");
+        List<InsurancePolicy> candidatePolicies = insurancePolicyRepository.findAll().stream()
+                .filter(statusFilter)
+                .toList();
+        if (policyCollateralAllocationService != null && !candidatePolicies.isEmpty()) {
+            policyCollateralAllocationService.populateAllocations(candidatePolicies);
+        }
         boolean unrestrictedBankingType = scope.getBankingType() == null || "ALL".equalsIgnoreCase(scope.getBankingType());
         if (scope.isBankWide() && unrestrictedBankingType) {
-            List<InsurancePolicy> allPolicies = insurancePolicyRepository.findAll().stream()
-                    .filter(statusFilter)
-                    .toList();
-            if (policyCollateralAllocationService != null) {
-                policyCollateralAllocationService.populateAllocations(allPolicies);
+            enrichPoliciesCustomerMetadata(candidatePolicies);
+            return candidatePolicies;
+        }
+        Map<String, Customer> customerCache = new HashMap<>();
+        Map<String, Collateral> collateralCache = new HashMap<>();
+        enrichPoliciesCustomerMetadata(candidatePolicies, Collections.emptyList(), Collections.emptyList(), customerCache, collateralCache);
+        Set<String> allowedCustomerKeys = new HashSet<>();
+        for (Customer c : customerCache.values()) {
+            if (c != null && scope.allowsCustomer(c)) {
+                if (c.getId() != null) allowedCustomerKeys.add(c.getId());
+                if (c.getCif() != null) allowedCustomerKeys.add(c.getCif());
             }
-            enrichPoliciesCustomerMetadata(allPolicies);
-            return allPolicies;
         }
-        Set<String> customerIds = customerRepository.findAll().stream()
-                .filter(scope::allowsCustomer)
-                .flatMap(c -> java.util.stream.Stream.of(c.getId(), c.getCif()))
-                .filter(Objects::nonNull)
-                .collect(java.util.stream.Collectors.toSet());
-        Set<String> collateralIds = collateralRepository.findAll().stream()
-                .filter(c -> scope.allowsCollateral(c, customerIds))
-                .flatMap(c -> java.util.stream.Stream.of(c.getId(), c.getCode()))
-                .filter(Objects::nonNull)
-                .collect(java.util.stream.Collectors.toSet());
-        Set<String> linkedPolicyIds = resolveLinkedPolicyIdsForCollaterals(collateralIds);
-        List<InsurancePolicy> scopedPolicies = insurancePolicyRepository.findAll().stream()
-                .filter(statusFilter)
-                .filter(p -> (p.getId() != null && linkedPolicyIds.contains(p.getId()))
-                        || (p.getCollateralId() != null && collateralIds.contains(p.getCollateralId()))
-                        || (p.getCustomerId() != null && customerIds.contains(p.getCustomerId())))
-                .toList();
-        if (policyCollateralAllocationService != null) {
-            policyCollateralAllocationService.populateAllocations(scopedPolicies);
+        List<InsurancePolicy> scopedPolicies = new ArrayList<>();
+        for (InsurancePolicy p : candidatePolicies) {
+            boolean allowed = false;
+            if (p.getCustomerId() != null && allowedCustomerKeys.contains(p.getCustomerId())) {
+                allowed = true;
+            }
+            if (!allowed && p.getCollateralId() != null && !p.getCollateralId().isBlank()) {
+                Collateral col = collateralCache.get(p.getCollateralId().trim().toLowerCase(Locale.ROOT));
+                if (col == null) {
+                    String k = p.getCollateralId().trim();
+                    col = collateralRepository.findById(k).or(() -> collateralRepository.findByCode(k)).orElse(null);
+                    if (col != null) collateralCache.put(k.toLowerCase(Locale.ROOT), col);
+                }
+                if (col != null && scope.allowsCollateral(col, allowedCustomerKeys)) {
+                    allowed = true;
+                }
+            }
+            if (!allowed && p.getCollateralAllocations() != null) {
+                for (PolicyCollateralLink link : p.getCollateralAllocations()) {
+                    if (link == null || "Released".equalsIgnoreCase(link.getStatus()) || "Cancelled".equalsIgnoreCase(link.getStatus())) continue;
+                    String cid = link.getCollateralId();
+                    if (cid == null || cid.isBlank()) continue;
+                    String cNorm = cid.trim().toLowerCase(Locale.ROOT);
+                    Collateral col = collateralCache.get(cNorm);
+                    if (col == null) {
+                        col = collateralRepository.findById(cid.trim()).or(() -> collateralRepository.findByCode(cid.trim())).orElse(null);
+                        if (col != null) collateralCache.put(cNorm, col);
+                    }
+                    if (col != null && scope.allowsCollateral(col, allowedCustomerKeys)) {
+                        allowed = true;
+                        break;
+                    }
+                }
+            }
+            if (allowed) {
+                scopedPolicies.add(p);
+            }
         }
-        enrichPoliciesCustomerMetadata(scopedPolicies);
         return scopedPolicies;
     }
 
@@ -299,42 +326,95 @@ public class CimsService {
     }
 
     public void enrichPoliciesCustomerMetadata(List<InsurancePolicy> policies) {
+        enrichPoliciesCustomerMetadata(policies, Collections.emptyList(), Collections.emptyList(), new HashMap<>(), new HashMap<>());
+    }
+
+    public void enrichPoliciesCustomerMetadata(
+            List<InsurancePolicy> policies,
+            List<Customer> knownCustomers,
+            List<Collateral> knownCollaterals) {
+        enrichPoliciesCustomerMetadata(policies, knownCustomers, knownCollaterals, new HashMap<>(), new HashMap<>());
+    }
+
+    private void enrichPoliciesCustomerMetadata(
+            List<InsurancePolicy> policies,
+            List<Customer> knownCustomers,
+            List<Collateral> knownCollaterals,
+            Map<String, Customer> customerByKey,
+            Map<String, Collateral> collateralByKey) {
         if (policies == null || policies.isEmpty()) return;
-        Map<String, Customer> customerByKey = new HashMap<>();
-        for (Customer c : customerRepository.findAll()) {
-            if (c.getId() != null && !c.getId().isBlank()) {
-                customerByKey.put(c.getId().trim().toLowerCase(Locale.ROOT), c);
-            }
-            if (c.getCif() != null && !c.getCif().isBlank()) {
-                customerByKey.put(c.getCif().trim().toLowerCase(Locale.ROOT), c);
+        if (knownCustomers != null) {
+            for (Customer c : knownCustomers) {
+                if (c == null) continue;
+                if (c.getId() != null && !c.getId().isBlank()) {
+                    customerByKey.putIfAbsent(c.getId().trim().toLowerCase(Locale.ROOT), c);
+                }
+                if (c.getCif() != null && !c.getCif().isBlank()) {
+                    customerByKey.putIfAbsent(c.getCif().trim().toLowerCase(Locale.ROOT), c);
+                }
             }
         }
-        Map<String, Collateral> collateralByKey = new HashMap<>();
-        boolean needsCollateralFallback = policies.stream()
-                .anyMatch(p -> p != null && (p.getCustomerId() == null || p.getCustomerId().isBlank())
-                        && p.getCollateralId() != null && !p.getCollateralId().isBlank());
-        if (needsCollateralFallback) {
-            for (Collateral col : collateralRepository.findAll()) {
+        if (knownCollaterals != null) {
+            for (Collateral col : knownCollaterals) {
+                if (col == null) continue;
                 if (col.getId() != null && !col.getId().isBlank()) {
-                    collateralByKey.put(col.getId().trim().toLowerCase(Locale.ROOT), col);
+                    collateralByKey.putIfAbsent(col.getId().trim().toLowerCase(Locale.ROOT), col);
                 }
                 if (col.getCode() != null && !col.getCode().isBlank()) {
-                    collateralByKey.put(col.getCode().trim().toLowerCase(Locale.ROOT), col);
+                    collateralByKey.putIfAbsent(col.getCode().trim().toLowerCase(Locale.ROOT), col);
                 }
             }
         }
+        Set<String> missedCollaterals = new HashSet<>();
+        Set<String> missedCustomers = new HashSet<>();
         for (InsurancePolicy p : policies) {
             if (p == null) continue;
             String custKey = p.getCustomerId();
             if ((custKey == null || custKey.isBlank()) && p.getCollateralId() != null && !p.getCollateralId().isBlank()) {
-                Collateral col = collateralByKey.get(p.getCollateralId().trim().toLowerCase(Locale.ROOT));
+                String rawColRef = p.getCollateralId().trim();
+                String normColRef = rawColRef.toLowerCase(Locale.ROOT);
+                Collateral col = collateralByKey.get(normColRef);
+                if (col == null && !missedCollaterals.contains(normColRef)) {
+                    col = collateralRepository.findById(rawColRef)
+                            .or(() -> collateralRepository.findByCode(rawColRef))
+                            .orElse(null);
+                    if (col != null) {
+                        if (col.getId() != null && !col.getId().isBlank()) {
+                            collateralByKey.put(col.getId().trim().toLowerCase(Locale.ROOT), col);
+                        }
+                        if (col.getCode() != null && !col.getCode().isBlank()) {
+                            collateralByKey.put(col.getCode().trim().toLowerCase(Locale.ROOT), col);
+                        }
+                        collateralByKey.put(normColRef, col);
+                    } else {
+                        missedCollaterals.add(normColRef);
+                    }
+                }
                 if (col != null && col.getCustomerId() != null) {
                     custKey = col.getCustomerId();
                     p.setCustomerId(custKey);
                 }
             }
             if (custKey != null && !custKey.isBlank()) {
-                Customer cust = customerByKey.get(custKey.trim().toLowerCase(Locale.ROOT));
+                String rawCustRef = custKey.trim();
+                String normCustRef = rawCustRef.toLowerCase(Locale.ROOT);
+                Customer cust = customerByKey.get(normCustRef);
+                if (cust == null && !missedCustomers.contains(normCustRef)) {
+                    cust = customerRepository.findById(rawCustRef)
+                            .or(() -> customerRepository.findFirstByCifIgnoreCase(rawCustRef))
+                            .orElse(null);
+                    if (cust != null) {
+                        if (cust.getId() != null && !cust.getId().isBlank()) {
+                            customerByKey.put(cust.getId().trim().toLowerCase(Locale.ROOT), cust);
+                        }
+                        if (cust.getCif() != null && !cust.getCif().isBlank()) {
+                            customerByKey.put(cust.getCif().trim().toLowerCase(Locale.ROOT), cust);
+                        }
+                        customerByKey.put(normCustRef, cust);
+                    } else {
+                        missedCustomers.add(normCustRef);
+                    }
+                }
                 if (cust != null) {
                     p.setCustomerName(cust.getName());
                     p.setCustomerCif(cust.getCif() != null && !cust.getCif().isBlank() ? cust.getCif() : cust.getId());
@@ -671,9 +751,11 @@ public class CimsService {
     public Map<String, Object> getFullState() {
         Map<String, Object> state = new HashMap<>();
         PageRequest stateLimit = PageRequest.of(0, 500);
-        state.put("customers", customerRepository.findAll(stateLimit).getContent());
+        List<Customer> customers = customerRepository.findAll(stateLimit).getContent();
+        state.put("customers", customers);
         state.put("facilities", loanAccountRepository.findAll(stateLimit).getContent());
-        state.put("collaterals", collateralRepository.findAll(stateLimit).getContent());
+        List<Collateral> collaterals = collateralRepository.findAll(stateLimit).getContent();
+        state.put("collaterals", collaterals);
         state.put("links", loanCollateralLinkRepository.findAll(stateLimit).getContent());
         state.put("totalCustomersCount", customerRepository.count());
         state.put("totalFacilitiesCount", loanAccountRepository.count());
@@ -683,6 +765,7 @@ public class CimsService {
         if (policyCollateralAllocationService != null) {
             policyCollateralAllocationService.populateAllocations(allPolicies);
         }
+        enrichPoliciesCustomerMetadata(allPolicies, customers, collaterals);
         state.put("policies", allPolicies);
         state.put("endorsements", policyEndorsementRepository.findAll(stateLimit).getContent());
         state.put("documents", loadDocumentSummaries());
@@ -831,7 +914,7 @@ public class CimsService {
         if (policyCollateralAllocationService != null) {
             policyCollateralAllocationService.populateAllocations(policies);
         }
-        enrichPoliciesCustomerMetadata(policies);
+        enrichPoliciesCustomerMetadata(policies, customers, collaterals);
         Set<String> policyIds = policies.stream().map(InsurancePolicy::getId).filter(Objects::nonNull)
                 .collect(java.util.stream.Collectors.toSet());
         Set<String> policyNumbers = policies.stream().map(InsurancePolicy::getPolicyNumber).filter(Objects::nonNull)
