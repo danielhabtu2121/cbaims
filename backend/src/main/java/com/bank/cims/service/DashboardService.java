@@ -2485,10 +2485,12 @@ public class DashboardService {
 
         if (ds.collaterals != null) {
             for (Collateral c : ds.collaterals) {
-                double val = c.getValuationAmount();
-                double ins = c.getInsuredAmount();
-                double gap = Math.max(0, val - ins);
-                if (gap > 0) {
+                EffectiveInsuranceService.CollateralProtectionResult eval = getOrEvaluateCollateral(ds, c);
+                if (!eval.isMandatory) continue;
+                double val = eval.insuranceRequired > 0 ? eval.insuranceRequired : c.getValuationAmount();
+                double ins = eval.effectiveInsurance;
+                double gap = eval.insuranceGap;
+                if (gap > 0.01) {
                     DashboardWorkQueueItemDto item = new DashboardWorkQueueItemDto();
                     item.setId("wq-gap-" + c.getId());
                     item.setPriority(ins == 0 ? "Critical" : "High");
@@ -2497,7 +2499,7 @@ public class DashboardService {
                     item.setCustomerName(cust != null ? cust.getName() : c.getCustomerId());
                     item.setCustomerCif(c.getCustomerId());
                     item.setCollateralCode(c.getCode());
-                    item.setIssueDescription("Protection deficit of ETB " + gap + " against valuation of ETB " + val);
+                    item.setIssueDescription("Protection deficit of ETB " + gap + " against required insurance of ETB " + val);
                     item.setDaysRemainingOrOverdue(0);
                     item.setRequiredAction("Attach or Enhance Policy Coverage");
                     item.setStatus("Coverage Deficit");
@@ -4908,18 +4910,39 @@ public class DashboardService {
     // HIGH-VOLUME ENTERPRISE SEARCH & CONCENTRATION RISK INTELLIGENCE
     // =========================================================================
 
+    private boolean isSearchEntityInScope(ResolvedScope scope, String branch, String segment) {
+        if (scope == null || scope.isBankWide()) return true;
+        try {
+            checkLeafEntityAccess(scope, branch, segment);
+        } catch (Exception ex) {
+            return false;
+        }
+        if (scope.allowedBranches != null && !scope.allowedBranches.isEmpty() && !scope.lockedDistrict) {
+            if (branch == null || branch.isBlank()) return false;
+            String bTrim = branch.trim();
+            return scope.allowedBranches.stream().anyMatch(b -> b != null && b.trim().equalsIgnoreCase(bTrim));
+        }
+        return true;
+    }
+
     public EnterpriseSearchResponseDto performEnterpriseGlobalSearch(String query, String userId, String segment, String district, String branch) {
         EnterpriseSearchResponseDto response = new EnterpriseSearchResponseDto();
         if (query == null || query.trim().length() < 2) {
             return response;
         }
+        ResolvedScope scope = (userId != null && !userId.isBlank())
+                ? resolveUserScope(userId, segment, district, branch)
+                : null;
         String cleanQuery = query.trim();
         org.springframework.data.domain.Pageable limit10 = org.springframework.data.domain.PageRequest.of(0, 10);
+        org.springframework.data.domain.Pageable scanLimit = org.springframework.data.domain.PageRequest.of(0, 50);
 
-        // 1. Search Customers by Name, CIF, or TIN
-        List<Customer> customers = customerRepository.searchCustomers(cleanQuery, limit10);
+        // 1. Search Customers by Name, CIF, or TIN (scoped to authorized branch/district/segment)
+        List<Customer> customers = customerRepository.searchCustomers(cleanQuery, scanLimit);
         List<EnterpriseSearchResponseDto.SearchCustomerItemDto> custDtos = new ArrayList<>();
         for (Customer c : customers) {
+            if (scope != null && !isSearchEntityInScope(scope, c.getBranch(), c.getSegment())) continue;
+            if (custDtos.size() >= 10) break;
             EnterpriseSearchResponseDto.SearchCustomerItemDto dto = new EnterpriseSearchResponseDto.SearchCustomerItemDto();
             dto.setId(c.getId());
             dto.setCif(c.getCif());
@@ -4931,28 +4954,36 @@ public class DashboardService {
 
             List<LoanAccount> facs = loanAccountRepository.findByCustomerId(c.getCif());
             if (facs.isEmpty() && c.getId() != null) facs = loanAccountRepository.findByCustomerId(c.getId());
-            double totalExp = facs.stream().mapToDouble(LoanAccount::getOutstandingBalance).sum();
+            double totalExp = facs.stream()
+                    .filter(f -> scope == null || isSearchEntityInScope(scope, f.getBranch(), f.getSegment()))
+                    .mapToDouble(LoanAccount::getOutstandingBalance).sum();
             dto.setTotalExposure(totalExp);
 
             List<Collateral> cols = collateralRepository.findByCustomerId(c.getCif());
             if (cols.isEmpty() && c.getId() != null) cols = collateralRepository.findByCustomerId(c.getId());
-            double totalCol = cols.stream().mapToDouble(Collateral::getValuationAmount).sum();
+            double totalCol = cols.stream()
+                    .filter(col -> scope == null || isSearchEntityInScope(scope, col.getBranch(), col.getOwningSegment()))
+                    .mapToDouble(Collateral::getValuationAmount).sum();
             dto.setTotalCollateralValue(totalCol);
 
             custDtos.add(dto);
         }
         response.setCustomers(custDtos);
 
-        // 2. Search Facilities by Loan Reference or Account Number
-        List<LoanAccount> facilities = loanAccountRepository.searchLoanAccounts(cleanQuery, limit10);
+        // 2. Search Facilities by Loan Reference, Account Number, or Customer Name (scoped)
+        List<LoanAccount> facilities = loanAccountRepository.searchLoanAccounts(cleanQuery, scanLimit);
         List<EnterpriseSearchResponseDto.SearchFacilityItemDto> facDtos = new ArrayList<>();
         for (LoanAccount f : facilities) {
+            if (scope != null && !isSearchEntityInScope(scope, f.getBranch(), f.getSegment())) continue;
+            if (facDtos.size() >= 10) break;
             EnterpriseSearchResponseDto.SearchFacilityItemDto dto = new EnterpriseSearchResponseDto.SearchFacilityItemDto();
             dto.setId(f.getId());
             dto.setLoanReference(f.getLoanReference());
             dto.setAccountNumber(f.getLoanReference());
             dto.setCustomerId(f.getCustomerId());
-            customerRepository.findByCif(f.getCustomerId()).ifPresent(cust -> dto.setCustomerName(cust.getName()));
+            customerRepository.findById(f.getCustomerId())
+                    .or(() -> customerRepository.findByCif(f.getCustomerId()))
+                    .ifPresent(cust -> dto.setCustomerName(cust.getName()));
             dto.setFacilityType(f.getFacilityType());
             dto.setApprovedAmount(f.getApprovedLimit());
             dto.setCurrentBalance(f.getOutstandingBalance());
@@ -4964,10 +4995,12 @@ public class DashboardService {
         }
         response.setFacilities(facDtos);
 
-        // 3. Search Collaterals by Code or Description
-        List<Collateral> collaterals = collateralRepository.searchCollaterals(cleanQuery, limit10);
+        // 3. Search Collaterals by Code, Description, LHC, Plate, Chassis, or Customer Name (scoped)
+        List<Collateral> collaterals = collateralRepository.searchCollaterals(cleanQuery, scanLimit);
         List<EnterpriseSearchResponseDto.SearchCollateralItemDto> colDtos = new ArrayList<>();
         for (Collateral c : collaterals) {
+            if (scope != null && !isSearchEntityInScope(scope, c.getBranch(), c.getOwningSegment())) continue;
+            if (colDtos.size() >= 10) break;
             EnterpriseSearchResponseDto.SearchCollateralItemDto dto = new EnterpriseSearchResponseDto.SearchCollateralItemDto();
             dto.setId(c.getId());
             dto.setCode(c.getCode());
@@ -4975,7 +5008,9 @@ public class DashboardService {
             dto.setCategory(c.getCategory());
             dto.setType(c.getType());
             dto.setCustomerId(c.getCustomerId());
-            customerRepository.findByCif(c.getCustomerId()).ifPresent(cust -> dto.setCustomerName(cust.getName()));
+            customerRepository.findById(c.getCustomerId())
+                    .or(() -> customerRepository.findByCif(c.getCustomerId()))
+                    .ifPresent(cust -> dto.setCustomerName(cust.getName()));
             dto.setMarketValue(c.getValuationAmount());
             double nsv = c.getNsv() > 0 ? c.getNsv() : (c.getValuationAmount() * (1.0 - (c.getHaircut() > 0 ? c.getHaircut() / 100.0 : 0.20)));
             dto.setNetValue(nsv);

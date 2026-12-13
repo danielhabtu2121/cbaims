@@ -54,11 +54,29 @@ public class RoleHierarchyService {
         };
     }
 
+    public static List<String> parseRoles(String rawCsv) {
+        if (rawCsv == null || rawCsv.isBlank()) return List.of();
+        java.util.LinkedHashSet<String> out = new java.util.LinkedHashSet<>();
+        for (String token : rawCsv.split(",")) {
+            String c = canonicalRole(token);
+            if (!c.isEmpty()) {
+                out.add(c);
+            }
+        }
+        return new java.util.ArrayList<>(out);
+    }
+
+    public static String canonicalizeRoleList(String rawCsv) {
+        List<String> roles = parseRoles(rawCsv);
+        return roles.isEmpty() ? "" : String.join(",", roles);
+    }
+
     /**
      * Organizational level of a canonical role: BRANCH, DISTRICT, or HEAD_OFFICE.
      */
     public static String orgLevelForRole(String role) {
-        String c = canonicalRole(role);
+        List<String> roles = parseRoles(role);
+        String c = roles.isEmpty() ? canonicalRole(role) : roles.get(0);
         return switch (c) {
             case "RO", "RM", "BRMGR", "COLLDOCOFF", "MGRCOLLDOC" -> "BRANCH";
             case "DISTDIR", "SRMGMT" -> "DISTRICT";
@@ -91,11 +109,11 @@ public class RoleHierarchyService {
         if (actingRole == null || candidateRole == null) return false;
         if (isNeverApprovesRole(actingRole)) return false;
 
-        String acting = canonicalRole(actingRole);
-        String candidate = canonicalRole(candidateRole);
-        if (acting.isEmpty() || candidate.isEmpty()) return false;
+        List<String> actingRoles = parseRoles(actingRole);
+        List<String> candidateRoles = parseRoles(candidateRole);
+        if (actingRoles.isEmpty() || candidateRoles.isEmpty()) return false;
 
-        return acting.equals(candidate);
+        return actingRoles.stream().anyMatch(candidateRoles::contains);
     }
 
     public boolean isNeverApprovesRole(String role) {
@@ -197,7 +215,7 @@ public class RoleHierarchyService {
         List<ApprovalWorkflowStage> stages = cfg.resolveOrderedActiveStages();
         for (ApprovalWorkflowStage s : stages) {
             if (s.getApproverRole() != null) {
-                s.setApproverRole(canonicalRole(s.getApproverRole()));
+                s.setApproverRole(canonicalizeRoleList(s.getApproverRole()));
             }
             if (s.getOrgLevel() == null || s.getOrgLevel().isBlank()) {
                 s.setOrgLevel(orgLevelForRole(s.getApproverRole()));

@@ -37,6 +37,8 @@ public class ReportExecutionService {
     @Autowired private ScheduledReportRepository scheduledReportRepository;
     @Autowired private CimsService cimsService;
     @Autowired private NotificationService notificationService;
+    @Autowired(required = false) private EffectiveInsuranceService effectiveInsuranceService;
+    @Autowired(required = false) private PolicyCollateralAllocationService policyCollateralAllocationService;
 
     @Autowired
     @Qualifier("localObjectStoreProvider")
@@ -182,17 +184,44 @@ public class ReportExecutionService {
         if (type.contains("coverage") || type.contains("rpt-01")) {
             // RPT-01: Collateral Insurance Coverage
             List<Collateral> cols = collateralRepository.findAll();
+            List<LoanAccount> allLoans = loanAccountRepository.findAll();
+            Map<String, LoanAccount> loansById = allLoans.stream().filter(f -> f.getId() != null)
+                    .collect(Collectors.toMap(LoanAccount::getId, f -> f, (a, b) -> a));
+            List<LoanCollateralLink> allLinks = loanCollateralLinkRepository.findAll();
+            Map<String, List<LoanCollateralLink>> linksByFac = new HashMap<>();
+            for (LoanCollateralLink l : allLinks) {
+                if (l.getLoanAccountId() != null) linksByFac.computeIfAbsent(l.getLoanAccountId(), k -> new ArrayList<>()).add(l);
+            }
             for (Collateral c : cols) {
                 if (filterBranch != null && !"All".equalsIgnoreCase(filterBranch) && !filterBranch.equalsIgnoreCase(c.getBranch())) continue;
+                double effectiveInsured = c.getInsuredAmount();
+                double requiredCov = c.getValuationAmount();
+                double gap = Math.max(0.0, requiredCov - effectiveInsured);
+                double covPct = requiredCov > 0 ? (effectiveInsured / requiredCov) * 100.0 : 100.0;
+                if (effectiveInsuranceService != null) {
+                    List<LoanCollateralLink> colLinks = allLinks.stream()
+                            .filter(l -> c.getId().equals(l.getCollateralId()) || (c.getCode() != null && c.getCode().equals(l.getCollateralId())))
+                            .toList();
+                    List<LoanAccount> colFacs = colLinks.stream()
+                            .map(l -> loansById.get(l.getLoanAccountId()))
+                            .filter(Objects::nonNull).toList();
+                    List<InsurancePolicy> colPols = policyCollateralAllocationService != null
+                            ? policyCollateralAllocationService.getPoliciesForCollateral(c.getId(), c.getCode()).policies
+                            : insurancePolicyRepository.findByCollateralId(c.getId());
+                    EffectiveInsuranceService.CollateralProtectionResult eval =
+                            effectiveInsuranceService.evaluateCollateral(c, colLinks, colFacs, colPols, LocalDate.now(), linksByFac);
+                    effectiveInsured = eval.effectiveInsurance;
+                    requiredCov = eval.insuranceRequired;
+                    gap = eval.insuranceGap;
+                    covPct = eval.coveragePercentage;
+                }
                 Map<String, Object> row = new LinkedHashMap<>();
                 row.put("CollateralCode", c.getCode());
                 row.put("Type", c.getType());
                 row.put("Branch", c.getBranch() != null ? c.getBranch() : "N/A");
                 row.put("ValuationAmount", c.getValuationAmount());
-                row.put("InsuredAmount", c.getInsuredAmount());
-                double req = c.getValuationAmount() * 0.8; // estimated
-                double gap = Math.max(0.0, req - c.getInsuredAmount());
-                double covPct = c.getValuationAmount() > 0 ? (c.getInsuredAmount() / c.getValuationAmount()) * 100.0 : 0.0;
+                row.put("RequiredCoverage", requiredCov);
+                row.put("InsuredAmount", effectiveInsured);
                 row.put("CoveragePct", Math.round(covPct * 10.0) / 10.0);
                 row.put("CoverageGap", gap);
                 row.put("Status", c.getStatus());
@@ -219,19 +248,78 @@ public class ReportExecutionService {
                 } catch (Exception ignored) {}
             }
         } else if (type.contains("uninsured") || type.contains("underinsured") || type.contains("rpt-03")) {
-            // RPT-03: Underinsured & Uninsured Collateral
+            // RPT-03: Underinsured & Uninsured Collateral (uses authoritative EffectiveInsuranceService + policy allocations)
             List<Collateral> cols = collateralRepository.findAll();
+            List<LoanAccount> allLoans = loanAccountRepository.findAll();
+            Map<String, LoanAccount> loansById = allLoans.stream().filter(f -> f.getId() != null)
+                    .collect(Collectors.toMap(LoanAccount::getId, f -> f, (a, b) -> a));
+            List<LoanCollateralLink> allLinks = loanCollateralLinkRepository.findAll();
+            Map<String, List<LoanCollateralLink>> linksByFac = new HashMap<>();
+            for (LoanCollateralLink l : allLinks) {
+                if (l.getLoanAccountId() != null) linksByFac.computeIfAbsent(l.getLoanAccountId(), k -> new ArrayList<>()).add(l);
+            }
             for (Collateral c : cols) {
                 if (filterBranch != null && !"All".equalsIgnoreCase(filterBranch) && !filterBranch.equalsIgnoreCase(c.getBranch())) continue;
-                if (c.getInsuredAmount() <= 0 || c.getInsuredAmount() < c.getValuationAmount()) {
+                String colStat = c.getStatus() != null ? c.getStatus().trim() : "";
+                if ("Draft".equalsIgnoreCase(colStat) || "Rejected".equalsIgnoreCase(colStat) || "Released".equalsIgnoreCase(colStat) || "Cancelled".equalsIgnoreCase(colStat)) {
+                    continue;
+                }
+                double effectiveInsured = c.getInsuredAmount();
+                double requiredCov = (c.getInsurableValue() != null && c.getInsurableValue() > 0)
+                        ? c.getInsurableValue()
+                        : c.getValuationAmount();
+                boolean isDeficient;
+                String defType;
+                double shortfall;
+                if (effectiveInsuranceService != null) {
+                    List<LoanCollateralLink> colLinks = allLinks.stream()
+                            .filter(l -> c.getId().equals(l.getCollateralId()) || (c.getCode() != null && c.getCode().equals(l.getCollateralId())))
+                            .toList();
+                    List<LoanAccount> colFacs = colLinks.stream()
+                            .map(l -> loansById.get(l.getLoanAccountId()))
+                            .filter(Objects::nonNull).toList();
+                    List<InsurancePolicy> colPols;
+                    Map<String, Double> allocByPolicy = null;
+                    if (policyCollateralAllocationService != null) {
+                        PolicyCollateralAllocationService.ResolvedCollateralPolicies resolved =
+                                policyCollateralAllocationService.getPoliciesForCollateral(c.getId(), c.getCode());
+                        colPols = resolved.policies;
+                        allocByPolicy = resolved.allocatedAmountByPolicyId;
+                    } else {
+                        colPols = insurancePolicyRepository.findByCollateralId(c.getId());
+                    }
+                    EffectiveInsuranceService.CollateralProtectionResult eval =
+                            effectiveInsuranceService.evaluateCollateral(c, colLinks, colFacs, colPols, LocalDate.now(), linksByFac);
+                    if (allocByPolicy != null && !allocByPolicy.isEmpty()) {
+                        EffectiveInsuranceService.PolicyCategorizationResult allocCat =
+                                effectiveInsuranceService.categorizePoliciesWithAllocations(colPols, allocByPolicy, LocalDate.now(), 30);
+                        effectiveInsured = allocCat.totalActiveSumInsured;
+                        requiredCov = eval.insuranceRequired;
+                    } else {
+                        effectiveInsured = eval.effectiveInsurance;
+                        requiredCov = eval.insuranceRequired;
+                    }
+                    if (!eval.isMandatory || requiredCov <= 0.0) {
+                        continue;
+                    }
+                    shortfall = Math.max(0.0, requiredCov - effectiveInsured);
+                    isDeficient = shortfall > 0.01;
+                    defType = effectiveInsured <= 0.0 ? "UNINSURED" : "UNDERINSURED";
+                } else {
+                    shortfall = Math.max(0.0, requiredCov - effectiveInsured);
+                    isDeficient = effectiveInsured <= 0.0 || shortfall > 0.01;
+                    defType = effectiveInsured <= 0.0 ? "UNINSURED" : "UNDERINSURED";
+                }
+                if (isDeficient) {
                     Map<String, Object> row = new LinkedHashMap<>();
                     row.put("CollateralCode", c.getCode());
                     row.put("Type", c.getType());
                     row.put("Branch", c.getBranch() != null ? c.getBranch() : "N/A");
                     row.put("ValuationAmount", c.getValuationAmount());
-                    row.put("InsuredAmount", c.getInsuredAmount());
-                    row.put("DeficiencyType", c.getInsuredAmount() <= 0 ? "UNINSURED" : "UNDERINSURED");
-                    row.put("ShortfallAmount", Math.max(0.0, c.getValuationAmount() - c.getInsuredAmount()));
+                    row.put("RequiredCoverage", requiredCov);
+                    row.put("InsuredAmount", effectiveInsured);
+                    row.put("DeficiencyType", defType);
+                    row.put("ShortfallAmount", shortfall);
                     row.put("Status", c.getStatus());
                     results.add(row);
                 }

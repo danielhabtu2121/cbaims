@@ -48,7 +48,8 @@ public class SecurityAuthenticationInterceptor implements HandlerInterceptor {
             return false;
         }
 
-        TokenService.TokenClaims claims = tokenService.validateAndExtract(authHeader);
+        boolean touchSession = !"/api/auth/session/validate".equals(uri);
+        TokenService.TokenClaims claims = tokenService.validateAndExtract(authHeader, touchSession);
         if (claims == null) {
             writeError(response, HttpServletResponse.SC_UNAUTHORIZED, "Invalid or expired session token. Please re-authenticate.");
             return false;

@@ -12,6 +12,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -132,7 +133,8 @@ public class AuthController {
                     "success", true,
                     "message", "Session refreshed successfully.",
                     "expiresAt", refreshed.getExpiresAt().toString(),
-                    "sessionTimeoutMinutes", refreshed.getIdleTimeoutMinutes()
+                    "sessionTimeoutMinutes", refreshed.getIdleTimeoutMinutes(),
+                    "sessionTimeoutSeconds", refreshed.getIdleTimeoutSeconds() != null ? refreshed.getIdleTimeoutSeconds() : 60
             ));
         } catch (Exception e) {
             return ResponseEntity.status(401).body(Map.of("success", false, "message", e.getMessage()));
@@ -144,17 +146,23 @@ public class AuthController {
             @RequestHeader(value = "Authorization", required = false) String authHeader,
             HttpServletRequest request) {
         User authUser = (User) request.getAttribute("authenticatedUser");
-        TokenService.TokenClaims claims = tokenService.validateAndExtract(authHeader);
+        TokenService.TokenClaims claims = tokenService.validateAndExtract(authHeader, false);
         if (claims == null || authUser == null) {
             return ResponseEntity.status(401).body(Map.of("valid", false, "message", "Session is expired or revoked."));
         }
-        return ResponseEntity.ok(Map.of(
-                "valid", true,
-                "active", authUser.isActive(),
-                "username", authUser.getUsername(),
-                "role", authUser.getRole(),
-                "user", authService.safeUser(authUser)
-        ));
+        UserSession activeSess = claims.sessionId != null ? sessionManagementService.validateSessionWithoutTouch(claims.sessionId) : null;
+        int timeoutSeconds = activeSess != null && activeSess.getIdleTimeoutSeconds() != null && activeSess.getIdleTimeoutSeconds() > 0
+                ? activeSess.getIdleTimeoutSeconds()
+                : configurationService.getSessionTimeoutSeconds();
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("valid", true);
+        body.put("active", authUser.isActive());
+        body.put("username", authUser.getUsername());
+        body.put("role", authUser.getRole());
+        body.put("sessionTimeoutSeconds", timeoutSeconds);
+        body.put("expiresAt", activeSess != null && activeSess.getExpiresAt() != null ? activeSess.getExpiresAt().toString() : null);
+        body.put("user", authService.safeUser(authUser));
+        return ResponseEntity.ok(body);
     }
 
     @GetMapping("/policy")

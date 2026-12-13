@@ -36,6 +36,7 @@ public class ConfigurationService {
 
     private static final Map<String,String> DEFAULTS = Map.ofEntries(
         Map.entry("session_timeout_minutes","15"),
+        Map.entry("session_timeout_seconds","60"),
         Map.entry("password_min_length","12"),
         Map.entry("password_require_special","true"),
         Map.entry("password_require_uppercase","true"),
@@ -170,6 +171,7 @@ public class ConfigurationService {
     public int getPolicyExpiringStatusDays(){return Math.max(1,getInt("policy_expiring_status_days",30));}
     public String getDefaultCurrency(){return getString("default_currency","ETB");}
     public int getSessionTimeoutMinutes(){return Math.max(1,getInt("session_timeout_minutes",15));}
+    public int getSessionTimeoutSeconds(){return Math.max(15,getInt("session_timeout_seconds",60));}
     public int getMaxLoginFailedAttempts(){return Math.max(1,getInt("max_login_failed_attempts",5));}
     public String getCbsSyncMode(){return getString("cbs_sync_mode","Manual");}
     public int getCbsSyncIntervalMinutes(){return Math.max(1,getInt("cbs_sync_interval_minutes",60));}
@@ -256,7 +258,7 @@ public class ConfigurationService {
         switch(key){
             case "min_coverage_adequacy_pct","max_insurer_concentration_pct" -> { double v=parseDouble(key,value); if(v<=0||v>100)throw new IllegalArgumentException(key+" must be greater than 0 and no more than 100."); }
             case "collateral_release_margin_pct" -> { double v=parseDouble(key,value); if(v<=0||v>200)throw new IllegalArgumentException(key+" must be greater than 0 and no more than 200."); }
-            case "policy_expiry_grace_period_days","minimum_policy_validity_days","session_timeout_minutes","password_min_length","max_login_failed_attempts","password_expiry_days","password_history_count","cbs_sync_interval_minutes","reminder_scheduler_interval_minutes","reminder_continuation_interval_working_days","max_reminder_notifications_per_recipient_per_day","customer_notification_frequency_days","customer_notification_start_days","escalation_first_days_before_expiry","escalation_second_days_before_expiry","escalation_overdue_start_days","escalation_overdue_interval_days","document_expiry_warning_days","policy_expiring_status_days","exception_scan_interval_minutes" -> { if(parseInt(key,value)<=0)throw new IllegalArgumentException(key+" must be greater than zero."); }
+            case "policy_expiry_grace_period_days","minimum_policy_validity_days","session_timeout_minutes","session_timeout_seconds","password_min_length","max_login_failed_attempts","password_expiry_days","password_history_count","cbs_sync_interval_minutes","reminder_scheduler_interval_minutes","reminder_continuation_interval_working_days","max_reminder_notifications_per_recipient_per_day","customer_notification_frequency_days","customer_notification_start_days","escalation_first_days_before_expiry","escalation_second_days_before_expiry","escalation_overdue_start_days","escalation_overdue_interval_days","document_expiry_warning_days","policy_expiring_status_days","exception_scan_interval_minutes" -> { if(parseInt(key,value)<=0)throw new IllegalArgumentException(key+" must be greater than zero."); }
             case "password_require_special","dual_control_strict_mode","approved_insurer_required","mandatory_document_rules_enabled","reminder_scheduler_enabled","exception_scan_enabled" -> { if(!value.matches("(?i)(true|false|1|0|yes|no|y|n)"))throw new IllegalArgumentException(key+" must be boolean."); }
             case "cbs_sync_mode" -> { if(!value.equalsIgnoreCase("Manual")&&!value.equalsIgnoreCase("Scheduled"))throw new IllegalArgumentException("CBS sync mode must be Manual or Scheduled."); }
             case "cbs_integration_mode" -> { if(!value.equalsIgnoreCase("REAL")&&!value.equalsIgnoreCase("SIMULATOR"))throw new IllegalArgumentException("CBS integration mode must be REAL or SIMULATOR."); }
@@ -270,6 +272,7 @@ public class ConfigurationService {
     private String defaultDescription(String k){
         return switch(k){
             case "min_coverage_adequacy_pct"->"Minimum insurance coverage adequacy threshold.";
+            case "session_timeout_seconds"->"Session idle inactivity timeout in seconds (default 60s).";
             case "max_insurer_concentration_pct"->"Maximum permitted insurer concentration.";
             case "policy_expiry_grace_period_days"->"Grace period after policy expiry.";
             case "minimum_policy_validity_days"->"Minimum policy validity for normal/general lending.";

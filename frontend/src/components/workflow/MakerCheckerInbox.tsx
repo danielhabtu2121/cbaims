@@ -32,6 +32,7 @@ import {
   FileSpreadsheet,
   Edit,
   Download,
+  Trash2,
 } from 'lucide-react';
 import {
   WorkflowTask,
@@ -52,6 +53,7 @@ import {
 import { StatusChip } from '../layout/StatusChip';
 import { DocumentPreviewModal } from '../documents/DocumentPreviewModal';
 import { authenticatedFetch, cimsApi } from '../../api/cimsApi';
+import { isReadOnlyUser } from '../../auth/session';
 
 export type WorkflowApprovalTab =
   | 'pending'
@@ -83,6 +85,7 @@ interface MakerCheckerInboxProps {
   branches?: Branch[];
   insurers?: ApprovedInsurer[];
   initialTab?: WorkflowApprovalTab;
+  navigationTrigger?: number;
   onApproveTask: (taskId: string, comments: string) => Promise<void>;
   onRejectTask: (taskId: string, comments: string) => Promise<void>;
   onReturnTask: (taskId: string, correctionNote: string) => Promise<void>;
@@ -125,6 +128,7 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
   branches = [],
   insurers = [],
   initialTab,
+  navigationTrigger,
   onApproveTask,
   onRejectTask,
   onReturnTask,
@@ -140,13 +144,16 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
   // Navigation Tabs
   const [activeTab, setActiveTab] = useState<WorkflowApprovalTab>(initialTab || 'pending');
 
-  useEffect(() => {
-    if (initialTab) setActiveTab(initialTab);
-  }, [initialTab]);
-
   // Selected Task & Detail View
   const [selectedTask, setSelectedTask] = useState<WorkflowTask | null>(null);
   const [showDetailScreen, setShowDetailScreen] = useState(false);
+
+  useEffect(() => {
+    if (initialTab) setActiveTab(initialTab);
+    if (navigationTrigger) {
+      setShowDetailScreen(false);
+    }
+  }, [initialTab, navigationTrigger]);
 
   // Search & Filter State
   const [searchQuery, setSearchQuery] = useState('');
@@ -178,12 +185,50 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
 
   // Delegation Modal
   const [showDelegateModal, setShowDelegateModal] = useState(false);
+  const [eligibleDelegates, setEligibleDelegates] = useState<Array<{
+    id?: string;
+    userId: string;
+    username: string;
+    name: string;
+    role: string;
+    branch?: string;
+    district?: string;
+  }>>([]);
+  const [eligibleDelegatesLoading, setEligibleDelegatesLoading] = useState(false);
   const [delegateUserId, setDelegateUserId] = useState(allUsers[0]?.userId || '');
   const [delegationStart, setDelegationStart] = useState(new Date().toISOString().substring(0, 10));
   const [delegationEnd, setDelegationEnd] = useState(
     new Date(Date.now() + 7 * 86400000).toISOString().substring(0, 10)
   );
   const [delegationReason, setDelegationReason] = useState('Annual leave delegation');
+  const [delegationError, setDelegationError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    setEligibleDelegatesLoading(true);
+    cimsApi
+      .getEligibleDelegates()
+      .then((list) => {
+        if (cancelled) return;
+        setEligibleDelegates(list || []);
+        if (list && list.length > 0) {
+          setDelegateUserId((prev) =>
+            prev && list.some((u) => u.userId === prev) ? prev : list[0].userId
+          );
+        } else {
+          setDelegateUserId('');
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setEligibleDelegates([]);
+      })
+      .finally(() => {
+        if (!cancelled) setEligibleDelegatesLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [currentUser?.userId, showDelegateModal]);
 
   // Load Task History when selected task changes
   useEffect(() => {
@@ -199,9 +244,19 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
     }
   }, [selectedTask?.id]);
 
+  const isDelegationDateActive = (d: Delegation) => {
+    if (!d || d.status !== 'Active') return false;
+    const todayIso = new Date().toISOString().substring(0, 10);
+    if (d.startDate && d.startDate.substring(0, 10) > todayIso) return false;
+    if (d.endDate && d.endDate.substring(0, 10) < todayIso) return false;
+    return true;
+  };
+
   // Active delegation banner
   const activeDelegation = delegations.find(
-    (d) => (d.delegatorId === currentUser.userId || d.delegateId === currentUser.userId) && d.status === 'Active'
+    (d) =>
+      isDelegationDateActive(d) &&
+      (isCurrentUserActor(d.delegatorId) || isCurrentUserActor(d.delegateId))
   );
 
   // Helper: Calculate Waiting Time and SLA Status
@@ -517,12 +572,15 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
         : 'Requirement satisfied. Independent checker verification permitted to proceed.',
     });
 
-    // 2. Insurance Sum Insured vs Collateral Value / Exposure Check
+    // 2. Insurance Sum Insured vs Collateral Value / Exposure Check (only for insurance policy workflows)
+    const isPolicyWorkflow =
+      /policy|insurance/i.test(task.entityType || '') ||
+      /policy/i.test(task.actionType || '');
     const sumInsured = Number(ctx.policy?.insuredAmount || (ctx.policy as any)?.sumInsured || ctx.payload?.sumInsured || ctx.payload?.insuredAmount || 0);
     const collateralValue = Number(ctx.collateral?.valuationAmount || (ctx.collateral as any)?.marketValue || ctx.payload?.marketValue || ctx.payload?.collateralValue || 0);
     const outstandingExposure = ctx.taskFacilities.reduce((acc, f) => acc + Number(f.outstandingBalance || 0), 0);
 
-    if (sumInsured > 0 || collateralValue > 0) {
+    if (isPolicyWorkflow && (sumInsured > 0 || collateralValue > 0)) {
       const benchmarkValue = collateralValue > 0 ? collateralValue : outstandingExposure;
       const shortfallOrSurplus = sumInsured - benchmarkValue;
       const coverageRatio = benchmarkValue > 0 ? Math.round((sumInsured / benchmarkValue) * 100) : 100;
@@ -821,14 +879,50 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
     return r;
   };
 
+  const parseCandidateRolesClient = (rawRole?: string | null): string[] => {
+    if (!rawRole) return [];
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const part of String(rawRole).split(',')) {
+      const c = canonicalRoleClient(part);
+      if (c && !seen.has(c)) {
+        seen.add(c);
+        out.push(c);
+      }
+    }
+    return out;
+  };
+
+  const roleMatchesCandidateClient = (actorRole?: string | null, candidateRole?: string | null): boolean => {
+    const actorCanonical = canonicalRoleClient(actorRole);
+    if (!actorCanonical) return false;
+    return parseCandidateRolesClient(candidateRole).includes(actorCanonical);
+  };
+
+  const matchesDelegatedAuthorityForTask = (t: WorkflowTask): boolean => {
+    if (!t || !currentUser) return false;
+    if (t.status !== 'Pending' && t.status !== 'Pending Exception') return false;
+    if (isMakerSelfTask(t)) return false;
+    return delegations.some((d) => {
+      if (!isDelegationDateActive(d) || !isCurrentUserActor(d.delegateId)) return false;
+      const delegatorUser = allUsers.find(
+        (u) =>
+          (u.userId && d.delegatorId && u.userId.toLowerCase() === d.delegatorId.toLowerCase()) ||
+          (u.username && d.delegatorId && u.username.toLowerCase() === d.delegatorId.toLowerCase())
+      );
+      if (!t.candidateRole) return true;
+      if (!delegatorUser?.role) return true;
+      return roleMatchesCandidateClient(delegatorUser.role, t.candidateRole);
+    });
+  };
+
   const userParticipatedOrAssigned = (t: WorkflowTask): boolean => {
     if (isMakerSelfTask(t)) return true;
     if (isCurrentUserActor(t.candidateUserId)) return true;
     if ((t.actorIds || []).some((id) => isCurrentUserActor(id))) return true;
     if ((t.approvalHistory || []).some((h) => isCurrentUserActor(h.actorId))) return true;
     const actorRole = canonicalRoleClient(currentUser?.role);
-    const candRole = canonicalRoleClient(t.candidateRole);
-    if ((t.status === 'Pending' || t.status === 'Pending Exception') && actorRole && candRole === actorRole) {
+    if ((t.status === 'Pending' || t.status === 'Pending Exception') && (roleMatchesCandidateClient(actorRole, t.candidateRole) || matchesDelegatedAuthorityForTask(t))) {
       return true;
     }
     return mySubmissionTasks.some((m) => m.id === t.id);
@@ -860,10 +954,11 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
       if (t.status !== 'Pending' && t.status !== 'Pending Exception') return false;
       if (isMakerSelfTask(t)) return false;
       const directMatch = isCurrentUserActor(t.candidateUserId);
-      const roleMatch = Boolean(actorRole && canonicalRoleClient(t.candidateRole) === actorRole);
-      return (directMatch || roleMatch) && matchesCommonFilters(t);
+      const roleMatch = roleMatchesCandidateClient(actorRole, t.candidateRole);
+      const delegatedMatch = matchesDelegatedAuthorityForTask(t);
+      return (directMatch || roleMatch || delegatedMatch) && matchesCommonFilters(t);
     });
-  }, [allDeduplicatedTasks, currentUser, priorityFilter, typeFilter, branchFilter, slaFilter, searchQuery]);
+  }, [allDeduplicatedTasks, currentUser, delegations, allUsers, priorityFilter, typeFilter, branchFilter, slaFilter, searchQuery]);
 
   const approvedTasks = useMemo(() => {
     return allDeduplicatedTasks.filter(
@@ -899,7 +994,8 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
         isCurrentUserActor(t.candidateUserId) ||
         (t.actorIds || []).some((id) => isCurrentUserActor(id)) ||
         (t.approvalHistory || []).some((h) => isCurrentUserActor(h.actorId)) ||
-        Boolean(actorRole && canonicalRoleClient(t.candidateRole) === actorRole);
+        roleMatchesCandidateClient(actorRole, t.candidateRole) ||
+        matchesDelegatedAuthorityForTask(t);
       if (!participated && !isHoUser) return false;
       if (!isHoUser && !isMakerSelfTask(t) && !isCurrentUserActor(t.candidateUserId)) {
         if (isDistrictUser && currentUser?.district && t.originDistrict && t.originDistrict.toLowerCase() !== currentUser.district.toLowerCase()) {
@@ -1052,7 +1148,8 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
   const isSelectedTaskWrongStageRole = Boolean(
     selectedTask &&
     selectedTask.candidateRole &&
-    canonicalRoleClient(currentUser?.role) !== canonicalRoleClient(selectedTask.candidateRole)
+    !roleMatchesCandidateClient(currentUser?.role, selectedTask.candidateRole) &&
+    !matchesDelegatedAuthorityForTask(selectedTask)
   );
 
   // Validations for Selected Task
@@ -1197,13 +1294,13 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
             <div>
               <div className="font-bold text-[#00205B]">Active Approval Authority Delegation</div>
               <p className="text-slate-600 mt-0.5">
-                {activeDelegation.delegatorId === currentUser.userId
+                {isCurrentUserActor(activeDelegation.delegatorId)
                   ? `You have delegated dual-control approval authority to ${activeDelegation.delegateId} until ${activeDelegation.endDate}.`
                   : `You are exercising delegated dual-control approval authority from ${activeDelegation.delegatorId} until ${activeDelegation.endDate}.`}
               </p>
             </div>
           </div>
-          {activeDelegation.delegatorId === currentUser.userId && (
+          {isCurrentUserActor(activeDelegation.delegatorId) && (
             <button
               onClick={() => onRevokeDelegation(activeDelegation.id)}
               className="text-xs font-semibold px-3 py-1.5 bg-rose-50 border border-rose-200 text-rose-700 rounded-lg hover:bg-rose-100 transition"
@@ -1919,7 +2016,7 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
                     </td>
                     <td className="p-3 text-slate-600">{d.reason}</td>
                     <td className="p-3 text-right">
-                      {d.status === 'Active' && d.delegatorId === currentUser.userId && (
+                      {d.status === 'Active' && isCurrentUserActor(d.delegatorId) && (
                         <button
                           onClick={() => onRevokeDelegation(d.id)}
                           className="btn-secondary py-0.5 px-2 text-xs text-rose-700 border-rose-200 hover:bg-rose-50"
@@ -2005,7 +2102,7 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
                         <td className="p-3">
                           <StatusChip label="Draft" variant="neutral" />
                         </td>
-                        <td className="p-3 text-right">
+                        <td className="p-3 text-right whitespace-nowrap space-x-2">
                           <button
                             type="button"
                             onClick={() => {
@@ -2021,6 +2118,28 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
                           >
                             <Edit className="w-3.5 h-3.5" />
                             Edit
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              if (!window.confirm(`Delete saved ${item.typeLabel} draft "${item.reference}"?`)) return;
+                              try {
+                                if (item.kind === 'collateral') {
+                                  await cimsApi.deleteCollateralDraft(item.id);
+                                } else if (item.kind === 'policy') {
+                                  await cimsApi.deletePolicyDraft(item.id);
+                                } else if (item.kind === 'link') {
+                                  await cimsApi.deleteLinkDraft(item.id);
+                                }
+                                if (onReload) await onReload();
+                              } catch (err: any) {
+                                alert(err?.message || 'Unable to delete draft.');
+                              }
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 bg-red-50 text-red-700 border border-red-200 rounded font-semibold hover:bg-red-100 text-xs cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            Delete
                           </button>
                         </td>
                       </tr>
@@ -2220,6 +2339,28 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
                                 className="btn-primary py-1 px-2.5 text-xs bg-amber-600 hover:bg-amber-700"
                               >
                                 Resubmit
+                              </button>
+                            )}
+                            {t.status === 'Rejected' && (t.entityType === 'Collateral' || t.entityType === 'Insurance Policy' || t.entityType === 'InsurancePolicy') && !isReadOnlyUser(currentUser) && (
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  if (!window.confirm(`Delete rejected ${t.entityType} registration (${ctx.collateral?.code || ctx.policy?.policyNumber || t.entityId})? Audit history will remain preserved.`)) return;
+                                  try {
+                                    if (t.entityType === 'Collateral') {
+                                      await cimsApi.deleteRejectedCollateral(t.entityId);
+                                    } else {
+                                      await cimsApi.deleteRejectedPolicy(t.entityId);
+                                    }
+                                    if (onReload) await onReload();
+                                  } catch (err: any) {
+                                    alert(err?.message || 'Unable to delete rejected registration.');
+                                  }
+                                }}
+                                className="inline-flex items-center gap-1 py-1 px-2.5 text-xs bg-red-50 text-red-700 border border-red-200 hover:bg-red-100 rounded font-semibold"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                                Delete Rejected
                               </button>
                             )}
                           </td>
@@ -3618,32 +3759,59 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
             <form
               onSubmit={async (e) => {
                 e.preventDefault();
-                await onCreateDelegation({
-                  delegatorId: currentUser.userId,
-                  delegateId: delegateUserId,
-                  startDate: delegationStart,
-                  endDate: delegationEnd,
-                  reason: delegationReason,
-                });
-                setShowDelegateModal(false);
+                setDelegationError(null);
+                if (!delegateUserId) {
+                  setDelegationError('Please select an eligible delegate officer.');
+                  return;
+                }
+                if (delegationEnd < delegationStart) {
+                  setDelegationError('End date cannot be earlier than start date.');
+                  return;
+                }
+                try {
+                  await onCreateDelegation({
+                    delegatorId: currentUser.userId,
+                    delegateId: delegateUserId,
+                    startDate: delegationStart,
+                    endDate: delegationEnd,
+                    reason: delegationReason,
+                  });
+                  setShowDelegateModal(false);
+                } catch (err: any) {
+                  setDelegationError(err?.message || 'Unable to save delegation.');
+                }
               }}
               className="p-5 space-y-3"
             >
+              {delegationError && (
+                <div className="p-2.5 bg-rose-50 border border-rose-200 text-rose-700 rounded-lg text-[11px] font-medium">
+                  {delegationError}
+                </div>
+              )}
               <div>
                 <label className="block font-semibold text-slate-800 mb-1">Delegate To (Officer) (M)</label>
-                <select
-                  value={delegateUserId}
-                  onChange={(e) => setDelegateUserId(e.target.value)}
-                  className="w-full p-2 border border-slate-200 rounded-lg"
-                >
-                  {allUsers
-                    .filter((u) => u.userId !== currentUser.userId)
-                    .map((u) => (
+                {eligibleDelegatesLoading ? (
+                  <div className="p-2 text-slate-500 border border-slate-200 rounded-lg bg-slate-50">
+                    Loading eligible officers...
+                  </div>
+                ) : eligibleDelegates.length === 0 ? (
+                  <div className="p-2 text-amber-700 border border-amber-200 rounded-lg bg-amber-50">
+                    No eligible approver officers are available in your branch/district scope.
+                  </div>
+                ) : (
+                  <select
+                    value={delegateUserId}
+                    onChange={(e) => setDelegateUserId(e.target.value)}
+                    className="w-full p-2 border border-slate-200 rounded-lg"
+                    required
+                  >
+                    {eligibleDelegates.map((u) => (
                       <option key={u.userId} value={u.userId}>
-                        {u.name} ({u.role} — {u.branch})
+                        {u.name} ({u.role}{u.branch ? ` — ${u.branch}` : u.district ? ` — ${u.district}` : ''})
                       </option>
                     ))}
-                </select>
+                  </select>
+                )}
               </div>
 
               <div className="grid grid-cols-2 gap-3">

@@ -155,6 +155,10 @@ public class ValidationService {
     }
 
     public void validateOwnership(Collateral collateral) {
+        validateOwnership(collateral, null);
+    }
+
+    public void validateOwnership(Collateral collateral, List<Map<String, Object>> attachedExceptions) {
         if (collateral == null) throw new IllegalArgumentException("Collateral is required.");
         String ownerType = collateral.getOwnerType();
         if (ownerType == null || ownerType.isBlank()) {
@@ -164,7 +168,7 @@ public class ValidationService {
         List<CollateralOwner> owners = collateral.getOwners();
 
         if ("Third-party-owned".equalsIgnoreCase(ownerType)) {
-            validateThirdPartyOwnership(collateral);
+            validateThirdPartyOwnership(collateral, attachedExceptions);
         } else if ("Jointly-owned".equalsIgnoreCase(ownerType) || "Joint".equalsIgnoreCase(ownerType)) {
             if ((owners == null || owners.isEmpty()) && collateralOwnerRepository != null) {
                 if (collateral.getId() != null) {
@@ -199,6 +203,10 @@ public class ValidationService {
     }
 
     public void validateThirdPartyOwnership(Collateral collateral) {
+        validateThirdPartyOwnership(collateral, null);
+    }
+
+    public void validateThirdPartyOwnership(Collateral collateral, List<Map<String, Object>> attachedExceptions) {
         if (collateral == null) throw new IllegalArgumentException("Collateral is required.");
         List<CollateralOwner> owners = collateral.getOwners();
         if ((owners == null || owners.isEmpty()) && collateralOwnerRepository != null) {
@@ -307,32 +315,60 @@ public class ValidationService {
         }
 
         // Validate mandatory third-party documents
-        validateThirdPartyMandatoryDocuments(collateral);
+        validateThirdPartyMandatoryDocuments(collateral, attachedExceptions);
     }
 
     public void validateThirdPartyMandatoryDocuments(Collateral collateral) {
+        validateThirdPartyMandatoryDocuments(collateral, null);
+    }
+
+    public void validateThirdPartyMandatoryDocuments(Collateral collateral, List<Map<String, Object>> attachedExceptions) {
         if (!configurationService.areMandatoryDocumentRulesEnabled()) return;
-        List<OwnershipDocument> docs = ownershipDocumentRepository.findAll();
+        List<OwnershipDocument> docs = new ArrayList<>();
+        if (ownershipDocumentRepository != null) {
+            docs.addAll(ownershipDocumentRepository.findAll());
+        }
+        if (collateral.getDocuments() != null && !collateral.getDocuments().isEmpty()) {
+            for (OwnershipDocument attached : collateral.getDocuments()) {
+                if (attached != null) docs.add(attached);
+            }
+        }
 
         boolean hasPledge = docs.stream().anyMatch(d ->
-                documentBelongsToCollateral(d, collateral) &&
+                (documentBelongsToCollateral(d, collateral) || (collateral.getDocuments() != null && collateral.getDocuments().contains(d))) &&
                 !"Rejected".equalsIgnoreCase(d.getVerificationStatus()) &&
                 !"Archived".equalsIgnoreCase(d.getStatus()) &&
                 (d.getExpiryDate() == null || !parseDate(d.getExpiryDate(), "doc expiry").isBefore(LocalDate.now())) &&
-                ((d.getFileContent() != null && !d.getFileContent().isBlank()) || (d.getDmsRef() != null && !d.getDmsRef().isBlank())) &&
+                ((d.getFileContent() != null && !d.getFileContent().isBlank()) || (d.getDmsRef() != null && !d.getDmsRef().isBlank()) || (d.getFileName() != null && !d.getFileName().isBlank())) &&
                 (docTypeMatches("Third-Party Consent and Pledge Agreement", d.getType()) ||
                  docTypeMatches("Third-Party Consent and Pledge Agreement", d.getName()))
         );
 
         boolean hasConsent = docs.stream().anyMatch(d ->
-                documentBelongsToCollateral(d, collateral) &&
+                (documentBelongsToCollateral(d, collateral) || (collateral.getDocuments() != null && collateral.getDocuments().contains(d))) &&
                 !"Rejected".equalsIgnoreCase(d.getVerificationStatus()) &&
                 !"Archived".equalsIgnoreCase(d.getStatus()) &&
                 (d.getExpiryDate() == null || !parseDate(d.getExpiryDate(), "doc expiry").isBefore(LocalDate.now())) &&
-                ((d.getFileContent() != null && !d.getFileContent().isBlank()) || (d.getDmsRef() != null && !d.getDmsRef().isBlank())) &&
+                ((d.getFileContent() != null && !d.getFileContent().isBlank()) || (d.getDmsRef() != null && !d.getDmsRef().isBlank()) || (d.getFileName() != null && !d.getFileName().isBlank())) &&
                 (docTypeMatches("Letter of Consent", d.getType()) ||
                  docTypeMatches("Letter of Consent", d.getName()))
         );
+
+        if ((!hasPledge || !hasConsent) && attachedExceptions != null && !attachedExceptions.isEmpty()) {
+            boolean hasThirdPartyException = attachedExceptions.stream().anyMatch(ex -> {
+                String type = String.valueOf(ex.getOrDefault("type", "")).toLowerCase(Locale.ROOT);
+                String req = String.valueOf(ex.getOrDefault("failedRequirement", "")).toLowerCase(Locale.ROOT);
+                String docType = String.valueOf(ex.getOrDefault("documentType", "")).toLowerCase(Locale.ROOT);
+                String reason = String.valueOf(ex.getOrDefault("reason", "")).trim();
+                boolean docMatch = type.contains("missing") || req.contains("consent") || req.contains("pledge") || req.contains("third")
+                        || docType.contains("consent") || docType.contains("pledge") || docType.contains("third");
+                return docMatch && !reason.isBlank();
+            });
+            if (hasThirdPartyException) {
+                hasPledge = true;
+                hasConsent = true;
+            }
+        }
 
         List<String> missing = new ArrayList<>();
         if (!hasPledge) missing.add("Third-Party Consent and Pledge Agreement");
@@ -608,14 +644,21 @@ public class ValidationService {
             }
         }
 
-        // 4.2 Property Certificate or Registration Number
+        // 4.2 Property Certificate / LHC Number
         if (isImmovable) {
-            boolean hasCert = (collateral.getPropertyCertNumber() != null && !collateral.getPropertyCertNumber().isBlank()) ||
+            boolean hasLhc = collateral.getLhcNumber() != null && !collateral.getLhcNumber().isBlank();
+            boolean hasCert = hasLhc ||
+                    (collateral.getPropertyCertNumber() != null && !collateral.getPropertyCertNumber().isBlank()) ||
                     (collateral.getTitleDeedNumber() != null && !collateral.getTitleDeedNumber().isBlank()) ||
                     (collateral.getRegistrationNumber() != null && !collateral.getRegistrationNumber().isBlank());
             if (!hasCert) {
                 throw new IllegalArgumentException(String.format(
-                        "Property certificate number or title deed registration number is mandatory for immovable property %s for unique identification and land authority verification (BR-16).",
+                        "Property certificate number or title deed registration number is mandatory (including LHC number) for immovable property %s for unique identification and land authority verification (BR-16).",
+                        collateral.getCode() != null ? collateral.getCode() : collateral.getId()));
+            }
+            if ("CIMS_WIZARD".equalsIgnoreCase(collateral.getIdentifierSource()) && !hasLhc) {
+                throw new IllegalArgumentException(String.format(
+                        "LHC Number is mandatory for immovable property %s before submission.",
                         collateral.getCode() != null ? collateral.getCode() : collateral.getId()));
             }
         } else if (isVehicle) {
@@ -657,15 +700,15 @@ public class ValidationService {
             }
         }
 
-        // 4.2c Livestock Subtype Registration Fields
+        // 4.2c Livestock Subtype Registration Fields (Ear tag optional; validate & auto-calc range count)
         boolean isLivestock = cat.contains("livestock") || type.contains("livestock");
         if (isLivestock) {
-            boolean hasTag = (collateral.getLivestockTagNumber() != null && !collateral.getLivestockTagNumber().isBlank())
-                    || (collateral.getRegistrationNumber() != null && !collateral.getRegistrationNumber().isBlank());
-            if (!hasTag) {
-                throw new IllegalArgumentException(String.format(
-                        "Plastic ear tag registration number / identification certificate is mandatory for livestock collateral %s.",
-                        collateral.getCode() != null ? collateral.getCode() : collateral.getId()));
+            String tagSpec = collateral.getLivestockTagNumber() != null ? collateral.getLivestockTagNumber().trim() : "";
+            if (!tagSpec.isBlank()) {
+                Integer rangeHeadcount = parseLivestockTagRangeCount(tagSpec);
+                if (rangeHeadcount != null) {
+                    collateral.setLivestockQuantity(rangeHeadcount);
+                }
             }
         }
 
@@ -925,32 +968,38 @@ public class ValidationService {
             }
         }
 
-        boolean hasShortTerm = false;
-        LocalDate latestShortTermExpiry = null;
+        boolean isShortTermOrMatchesFacility = false;
+        LocalDate latestFacilityExpiry = null;
         for (LoanAccount fac : activeFacilities) {
             String fType = fac.getFacilityType() != null ? fac.getFacilityType().toLowerCase() : "";
-            boolean isShort = fType.contains("short") || fType.contains("merchandise") || fType.contains("shipment") || fType.contains("overdraft");
+            boolean isShort = fType.contains("short") || fType.contains("merchandise") || fType.contains("shipment")
+                    || fType.contains("overdraft") || fType.contains("revolving") || fType.contains("working")
+                    || fType.contains("trade") || fType.contains("letter of credit") || fType.contains("import")
+                    || fType.contains("export") || fType.contains("bridge") || fType.contains("seasonal");
             if (isShort) {
-                hasShortTerm = true;
-                if (fac.getLineExpiryDate() != null && !fac.getLineExpiryDate().isBlank()) {
-                    try {
-                        LocalDate d = parseDate(fac.getLineExpiryDate(), "loan expiry date");
-                        if (latestShortTermExpiry == null || d.isAfter(latestShortTermExpiry)) {
-                            latestShortTermExpiry = d;
-                        }
-                    } catch (Exception ignored) {}
-                }
+                isShortTermOrMatchesFacility = true;
+            }
+            if (fac.getLineExpiryDate() != null && !fac.getLineExpiryDate().isBlank()) {
+                try {
+                    LocalDate d = parseDate(fac.getLineExpiryDate(), "loan expiry date");
+                    if (latestFacilityExpiry == null || d.isAfter(latestFacilityExpiry)) {
+                        latestFacilityExpiry = d;
+                    }
+                } catch (Exception ignored) {}
             }
         }
 
-        if (hasShortTerm && latestShortTermExpiry != null) {
-            if (exp.isBefore(latestShortTermExpiry)) {
+        int configuredMinDays = configurationService.getMinimumPolicyValidityDays();
+        if (isShortTermOrMatchesFacility) {
+            if (latestFacilityExpiry != null && exp.isBefore(latestFacilityExpiry)) {
                 throw new IllegalArgumentException(String.format(
-                        "Policy expiry (%s) must cover the full tenor of all linked short-term facilities through latest maturity date %s.",
-                        exp, latestShortTermExpiry));
+                        "Policy expiry (%s) must cover the linked facility tenor through maturity date %s.",
+                        exp, latestFacilityExpiry));
             }
-        } else if (days < configurationService.getMinimumPolicyValidityDays()) {
-            throw new IllegalArgumentException("Policy validity must be at least " + configurationService.getMinimumPolicyValidityDays() + " days (actual: " + days + " days).");
+        } else if (latestFacilityExpiry != null && !exp.isBefore(latestFacilityExpiry)) {
+            // Policy covers through the full remaining loan maturity even when shorter than default minDays
+        } else if (!activeFacilities.isEmpty() && configuredMinDays > 0 && days < configuredMinDays) {
+            throw new IllegalArgumentException("Policy validity must be at least " + configuredMinDays + " days (actual: " + days + " days).");
         }
     }
 
@@ -1161,24 +1210,101 @@ public class ValidationService {
 
     public void validateEmcrAndEsgCompliance(Collateral collateral) {
         if (collateral == null) return;
-        if (collateral.isEsgExclusionFlag() || "Failed".equalsIgnoreCase(collateral.getEsgScreeningStatus())) {
-            throw new IllegalArgumentException("Collateral registration/activation denied: Asset violates Bank Environmental & Social Governance (ESG) Exclusion List under NBE Directives: " +
-                    (collateral.getEsgNotes() != null ? collateral.getEsgNotes() : "Prohibited commercial/environmental activity."));
+        if (collateral.isEsgExclusionFlag() || "Failed".equalsIgnoreCase(collateral.getEsgScreeningStatus())
+                || ("CIMS_WIZARD".equalsIgnoreCase(collateral.getIdentifierSource()) && "Pending".equalsIgnoreCase(collateral.getEsgScreeningStatus()))) {
+            String reason = "Pending".equalsIgnoreCase(collateral.getEsgScreeningStatus())
+                    ? "ESG screening checklist must be completed and cleared prior to collateral/facility activation."
+                    : (collateral.getEsgNotes() != null && !collateral.getEsgNotes().isBlank() ? collateral.getEsgNotes() : "Prohibited commercial/environmental activity.");
+            throw new IllegalArgumentException("Collateral registration/activation denied: Asset violates Bank Environmental & Social Governance (ESG) Exclusion List under NBE Directives: " + reason);
         }
         String cat = collateral.getCategory() != null ? collateral.getCategory().toLowerCase() : "";
         String type = collateral.getType() != null ? collateral.getType().toLowerCase() : "";
         boolean isMovable = cat.contains("movable") || cat.contains("vehicle") || cat.contains("machin") ||
                 type.contains("vehicle") || type.contains("machin") || type.contains("movable") || type.contains("livestock");
-        if (isMovable) {
+        if (isMovable && configurationService != null && configurationService.getBoolean("emcr_mandatory_enabled", true)) {
+            boolean explicitNotReg = "Not Registered".equalsIgnoreCase(collateral.getEmcrStatus())
+                    || "Pending".equalsIgnoreCase(collateral.getEmcrStatus())
+                    || "Excluded".equalsIgnoreCase(collateral.getEmcrStatus());
+            boolean wizardMissingEmcr = "CIMS_WIZARD".equalsIgnoreCase(collateral.getIdentifierSource())
+                    && (collateral.getEmcrRegistrationNumber() == null || collateral.getEmcrRegistrationNumber().isBlank());
             boolean hasEmcr = (collateral.getRegistrationNumber() != null && !collateral.getRegistrationNumber().isBlank())
                     || (collateral.getEmcrRegistrationNumber() != null && !collateral.getEmcrRegistrationNumber().isBlank())
                     || "Registered".equalsIgnoreCase(collateral.getEmcrStatus());
-            if (!hasEmcr && configurationService != null && configurationService.getBoolean("emcr_mandatory_enabled", true)) {
+            if (explicitNotReg || wizardMissingEmcr || !hasEmcr) {
                 // Movable Property Security Right Proclamation No. 1147/2019 & EMCR Directive MCR/02/2020
                 throw new IllegalArgumentException("Regulatory Compliance Warning (EMCR): Movable collateral '" +
                         collateral.getCode() + "' must be registered in the Electronic Movable Collateral Registry (EMCR) under Proclamation No. 1147/2019 prior to facility security activation.");
             }
         }
+    }
+
+    public void addEmcrAndEsgPreValidationChecks(PolicyPreValidationResultDto result, Collateral collateral) {
+        if (result == null || collateral == null) return;
+        boolean wizardSource = "CIMS_WIZARD".equalsIgnoreCase(collateral.getIdentifierSource());
+        boolean esgPending = wizardSource && (collateral.getEsgScreeningStatus() == null || collateral.getEsgScreeningStatus().isBlank()
+                || "Pending".equalsIgnoreCase(collateral.getEsgScreeningStatus()));
+        if (collateral.isEsgExclusionFlag() || "Failed".equalsIgnoreCase(collateral.getEsgScreeningStatus())) {
+            result.addCheck(new ValidationCheckItemDto("Compliance", "ESG Exclusion Screening", false,
+                    "ESG screening failed or exclusion activity detected under NBE Environmental & Social Governance Directives"
+                            + (collateral.getEsgNotes() != null && !collateral.getEsgNotes().isBlank() ? ": " + collateral.getEsgNotes() : "."),
+                    false, null, null, "ESG_COMPLIANCE_FAILED"));
+        } else if (esgPending) {
+            result.addCheck(new ValidationCheckItemDto("Compliance", "ESG Exclusion Screening", false,
+                    "ESG screening checklist must be completed and cleared prior to submission.",
+                    false, null, null, "ESG_SCREENING_PENDING"));
+        } else {
+            result.addCheck(new ValidationCheckItemDto("Compliance", "ESG Exclusion Screening", true,
+                    "ESG screening cleared under NBE Directives.", false, null, null, "ESG_COMPLIANCE_PASSED"));
+        }
+
+        String cat = collateral.getCategory() != null ? collateral.getCategory().toLowerCase(Locale.ROOT) : "";
+        String type = collateral.getType() != null ? collateral.getType().toLowerCase(Locale.ROOT) : "";
+        boolean isMovable = cat.contains("movable") || cat.contains("vehicle") || cat.contains("machin")
+                || type.contains("vehicle") || type.contains("machin") || type.contains("movable") || type.contains("livestock");
+        if (isMovable && configurationService != null && configurationService.getBoolean("emcr_mandatory_enabled", true)) {
+            boolean explicitNotReg = "Not Registered".equalsIgnoreCase(collateral.getEmcrStatus())
+                    || "Pending".equalsIgnoreCase(collateral.getEmcrStatus())
+                    || "Excluded".equalsIgnoreCase(collateral.getEmcrStatus());
+            boolean wizardMissingEmcr = wizardSource && (collateral.getEmcrRegistrationNumber() == null || collateral.getEmcrRegistrationNumber().isBlank());
+            boolean hasEmcr = (collateral.getRegistrationNumber() != null && !collateral.getRegistrationNumber().isBlank())
+                    || (collateral.getEmcrRegistrationNumber() != null && !collateral.getEmcrRegistrationNumber().isBlank())
+                    || "Registered".equalsIgnoreCase(collateral.getEmcrStatus());
+            if (explicitNotReg || wizardMissingEmcr || (wizardSource && !hasEmcr)) {
+                result.addCheck(new ValidationCheckItemDto("Compliance", "EMCR Registration (Proclamation 1147/2019)", false,
+                        "Movable collateral requires valid Electronic Movable Collateral Registry (EMCR) registration number and Registered status.",
+                        false, null, null, "EMCR_REGISTRATION_REQUIRED"));
+            } else {
+                result.addCheck(new ValidationCheckItemDto("Compliance", "EMCR Registration (Proclamation 1147/2019)", true,
+                        "EMCR registration verified.", false, null, null, "EMCR_REGISTRATION_VERIFIED"));
+            }
+        }
+    }
+
+    public static Integer parseLivestockTagRangeCount(String tagSpec) {
+        if (tagSpec == null || tagSpec.isBlank()) return null;
+        String trimmed = tagSpec.trim();
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("^([A-Za-z-]*?)(\\d+)\\s*(?:through|thru|to|\\.\\.|\\s*-\\s*|–|—)\\s*([A-Za-z-]*?)(\\d+)$",
+                        java.util.regex.Pattern.CASE_INSENSITIVE)
+                .matcher(trimmed);
+        if (!m.matches()) {
+            return null;
+        }
+        String prefix1 = m.group(1) != null ? m.group(1).replaceAll("-$", "").trim() : "";
+        String prefix2 = m.group(3) != null ? m.group(3).replaceAll("-$", "").trim() : "";
+        if (!prefix1.isEmpty() && !prefix2.isEmpty() && !prefix1.equalsIgnoreCase(prefix2)) {
+            throw new IllegalArgumentException("Invalid livestock ear tag range '" + trimmed + "': tag prefixes '" + prefix1 + "' and '" + prefix2 + "' do not match.");
+        }
+        long start = Long.parseLong(m.group(2));
+        long end = Long.parseLong(m.group(4));
+        if (end < start) {
+            throw new IllegalArgumentException("Invalid livestock ear tag range '" + trimmed + "': end tag number (" + end + ") cannot be less than start tag number (" + start + ").");
+        }
+        long count = (end - start) + 1;
+        if (count > 100_000) {
+            throw new IllegalArgumentException("Invalid livestock ear tag range '" + trimmed + "': calculated headcount (" + count + ") exceeds maximum single-batch limit.");
+        }
+        return (int) count;
     }
 
     public boolean categoryMatches(String ruleCategory, Collateral c) {
@@ -1283,8 +1409,8 @@ public class ValidationService {
      * so one document can never create duplicate requirements.
      */
     public List<MandatoryDocumentRule> resolveApplicableDocumentRules(Collateral collateral, List<MandatoryDocumentRule> rules) {
-        if (collateral == null || rules == null || rules.isEmpty()) return List.of();
-        List<MandatoryDocumentRule> relevant = rules.stream()
+        if (collateral == null) return List.of();
+        List<MandatoryDocumentRule> relevant = (rules == null || rules.isEmpty()) ? List.of() : rules.stream()
                 .filter(r -> isDocumentRuleRelevant(r, collateral))
                 .sorted(Comparator.comparingInt(this::documentRulePrecedence).reversed())
                 .toList();
@@ -1293,6 +1419,24 @@ public class ValidationService {
         for (MandatoryDocumentRule rule : relevant) {
             boolean duplicate = resolved.stream().anyMatch(existing -> sameDocumentRequirement(existing, rule));
             if (!duplicate) resolved.add(rule);
+        }
+        String cOwnerType = collateral.getOwnerType() != null ? collateral.getOwnerType().trim().toLowerCase(Locale.ROOT) : "";
+        if (cOwnerType.contains("third")) {
+            boolean hasThirdPartyConsentRule = resolved.stream()
+                    .anyMatch(r -> "third-party-consent".equals(documentRequirementKey(r.getDocumentType())));
+            if (!hasThirdPartyConsentRule) {
+                MandatoryDocumentRule tpRule = new MandatoryDocumentRule();
+                tpRule.setId("RULE-THIRDPARTY-CONSENT-AUTO");
+                tpRule.setCollateralCategory(collateral.getCategory() != null ? collateral.getCategory() : "All Categories");
+                tpRule.setCollateralType("All");
+                tpRule.setSegment("All Segments");
+                tpRule.setOwnershipCondition("Third-party-owned");
+                tpRule.setDocumentType("Third-Party Consent and Pledge Agreement / Letter of Consent");
+                tpRule.setMandatory(true);
+                tpRule.setExceptionAllowed(true);
+                tpRule.setActive(true);
+                resolved.add(tpRule);
+            }
         }
         return resolved;
     }
@@ -1746,9 +1890,45 @@ public class ValidationService {
                 } else {
                     long days = ChronoUnit.DAYS.between(eff, exp);
                     int minDays = configurationService.getMinimumPolicyValidityDays();
-                    if (days < minDays) {
+                    boolean requireMinTerm = false;
+                    if (collateral != null && minDays > 0 && days < minDays) {
+                        List<LoanCollateralLink> activeLinks = loanCollateralLinkRepository.findByCollateralId(collateral.getId());
+                        if (activeLinks.isEmpty() && collateral.getCode() != null) {
+                            activeLinks = loanCollateralLinkRepository.findByCollateralId(collateral.getCode());
+                        }
+                        List<LoanAccount> activeFacs = new ArrayList<>();
+                        for (LoanCollateralLink l : activeLinks) {
+                            if (!l.isEffectiveActive()) continue;
+                            String fid = l.getLoanAccountId() != null ? l.getLoanAccountId() : l.getFacilityId();
+                            if (fid != null) {
+                                loanAccountRepository.findById(fid)
+                                        .or(() -> loanAccountRepository.findFirstByLoanReferenceIgnoreCase(fid))
+                                        .ifPresent(activeFacs::add);
+                            }
+                        }
+                        boolean anyShortTerm = activeFacs.stream().anyMatch(f -> {
+                            String ft = f.getFacilityType() != null ? f.getFacilityType().toLowerCase(Locale.ROOT) : "";
+                            return ft.contains("short") || ft.contains("merchandise") || ft.contains("shipment")
+                                    || ft.contains("overdraft") || ft.contains("revolving") || ft.contains("working")
+                                    || ft.contains("trade") || ft.contains("letter of credit") || ft.contains("import")
+                                    || ft.contains("export") || ft.contains("bridge") || ft.contains("seasonal");
+                        });
+                        LocalDate latestMat = activeFacs.stream()
+                                .map(LoanAccount::getLineExpiryDate)
+                                .filter(Objects::nonNull)
+                                .map(d -> {
+                                    try { return LocalDate.parse(d.substring(0, 10)); } catch (Exception ex) { return null; }
+                                })
+                                .filter(Objects::nonNull)
+                                .max(Comparator.naturalOrder())
+                                .orElse(null);
+                        if (!activeFacs.isEmpty() && !anyShortTerm && (latestMat == null || exp.isBefore(latestMat))) {
+                            requireMinTerm = true;
+                        }
+                    }
+                    if (requireMinTerm) {
                         result.addCheck(new ValidationCheckItemDto("Dates", "Policy Tenor", false,
-                                "Policy tenor (" + days + " days) is below standard minimum of " + minDays + " days.",
+                                "Policy tenor (" + days + " days) is below configured standard minimum (" + minDays + " days) for linked term facilities.",
                                 true, "Policy Inconsistency", "Short Policy Tenor (" + days + " days)", "POLICY_TENOR_SHORT"));
                     } else {
                         result.addCheck(new ValidationCheckItemDto("Dates", "Policy Tenor", true,
@@ -1876,6 +2056,11 @@ public class ValidationService {
             }
         }
 
+        // 9. ESG & EMCR Compliance Check for linked collateral
+        if (collateral != null) {
+            addEmcrAndEsgPreValidationChecks(result, collateral);
+        }
+
         // Summary compilation
         boolean anyFailure = result.getChecks().stream().anyMatch(c -> !c.isPassed());
         boolean hasHardBlock = result.getChecks().stream().anyMatch(c -> !c.isPassed() && !c.isOverrideable());
@@ -1968,6 +2153,37 @@ public class ValidationService {
             result.addCheck(new ValidationCheckItemDto("Taxonomy", "Collateral Taxonomy", true,
                     "Category '" + collateral.getCategory() + "' / Type '" + (collateral.getType() != null ? collateral.getType() : collateral.getCategory()) + "' matches taxonomy catalog.", false, null, null, "TAXONOMY_VALID"));
         }
+
+        // 3b. Immovable LHC Number, Livestock Tag Range & ESG/EMCR Compliance Checks
+        String preCat = collateral.getCategory() != null ? collateral.getCategory().toLowerCase(Locale.ROOT) : "";
+        String preType = collateral.getType() != null ? collateral.getType().toLowerCase(Locale.ROOT) : "";
+        boolean preImmovable = preCat.contains("immovable") || preCat.contains("building") || preCat.contains("property")
+                || preType.contains("building") || preType.contains("property") || preType.contains("land");
+        boolean preWizard = "CIMS_WIZARD".equalsIgnoreCase(collateral.getIdentifierSource());
+        if (preImmovable && preWizard) {
+            boolean hasLhc = collateral.getLhcNumber() != null && !collateral.getLhcNumber().isBlank();
+            result.addCheck(new ValidationCheckItemDto("Identification", "LHC Number", hasLhc,
+                    hasLhc ? "LHC Number '" + collateral.getLhcNumber().trim() + "' provided."
+                            : "LHC Number is mandatory for immovable property registration.",
+                    false, null, null, hasLhc ? "LHC_VALID" : "LHC_NUMBER_REQUIRED"));
+        }
+
+        boolean preLivestock = preCat.contains("livestock") || preType.contains("livestock");
+        if (preLivestock && collateral.getLivestockTagNumber() != null && !collateral.getLivestockTagNumber().isBlank()) {
+            try {
+                Integer count = parseLivestockTagRangeCount(collateral.getLivestockTagNumber());
+                if (count != null) {
+                    collateral.setLivestockQuantity(count);
+                    result.addCheck(new ValidationCheckItemDto("Livestock", "Livestock Tag Range", true,
+                            "Ear tag range resolved to " + count + " head(s).", false, null, null, "LIVESTOCK_RANGE_VALID"));
+                }
+            } catch (IllegalArgumentException ex) {
+                result.addCheck(new ValidationCheckItemDto("Livestock", "Livestock Tag Range", false,
+                        ex.getMessage(), false, null, null, "LIVESTOCK_RANGE_INVALID"));
+            }
+        }
+
+        addEmcrAndEsgPreValidationChecks(result, collateral);
 
         // 4. Valuation & NSV
         if (collateral.getValuationAmount() <= 0) {
@@ -2226,6 +2442,11 @@ public class ValidationService {
                     result.addCheck(check);
                 }
             }
+        }
+
+        // 9. ESG & EMCR Compliance Check for linked collateral
+        if (collateral != null) {
+            addEmcrAndEsgPreValidationChecks(result, collateral);
         }
 
         // Summary compilation

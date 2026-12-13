@@ -110,6 +110,12 @@ export const TopBar: React.FC<TopBarProps> = ({
     }
     const tokens = query.split(/\s+/).filter(Boolean);
 
+    const customerByKey = new Map<string, Customer>();
+    (customers || []).forEach((c) => {
+      if (c.id) customerByKey.set(c.id.toLowerCase(), c);
+      if (c.cif) customerByKey.set(c.cif.toLowerCase(), c);
+    });
+
     const matchesTokens = (fields: (string | number | null | undefined)[]) => {
       const combined = fields.filter((f) => f !== null && f !== undefined).join(' ').toLowerCase();
       return tokens.every((token) => combined.includes(token));
@@ -133,52 +139,69 @@ export const TopBar: React.FC<TopBarProps> = ({
       .slice(0, 5);
 
     const matchedFac = (facilities || [])
-      .filter((f) =>
-        matchesTokens([
+      .filter((f) => {
+        const cust = f.customerId ? customerByKey.get(f.customerId.toLowerCase()) : undefined;
+        return matchesTokens([
           f.id,
           f.loanReference,
           f.lineCode,
           f.takedownAccountNumber,
           f.customerId,
+          (f as any).customerName,
+          cust?.name,
+          cust?.cif,
           f.facilityType,
           f.segment,
           f.branch,
           f.status,
-        ])
-      )
+        ]);
+      })
       .slice(0, 5);
 
     const matchedCol = (collaterals || [])
-      .filter((c) =>
-        matchesTokens([
+      .filter((c) => {
+        const cust = c.customerId ? customerByKey.get(c.customerId.toLowerCase()) : undefined;
+        return matchesTokens([
           c.id,
           c.code,
           c.description,
           c.titleDeedNumber,
+          c.lhcNumber,
+          c.propertyCertNumber,
+          c.vehiclePlateNumber,
+          c.vehicleChassisNumber,
           c.registrationNumber,
           c.chassisNumber,
+          c.customerId,
+          cust?.name,
+          cust?.cif,
           c.category,
           c.type,
           c.location,
           c.status,
           c.owningSegment,
           c.branch,
-        ])
-      )
+        ]);
+      })
       .slice(0, 5);
 
     const matchedPol = (policies || [])
-      .filter((p) =>
-        matchesTokens([
+      .filter((p) => {
+        const cust = p.customerId ? customerByKey.get(p.customerId.toLowerCase()) : undefined;
+        return matchesTokens([
           p.id,
           p.policyNumber,
           p.insurerName,
           p.coverageType,
           p.collateralId,
+          p.customerId,
+          p.customerName,
+          cust?.name,
+          cust?.cif,
           p.status,
           p.insuredAmount,
-        ])
-      )
+        ]);
+      })
       .slice(0, 5);
 
     const matchedDoc = (documents || [])
@@ -603,16 +626,17 @@ export const TopBar: React.FC<TopBarProps> = ({
       {/* Right side: Action Badges & User Profile Menu */}
       <div className="flex items-center gap-2 sm:gap-3">
         {/* Approvals Quick Access Button */}
-        {currentUser.canApprove && (
+        {(currentUser.canApprove || currentUser.role) && (
           <button
-            onClick={onOpenApprovals}
-            className="relative p-2 text-white/90 hover:text-white hover:bg-white/10 rounded-lg transition-colors"
+            type="button"
+            onClick={() => onOpenApprovals()}
+            className="relative p-2 text-white/90 hover:text-white hover:bg-white/10 rounded-lg transition-colors cursor-pointer"
             title="Approvals Inbox"
             aria-label="Approvals Inbox"
           >
-            <CheckSquare className="w-4 h-4" />
+            <CheckSquare className="w-4 h-4 pointer-events-none" />
             {pendingApprovalCount > 0 && (
-              <span className="absolute top-1 right-1 bg-[#D48806] text-white text-[9px] font-bold rounded-full px-1.5 py-0.2 leading-tight shadow-xs">
+              <span className="pointer-events-none absolute top-1 right-1 bg-[#D48806] text-white text-[9px] font-bold rounded-full px-1.5 py-0.2 leading-tight shadow-xs">
                 {pendingApprovalCount}
               </span>
             )}
@@ -621,14 +645,15 @@ export const TopBar: React.FC<TopBarProps> = ({
 
         {/* Notifications Button */}
         <button
-          onClick={onOpenNotifications}
-          className="relative p-2 text-white/90 hover:text-white hover:bg-white/10 rounded-lg transition-colors"
+          type="button"
+          onClick={() => onOpenNotifications()}
+          className="relative p-2 text-white/90 hover:text-white hover:bg-white/10 rounded-lg transition-colors cursor-pointer"
           title="Notification Center"
           aria-label="Notification Center"
         >
-          <Bell className="w-4 h-4" />
+          <Bell className="w-4 h-4 pointer-events-none" />
           {unreadNotificationCount > 0 && (
-            <span className="absolute top-1 right-1 bg-red-500 text-white text-[9px] font-bold rounded-full px-1.5 py-0.2 leading-tight shadow-xs animate-pulse">
+            <span className="pointer-events-none absolute top-1 right-1 bg-red-500 text-white text-[9px] font-bold rounded-full px-1.5 py-0.2 leading-tight shadow-xs animate-pulse">
               {unreadNotificationCount}
             </span>
           )}

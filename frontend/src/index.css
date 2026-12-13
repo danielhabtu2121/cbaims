@@ -223,22 +223,33 @@ h4 {
     color: var(--blue-900);
   }
 
-  /* When .btn-ghost is placed inside dark surfaces or has white text */
+  /* When .btn-ghost is placed inside dark headers or explicitly marked text-white */
   .btn-ghost.text-white,
-  [class*="bg-[#00205B]"] .btn-ghost,
-  [class*="bg-[#0E284E]"] .btn-ghost,
-  [class*="from-[#00205B]"] .btn-ghost,
-  header .btn-ghost {
+  header .btn-ghost,
+  .bg-\[\#00205B\] .btn-ghost,
+  .bg-\[\#0E284E\] .btn-ghost {
     color: #ffffff;
   }
 
   .btn-ghost.text-white:hover,
-  [class*="bg-[#00205B]"] .btn-ghost:hover,
-  [class*="bg-[#0E284E]"] .btn-ghost:hover,
-  [class*="from-[#00205B]"] .btn-ghost:hover,
-  header .btn-ghost:hover {
+  header .btn-ghost:hover,
+  .bg-\[\#00205B\] .btn-ghost:hover,
+  .bg-\[\#0E284E\] .btn-ghost:hover {
     background: rgba(255, 255, 255, 0.15);
     color: #ffffff;
+  }
+
+  .bg-white .btn-ghost,
+  .cims-card .btn-ghost,
+  table .btn-ghost {
+    color: var(--blue-900);
+  }
+
+  .bg-white .btn-ghost:hover,
+  .cims-card .btn-ghost:hover,
+  table .btn-ghost:hover {
+    background: var(--blue-50);
+    color: var(--blue-900);
   }
 
   .btn-accent {

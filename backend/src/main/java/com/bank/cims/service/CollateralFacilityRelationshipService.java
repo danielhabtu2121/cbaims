@@ -124,9 +124,40 @@ public class CollateralFacilityRelationshipService {
     // 1. QUERY RELATIONSHIPS (BIDIRECTIONAL & COMPLETE)
     // =========================================================================
 
+    private boolean isCollateralVisibleToCurrentActor(Collateral col) {
+        if (col == null) return true;
+        if (authorizationScopeService == null || authorizationScopeService.currentUser() == null) return true;
+        AuthorizationScopeService.Scope scope = authorizationScopeService.currentScope();
+        return scope.allowsCollateral(col, Collections.emptySet());
+    }
+
+    private boolean isFacilityVisibleToCurrentActor(LoanAccount loan) {
+        if (loan == null) return true;
+        if (authorizationScopeService == null || authorizationScopeService.currentUser() == null) return true;
+        AuthorizationScopeService.Scope scope = authorizationScopeService.currentScope();
+        return scope.allowsFacility(loan, Collections.emptySet());
+    }
+
+    private void assertCollateralVisibleToCurrentActor(Collateral col) {
+        if (!isCollateralVisibleToCurrentActor(col)) {
+            throw new IllegalArgumentException("Branch Authorization Error: Collateral "
+                    + (col.getCode() != null ? col.getCode() : col.getId())
+                    + " is outside your authorized branch/segment scope.");
+        }
+    }
+
+    private void assertFacilityVisibleToCurrentActor(LoanAccount loan) {
+        if (!isFacilityVisibleToCurrentActor(loan)) {
+            throw new IllegalArgumentException("Branch Authorization Error: Credit facility "
+                    + (loan.getLoanReference() != null ? loan.getLoanReference() : loan.getId())
+                    + " is outside your authorized branch/segment scope.");
+        }
+    }
+
     public List<CollateralFacilityLinkDto> getRelationshipsForCollateral(String collateralId) {
         Collateral col = resolveCollateral(collateralId);
         if (col == null) return Collections.emptyList();
+        assertCollateralVisibleToCurrentActor(col);
 
         List<LoanCollateralLink> links = loanCollateralLinkRepository.findByCollateralId(col.getId());
         if (links.isEmpty() && col.getCode() != null) {
@@ -141,6 +172,7 @@ public class CollateralFacilityRelationshipService {
     public List<CollateralFacilityLinkDto> getRelationshipsForFacility(String facilityId) {
         LoanAccount facility = resolveFacility(facilityId);
         if (facility == null) return Collections.emptyList();
+        assertFacilityVisibleToCurrentActor(facility);
 
         List<LoanCollateralLink> links = loanCollateralLinkRepository.findByLoanAccountId(facility.getId());
         if (links.isEmpty() && facility.getLineCode() != null) {
@@ -168,6 +200,14 @@ public class CollateralFacilityRelationshipService {
 
         return links.stream()
                 .filter(l -> status == null || status.isBlank() || status.equalsIgnoreCase(l.getStatus()))
+                .filter(l -> {
+                    if (authorizationScopeService == null || authorizationScopeService.currentUser() == null) return true;
+                    Collateral c = l.getCollateralId() != null ? resolveCollateral(l.getCollateralId()) : null;
+                    LoanAccount f = l.getLoanAccountId() != null ? resolveFacility(l.getLoanAccountId()) : null;
+                    if (c != null && !isCollateralVisibleToCurrentActor(c)) return false;
+                    if (f != null && !isFacilityVisibleToCurrentActor(f)) return false;
+                    return c != null || f != null;
+                })
                 .map(l -> toDto(l, null, null))
                 .collect(Collectors.toList());
     }
@@ -175,6 +215,12 @@ public class CollateralFacilityRelationshipService {
     public CollateralFacilityLinkDto getRelationshipById(String linkId) {
         LoanCollateralLink link = loanCollateralLinkRepository.findById(linkId)
                 .orElseThrow(() -> new IllegalArgumentException("Relationship not found with ID: " + linkId));
+        if (authorizationScopeService != null && authorizationScopeService.currentUser() != null) {
+            Collateral c = link.getCollateralId() != null ? resolveCollateral(link.getCollateralId()) : null;
+            if (c != null) assertCollateralVisibleToCurrentActor(c);
+            LoanAccount f = link.getLoanAccountId() != null ? resolveFacility(link.getLoanAccountId()) : null;
+            if (f != null) assertFacilityVisibleToCurrentActor(f);
+        }
         return toDto(link, null, null);
     }
 
@@ -218,6 +264,7 @@ public class CollateralFacilityRelationshipService {
         if (col == null) {
             throw new IllegalArgumentException("Collateral not found: " + collateralId);
         }
+        assertCollateralVisibleToCurrentActor(col);
 
         CollateralSecuredFacilitiesSummaryDto summary = new CollateralSecuredFacilitiesSummaryDto();
         summary.setCollateralId(col.getId());
@@ -326,6 +373,7 @@ public class CollateralFacilityRelationshipService {
         if (fac == null) {
             throw new IllegalArgumentException("Credit facility not found: " + facilityId);
         }
+        assertFacilityVisibleToCurrentActor(fac);
 
         FacilityCollateralSummaryDto summary = new FacilityCollateralSummaryDto();
         summary.setFacilityId(fac.getId());
@@ -1428,6 +1476,26 @@ public class CollateralFacilityRelationshipService {
             }
         }
 
+        // Rule 3.4: ESG Exclusion & EMCR Regulatory Compliance (applicable to new & existing facility links)
+        if (validationService != null && !"CBS_SYNC".equalsIgnoreCase(req.getSource()) && !"MIGRATION".equalsIgnoreCase(req.getSource())) {
+            try {
+                validationService.validateEmcrAndEsgCompliance(col);
+                ValidationCheckItemDto check = new ValidationCheckItemDto(
+                        "VAL-REL-ESG-EMCR", "ESG & EMCR Regulatory Compliance", "Compliance", true, false,
+                        "ESG screening and EMCR registration requirements satisfied.", null, "None"
+                );
+                check.setSeverity("INFO");
+                result.addCheck(check);
+            } catch (IllegalArgumentException complianceEx) {
+                ValidationCheckItemDto check = new ValidationCheckItemDto(
+                        "VAL-REL-ESG-EMCR", "ESG & EMCR Regulatory Compliance", "Compliance", false, false,
+                        complianceEx.getMessage(), "ESG / EMCR Compliance Required", "High"
+                );
+                check.setSeverity("HARD_STOP");
+                result.addCheck(check);
+            }
+        }
+
         // Rule 3.5: Borrower-to-Loan Account Verification (US-04.5)
         if (req.getBorrowerCustomerId() != null && !req.getBorrowerCustomerId().isBlank()) {
             boolean loanBelongsToBorrower = isCustomerMatch(loan.getCustomerId(), req.getBorrowerCustomerId());
@@ -2232,6 +2300,33 @@ public class CollateralFacilityRelationshipService {
                 String.format("Ended relationship between Collateral %s and Loan %s: %s", col != null ? col.getCode() : "N/A", loan != null ? loan.getLoanReference() : "N/A", reason));
 
         return toDto(link, col, loan);
+    }
+
+    @Transactional
+    public void deleteLinkDraft(String linkId, String userId) {
+        LoanCollateralLink link = loanCollateralLinkRepository.findById(linkId)
+                .orElseThrow(() -> new IllegalArgumentException("Facility linking draft not found: " + linkId));
+        if (!"Draft".equalsIgnoreCase(link.getStatus())) {
+            throw new IllegalArgumentException("Only saved Draft facility links can be deleted (current status: " + link.getStatus() + ").");
+        }
+        User caller = resolveActor(userId);
+        String callerRole = caller != null && caller.getRole() != null ? RoleHierarchyService.canonicalRole(caller.getRole()) : "";
+        boolean isSysAdmin = "SYSADMIN".equalsIgnoreCase(callerRole);
+        String maker = link.getMakerId() != null ? link.getMakerId().trim() : "";
+        String actorUsername = caller != null && caller.getUsername() != null ? caller.getUsername().trim() : (userId != null ? userId.trim() : "");
+        String actorId = caller != null && caller.getId() != null ? caller.getId().trim() : "";
+        boolean isOwner = !maker.isBlank() && (maker.equalsIgnoreCase(actorUsername) || (!actorId.isBlank() && maker.equalsIgnoreCase(actorId)));
+        if (!isOwner && !isSysAdmin) {
+            throw new IllegalArgumentException("Authorization Error: Only the draft creator (" + maker + ") can delete this facility linking draft.");
+        }
+        if (link.getCollateralId() != null) {
+            Collateral c = resolveCollateral(link.getCollateralId());
+            if (c != null) assertCollateralVisibleToCurrentActor(c);
+        }
+        linkHistoryRepository.deleteAll(linkHistoryRepository.findByLinkIdOrderByMakerDtStampDesc(link.getId()));
+        loanCollateralLinkRepository.delete(link);
+        logAudit(userId, callerRole.isBlank() ? "USER" : callerRole, "DELETE_LINK_DRAFT", "LoanCollateralLink", linkId,
+                "Status", "Draft", "Deleted", "User deleted collateral-facility link draft.");
     }
 
     // =========================================================================
@@ -3067,6 +3162,7 @@ public class CollateralFacilityRelationshipService {
         List<Collateral> allCols = collateralRepository.findAll();
         for (Collateral c : allCols) {
             if (excludeId != null && excludeId.equalsIgnoreCase(c.getId())) continue;
+            if (!isCollateralVisibleToCurrentActor(c)) continue;
 
             boolean match = false;
             String matchField = null;

@@ -133,6 +133,21 @@ public class CollateralFacilityRelationshipController {
         }
     }
 
+    // --- Delete Draft Link ---
+    @DeleteMapping("/collateral-facility-links/{id}/draft")
+    public ResponseEntity<?> deleteLinkDraft(
+            @PathVariable String id,
+            @RequestHeader(value = "X-User-Id", required = false) String headerUserId,
+            @RequestParam(required = false) String userId) {
+        try {
+            String effectiveUser = resolveEffectiveUserId(headerUserId, userId);
+            relationshipService.deleteLinkDraft(id, effectiveUser);
+            return ResponseEntity.ok(Map.of("success", true, "message", "Facility linking draft deleted."));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage()));
+        }
+    }
+
     // --- End Relationship (Section 23 & 32) ---
     @PostMapping("/collateral-facility-links/{id}/end")
     public ResponseEntity<?> endRelationship(

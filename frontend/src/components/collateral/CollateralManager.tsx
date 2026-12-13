@@ -912,11 +912,8 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
   };
 
   const getStep2Errors = (): string[] => {
-    const errors: string[] = [];
-    if (customerFacilities.length > 0 && selectedFacilityIds.length === 0) {
-      errors.push('Please select at least one facility / loan account to secure, or confirm registering unlinked collateral.');
-    }
-    return errors;
+    // Linking a facility during collateral registration is optional; users may register unlinked collateral.
+    return [];
   };
 
   const getStep3Errors = (): string[] => {
@@ -1598,6 +1595,32 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
               Link Facility
             </button>
           )}
+          {(c.status === 'Draft' || c.status === 'Rejected') && !isReadOnly && (
+            <button
+              onClick={async (e) => {
+                e.stopPropagation();
+                const isDraft = c.status === 'Draft';
+                if (!window.confirm(`Delete this ${isDraft ? 'draft' : 'rejected'} collateral (${c.code})? Audit records will be preserved.`)) {
+                  return;
+                }
+                try {
+                  if (isDraft) {
+                    await cimsApi.deleteCollateralDraft(c.id);
+                  } else {
+                    await cimsApi.deleteRejectedCollateral(c.id);
+                  }
+                  await onRefreshData?.();
+                } catch (err: any) {
+                  alert(err?.message || 'Unable to delete collateral.');
+                }
+              }}
+              className="py-1 px-2.5 text-xs flex items-center gap-1 bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 font-semibold rounded"
+              title={`Delete ${c.status === 'Draft' ? 'draft' : 'rejected'} collateral`}
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              Delete
+            </button>
+          )}
         </div>
       ),
     },
@@ -1622,6 +1645,7 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
     try {
       const res = await onValidateRelease(selectedCol.id);
       setReleaseCheck(res);
+      setReleaseReason('');
       setShowReleaseModal(true);
     } finally {
       setLoadingRelease(false);
@@ -1974,14 +1998,19 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
   }, [nonDraftCollaterals, filterRank, mainSubTab, filterOrigin]);
 
   useEffect(() => {
+    setColPage(1);
+  }, [mainSubTab, filterOrigin, selectedSegment]);
+
+  useEffect(() => {
     if (filterRank !== 'ALL') return;
     let active = true;
+    const trimmedSearch = colSearch.trim();
     const timer = setTimeout(async () => {
       setColLoading(true);
       try {
         const originParam = mainSubTab === 'cbaims' ? 'CBAIMS_REGISTERED' : (filterOrigin !== 'ALL' ? filterOrigin : '');
         const segParam = selectedSegment && selectedSegment !== 'ALL' ? selectedSegment : '';
-        const res = await cimsApi.getPagedCollaterals(colPage - 1, colPageSize, colSearch, segParam, originParam);
+        const res = await cimsApi.getPagedCollaterals(colPage - 1, colPageSize, trimmedSearch, segParam, originParam);
         if (active && res && Array.isArray(res.content)) {
           setPagedCollaterals(res.content.filter((c) => isNonDraftRecord(c)));
           setTotalCollaterals(res.totalElements ?? res.content.length);
@@ -1994,7 +2023,7 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
       } finally {
         if (active) setColLoading(false);
       }
-    }, colSearch ? 250 : 0);
+    }, trimmedSearch ? 250 : 0);
     return () => { active = false; clearTimeout(timer); };
   }, [colPage, colPageSize, colSearch, selectedSegment, mainSubTab, filterOrigin, filterRank, filteredCollaterals]);
 
@@ -2169,7 +2198,7 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
             data={filterRank === 'ALL' ? pagedCollaterals : filteredCollaterals}
             columns={collateralColumns}
             keyExtractor={(c) => c.id}
-            searchPlaceholder="Search by Collateral Code, Description, or CIF..."
+            searchPlaceholder="Search by Collateral Code, Description, Title Deed, LHC, Plate/Chassis, or Customer Name/CIF..."
             serverSide={filterRank === 'ALL' ? {
               totalItems: totalCollaterals,
               currentPage: colPage,
@@ -5312,24 +5341,64 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
                   </div>
                 )}
               </div>
+              {releaseCheck.canRelease && (
+                <div className="space-y-2">
+                  <label className="block font-semibold text-slate-700">
+                    Release Reason <span className="text-red-500">*</span>
+                  </label>
+                  <select
+                    value={
+                      ['Facility fully settled', 'Loan paid off / closed early', 'Collateral substitution approved', 'Restructuring / security reduction'].includes(releaseReason)
+                        ? releaseReason
+                        : releaseReason
+                          ? 'Other'
+                          : ''
+                    }
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setReleaseReason(val === 'Other' ? 'Other: ' : val);
+                    }}
+                    className="w-full p-2 border border-slate-300 rounded bg-white text-xs font-semibold"
+                  >
+                    <option value="">-- Select Release Reason --</option>
+                    <option value="Facility fully settled">Facility fully settled</option>
+                    <option value="Loan paid off / closed early">Loan paid off / closed early</option>
+                    <option value="Collateral substitution approved">Collateral substitution approved</option>
+                    <option value="Restructuring / security reduction">Restructuring / security reduction</option>
+                    <option value="Other">Other (specify details below)</option>
+                  </select>
+                  <textarea
+                    rows={2}
+                    value={releaseReason}
+                    onChange={(e) => setReleaseReason(e.target.value)}
+                    placeholder="Select or specify the exact reason for releasing this collateral..."
+                    className="w-full p-2 border border-slate-300 rounded text-xs"
+                  />
+                </div>
+              )}
               <div className="flex justify-end gap-2 pt-3 border-t border-[#E2E8F0]">
                 <button onClick={() => setShowReleaseModal(false)} className="btn-secondary">
                   Close
                 </button>
                 {releaseCheck.canRelease && (
                   <button
+                    disabled={!releaseReason.trim()}
                     onClick={async () => {
+                      if (!releaseReason.trim()) {
+                        alert('Please select or enter a valid release reason.');
+                        return;
+                      }
                       try {
-                        await cimsApi.requestCollateralRelease(selectedCol.id, 'Facility fully settled', currentUser.username);
+                        await cimsApi.requestCollateralRelease(selectedCol.id, releaseReason.trim(), currentUser.username);
                         alert('Collateral release requested and submitted for Checker approval.');
                         setShowReleaseModal(false);
                         setShowDetailModal(false);
-                        window.location.reload();
+                        await onRefreshData?.();
                       } catch (e: any) {
                         alert(`Release request failed: ${e?.message || e}`);
                       }
                     }}
-                    className="btn-primary bg-emerald-700 hover:bg-emerald-800"
+                    className="btn-primary bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50"
                   >
                     Request Release
                   </button>

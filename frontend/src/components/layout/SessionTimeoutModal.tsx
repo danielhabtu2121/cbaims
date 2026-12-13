@@ -13,20 +13,25 @@ export const SessionTimeoutModal: React.FC<SessionTimeoutModalProps> = ({
   isOpen,
   onStayLoggedIn,
   onLogout,
-  secondsRemaining = 120,
+  secondsRemaining = 15,
 }) => {
   const [countdown, setCountdown] = useState(secondsRemaining);
+  const onLogoutRef = React.useRef(onLogout);
+  useEffect(() => {
+    onLogoutRef.current = onLogout;
+  }, [onLogout]);
 
   useEffect(() => {
     if (!isOpen) {
       setCountdown(secondsRemaining);
       return;
     }
+    setCountdown(secondsRemaining);
     const interval = setInterval(() => {
       setCountdown((prev) => {
         if (prev <= 1) {
           clearInterval(interval);
-          onLogout();
+          onLogoutRef.current();
           return 0;
         }
         return prev - 1;
@@ -34,7 +39,7 @@ export const SessionTimeoutModal: React.FC<SessionTimeoutModalProps> = ({
     }, 1000);
 
     return () => clearInterval(interval);
-  }, [isOpen, secondsRemaining, onLogout]);
+  }, [isOpen, secondsRemaining]);
 
   if (!isOpen) return null;
 

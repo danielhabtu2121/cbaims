@@ -148,8 +148,9 @@ public class AuthService {
         userRepository.save(user);
 
         // SEC-02: Establish persistent server-enforced session
-        int timeoutMinutes = configurationService.getInt("session_timeout_minutes", 15);
-        UserSession serverSession = sessionManagementService.createSession(user, clientIp, userAgent, timeoutMinutes);
+        int timeoutMinutes = configurationService.getSessionTimeoutMinutes();
+        int timeoutSeconds = configurationService.getSessionTimeoutSeconds();
+        UserSession serverSession = sessionManagementService.createSession(user, clientIp, userAgent, timeoutMinutes, timeoutSeconds);
 
         // SEC-01 & SEC-10: Token includes sessionId and signs using secure key
         String token = tokenService.generateToken(user.getId(), user.getUsername(), user.getRole(), serverSession.getId());
@@ -162,6 +163,7 @@ public class AuthService {
         response.put("sessionId", serverSession.getId());
         response.put("user", safeUser(user));
         response.put("sessionTimeoutMinutes", timeoutMinutes);
+        response.put("sessionTimeoutSeconds", timeoutSeconds);
         response.put("passwordExpired", user.isPasswordExpired());
         if (user.isPasswordExpired()) {
             response.put("passwordWarning", "Your password has expired per bank policy. Please change your password.");
@@ -365,6 +367,7 @@ public class AuthService {
         policy.put("maxFailedAttempts", configurationService.getInt("max_login_failed_attempts", 6));
         policy.put("lockoutDurationMinutes", configurationService.getInt("account_lockout_duration_minutes", 30));
         policy.put("sessionTimeoutMinutes", configurationService.getInt("session_timeout_minutes", 15));
+        policy.put("sessionTimeoutSeconds", configurationService.getSessionTimeoutSeconds());
         policy.put("passwordExpiryDays", configurationService.getInt("password_expiry_days", 90));
         policy.put("passwordHistoryCount", configurationService.getInt("password_history_count", 4));
         return policy;

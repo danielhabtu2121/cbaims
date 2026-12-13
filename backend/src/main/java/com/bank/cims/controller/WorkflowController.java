@@ -59,6 +59,9 @@ public class WorkflowController {
     @Autowired(required = false)
     private InsurancePolicyRepository insurancePolicyRepository;
 
+    @Autowired(required = false)
+    private UserRepository userRepository;
+
     /** Resolves the checker from the verified token only - client supplied IDs are ignored. */
     private User currentActor() {
         return authorizationScopeService.currentUser();
@@ -175,7 +178,8 @@ public class WorkflowController {
             boolean participated = taskHist.stream()
                     .anyMatch(h -> workflowAuthorizationService.isSamePerson(h.getActorId(), actor));
             boolean inCheckerScope = isTaskVisibleToActor(t, actor, canonicalActorRole, scope, isBankWideViewer, taskHist)
-                    && roleHierarchyService.isAuthorizedToActOn(canonicalActorRole, t.getCandidateRole());
+                    && (roleHierarchyService.isAuthorizedToActOn(canonicalActorRole, t.getCandidateRole())
+                    || workflowAuthorizationService.resolveEffectiveDelegatorForTask(actor, t) != null);
             if (isMaker || isAssignedUser || participated || inCheckerScope) {
                 t.setApprovalHistory(taskHist);
                 t.setActorIds(taskHist.stream().map(ApprovalHistory::getActorId).filter(Objects::nonNull).distinct().toList());
@@ -350,6 +354,11 @@ public class WorkflowController {
         if (participated) {
             return true;
         }
+        // 2b. Active delegation authority: allow delegate to view & act on pending tasks belonging to their delegator
+        if (("Pending".equalsIgnoreCase(t.getStatus()) || "Pending Exception".equalsIgnoreCase(t.getStatus()))
+                && workflowAuthorizationService.resolveEffectiveDelegatorForTask(actor, t) != null) {
+            return true;
+        }
         // Non-maker visibility respects actor's explicit bankingType (CONVENTIONAL / IFB) when configured
         if (!workflowAuthorizationService.isTaskBankingTypeAllowed(t, scope)) {
             return false;
@@ -394,7 +403,7 @@ public class WorkflowController {
         if ("BRMGR".equalsIgnoreCase(canonicalActorRole)) {
             String taskBr = workflowAuthorizationService.resolveTaskBranch(t);
             return taskBr != null && scope.branchAllowed(taskBr)
-                    && (!isExceptionTask || "BRMGR".equalsIgnoreCase(t.getCandidateRole()) || participated);
+                    && (!isExceptionTask || roleHierarchyService.isAuthorizedToActOn("BRMGR", t.getCandidateRole()) || participated);
         }
         return false;
     }
@@ -612,11 +621,131 @@ public class WorkflowController {
     // --- Delegations ---
     @GetMapping("/delegations")
     public ResponseEntity<List<Delegation>> getDelegations() {
-        return ResponseEntity.ok(delegationRepository.findAll());
+        User actor = currentActor();
+        if (actor == null) return ResponseEntity.ok(List.of());
+        String canonicalRole = RoleHierarchyService.canonicalRole(actor.getRole());
+        boolean bankWide = "SYSADMIN".equalsIgnoreCase(canonicalRole)
+                || "EXEC".equalsIgnoreCase(canonicalRole)
+                || "AUDITOR".equalsIgnoreCase(canonicalRole);
+        List<Delegation> all = delegationRepository.findAll();
+        if (bankWide) {
+            return ResponseEntity.ok(all);
+        }
+        List<Delegation> filtered = all.stream()
+                .filter(d -> workflowAuthorizationService.isSamePerson(d.getDelegatorId(), actor)
+                        || workflowAuthorizationService.isSamePerson(d.getDelegateId(), actor))
+                .toList();
+        return ResponseEntity.ok(filtered);
+    }
+
+    @GetMapping("/delegations/eligible-users")
+    public ResponseEntity<List<Map<String, Object>>> getEligibleDelegates() {
+        User actor = currentActor();
+        if (actor == null || userRepository == null) return ResponseEntity.ok(List.of());
+        String actorRole = RoleHierarchyService.canonicalRole(actor.getRole());
+        String actorOrgLevel = RoleHierarchyService.orgLevelForRole(actorRole);
+        boolean isSysAdmin = "SYSADMIN".equalsIgnoreCase(actorRole) || "EXEC".equalsIgnoreCase(actorRole);
+
+        List<Map<String, Object>> eligible = new ArrayList<>();
+        for (User u : userRepository.findAll()) {
+            if (u == null || !u.isActive()) continue;
+            if (workflowAuthorizationService.isSamePerson(u.getUsername(), actor)) continue;
+            String candidateRole = RoleHierarchyService.canonicalRole(u.getRole());
+            if (roleHierarchyService.isNeverApprovesRole(candidateRole)) continue;
+
+            boolean inScope = isSysAdmin;
+            if (!inScope) {
+                if ("BRANCH".equals(actorOrgLevel)) {
+                    Set<String> actorBr = actor.getBranch() != null ? workflowAuthorizationService.expandBranchTokens(actor.getBranch()) : Set.of();
+                    Set<String> candBr = u.getBranch() != null ? workflowAuthorizationService.expandBranchTokens(u.getBranch()) : Set.of();
+                    Set<String> actorDist = workflowAuthorizationService.resolveUserDistrictTokens(actor);
+                    Set<String> candDist = workflowAuthorizationService.resolveUserDistrictTokens(u);
+                    boolean sameBranch = !actorBr.isEmpty() && actorBr.stream().anyMatch(candBr::contains);
+                    boolean sameDistrict = !actorDist.isEmpty() && actorDist.stream().anyMatch(candDist::contains);
+                    inScope = sameBranch || sameDistrict;
+                } else if ("DISTRICT".equals(actorOrgLevel)) {
+                    Set<String> actorDist = workflowAuthorizationService.resolveUserDistrictTokens(actor);
+                    Set<String> candDist = workflowAuthorizationService.resolveUserDistrictTokens(u);
+                    String candOrgLevel = RoleHierarchyService.orgLevelForRole(candidateRole);
+                    inScope = (!actorDist.isEmpty() && actorDist.stream().anyMatch(candDist::contains))
+                            || "HEAD_OFFICE".equals(candOrgLevel);
+                } else {
+                    // HEAD_OFFICE approver can delegate to other HO or District checkers
+                    inScope = !"BRANCH".equals(RoleHierarchyService.orgLevelForRole(candidateRole));
+                }
+            }
+            if (!inScope) continue;
+
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("id", u.getId());
+            row.put("userId", u.getUsername());
+            row.put("username", u.getUsername());
+            row.put("name", u.getFullName() != null && !u.getFullName().isBlank() ? u.getFullName() : u.getUsername());
+            row.put("fullName", u.getFullName());
+            row.put("role", candidateRole);
+            row.put("rawRole", u.getRole());
+            row.put("branch", u.getBranch());
+            row.put("district", u.getDistrict());
+            row.put("bankingType", u.getBankingType());
+            eligible.add(row);
+        }
+        eligible.sort(Comparator.comparing(m -> String.valueOf(m.getOrDefault("name", ""))));
+        return ResponseEntity.ok(eligible);
     }
 
     @PostMapping("/delegations")
-    public ResponseEntity<Delegation> createDelegation(@RequestBody Delegation delegation) {
+    public ResponseEntity<?> createDelegation(@RequestBody Delegation delegation) {
+        User actor = currentActor();
+        if (actor == null) {
+            return ResponseEntity.status(401).body(Map.of("success", false, "error", "Authenticated user session is required."));
+        }
+        String actorRole = RoleHierarchyService.canonicalRole(actor.getRole());
+        if (roleHierarchyService.isNeverApprovesRole(actorRole)) {
+            return ResponseEntity.badRequest().body(Map.of("success", false, "error", "Only approver-capable roles can delegate approval authority."));
+        }
+        // Always derive delegator from authenticated user unless SYSADMIN explicitly specifies another
+        String effectiveDelegator = ("SYSADMIN".equalsIgnoreCase(actorRole) && delegation.getDelegatorId() != null && !delegation.getDelegatorId().isBlank())
+                ? delegation.getDelegatorId().trim()
+                : actor.getUsername();
+        delegation.setDelegatorId(effectiveDelegator);
+
+        if (delegation.getDelegateId() == null || delegation.getDelegateId().isBlank()) {
+            return ResponseEntity.badRequest().body(Map.of("success", false, "error", "Delegate user selection is mandatory."));
+        }
+        if (delegation.getDelegateId().trim().equalsIgnoreCase(effectiveDelegator)) {
+            return ResponseEntity.badRequest().body(Map.of("success", false, "error", "Self-delegation is not allowed. Select an independent eligible officer."));
+        }
+        if (userRepository != null) {
+            User targetDelegate = userRepository.findByUsername(delegation.getDelegateId().trim())
+                    .or(() -> userRepository.findById(delegation.getDelegateId().trim()))
+                    .orElse(null);
+            if (targetDelegate == null || !targetDelegate.isActive()) {
+                return ResponseEntity.badRequest().body(Map.of("success", false, "error", "Selected delegate officer is not active or could not be found."));
+            }
+            if (workflowAuthorizationService.isSamePerson(effectiveDelegator, targetDelegate)) {
+                return ResponseEntity.badRequest().body(Map.of("success", false, "error", "Self-delegation is not allowed. Select an independent eligible officer."));
+            }
+            if (roleHierarchyService.isNeverApprovesRole(targetDelegate.getRole())) {
+                return ResponseEntity.badRequest().body(Map.of("success", false, "error", "Role '" + RoleHierarchyService.canonicalRole(targetDelegate.getRole()) + "' is not eligible to hold delegated approval authority."));
+            }
+            delegation.setDelegateId(targetDelegate.getUsername());
+        }
+        if (delegation.getStartDate() == null || delegation.getStartDate().isBlank()
+                || delegation.getEndDate() == null || delegation.getEndDate().isBlank()) {
+            return ResponseEntity.badRequest().body(Map.of("success", false, "error", "Delegation start date and end date are mandatory."));
+        }
+        try {
+            java.time.LocalDate start = java.time.LocalDate.parse(delegation.getStartDate().trim().substring(0, 10));
+            java.time.LocalDate end = java.time.LocalDate.parse(delegation.getEndDate().trim().substring(0, 10));
+            if (end.isBefore(start)) {
+                return ResponseEntity.badRequest().body(Map.of("success", false, "error", "Delegation end date must be on or after the start date."));
+            }
+        } catch (Exception ex) {
+            return ResponseEntity.badRequest().body(Map.of("success", false, "error", "Invalid delegation start or end date format (expected YYYY-MM-DD)."));
+        }
+        if (delegation.getReason() == null || delegation.getReason().isBlank()) {
+            return ResponseEntity.badRequest().body(Map.of("success", false, "error", "Delegation reason is mandatory."));
+        }
         if (delegation.getId() == null || delegation.getId().isBlank()) {
             delegation.setId("del-" + UUID.randomUUID().toString().substring(0, 8));
         }
@@ -626,10 +755,21 @@ public class WorkflowController {
 
     @PostMapping("/delegations/{id}/revoke")
     public ResponseEntity<Map<String, Object>> revokeDelegation(@PathVariable String id) {
-        delegationRepository.findById(id).ifPresent(d -> {
-            d.setStatus("Revoked");
-            delegationRepository.save(d);
-        });
+        User actor = currentActor();
+        Delegation existing = delegationRepository.findById(id).orElse(null);
+        if (existing == null) {
+            return ResponseEntity.badRequest().body(Map.of("success", false, "error", "Delegation record not found."));
+        }
+        if (actor != null) {
+            String actorRole = RoleHierarchyService.canonicalRole(actor.getRole());
+            boolean allowed = "SYSADMIN".equalsIgnoreCase(actorRole)
+                    || workflowAuthorizationService.isSamePerson(existing.getDelegatorId(), actor);
+            if (!allowed) {
+                return ResponseEntity.status(403).body(Map.of("success", false, "error", "Only the delegating officer or administrator can revoke this delegation."));
+            }
+        }
+        existing.setStatus("Revoked");
+        delegationRepository.save(existing);
         return ResponseEntity.ok(Map.of("success", true, "message", "Delegation revoked."));
     }
 }

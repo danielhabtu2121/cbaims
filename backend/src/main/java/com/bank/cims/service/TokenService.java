@@ -1,5 +1,6 @@
 package com.bank.cims.service;
 
+import com.bank.cims.model.UserSession;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -157,6 +158,10 @@ public class TokenService {
     }
 
     public TokenClaims validateAndExtract(String token) {
+        return validateAndExtract(token, true);
+    }
+
+    public TokenClaims validateAndExtract(String token, boolean touchSession) {
         if (token == null || token.isBlank()) return null;
         String cleanToken = token.trim();
         if (cleanToken.startsWith("Bearer ")) {
@@ -194,7 +199,11 @@ public class TokenService {
 
             // SEC-02 & SEC-03: Validate against persistent server-enforced session if session ID is present
             if (claims.sessionId != null && !claims.sessionId.isBlank()) {
-                if (sessionManagementService == null || sessionManagementService.validateAndTouchSession(claims.sessionId) == null) {
+                UserSession sess = (sessionManagementService == null) ? null
+                        : (touchSession
+                        ? sessionManagementService.validateAndTouchSession(claims.sessionId)
+                        : sessionManagementService.validateSessionWithoutTouch(claims.sessionId));
+                if (sess == null) {
                     log.warn("Session {} for user {} is revoked, expired, or deactivated.", claims.sessionId, claims.username);
                     return null;
                 }

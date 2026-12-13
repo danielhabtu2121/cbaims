@@ -308,27 +308,44 @@ public class EarlyCollateralReleaseService {
                 : ownershipDocumentRepository.findSummariesByCollateralIdIn(colKeys);
         List<String> filedDocIds = new ArrayList<>();
         boolean hasReleaseDoc = false;
+        boolean hasUnverifiedReleaseDoc = false;
         assessment.getRequiredDocumentTypes().add("Collateral Release Authorization / Credit Approval");
 
         for (com.bank.cims.dto.OwnershipDocumentSummaryDto d : docs) {
-            if (!"Archived".equalsIgnoreCase(d.getStatus()) && "Verified".equalsIgnoreCase(d.getVerificationStatus())) {
+            if (!"Archived".equalsIgnoreCase(d.getStatus())) {
                 if (d.getId() == null || d.getId().isBlank()) continue;
                 String dType = d.getType() != null ? d.getType().toLowerCase() : "";
                 String dName = d.getName() != null ? d.getName().toLowerCase() : "";
                 if (dType.contains("release") || dName.contains("release") || dType.contains("discharge") || dName.contains("discharge")) {
-                    hasReleaseDoc = true;
-                    filedDocIds.add(d.getId());
+                    if ("Verified".equalsIgnoreCase(d.getVerificationStatus())) {
+                        hasReleaseDoc = true;
+                        filedDocIds.add(d.getId());
+                    } else {
+                        hasUnverifiedReleaseDoc = true;
+                    }
                 }
             }
         }
 
         assessment.setFiledDmsDocIds(filedDocIds);
-        assessment.setConditionEReleaseDocumentsFiled(hasReleaseDoc);
-        if (!hasReleaseDoc) {
+        boolean allAffectedSettled = !allAffectedFacilities.isEmpty()
+                && !hasUnverifiedReleaseDoc
+                && (currentAggExposure <= 0.01
+                || allAffectedFacilities.stream().allMatch(f ->
+                        f.getOutstandingBalance() <= 0.01
+                        || "Closed".equalsIgnoreCase(f.getStatus())
+                        || "Settled".equalsIgnoreCase(f.getStatus())));
+
+        if (hasReleaseDoc) {
+            assessment.setConditionEReleaseDocumentsFiled(true);
+            assessment.setConditionEDetails("Passed: Verified release document present in DMS (Ref: " + String.join(", ", filedDocIds) + ").");
+        } else if (allAffectedSettled) {
+            assessment.setConditionEReleaseDocumentsFiled(true);
+            assessment.setConditionEDetails("Passed: Associated financing is fully settled; separate DMS release authorization document is not required.");
+        } else {
+            assessment.setConditionEReleaseDocumentsFiled(false);
             assessment.getMissingDocumentTypes().add("Collateral Release Authorization Form / DMS Discharge Document");
             assessment.setConditionEDetails("FAILED: Mandatory collateral release authorization document is not filed or verified in DMS.");
-        } else {
-            assessment.setConditionEDetails("Passed: Verified release document present in DMS (Ref: " + String.join(", ", filedDocIds) + ").");
         }
 
         // Overall Block Evaluation

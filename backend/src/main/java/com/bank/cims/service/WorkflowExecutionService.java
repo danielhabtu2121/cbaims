@@ -124,7 +124,7 @@ public class WorkflowExecutionService {
 
         ApprovalWorkflowStage stage1 = stages.get(0);
         String candidateRole = (explicitCandidateRole != null && !explicitCandidateRole.isBlank())
-                ? RoleHierarchyService.canonicalRole(explicitCandidateRole)
+                ? RoleHierarchyService.canonicalizeRoleList(explicitCandidateRole)
                 : stage1.getApproverRole();
         String orgLevel = stage1.getOrgLevel() != null && !stage1.getOrgLevel().isBlank()
                 ? stage1.getOrgLevel() : RoleHierarchyService.orgLevelForRole(candidateRole);
@@ -1299,12 +1299,58 @@ public class WorkflowExecutionService {
                                                        String originDistrict, String originSegment, String excludeMakerId) {
         ApproverResolution res = new ApproverResolution();
         if (userRepository == null) return res;
-        String canonicalTarget = RoleHierarchyService.canonicalRole(role);
+        List<String> targetRoles = RoleHierarchyService.parseRoles(role);
+        String canonicalTarget = targetRoles.isEmpty() ? RoleHierarchyService.canonicalRole(role) : String.join(",", targetRoles);
         List<User> activeUsers = userRepository.findAll().stream()
                 .filter(User::isActive)
-                .filter(u -> u.getRole() != null && RoleHierarchyService.canonicalRole(u.getRole()).equalsIgnoreCase(canonicalTarget))
+                .filter(u -> u.getRole() != null && targetRoles.contains(RoleHierarchyService.canonicalRole(u.getRole())))
                 .filter(u -> excludeMakerId == null || !workflowAuthService.isSamePerson(excludeMakerId, u))
                 .toList();
+
+        if (targetRoles.size() > 1) {
+            List<User> eligible = new ArrayList<>();
+            for (User u : activeUsers) {
+                String uLevel = RoleHierarchyService.orgLevelForRole(u.getRole());
+                if ("DISTRICT".equalsIgnoreCase(uLevel)) {
+                    if (originDistrict != null && !originDistrict.isBlank()) {
+                        Set<String> taskDistTokens = workflowAuthService.expandDistrictTokens(originDistrict);
+                        Set<String> userTokens = workflowAuthService.resolveUserDistrictTokens(u);
+                        if (!userTokens.isEmpty() && taskDistTokens.stream().anyMatch(userTokens::contains)) {
+                            eligible.add(u);
+                        }
+                    }
+                } else if ("BRANCH".equalsIgnoreCase(uLevel)) {
+                    if (originBranch == null || originBranch.isBlank() || isHeadOfficeLabel(originBranch)) {
+                        eligible.add(u);
+                    } else if (u.getBranch() != null && !u.getBranch().isBlank()) {
+                        Set<String> taskBrTokens = workflowAuthService.expandBranchTokens(originBranch);
+                        Set<String> userBrTokens = workflowAuthService.expandBranchTokens(u.getBranch());
+                        if (taskBrTokens.stream().anyMatch(userBrTokens::contains)) {
+                            eligible.add(u);
+                        }
+                    }
+                } else {
+                    if ("HODEPT".equalsIgnoreCase(RoleHierarchyService.canonicalRole(u.getRole()))
+                            && originSegment != null && !originSegment.isBlank()) {
+                        boolean segOk = (u.getSegment() != null && DashboardService.isSegmentMatch(u.getSegment(), originSegment))
+                                || (u.getSegmentIds() != null && u.getSegmentIds().toLowerCase(Locale.ROOT).contains(originSegment.toLowerCase(Locale.ROOT)));
+                        if (segOk || u.getSegment() == null || u.getSegment().isBlank()) {
+                            eligible.add(u);
+                        }
+                    } else {
+                        eligible.add(u);
+                    }
+                }
+            }
+            if (!eligible.isEmpty()) {
+                User chosen = eligible.get(0);
+                res.userId = chosen.getUsername();
+                res.displayName = chosen.getFullName() != null ? chosen.getFullName() : chosen.getUsername();
+            } else {
+                res.warning = "Assignment Warning: No active user in eligible roles (" + canonicalTarget + ") matches organizational scope.";
+            }
+            return res;
+        }
 
         if ("DISTRICT".equalsIgnoreCase(orgLevel)) {
             if (originDistrict == null || originDistrict.isBlank()) {
@@ -1534,11 +1580,11 @@ public class WorkflowExecutionService {
         int requestedOrder = task.getCurrentStageOrder() != null ? task.getCurrentStageOrder() : 1;
         int effectiveOrder = Math.max(1, Math.min(requestedOrder, stages.size()));
         ApprovalWorkflowStage stage = stages.get(effectiveOrder - 1);
-        String liveRole = RoleHierarchyService.canonicalRole(stage.getApproverRole());
+        String liveRole = RoleHierarchyService.canonicalizeRoleList(stage.getApproverRole());
         String liveOrgLevel = (stage.getOrgLevel() != null && !stage.getOrgLevel().isBlank())
                 ? stage.getOrgLevel() : RoleHierarchyService.orgLevelForRole(liveRole);
 
-        String existingRole = task.getCandidateRole() != null ? RoleHierarchyService.canonicalRole(task.getCandidateRole()) : "";
+        String existingRole = task.getCandidateRole() != null ? RoleHierarchyService.canonicalizeRoleList(task.getCandidateRole()) : "";
         boolean configChanged = !Objects.equals(cfg.getId(), task.getWorkflowConfigId())
                 || task.getCurrentStageOrder() == null || task.getCurrentStageOrder() != effectiveOrder
                 || task.getTotalStages() == null || task.getTotalStages() != stages.size()

@@ -1,6 +1,9 @@
 package com.bank.cims.config;
 
+import com.fasterxml.jackson.core.StreamReadConstraints;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.autoconfigure.jackson.Jackson2ObjectMapperBuilderCustomizer;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
@@ -9,6 +12,17 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 public class WebMvcConfig implements WebMvcConfigurer {
     @Autowired private AdminAuthorizationInterceptor adminAuthorizationInterceptor;
     @Autowired private SecurityAuthenticationInterceptor securityAuthenticationInterceptor;
+
+    @Bean
+    public Jackson2ObjectMapperBuilderCustomizer jacksonLargePayloadCustomizer() {
+        return builder -> builder.postConfigurer(mapper ->
+                mapper.getFactory().setStreamReadConstraints(
+                        StreamReadConstraints.builder()
+                                .maxStringLength(50_000_000)
+                                .build()
+                )
+        );
+    }
 
     @Override
     public void addInterceptors(InterceptorRegistry registry) {

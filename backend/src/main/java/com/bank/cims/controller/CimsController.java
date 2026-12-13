@@ -601,7 +601,7 @@ public class CimsController {
         String q = (search != null && !search.isBlank()) ? search.trim() : null;
         List<Collateral> candidates = collateralRepository.findPaged(
                 q, pScope.segment(), pScope.bankingType(), null,
-                pScope.applyBranchFilter(), pScope.branches(), false, true,
+                pScope.applyBranchFilter(), pScope.branches(), true, true,
                 PageRequest.of(0, 500)).getContent().stream()
                 .filter(c -> !"Released".equalsIgnoreCase(c.getStatus()))
                 .toList();
@@ -716,7 +716,9 @@ public class CimsController {
     @GetMapping("/customers/{customerId}/collateral")
     public ResponseEntity<List<Collateral>> getCollateralsForCustomer(@PathVariable String customerId) {
         cimsService.assertCustomerAccess(customerId);
-        return ResponseEntity.ok(collateralRepository.findByCustomerId(customerId));
+        return ResponseEntity.ok(collateralRepository.findByCustomerId(customerId).stream()
+                .filter(cimsService::isCollateralAccessible)
+                .toList());
     }
 
     @GetMapping("/facilities/{facilityId}/collateral")
@@ -961,11 +963,52 @@ public class CimsController {
     @PostMapping("/collateral/{id}/request-release")
     public ResponseEntity<Map<String, Object>> requestCollateralRelease(
             @PathVariable String id,
-            @RequestParam(defaultValue = "Facility settled") String reason,
+            @RequestParam(required = false) String reason,
+            @RequestBody(required = false) Map<String, Object> payload,
             @RequestParam(required = false) String userId) {
         userId = currentActorUsername();
         try {
-            return ResponseEntity.ok(cimsService.requestCollateralRelease(id, reason, userId));
+            String effectiveReason = reason;
+            if ((effectiveReason == null || effectiveReason.isBlank()) && payload != null && payload.get("reason") != null) {
+                effectiveReason = payload.get("reason").toString();
+            }
+            return ResponseEntity.ok(cimsService.requestCollateralRelease(id, effectiveReason, userId));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage()));
+        }
+    }
+
+    @DeleteMapping("/collateral/{id}/draft")
+    public ResponseEntity<Map<String, Object>> deleteCollateralDraft(@PathVariable String id) {
+        try {
+            return ResponseEntity.ok(cimsService.deleteCollateralDraft(id, currentActorUsername()));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage()));
+        }
+    }
+
+    @DeleteMapping("/collateral/{id}/rejected")
+    public ResponseEntity<Map<String, Object>> deleteRejectedCollateral(@PathVariable String id) {
+        try {
+            return ResponseEntity.ok(cimsService.deleteRejectedCollateral(id, currentActorUsername()));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage()));
+        }
+    }
+
+    @DeleteMapping("/policies/{id}/draft")
+    public ResponseEntity<Map<String, Object>> deletePolicyDraft(@PathVariable String id) {
+        try {
+            return ResponseEntity.ok(cimsService.deletePolicyDraft(id, currentActorUsername()));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage()));
+        }
+    }
+
+    @DeleteMapping("/policies/{id}/rejected")
+    public ResponseEntity<Map<String, Object>> deleteRejectedPolicy(@PathVariable String id) {
+        try {
+            return ResponseEntity.ok(cimsService.deleteRejectedPolicy(id, currentActorUsername()));
         } catch (IllegalArgumentException e) {
             return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage()));
         }

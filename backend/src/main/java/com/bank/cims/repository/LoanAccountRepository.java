@@ -24,7 +24,12 @@ public interface LoanAccountRepository extends JpaRepository<LoanAccount, String
     Optional<LoanAccount> findFirstByLoanReferenceIgnoreCase(String loanReference);
     Optional<LoanAccount> findFirstByLineCodeIgnoreCase(String lineCode);
 
-    @Query("SELECT l FROM LoanAccount l WHERE LOWER(l.loanReference) LIKE LOWER(CONCAT('%', :query, '%')) OR (l.accountNumber IS NOT NULL AND LOWER(l.accountNumber) LIKE LOWER(CONCAT('%', :query, '%')))")
+    @Query("SELECT l FROM LoanAccount l WHERE LOWER(l.id) = LOWER(:query) " +
+           "OR LOWER(l.loanReference) LIKE LOWER(CONCAT('%', :query, '%')) " +
+           "OR (l.lineCode IS NOT NULL AND LOWER(l.lineCode) LIKE LOWER(CONCAT('%', :query, '%'))) " +
+           "OR (l.accountNumber IS NOT NULL AND LOWER(l.accountNumber) LIKE LOWER(CONCAT('%', :query, '%'))) " +
+           "OR (l.customerId IS NOT NULL AND LOWER(l.customerId) LIKE LOWER(CONCAT('%', :query, '%'))) " +
+           "OR EXISTS (SELECT 1 FROM Customer cu WHERE (cu.id = l.customerId OR cu.cif = l.customerId) AND LOWER(cu.name) LIKE LOWER(CONCAT('%', :query, '%')))")
     List<LoanAccount> searchLoanAccounts(@Param("query") String query, Pageable pageable);
 
     @Query("SELECT l FROM LoanAccount l ORDER BY l.outstandingBalance DESC")
@@ -45,7 +50,8 @@ public interface LoanAccountRepository extends JpaRepository<LoanAccount, String
            "AND (:query IS NULL OR :query = '' OR LOWER(l.id) = LOWER(:query) OR LOWER(l.loanReference) LIKE LOWER(CONCAT('%', :query, '%')) " +
            "OR (l.lineCode IS NOT NULL AND LOWER(l.lineCode) LIKE LOWER(CONCAT('%', :query, '%'))) " +
            "OR (l.accountNumber IS NOT NULL AND LOWER(l.accountNumber) LIKE LOWER(CONCAT('%', :query, '%'))) " +
-           "OR (l.customerId IS NOT NULL AND LOWER(l.customerId) LIKE LOWER(CONCAT('%', :query, '%'))))")
+           "OR (l.customerId IS NOT NULL AND LOWER(l.customerId) LIKE LOWER(CONCAT('%', :query, '%'))) " +
+           "OR EXISTS (SELECT 1 FROM Customer cu WHERE (cu.id = l.customerId OR cu.cif = l.customerId) AND LOWER(cu.name) LIKE LOWER(CONCAT('%', :query, '%'))))")
     org.springframework.data.domain.Page<LoanAccount> findPaged(
             @Param("query") String query,
             @Param("segment") String segment,

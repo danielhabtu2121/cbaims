@@ -18,6 +18,7 @@ public class CbsEnrichmentRequestDto {
     private String gpsCoordinates;
     private String titleDeedNumber;
     private String propertyCertNumber;
+    private String lhcNumber;
     private String registrationNumber;
     private String tinNumber;
     private String zipCode;
@@ -142,6 +143,9 @@ public class CbsEnrichmentRequestDto {
 
     public String getExpectedCompletionDate() { return expectedCompletionDate; }
     public void setExpectedCompletionDate(String expectedCompletionDate) { this.expectedCompletionDate = expectedCompletionDate; }
+
+    public String getLhcNumber() { return lhcNumber; }
+    public void setLhcNumber(String lhcNumber) { this.lhcNumber = lhcNumber; }
 
     public String getVehiclePlateNumber() { return vehiclePlateNumber; }
     public void setVehiclePlateNumber(String vehiclePlateNumber) { this.vehiclePlateNumber = vehiclePlateNumber; }

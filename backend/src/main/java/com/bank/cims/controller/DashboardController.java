@@ -2,6 +2,8 @@ package com.bank.cims.controller;
 
 import com.bank.cims.dto.*;
 import com.bank.cims.model.DashboardSnapshot;
+import com.bank.cims.model.User;
+import com.bank.cims.service.AuthorizationScopeService;
 import com.bank.cims.service.DashboardService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
@@ -19,6 +21,9 @@ public class DashboardController {
 
     @Autowired
     private DashboardService dashboardService;
+
+    @Autowired(required = false)
+    private AuthorizationScopeService authorizationScopeService;
 
     @GetMapping("/summary")
     public ResponseEntity<DashboardSummaryDto> getSummary(
@@ -291,7 +296,10 @@ public class DashboardController {
             @RequestParam(required = false) String segment,
             @RequestParam(required = false) String district,
             @RequestParam(required = false) String branch) {
-        return ResponseEntity.ok(dashboardService.performEnterpriseGlobalSearch(q, userId, segment, district, branch));
+        User currentActor = authorizationScopeService != null ? authorizationScopeService.currentUser() : null;
+        String effectiveUserId = currentActor != null ? currentActor.getUsername() : userId;
+        String effectiveQuery = q != null ? q.trim() : "";
+        return ResponseEntity.ok(dashboardService.performEnterpriseGlobalSearch(effectiveQuery, effectiveUserId, segment, district, branch));
     }
 
     @GetMapping("/risk-concentration")

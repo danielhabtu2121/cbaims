@@ -50,6 +50,21 @@ public class CbsEnrichmentController {
     @Autowired
     private CbsUnresolvedLinkageRepository unresolvedLinkageRepository;
 
+    @Autowired(required = false)
+    private com.bank.cims.service.AuthorizationScopeService authorizationScopeService;
+
+    private boolean isCollateralInCurrentScope(Collateral c) {
+        if (c == null) return false;
+        if (authorizationScopeService == null || authorizationScopeService.currentUser() == null) return true;
+        com.bank.cims.service.AuthorizationScopeService.Scope scope = authorizationScopeService.currentScope();
+        if (scope.isBankWide() || !scope.isRestricted()) return true;
+        if (!scope.getAllowedBranches().isEmpty() && c.getBranch() != null && !c.getBranch().isBlank()
+                && !scope.branchAllowed(c.getBranch())) {
+            return false;
+        }
+        return scope.allowsCollateral(c, Set.of());
+    }
+
     private String getCurrentUser() {
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
         if (auth != null && auth.getName() != null && !auth.getName().isBlank()) {
@@ -84,8 +99,21 @@ public class CbsEnrichmentController {
         if (!hasExtraFilters) {
             String seg = (segment != null && !segment.isBlank() && !"ALL".equalsIgnoreCase(segment)) ? segment.trim() : null;
             String q = (search != null && !search.isBlank()) ? search.trim() : null;
+            boolean applyBranchFilter = false;
+            List<String> branchesFilter = List.of("__NONE__");
+            String btFilter = null;
+            if (authorizationScopeService != null && authorizationScopeService.currentUser() != null) {
+                com.bank.cims.service.AuthorizationScopeService.Scope scope = authorizationScopeService.currentScope();
+                if (scope.getBankingType() != null && !"ALL".equalsIgnoreCase(scope.getBankingType())) {
+                    btFilter = scope.getBankingType().trim().toUpperCase(Locale.ROOT);
+                }
+                if (!scope.isBankWide() && scope.isRestricted() && !scope.getAllowedBranches().isEmpty()) {
+                    applyBranchFilter = true;
+                    branchesFilter = scope.getAllowedBranches().stream().map(b -> b.trim().toUpperCase(Locale.ROOT)).distinct().toList();
+                }
+            }
             Page<Collateral> paged = collateralRepository.findPaged(
-                    q, seg, null, "CBS_IMPORTED", false, List.of("__NONE__"),
+                    q, seg, btFilter, "CBS_IMPORTED", applyBranchFilter, branchesFilter,
                     PageRequest.of(Math.max(page, 0), Math.min(Math.max(size, 1), 200)));
             Map<String, Object> response = new HashMap<>();
             response.put("content", paged.getContent());
@@ -98,8 +126,9 @@ public class CbsEnrichmentController {
 
         List<Collateral> allCbs = collateralRepository.findByOriginType("CBS_IMPORTED");
 
-        // Filter in memory for maximum search flexibility
+        // Filter in memory for maximum search flexibility + strict branch scope
         List<Collateral> filtered = allCbs.stream()
+                .filter(this::isCollateralInCurrentScope)
                 .filter(c -> search == null || search.isBlank() ||
                         (c.getCode() != null && c.getCode().toLowerCase().contains(search.toLowerCase())) ||
                         (c.getCbsCollateralRef() != null && c.getCbsCollateralRef().toLowerCase().contains(search.toLowerCase())) ||
@@ -159,8 +188,21 @@ public class CbsEnrichmentController {
             String orig = (originType != null && !originType.isBlank() && !"ALL".equalsIgnoreCase(originType)) ? originType.trim() : null;
             String seg = (segment != null && !segment.isBlank() && !"ALL".equalsIgnoreCase(segment)) ? segment.trim() : null;
             String q = (search != null && !search.isBlank()) ? search.trim() : null;
+            boolean applyBranchFilter = false;
+            List<String> branchesFilter = List.of("__NONE__");
+            String btFilter = null;
+            if (authorizationScopeService != null && authorizationScopeService.currentUser() != null) {
+                com.bank.cims.service.AuthorizationScopeService.Scope scope = authorizationScopeService.currentScope();
+                if (scope.getBankingType() != null && !"ALL".equalsIgnoreCase(scope.getBankingType())) {
+                    btFilter = scope.getBankingType().trim().toUpperCase(Locale.ROOT);
+                }
+                if (!scope.isBankWide() && scope.isRestricted() && !scope.getAllowedBranches().isEmpty()) {
+                    applyBranchFilter = true;
+                    branchesFilter = scope.getAllowedBranches().stream().map(b -> b.trim().toUpperCase(Locale.ROOT)).distinct().toList();
+                }
+            }
             Page<Collateral> paged = collateralRepository.findPaged(
-                    q, seg, null, orig, false, List.of("__NONE__"),
+                    q, seg, btFilter, orig, applyBranchFilter, branchesFilter,
                     PageRequest.of(Math.max(page, 0), Math.min(Math.max(size, 1), 200)));
             Map<String, Object> response = new HashMap<>();
             response.put("content", paged.getContent());
@@ -174,6 +216,7 @@ public class CbsEnrichmentController {
         List<Collateral> all = collateralRepository.findAll();
 
         List<Collateral> filtered = all.stream()
+                .filter(this::isCollateralInCurrentScope)
                 .filter(c -> originType == null || originType.isBlank() || originType.equalsIgnoreCase("ALL") ||
                         (c.getOriginType() != null && c.getOriginType().equalsIgnoreCase(originType)))
                 .filter(c -> search == null || search.isBlank() ||

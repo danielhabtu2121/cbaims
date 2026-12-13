@@ -770,16 +770,27 @@ export const CollateralEnrichmentModal: React.FC<CollateralEnrichmentModalProps>
               </div>
 
               <div className="space-y-1">
-                <label className="font-semibold text-slate-700">Under Construction Flag</label>
-                <div className="flex items-center gap-3 pt-2">
-                  <label className="flex items-center gap-2 cursor-pointer">
+                <label className="font-semibold text-slate-700 block">Is the collateral building currently under construction?</label>
+                <div className="flex items-center gap-4 pt-1.5">
+                  <label className="flex items-center gap-1.5 cursor-pointer font-medium text-slate-700">
                     <input
-                      type="checkbox"
-                      checked={isUnderConstruction}
-                      onChange={(e) => setIsUnderConstruction(e.target.checked)}
-                      className="rounded text-blue-600 focus:ring-blue-500"
+                      type="radio"
+                      name="enrichUnderConstruction"
+                      checked={!isUnderConstruction}
+                      onChange={() => setIsUnderConstruction(false)}
+                      className="text-[#00205B]"
                     />
-                    <span>Property is currently under construction</span>
+                    <span>No (Completed)</span>
+                  </label>
+                  <label className="flex items-center gap-1.5 cursor-pointer font-medium text-slate-700">
+                    <input
+                      type="radio"
+                      name="enrichUnderConstruction"
+                      checked={isUnderConstruction}
+                      onChange={() => setIsUnderConstruction(true)}
+                      className="text-[#00205B]"
+                    />
+                    <span>Yes (Under Construction)</span>
                   </label>
                 </div>
               </div>

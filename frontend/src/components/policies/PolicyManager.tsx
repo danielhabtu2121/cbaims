@@ -93,9 +93,12 @@ interface DocumentAttachmentZoneProps {
   maxFiles?: number;
 }
 
+const MAX_POLICY_FILE_BYTES = 15 * 1024 * 1024;
+const MAX_POLICY_TOTAL_BYTES = 30 * 1024 * 1024;
+
 const DocumentAttachmentZone: React.FC<DocumentAttachmentZoneProps> = ({
   title,
-  description = 'Attach supporting evidence, schedules, or approval memos (PDF, DOCX, JPG, PNG up to 25MB)',
+  description = 'Attach supporting evidence, schedules, or approval memos (PDF, DOCX, JPG, PNG up to 15MB per file)',
   defaultDocType,
   documents,
   onChange,
@@ -112,6 +115,10 @@ const DocumentAttachmentZone: React.FC<DocumentAttachmentZoneProps> = ({
 
     Array.from(fileList).forEach((file) => {
       if (newDocs.length >= maxFiles) return;
+      if (file.size > MAX_POLICY_FILE_BYTES) {
+        alert(`"${file.name}" (${(file.size / (1024 * 1024)).toFixed(1)} MB) exceeds the 15 MB per-file upload limit.`);
+        return;
+      }
       const reader = new FileReader();
       reader.onload = () => {
         newDocs.push({
@@ -955,10 +962,11 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
       };
 
       const docsPayload = (wizardDocuments || []).map((d) => ({
+        id: d.persistedDocId || undefined,
         type: d.type,
         name: d.name || d.fileName || d.type,
         fileName: d.fileName || '',
-        fileContent: d.fileContent || '',
+        fileSize: d.fileSizeNum || 0,
       }));
 
       const res = await cimsApi.preValidatePolicy(draftPol, docsPayload);
@@ -1276,6 +1284,15 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
 
   const validateAndReadSlotFile = (file: File, targetSlotIndex: number, addNewSlot = false) => {
     setPolicyDocUploadError('');
+    if (file.size > MAX_POLICY_FILE_BYTES) {
+      setPolicyDocUploadError(`"${file.name}" (${(file.size / (1024 * 1024)).toFixed(1)} MB) exceeds the 15 MB single-file upload limit.`);
+      return;
+    }
+    const currentTotal = wizardDocuments.reduce((sum, d, idx) => (!addNewSlot && idx === targetSlotIndex ? sum : sum + Number(d.fileSizeNum || 0)), 0);
+    if (currentTotal + file.size > MAX_POLICY_TOTAL_BYTES) {
+      setPolicyDocUploadError('Combined policy document size exceeds the 30 MB request limit. Please upload smaller files.');
+      return;
+    }
 
     const reader = new FileReader();
     reader.onload = () => {
@@ -1363,6 +1380,10 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
     }
 
     fileArr.forEach((file, index) => {
+      if (file.size > MAX_POLICY_FILE_BYTES) {
+        setPolicyDocUploadError(`"${file.name}" exceeds the 15 MB per-file upload limit and was skipped.`);
+        return;
+      }
       const reader = new FileReader();
       reader.onload = () => {
         setWizardDocuments((prev) => {
@@ -1461,21 +1482,6 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
       const exp = new Date(wizardPolicy.expiryDate);
       if (exp <= eff) {
         errors.push('Expiry Date must be strictly after Effective Date.');
-      }
-      const days = Math.ceil((exp.getTime() - eff.getTime()) / (1000 * 3600 * 24));
-      const covType = (wizardPolicy.coverageType || '').toLowerCase();
-      const isShortTermOrMerchandise =
-        covType.includes('cargo') || covType.includes('marine') || covType.includes('merchandise') ||
-        covType.includes('transit') || covType.includes('shipment') || covType.includes('goods') ||
-        wizardExposure?.facilityBreakdowns?.some((f: any) =>
-          (f.facilityType || '').toLowerCase().includes('short') ||
-          (f.facilityType || '').toLowerCase().includes('merchandise') ||
-          (f.facilityType || '').toLowerCase().includes('advance') ||
-          (f.facilityType || '').toLowerCase().includes('lc')
-        );
-
-      if (!isShortTermOrMerchandise && days < 365) {
-        errors.push('Term-loan and standard property policies require at least one year (365 days) validity. Short-term/merchandise policies must cover the facility tenor.');
       }
     }
     return errors;
@@ -1814,19 +1820,44 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
     {
       header: 'Actions',
       cell: (p) => (
-        <button
-          onClick={(e) => {
-            e.stopPropagation();
-            setSelectedPolicy(p);
-            loadPolicyHistory(p.id);
-            loadDetailCompliance(p);
-            setShowDetailModal(true);
-          }}
-          className="btn-secondary py-1 px-2.5 text-xs flex items-center gap-1"
-        >
-          <Eye className="w-3.5 h-3.5" />
-          Policy 360
-        </button>
+        <div className="flex items-center gap-1.5">
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              setSelectedPolicy(p);
+              loadPolicyHistory(p.id);
+              loadDetailCompliance(p);
+              setShowDetailModal(true);
+            }}
+            className="btn-secondary py-1 px-2.5 text-xs flex items-center gap-1"
+          >
+            <Eye className="w-3.5 h-3.5" />
+            Policy 360
+          </button>
+          {(p.status === 'Draft' || p.status === 'Rejected') && !isReadOnlyUser(currentUser) && (
+            <button
+              onClick={async (e) => {
+                e.stopPropagation();
+                const isDraft = p.status === 'Draft';
+                if (!window.confirm(`Delete ${isDraft ? 'draft' : 'rejected'} policy "${p.policyNumber}"? Audit history will remain preserved.`)) return;
+                try {
+                  if (isDraft) {
+                    await cimsApi.deletePolicyDraft(p.id);
+                  } else {
+                    await cimsApi.deleteRejectedPolicy(p.id);
+                  }
+                  if (onReload) await onReload();
+                } catch (err: any) {
+                  alert(err?.message || 'Unable to delete policy.');
+                }
+              }}
+              className="py-1 px-2 text-xs flex items-center gap-1 bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 rounded font-semibold"
+              title={`Delete ${p.status === 'Draft' ? 'draft' : 'rejected'} policy`}
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
       ),
     },
   ];
@@ -3173,7 +3204,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
 
                     <div>
                       <label className="block font-semibold text-[#101828] mb-1">
-                        Expiry Date (Min 1 Year) <span className="text-red-500">*</span>
+                        Expiry Date <span className="text-red-500">*</span>
                       </label>
                       <input
                         type="date"

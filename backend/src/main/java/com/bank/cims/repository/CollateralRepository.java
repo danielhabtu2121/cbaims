@@ -23,7 +23,15 @@ public interface CollateralRepository extends JpaRepository<Collateral, String> 
     Optional<Collateral> findByCode(String code);
     Optional<Collateral> findFirstByCodeIgnoreCase(String code);
 
-    @Query("SELECT c FROM Collateral c WHERE LOWER(c.code) LIKE LOWER(CONCAT('%', :query, '%')) OR (c.description IS NOT NULL AND LOWER(c.description) LIKE LOWER(CONCAT('%', :query, '%')))")
+    @Query("SELECT c FROM Collateral c WHERE LOWER(c.id) = LOWER(:query) " +
+           "OR LOWER(c.code) LIKE LOWER(CONCAT('%', :query, '%')) " +
+           "OR (c.description IS NOT NULL AND LOWER(c.description) LIKE LOWER(CONCAT('%', :query, '%'))) " +
+           "OR (c.titleDeedNumber IS NOT NULL AND LOWER(c.titleDeedNumber) LIKE LOWER(CONCAT('%', :query, '%'))) " +
+           "OR (c.lhcNumber IS NOT NULL AND LOWER(c.lhcNumber) LIKE LOWER(CONCAT('%', :query, '%'))) " +
+           "OR (c.vehiclePlateNumber IS NOT NULL AND LOWER(c.vehiclePlateNumber) LIKE LOWER(CONCAT('%', :query, '%'))) " +
+           "OR (c.vehicleChassisNumber IS NOT NULL AND LOWER(c.vehicleChassisNumber) LIKE LOWER(CONCAT('%', :query, '%'))) " +
+           "OR (c.customerId IS NOT NULL AND LOWER(c.customerId) LIKE LOWER(CONCAT('%', :query, '%'))) " +
+           "OR EXISTS (SELECT 1 FROM Customer cu WHERE (cu.id = c.customerId OR cu.cif = c.customerId) AND LOWER(cu.name) LIKE LOWER(CONCAT('%', :query, '%')))")
     List<Collateral> searchCollaterals(@Param("query") String query, Pageable pageable);
 
     @Query("SELECT c FROM Collateral c ORDER BY c.valuationAmount DESC")
@@ -75,6 +83,13 @@ public interface CollateralRepository extends JpaRepository<Collateral, String> 
     }
 
     @Query("SELECT c FROM Collateral c WHERE (:origin IS NULL OR :origin = '' OR UPPER(c.originType) = UPPER(:origin)) " +
+           "AND (:applyBranchFilter = false " +
+           "  OR (c.branch IS NOT NULL AND TRIM(c.branch) <> '' AND UPPER(TRIM(c.branch)) IN :branches) " +
+           "  OR ((c.branch IS NULL OR TRIM(c.branch) = '') AND ( " +
+           "    EXISTS (SELECT 1 FROM LoanCollateralLink lnk, LoanAccount l WHERE lnk.loanAccountId = l.id AND (lnk.status IS NULL OR UPPER(lnk.status) <> 'RELEASED') AND lnk.collateralId = c.id AND l.branch IS NOT NULL AND UPPER(TRIM(l.branch)) IN :branches) " +
+           "    OR (c.code IS NOT NULL AND EXISTS (SELECT 1 FROM LoanCollateralLink lnk, LoanAccount l WHERE lnk.loanAccountId = l.id AND (lnk.status IS NULL OR UPPER(lnk.status) <> 'RELEASED') AND lnk.collateralId = c.code AND l.branch IS NOT NULL AND UPPER(TRIM(l.branch)) IN :branches)) " +
+           "    OR (c.customerId IS NOT NULL AND EXISTS (SELECT 1 FROM LoanAccount l WHERE l.customerId = c.customerId AND l.branch IS NOT NULL AND UPPER(TRIM(l.branch)) IN :branches)) " +
+           "  ))) " +
            "AND ( " +
            "  EXISTS ( " +
            "    SELECT 1 FROM LoanCollateralLink lnk, LoanAccount l " +
@@ -98,18 +113,10 @@ public interface CollateralRepository extends JpaRepository<Collateral, String> 
            "    NOT EXISTS (SELECT 1 FROM LoanCollateralLink lnk2 WHERE lnk2.collateralId = c.id AND (lnk2.status IS NULL OR UPPER(lnk2.status) <> 'RELEASED')) " +
            "    AND (c.code IS NULL OR NOT EXISTS (SELECT 1 FROM LoanCollateralLink lnk3 WHERE lnk3.collateralId = c.code AND (lnk3.status IS NULL OR UPPER(lnk3.status) <> 'RELEASED'))) " +
            "    AND ( " +
-           "      (c.customerId IS NOT NULL AND EXISTS ( " +
-           "        SELECT 1 FROM LoanAccount l " +
-           "        WHERE l.customerId = c.customerId " +
-           "          AND (:segment IS NULL OR :segment = '' OR UPPER(l.segment) = UPPER(:segment)) " +
-           "          AND (:bankingType IS NULL OR :bankingType = '' OR UPPER(COALESCE(l.bankingType, 'CONVENTIONAL')) = UPPER(:bankingType)) " +
-           "          AND (:applyBranchFilter = false OR (l.branch IS NOT NULL AND UPPER(TRIM(l.branch)) IN :branches)) " +
-           "      )) " +
-           "      OR ( " +
-           "        (:segment IS NULL OR :segment = '' OR UPPER(c.owningSegment) = UPPER(:segment)) " +
-           "        AND (:bankingType IS NULL OR :bankingType = '' OR UPPER(COALESCE(c.bankingType, 'CONVENTIONAL')) = UPPER(:bankingType)) " +
-           "        AND (:applyBranchFilter = false OR (c.branch IS NOT NULL AND UPPER(TRIM(c.branch)) IN :branches)) " +
-           "      ) " +
+           "      (:segment IS NULL OR :segment = '' OR UPPER(c.owningSegment) = UPPER(:segment)) " +
+           "      AND (:bankingType IS NULL OR :bankingType = '' OR UPPER(COALESCE(c.bankingType, 'CONVENTIONAL')) = UPPER(:bankingType)) " +
+           "      AND (:applyBranchFilter = false OR (c.branch IS NOT NULL AND UPPER(TRIM(c.branch)) IN :branches) " +
+           "        OR ((c.branch IS NULL OR TRIM(c.branch) = '') AND c.customerId IS NOT NULL AND EXISTS (SELECT 1 FROM LoanAccount l WHERE l.customerId = c.customerId AND l.branch IS NOT NULL AND UPPER(TRIM(l.branch)) IN :branches))) " +
            "    ) " +
            "  ) " +
            ") " +
@@ -118,7 +125,12 @@ public interface CollateralRepository extends JpaRepository<Collateral, String> 
            "AND LOWER(TRIM(COALESCE(c.status, ''))) NOT IN ('draft', 'pending approval', 'pending exception approval', 'rejected', 'returned', 'cancelled'))) " +
            "AND (:query IS NULL OR :query = '' OR LOWER(c.id) = LOWER(:query) OR LOWER(c.code) LIKE LOWER(CONCAT('%', :query, '%')) " +
            "OR (c.description IS NOT NULL AND LOWER(c.description) LIKE LOWER(CONCAT('%', :query, '%'))) " +
-           "OR (c.customerId IS NOT NULL AND LOWER(c.customerId) LIKE LOWER(CONCAT('%', :query, '%'))))")
+           "OR (c.titleDeedNumber IS NOT NULL AND LOWER(c.titleDeedNumber) LIKE LOWER(CONCAT('%', :query, '%'))) " +
+           "OR (c.lhcNumber IS NOT NULL AND LOWER(c.lhcNumber) LIKE LOWER(CONCAT('%', :query, '%'))) " +
+           "OR (c.vehiclePlateNumber IS NOT NULL AND LOWER(c.vehiclePlateNumber) LIKE LOWER(CONCAT('%', :query, '%'))) " +
+           "OR (c.vehicleChassisNumber IS NOT NULL AND LOWER(c.vehicleChassisNumber) LIKE LOWER(CONCAT('%', :query, '%'))) " +
+           "OR (c.customerId IS NOT NULL AND LOWER(c.customerId) LIKE LOWER(CONCAT('%', :query, '%'))) " +
+           "OR EXISTS (SELECT 1 FROM Customer cu WHERE (cu.id = c.customerId OR cu.cif = c.customerId) AND LOWER(cu.name) LIKE LOWER(CONCAT('%', :query, '%'))))")
     org.springframework.data.domain.Page<Collateral> findPaged(
             @Param("query") String query,
             @Param("segment") String segment,

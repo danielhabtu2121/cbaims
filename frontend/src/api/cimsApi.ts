@@ -290,7 +290,7 @@ export const cimsApi = {
     return await res.json();
   },
 
-  async keepSessionAlive(): Promise<{ success: boolean; message?: string; expiresAt?: string; sessionTimeoutMinutes?: number }> {
+  async keepSessionAlive(): Promise<{ success: boolean; message?: string; expiresAt?: string; sessionTimeoutMinutes?: number; sessionTimeoutSeconds?: number }> {
     try {
       const res = await authenticatedFetch(`${API_BASE}/auth/session/refresh`, {
         method: 'POST',
@@ -305,7 +305,7 @@ export const cimsApi = {
     }
   },
 
-  async validateSession(): Promise<{ valid: boolean; active?: boolean; username?: string; user?: any }> {
+  async validateSession(): Promise<{ valid: boolean; active?: boolean; username?: string; sessionTimeoutSeconds?: number; expiresAt?: string; user?: any }> {
     if (!sessionValidationInFlight) {
       sessionValidationInFlight = (async () => {
         const res = await authenticatedFetch(`${API_BASE}/auth/session/validate`, {
@@ -330,6 +330,7 @@ export const cimsApi = {
     maxFailedAttempts: number;
     lockoutDurationMinutes: number;
     sessionTimeoutMinutes: number;
+    sessionTimeoutSeconds?: number;
   }> {
     try {
       const res = await authenticatedFetch(`${API_BASE}/auth/policy`);
@@ -342,7 +343,8 @@ export const cimsApi = {
       requireDigit: true,
       maxFailedAttempts: 5,
       lockoutDurationMinutes: 15,
-      sessionTimeoutMinutes: 15,
+      sessionTimeoutMinutes: 1,
+      sessionTimeoutSeconds: 60,
     };
   },
 
@@ -526,8 +528,34 @@ export const cimsApi = {
 
   async getDelegations(): Promise<Delegation[]> {
     try {
+      const res = await authenticatedFetch(`${API_BASE}/workflow/delegations`, { headers: authHeaders() });
+      if (res.ok) {
+        return await res.json();
+      }
       const state = await this.fetchFullState();
       return state.delegations || [];
+    } catch {
+      return [];
+    }
+  },
+
+  async getEligibleDelegates(): Promise<Array<{
+    id?: string;
+    userId: string;
+    username: string;
+    name: string;
+    fullName?: string;
+    role: string;
+    rawRole?: string;
+    branch?: string;
+    district?: string;
+    bankingType?: string;
+  }>> {
+    try {
+      const res = await authenticatedFetch(`${API_BASE}/workflow/delegations/eligible-users`, { headers: authHeaders() });
+      if (!res.ok) return [];
+      const data = await res.json();
+      return Array.isArray(data) ? data : [];
     } catch {
       return [];
     }
@@ -984,16 +1012,86 @@ export const cimsApi = {
     return data;
   },
 
-  async requestCollateralRelease(collateralId: string, reason = 'Facility settled', userId?: string): Promise<any> {
+  async requestCollateralRelease(collateralId: string, reason: string, userId?: string): Promise<any> {
+    if (!reason || !reason.trim()) {
+      throw new Error('Release reason is required.');
+    }
+    const cleanReason = reason.trim();
     const effectiveUserId = userId || getStoredSession()?.userId || getStoredSession()?.username || 'CRO_USER';
-    const res = await authenticatedFetch(`${API_BASE}/collateral/${encodeURIComponent(collateralId)}/request-release?reason=${encodeURIComponent(reason)}&userId=${encodeURIComponent(effectiveUserId)}`, {
+    const res = await authenticatedFetch(`${API_BASE}/collateral/${encodeURIComponent(collateralId)}/request-release?reason=${encodeURIComponent(cleanReason)}&userId=${encodeURIComponent(effectiveUserId)}`, {
       method: 'POST',
-      headers: authHeaders(),
+      headers: { ...authHeaders(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reason: cleanReason }),
     });
     invalidateStateCache();
     const data = await res.json();
     if (!res.ok || data?.success === false) {
       throw new Error(data?.message || data?.error || 'Unable to request collateral release.');
+    }
+    return data;
+  },
+
+  async deleteCollateralDraft(collateralId: string): Promise<any> {
+    const res = await authenticatedFetch(`${API_BASE}/collateral/${encodeURIComponent(collateralId)}/draft`, {
+      method: 'DELETE',
+      headers: authHeaders(),
+    });
+    invalidateStateCache();
+    const data = await res.json();
+    if (!res.ok || data?.success === false) {
+      throw new Error(data?.message || data?.error || 'Unable to delete collateral draft.');
+    }
+    return data;
+  },
+
+  async deleteRejectedCollateral(collateralId: string): Promise<any> {
+    const res = await authenticatedFetch(`${API_BASE}/collateral/${encodeURIComponent(collateralId)}/rejected`, {
+      method: 'DELETE',
+      headers: authHeaders(),
+    });
+    invalidateStateCache();
+    const data = await res.json();
+    if (!res.ok || data?.success === false) {
+      throw new Error(data?.message || data?.error || 'Unable to delete rejected collateral.');
+    }
+    return data;
+  },
+
+  async deletePolicyDraft(policyId: string): Promise<any> {
+    const res = await authenticatedFetch(`${API_BASE}/policies/${encodeURIComponent(policyId)}/draft`, {
+      method: 'DELETE',
+      headers: authHeaders(),
+    });
+    invalidateStateCache();
+    const data = await res.json();
+    if (!res.ok || data?.success === false) {
+      throw new Error(data?.message || data?.error || 'Unable to delete insurance policy draft.');
+    }
+    return data;
+  },
+
+  async deleteRejectedPolicy(policyId: string): Promise<any> {
+    const res = await authenticatedFetch(`${API_BASE}/policies/${encodeURIComponent(policyId)}/rejected`, {
+      method: 'DELETE',
+      headers: authHeaders(),
+    });
+    invalidateStateCache();
+    const data = await res.json();
+    if (!res.ok || data?.success === false) {
+      throw new Error(data?.message || data?.error || 'Unable to delete rejected insurance policy.');
+    }
+    return data;
+  },
+
+  async deleteLinkDraft(linkId: string): Promise<any> {
+    const res = await authenticatedFetch(`${API_BASE}/collateral-facility-links/${encodeURIComponent(linkId)}/draft`, {
+      method: 'DELETE',
+      headers: authHeaders(),
+    });
+    invalidateStateCache();
+    const data = await res.json();
+    if (!res.ok || data?.success === false) {
+      throw new Error(data?.message || data?.error || 'Unable to delete facility linking draft.');
     }
     return data;
   },
@@ -1130,8 +1228,12 @@ export const cimsApi = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(delegation),
     });
+    const payload = await res.json().catch(() => ({}));
+    if (!res.ok || payload?.success === false) {
+      throw new Error(payload?.error || payload?.message || 'Unable to create delegation.');
+    }
     invalidateStateCache();
-    return res.json();
+    return payload;
   },
 
   async revokeDelegation(id: string): Promise<any> {
