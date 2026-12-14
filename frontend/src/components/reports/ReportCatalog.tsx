@@ -380,19 +380,58 @@ export const ReportCatalog: React.FC<ReportCatalogProps> = ({
           { header: 'Branch', key: 'Branch' },
         ];
 
+        const activePolicyCoverageByCol = new Map<string, number>();
+        const todayIso = new Date().toISOString().slice(0, 10);
+        policies.forEach((p) => {
+          const st = String(p.status || '').trim().toLowerCase();
+          if (st !== 'active' && st !== 'approved' && st !== 'expiring soon') return;
+          if (p.expiryDate && p.expiryDate.slice(0, 10) < todayIso) return;
+          const allocs = Array.isArray((p as any).collateralAllocations) ? (p as any).collateralAllocations : [];
+          if (allocs.length > 0) {
+            allocs.forEach((a: any) => {
+              const cid = String(a.collateralId || '').trim().toLowerCase();
+              if (!cid) return;
+              const amt = Number(a.allocatedInsuredAmount ?? 0);
+              activePolicyCoverageByCol.set(cid, (activePolicyCoverageByCol.get(cid) || 0) + amt);
+            });
+          } else if (p.collateralId) {
+            const cid = String(p.collateralId).trim().toLowerCase();
+            activePolicyCoverageByCol.set(cid, (activePolicyCoverageByCol.get(cid) || 0) + Number(p.insuredAmount || 0));
+          }
+        });
+
+        const resolveEffectiveIns = (c: Collateral) => {
+          const byId = activePolicyCoverageByCol.get(String(c.id || '').trim().toLowerCase()) || 0;
+          const byCode = c.code ? (activePolicyCoverageByCol.get(String(c.code).trim().toLowerCase()) || 0) : 0;
+          return Math.max(Number(c.insuredAmount || 0), byId, byCode);
+        };
+
+        const resolveRequiredIns = (c: Collateral) => {
+          const insVal = Number((c as any).insurableValue || 0);
+          if (insVal > 0) return insVal;
+          const val = Number(c.valuationAmount || 0);
+          const land = Number((c as any).landValue || 0);
+          return land > 0 && val > land ? val - land : val;
+        };
+
         const allRows = collaterals
           .filter((c) => {
-            const val = c.valuationAmount || 0;
-            const ins = c.insuredAmount || 0;
-            const status = (c.insuranceStatus || '').toLowerCase();
-            return ins < val || status.includes('under') || status.includes('uninsured');
+            const cStat = String(c.status || '').trim().toLowerCase();
+            if (['draft', 'rejected', 'released', 'cancelled'].includes(cStat)) return false;
+            const insStat = String(c.insuranceStatus || '').trim().toLowerCase();
+            if (insStat === 'not required') return false;
+            const req = resolveRequiredIns(c);
+            const ins = resolveEffectiveIns(c);
+            if (req <= 0) return false;
+            if (ins + 0.01 >= req) return false;
+            return true;
           })
           .map((c) => {
-            const val = c.valuationAmount || 0;
-            const ins = c.insuredAmount || 0;
+            const val = resolveRequiredIns(c);
+            const ins = resolveEffectiveIns(c);
             const shortfall = Math.max(0, val - ins);
-            const pct = val > 0 ? (ins / val) * 100 : 0;
-            const defType = ins === 0 ? 'Zero Insurance (Uninsured)' : 'Coverage Shortfall (Underinsured)';
+            const pct = val > 0 ? Math.min(100, (ins / val) * 100) : 0;
+            const defType = ins <= 0 ? 'Zero Insurance (Uninsured)' : 'Coverage Shortfall (Underinsured)';
             return {
               'Collateral Code': c.code,
               Description: c.description,

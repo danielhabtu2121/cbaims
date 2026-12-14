@@ -407,25 +407,29 @@ public class InsuranceRequirementService {
             return;
         }
 
-        // Validity tenor check:
-        // Short-term merchandise/shipment facility check
+        // Validity tenor check: allow short-term / revolving / working capital / unlinked / facility-maturity-matching policies
+        List<LoanCollateralLink> activeLinks = collateral != null ? loanCollateralLinkRepository.findByCollateralId(collateral.getId()) : Collections.emptyList();
         boolean shortTermFacility = isShortTermMerchandiseFacility(collateral);
-        if (shortTermFacility) {
-            LocalDate requiredLoanExpiry = findEarliestLoanExpiry(collateral);
-            if (requiredLoanExpiry != null && exp.isBefore(requiredLoanExpiry)) {
+        LocalDate earliestLoanExpiry = collateral != null ? findEarliestLoanExpiry(collateral) : null;
+        if (activeLinks.isEmpty()) {
+            // Standalone collateral policy without active linked loan requires only positive validity > today
+        } else if (shortTermFacility) {
+            if (earliestLoanExpiry != null && exp.isBefore(earliestLoanExpiry)) {
                 dto.setPolicyValidityStatus("INSUFFICIENT_TERM");
                 dto.getValidationErrors().add(String.format(
-                        "Policy expiry date (%s) must cover the linked short-term facility tenor through %s.",
-                        exp, requiredLoanExpiry));
+                        "Policy expiry date (%s) must cover the linked facility tenor through %s.",
+                        exp, earliestLoanExpiry));
                 return;
             }
+        } else if (earliestLoanExpiry != null && !exp.isBefore(earliestLoanExpiry)) {
+            // Covers remaining loan maturity
         } else {
             long days = ChronoUnit.DAYS.between(eff, exp);
-            long minDays = configurationService.getMinimumPolicyValidityDays() > 0 ? configurationService.getMinimumPolicyValidityDays() : 365;
-            if (days < minDays) {
+            long minDays = configurationService.getMinimumPolicyValidityDays();
+            if (minDays > 0 && days < minDays) {
                 dto.setPolicyValidityStatus("INSUFFICIENT_TERM");
                 dto.getValidationErrors().add(String.format(
-                        "Policy validity period (%d days) is less than the required minimum of %d days (1 year).",
+                        "Policy validity period (%d days) is less than the configured minimum of %d days for the linked term facility.",
                         days, minDays));
                 return;
             }
@@ -552,8 +556,14 @@ public class InsuranceRequirementService {
                         .or(() -> loanAccountRepository.findFirstByLoanReferenceIgnoreCase(facId));
                 if (l.isPresent()) {
                     String ft = l.get().getFacilityType();
-                    if (ft != null && (ft.toLowerCase().contains("short") || ft.toLowerCase().contains("merchandise") || ft.toLowerCase().contains("shipment"))) {
-                        return true;
+                    if (ft != null) {
+                        String fl = ft.toLowerCase(Locale.ROOT);
+                        if (fl.contains("short") || fl.contains("merchandise") || fl.contains("shipment")
+                                || fl.contains("overdraft") || fl.contains("revolving") || fl.contains("working")
+                                || fl.contains("trade") || fl.contains("letter of credit") || fl.contains("import")
+                                || fl.contains("export") || fl.contains("bridge") || fl.contains("seasonal")) {
+                            return true;
+                        }
                     }
                 }
             }

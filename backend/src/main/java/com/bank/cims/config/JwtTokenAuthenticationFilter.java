@@ -28,7 +28,8 @@ public class JwtTokenAuthenticationFilter extends OncePerRequestFilter {
             throws ServletException, IOException {
         String authHeader = request.getHeader("Authorization");
         if (authHeader != null && !authHeader.isBlank()) {
-            TokenService.TokenClaims claims = tokenService.validateAndExtract(authHeader);
+            boolean touchSession = !"/api/auth/session/validate".equals(request.getRequestURI());
+            TokenService.TokenClaims claims = tokenService.validateAndExtract(authHeader, touchSession);
             if (claims != null) {
                 String userId = claims.userId != null && !claims.userId.isBlank() ? claims.userId : claims.username;
                 User user = userRepository.findById(userId)

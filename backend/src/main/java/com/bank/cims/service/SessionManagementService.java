@@ -24,23 +24,49 @@ public class SessionManagementService {
     @Autowired private CimsService cimsService;
     @Autowired private ConfigurationService configurationService;
 
-    private static final long TOUCH_DEBOUNCE_MS = 30_000L;
+    private static final long TOUCH_DEBOUNCE_MS = 5_000L;
     private final java.util.concurrent.ConcurrentHashMap<String, Long> lastTouchEpochMs = new java.util.concurrent.ConcurrentHashMap<>();
 
     @Transactional
     public UserSession createSession(User user, String clientIp, String userAgent, int timeoutMinutes) {
+        int configuredSeconds = configurationService != null ? configurationService.getSessionTimeoutSeconds() : (timeoutMinutes * 60);
+        return createSession(user, clientIp, userAgent, timeoutMinutes, configuredSeconds);
+    }
+
+    @Transactional
+    public UserSession createSession(User user, String clientIp, String userAgent, int timeoutMinutes, int timeoutSeconds) {
         String sessionId = "cims-sess-" + UUID.randomUUID().toString().replace("-", "");
-        UserSession session = new UserSession(sessionId, user.getId(), user.getUsername(), user.getRole(), clientIp, userAgent, timeoutMinutes);
+        int effectiveSeconds = Math.max(15, timeoutSeconds);
+        UserSession session = new UserSession(sessionId, user.getId(), user.getUsername(), user.getRole(), clientIp, userAgent, timeoutMinutes, effectiveSeconds);
         UserSession saved = userSessionRepository.save(session);
 
         cimsService.logAudit(user.getId(), user.getRole(), "SESSION_CREATED", "UserSession", saved.getId(),
                 "SessionStatus", "None", "Active",
-                "Established server-enforced session with idle timeout of " + timeoutMinutes + " minutes (" + clientIp + ")");
+                "Established server-enforced session with idle timeout of " + effectiveSeconds + " seconds (" + clientIp + ")");
         return saved;
+    }
+
+    private int resolveEffectiveIdleSeconds(UserSession session) {
+        if (session.getIdleTimeoutSeconds() != null && session.getIdleTimeoutSeconds() > 0) {
+            return session.getIdleTimeoutSeconds();
+        }
+        if (session.getIdleTimeoutMinutes() != null && session.getIdleTimeoutMinutes() > 0) {
+            return session.getIdleTimeoutMinutes() * 60;
+        }
+        return 60;
     }
 
     @Transactional
     public UserSession validateAndTouchSession(String sessionId) {
+        return validateSessionInternal(sessionId, true);
+    }
+
+    @Transactional
+    public UserSession validateSessionWithoutTouch(String sessionId) {
+        return validateSessionInternal(sessionId, false);
+    }
+
+    private UserSession validateSessionInternal(String sessionId, boolean touch) {
         if (sessionId == null || sessionId.isBlank()) return null;
         Optional<UserSession> opt = userSessionRepository.findById(sessionId);
         if (opt.isEmpty()) return null;
@@ -51,6 +77,7 @@ public class SessionManagementService {
         }
 
         LocalDateTime now = LocalDateTime.now();
+        int idleSeconds = resolveEffectiveIdleSeconds(session);
         // Check server-enforced idle timeout
         if (now.isAfter(session.getExpiresAt())) {
             session.setRevoked(true);
@@ -59,7 +86,7 @@ public class SessionManagementService {
             userSessionRepository.save(session);
             cimsService.logAudit(session.getUserId(), session.getRole(), "SESSION_TIMEOUT", "UserSession", session.getId(),
                     "SessionStatus", "Active", "Expired",
-                    "Session expired due to user inactivity (" + session.getIdleTimeoutMinutes() + " minute idle limit exceeded)");
+                    "Session expired due to user inactivity (" + idleSeconds + " second idle limit exceeded)");
             return null;
         }
 
@@ -86,16 +113,21 @@ public class SessionManagementService {
             return null;
         }
 
+        if (!touch) {
+            return session;
+        }
+
         // Slide the active session idle window (debounced to avoid DB row-lock contention on concurrent requests)
         long nowMs = System.currentTimeMillis();
         Long lastTouch = lastTouchEpochMs.get(sessionId);
         if (lastTouch != null && (nowMs - lastTouch) < TOUCH_DEBOUNCE_MS
-                && session.getExpiresAt() != null && session.getExpiresAt().isAfter(now.plusMinutes(1))) {
+                && session.getExpiresAt() != null
+                && session.getExpiresAt().isAfter(now.plusSeconds(Math.max(5, idleSeconds - 10)))) {
             return session;
         }
         lastTouchEpochMs.put(sessionId, nowMs);
         session.setLastActivityAt(now);
-        session.setExpiresAt(now.plusMinutes(session.getIdleTimeoutMinutes()));
+        session.setExpiresAt(now.plusSeconds(idleSeconds));
         return userSessionRepository.save(session);
     }
 
@@ -110,13 +142,17 @@ public class SessionManagementService {
         }
 
         int timeoutMinutes = configurationService.getInt("session_timeout_minutes", session.getIdleTimeoutMinutes());
+        int timeoutSeconds = configurationService.getSessionTimeoutSeconds();
+        LocalDateTime now = LocalDateTime.now();
         session.setIdleTimeoutMinutes(timeoutMinutes);
-        session.setLastActivityAt(LocalDateTime.now());
-        session.setExpiresAt(LocalDateTime.now().plusMinutes(timeoutMinutes));
+        session.setIdleTimeoutSeconds(timeoutSeconds);
+        session.setLastActivityAt(now);
+        session.setExpiresAt(now.plusSeconds(timeoutSeconds));
         UserSession saved = userSessionRepository.save(session);
+        lastTouchEpochMs.put(sessionId, System.currentTimeMillis());
 
         cimsService.logAudit(actor != null ? actor : session.getUserId(), session.getRole(), "SESSION_RENEWED", "UserSession", saved.getId(),
-                "SessionStatus", "Warning", "Active", "User selected Stay Logged In: active session refreshed for " + timeoutMinutes + " minutes");
+                "SessionStatus", "Warning", "Active", "Active session refreshed for " + timeoutSeconds + " seconds");
         return saved;
     }
 

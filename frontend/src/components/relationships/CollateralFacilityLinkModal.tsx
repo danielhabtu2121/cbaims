@@ -173,9 +173,12 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
   const isPreselectedCollateral = Boolean(preselectedCollateralId);
   const isPreselectedFacility = Boolean(preselectedFacilityId || preselectedLoanAccountId);
 
-  // Load masters on open
+  const initializedSessionKeyRef = useRef<string>('');
+
+  // Load masters on open (guarded so re-renders never wipe in-progress selections)
   useEffect(() => {
     if (!isOpen) {
+      initializedSessionKeyRef.current = '';
       setSelectedLoanAccountId('');
       setSelectedCollateralId('');
       setSelectedCustomerId('');
@@ -189,6 +192,12 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
       setPreviewAttachedDoc(null);
       return;
     }
+
+    const sessionKey = `${mode}:${existingLink?.id || ''}:${preselectedCollateralId || ''}:${preselectedFacilityId || preselectedLoanAccountId || ''}`;
+    if (initializedSessionKeyRef.current === sessionKey) {
+      return;
+    }
+    initializedSessionKeyRef.current = sessionKey;
 
     let mounted = true;
     setLoadingInitial(true);
@@ -584,8 +593,7 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
     isOpen,
     selectedCollateralId,
     facilityScope,
-    allocationMode,
-    targetCustomerId,
+    facilityScope === 'specific_borrower' ? targetCustomerId : '',
     eligibleReloadCounter,
     isPreselectedFacility,
     currentUser?.userId,
@@ -629,6 +637,9 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
   // Third-party legal ownership and borrower identity resolution (Relationship-Specific)
   const isThirdParty = useMemo(() => {
     if (validationResult?.thirdParty !== undefined) return validationResult.thirdParty;
+    if (selectedCollateral && String(selectedCollateral.ownerType || '').toLowerCase().includes('third')) {
+      return true;
+    }
     if (selectedCollateral && selectedFacility) {
       const colCust = (selectedCollateral.customerId || '').trim().toLowerCase();
       const facCust = (selectedFacility.customerId || '').trim().toLowerCase();
@@ -1387,7 +1398,15 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
         </div>
 
         {/* Content Body */}
-        <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-6 space-y-5">
+        <form
+          onSubmit={handleSubmit}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && (e.target as HTMLElement)?.tagName === 'INPUT') {
+              e.preventDefault();
+            }
+          }}
+          className="flex-1 overflow-y-auto p-6 space-y-5"
+        >
           {errorMsg && (
             <div className="p-3 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 rounded-xl text-red-700 dark:text-red-300 text-xs flex items-center gap-2">
               <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
@@ -2150,7 +2169,7 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
                       )}
 
                       {/* Candidate Facilities Table (Section 35) */}
-                      {loadingEligible ? (
+                      {loadingEligible && candidateFacilities.length === 0 ? (
                         <div className="p-6 text-center text-xs text-slate-500">
                           <div className="w-5 h-5 border-2 border-blue-600 border-t-transparent rounded-full animate-spin mx-auto mb-2" />
                           Querying Core Banking credit facilities and evaluating candidate eligibility...
@@ -3016,14 +3035,14 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
                         </div>
                       )}
 
-                      {((validationResult && !validationResult.canProceed) || showExceptionForm || submitWithException) && (
+                      {(isThirdParty || (validationResult && !validationResult.canProceed) || showExceptionForm || submitWithException) && (
                         <div className="p-4 rounded-xl border border-amber-300 bg-amber-50/70 space-y-3">
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <div className="text-xs font-bold text-amber-900 flex items-center gap-1.5">
                               <AlertTriangle className="w-4 h-4 text-amber-600" />
                               {validationResult && !validationResult.canProceed
                                 ? (validationResult.blockingMessages?.join(' ') || validationResult.summaryMessage || 'Required document missing — attach document or submit with an Exception.')
-                                : 'Exception Request Configuration'}
+                                : 'Third-Party Pledge & Supporting Documents (DMS)'}
                             </div>
                             <button
                               type="button"

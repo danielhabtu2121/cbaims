@@ -267,6 +267,9 @@ public class Collateral {
     @Column(name = "property_cert_number")
     private String propertyCertNumber;
 
+    @Column(name = "lhc_number")
+    private String lhcNumber;
+
     @Column(name = "vehicle_plate_number")
     private String vehiclePlateNumber;
 
@@ -710,6 +713,9 @@ public class Collateral {
 
     public String getFirstDegreeInsurer() { return firstDegreeInsurer; }
     public void setFirstDegreeInsurer(String firstDegreeInsurer) { this.firstDegreeInsurer = firstDegreeInsurer; }
+
+    public String getLhcNumber() { return lhcNumber; }
+    public void setLhcNumber(String lhcNumber) { this.lhcNumber = lhcNumber; }
 
     public String getFirstDegreePolicyExpiry() { return firstDegreePolicyExpiry; }
     public void setFirstDegreePolicyExpiry(String firstDegreePolicyExpiry) { this.firstDegreePolicyExpiry = firstDegreePolicyExpiry; }

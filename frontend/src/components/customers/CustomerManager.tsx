@@ -492,7 +492,7 @@ export const CustomerManager: React.FC<CustomerManagerProps> = ({
                                     onNavigate('facilities', { facilityId: f.id, id: f.id });
                                   }
                                 }}
-                                className="btn-ghost py-0.5 px-2 text-[11px] text-blue-700 hover:text-blue-900 border border-blue-200 hover:border-blue-300 rounded inline-flex items-center gap-1"
+                                className="py-1 px-2.5 text-[11px] font-semibold bg-blue-50 text-[#00205B] hover:bg-blue-100 border border-blue-200 hover:border-blue-300 rounded inline-flex items-center gap-1 transition-colors"
                               >
                                 View Facility <ArrowUpRight className="w-3 h-3" />
                               </button>
@@ -570,8 +570,34 @@ export const CustomerManager: React.FC<CustomerManagerProps> = ({
                                     )}
                                   </div>
                                 </td>
-                                <td className="p-2.5 max-w-[220px]">
+                                <td className="p-2.5 max-w-[260px]">
                                   <div className="truncate font-medium text-slate-800" title={c.description}>{c.description}</div>
+                                  {/* Asset-specific identification details (Plate, Chassis, Engine, Serial, LHC, Title Deed, Location, Tag) */}
+                                  {(() => {
+                                    const colAny = c as any;
+                                    const specs: string[] = [];
+                                    if (colAny.vehiclePlateNumber) specs.push(`Plate: ${colAny.vehiclePlateNumber}`);
+                                    if (colAny.vehicleChassisNumber || c.chassisNumber) specs.push(`Chassis: ${colAny.vehicleChassisNumber || c.chassisNumber}`);
+                                    if (colAny.vehicleEngineNumber || c.engineNumber) specs.push(`Engine: ${colAny.vehicleEngineNumber || c.engineNumber}`);
+                                    if (c.machinerySerialNo) specs.push(`Serial: ${c.machinerySerialNo}`);
+                                    if (colAny.lhcNumber) specs.push(`LHC: ${colAny.lhcNumber}`);
+                                    if (c.titleDeedNumber) specs.push(`Title Deed: ${c.titleDeedNumber}`);
+                                    if (c.registrationNumber && !specs.some((s) => s.includes(c.registrationNumber!))) {
+                                      specs.push(`Reg: ${c.registrationNumber}`);
+                                    }
+                                    if (colAny.livestockTagNumber) specs.push(`Tag: ${colAny.livestockTagNumber}`);
+                                    if (c.location) specs.push(`Loc: ${c.location}`);
+                                    if (specs.length === 0) return null;
+                                    return (
+                                      <div className="mt-1 flex flex-wrap gap-1 text-[10px] text-slate-600 font-mono">
+                                        {specs.map((sp, i) => (
+                                          <span key={i} className="inline-block bg-slate-100 border border-slate-200 px-1.5 py-0.5 rounded">
+                                            {sp}
+                                          </span>
+                                        ))}
+                                      </div>
+                                    );
+                                  })()}
                                   {/* Secured Facilities list for shared / linked assets */}
                                   {(() => {
                                     const linkedFacs = currentLinks.filter(l => l.collateralId === c.id || (c.code && l.collateralCode === c.code));
@@ -622,7 +648,7 @@ export const CustomerManager: React.FC<CustomerManagerProps> = ({
                                         onNavigate('collateral', { collateralId: c.id, id: c.id });
                                       }
                                     }}
-                                    className="btn-ghost py-0.5 px-2 text-[11px] text-blue-700 hover:text-blue-900 border border-blue-200 hover:border-blue-300 rounded inline-flex items-center gap-1"
+                                    className="py-1 px-2.5 text-[11px] font-semibold bg-blue-50 text-[#00205B] hover:bg-blue-100 border border-blue-200 hover:border-blue-300 rounded inline-flex items-center gap-1 transition-colors"
                                   >
                                     View Collateral <ArrowUpRight className="w-3 h-3" />
                                   </button>
@@ -694,7 +720,7 @@ export const CustomerManager: React.FC<CustomerManagerProps> = ({
                                         onNavigate('collateral', { collateralId: lnk.collateralId, id: lnk.collateralId });
                                       }
                                     }}
-                                    className="btn-ghost py-0.5 px-1.5 text-[10px] text-blue-700 hover:text-blue-900 border border-blue-200 rounded inline-flex items-center gap-0.5"
+                                    className="py-1 px-2 text-[10px] font-semibold bg-blue-50 text-[#00205B] hover:bg-blue-100 border border-blue-200 rounded inline-flex items-center gap-0.5 transition-colors"
                                   >
                                     Asset <ArrowUpRight className="w-2.5 h-2.5" />
                                   </button>

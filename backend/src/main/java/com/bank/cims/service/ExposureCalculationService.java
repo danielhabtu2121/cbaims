@@ -243,6 +243,7 @@ public class ExposureCalculationService {
                     ? "Not Required"
                     : "Underinsured";
             collateral.setInsuranceStatus(colInsStatus);
+            collateral.setInsuredAmount(currentInsured);
             collateral.setCurrentAllocation(totalAllocated);
             collateral.setUtilizationPercentage(netValue > 0 ? (totalAllocated / netValue) * 100.0 : 0);
             collateralRepository.save(collateral);

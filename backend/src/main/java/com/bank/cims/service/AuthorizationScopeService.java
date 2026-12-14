@@ -92,11 +92,22 @@ public class AuthorizationScopeService {
                 if (isBlank(value)) continue;
                 String v = norm(value);
                 if (allowedBranches.contains(v)) return true;
+                String vShort = normBranchShort(value);
                 for (String allowed : allowedBranches) {
-                    if (v.equals(allowed) || v.contains(allowed) || allowed.contains(v)) return true;
+                    if (v.equals(allowed) || (!vShort.isEmpty() && vShort.equals(normBranchShort(allowed)))) {
+                        return true;
+                    }
                 }
             }
             return false;
+        }
+
+        private static String normBranchShort(String value) {
+            if (value == null) return "";
+            return value.trim().toLowerCase(Locale.ROOT)
+                    .replaceAll("\\s+", " ")
+                    .replaceAll("\\s+branch$", "")
+                    .trim();
         }
 
         public boolean districtAllowed(String value) {
@@ -281,6 +292,8 @@ public class AuthorizationScopeService {
         boolean branchScoped = !headOffice && !resolvedBranches.isEmpty() && !DISTRICT_SCOPED_ROLES.contains(role);
         if (branchScoped) {
             for (Branch b : resolvedBranches) addBranch(scope, b);
+        } else if (!headOffice && !isBlank(user.getBranch()) && !DISTRICT_SCOPED_ROLES.contains(role)) {
+            scope.allowedBranches.add(norm(user.getBranch()));
         }
 
         // Only Head Office segment users (non-branch, non-district) are locked by segment.

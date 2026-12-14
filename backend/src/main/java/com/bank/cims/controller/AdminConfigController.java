@@ -646,14 +646,20 @@ public class AdminConfigController {
             if (s.getApproverRole() == null || s.getApproverRole().isBlank()) {
                 throw new IllegalArgumentException("Every active workflow stage requires an approver role.");
             }
-            String canonicalStageRole = RoleHierarchyService.canonicalRole(s.getApproverRole());
-            if ("SYSADMIN".equalsIgnoreCase(canonicalStageRole) || "AUDITOR".equalsIgnoreCase(canonicalStageRole)
-                    || "RDONLY".equalsIgnoreCase(canonicalStageRole) || "RO".equalsIgnoreCase(canonicalStageRole)) {
-                throw new IllegalArgumentException("Role '" + canonicalStageRole + "' cannot be configured as a transactional approval stage checker.");
+            List<String> parsedRoles = RoleHierarchyService.parseRoles(s.getApproverRole());
+            if (parsedRoles.isEmpty()) {
+                throw new IllegalArgumentException("Every active workflow stage requires at least one valid approver role.");
             }
+            for (String roleItem : parsedRoles) {
+                if ("SYSADMIN".equalsIgnoreCase(roleItem) || "AUDITOR".equalsIgnoreCase(roleItem)
+                        || "RDONLY".equalsIgnoreCase(roleItem) || "RO".equalsIgnoreCase(roleItem)) {
+                    throw new IllegalArgumentException("Role '" + roleItem + "' cannot be configured as a transactional approval stage checker.");
+                }
+            }
+            String canonicalStageRole = String.join(",", parsedRoles);
             String orgLevel = (s.getOrgLevel() != null && !s.getOrgLevel().isBlank())
                     ? s.getOrgLevel().trim().toUpperCase(Locale.ROOT)
-                    : RoleHierarchyService.orgLevelForRole(canonicalStageRole);
+                    : RoleHierarchyService.orgLevelForRole(parsedRoles.get(0));
             String stageName = (s.getStageName() != null && !s.getStageName().isBlank())
                     ? s.getStageName().trim() : ("Stage " + order + " (" + canonicalStageRole + ")");
             if (s.getId() == null || s.getId().isBlank()) {

@@ -66,27 +66,51 @@ export const FacilityManager: React.FC<FacilityManagerProps> = ({
   const [facLoading, setFacLoading] = useState<boolean>(false);
 
   useEffect(() => {
+    setFacPage(1);
+  }, [selectedSegment]);
+
+  useEffect(() => {
     let active = true;
+    const trimmedSearch = facSearch.trim();
     const timer = setTimeout(async () => {
       setFacLoading(true);
       try {
         const segParam = selectedSegment && selectedSegment !== 'ALL' ? selectedSegment : '';
-        const res = await cimsApi.getPagedFacilities(facPage - 1, facPageSize, facSearch, segParam);
+        const res = await cimsApi.getPagedFacilities(facPage - 1, facPageSize, trimmedSearch, segParam);
         if (active && res && Array.isArray(res.content)) {
           setPagedFacilities(res.content);
           setTotalFacilities(res.totalElements ?? res.content.length);
         }
       } catch (e) {
         if (active) {
-          setPagedFacilities(facilities);
-          setTotalFacilities(facilities.length);
+          const q = trimmedSearch.toLowerCase();
+          const filtered = facilities.filter((f) => {
+            if (selectedSegment && selectedSegment !== 'ALL' && f.segment?.toLowerCase() !== selectedSegment.toLowerCase()) {
+              return false;
+            }
+            if (!q) return true;
+            const cust = customers.find((c) => c.id === f.customerId || c.cif === f.customerId);
+            return [
+              f.lineCode,
+              f.loanReference,
+              f.customerId,
+              (f as any).customerName,
+              cust?.name,
+              cust?.cif,
+              f.facilityType,
+              f.branch,
+              f.segment,
+            ].some((v) => String(v || '').toLowerCase().includes(q));
+          });
+          setPagedFacilities(filtered);
+          setTotalFacilities(filtered.length);
         }
       } finally {
         if (active) setFacLoading(false);
       }
-    }, facSearch ? 250 : 0);
+    }, trimmedSearch ? 250 : 0);
     return () => { active = false; clearTimeout(timer); };
-  }, [facPage, facPageSize, facSearch, selectedSegment, facilities]);
+  }, [facPage, facPageSize, facSearch, selectedSegment, facilities, customers]);
 
   const loadSecuringCollaterals = async (facId: string) => {
     setLoadingSecuring(true);
@@ -325,7 +349,7 @@ export const FacilityManager: React.FC<FacilityManagerProps> = ({
         data={pagedFacilities}
         columns={facilityColumns}
         keyExtractor={(f) => f.id}
-        searchPlaceholder="Search by Loan Ref, Line Code, or CIF across all facilities..."
+        searchPlaceholder="Search by Loan Ref, Line Code, CIF, or Customer Name..."
         serverSide={{
           totalItems: totalFacilities,
           currentPage: facPage,

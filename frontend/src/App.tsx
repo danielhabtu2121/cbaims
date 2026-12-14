@@ -134,6 +134,7 @@ function AppContent() {
     const hash = window.location.hash.replace(/^#\/?/, '').toLowerCase();
     return (path === 'exceptions' || path === 'exception' || hash === 'exceptions' || hash === 'exception') ? 'exceptions' : undefined;
   });
+  const [approvalsNavSeq, setApprovalsNavSeq] = useState(0);
 
   const handleNavigate = (page: string, params?: Record<string, any>) => {
     let targetPage: NavPageId = page as NavPageId;
@@ -251,6 +252,9 @@ function AppContent() {
         return;
       }
       applyAuthoritativeUser(validated);
+      if (typeof session.sessionTimeoutSeconds === 'number' && session.sessionTimeoutSeconds > 0) {
+        setSessionTimeoutSeconds(session.sessionTimeoutSeconds);
+      }
       setSessionVerified(true);
 
       const [
@@ -398,15 +402,22 @@ function AppContent() {
     }
   }, [currentUser?.userId, activePage]);
 
-  // Session Inactivity Timeout Tracking (Default 15 minutes or from backend policy)
-  const [sessionTimeoutMinutes, setSessionTimeoutMinutes] = useState(15);
-  const [sessionWarningSeconds, setSessionWarningSeconds] = useState(120);
+  // Session Inactivity Timeout Tracking (Default 60 seconds / 1 minute per security policy)
+  const [sessionTimeoutSeconds, setSessionTimeoutSeconds] = useState(60);
+  const [sessionWarningSeconds, setSessionWarningSeconds] = useState(15);
+  const showSessionTimeoutRef = useRef<boolean>(false);
   const lastActivityRef = useRef<number>(Date.now());
   const lastSessionRefreshRef = useRef<number>(0);
 
   useEffect(() => {
+    showSessionTimeoutRef.current = showSessionTimeout;
+  }, [showSessionTimeout]);
+
+  useEffect(() => {
     cimsApi.getPasswordPolicy().then((p) => {
-      if (p?.sessionTimeoutMinutes) setSessionTimeoutMinutes(p.sessionTimeoutMinutes);
+      if (typeof p?.sessionTimeoutSeconds === 'number' && p.sessionTimeoutSeconds > 0) {
+        setSessionTimeoutSeconds(p.sessionTimeoutSeconds);
+      }
     }).catch(() => { });
   }, []);
 
@@ -437,37 +448,43 @@ function AppContent() {
     lastSessionRefreshRef.current = Date.now();
 
     const updateActivity = () => {
+      if (showSessionTimeoutRef.current) return;
       const now = Date.now();
       lastActivityRef.current = now;
-      // Slide the server-side session at most once a minute; the backend is
-      // still authoritative and rejects expired/revoked tokens independently.
-      if (now - lastSessionRefreshRef.current >= 60_000) {
+      // Refresh server-side session window at most every 15s during active user interaction
+      if (now - lastSessionRefreshRef.current >= 15_000) {
         lastSessionRefreshRef.current = now;
-        void cimsApi.keepSessionAlive().catch(() => { });
+        void cimsApi.keepSessionAlive().then((res) => {
+          if (res && res.success === false) {
+            setShowSessionTimeout(false);
+            cimsApi.setCurrentUser(null);
+            expireSession('Your session expired after 1 minute of inactivity. Please sign in again.');
+          }
+        }).catch(() => { });
       }
     };
 
-    const events = ['mousemove', 'mousedown', 'pointerdown', 'pointermove', 'keydown', 'scroll', 'wheel', 'touchstart', 'focus', 'visibilitychange'];
+    const events = ['mousemove', 'mousedown', 'pointerdown', 'keydown', 'scroll', 'wheel', 'touchstart', 'click'];
     events.forEach((evt) => window.addEventListener(evt, updateActivity, { passive: true }));
 
     const interval = setInterval(() => {
-      const idleMinutes = (Date.now() - lastActivityRef.current) / (60 * 1000);
-      const warningThreshold = Math.max(1, sessionTimeoutMinutes - 2);
-      if (idleMinutes >= sessionTimeoutMinutes) {
+      const idleSeconds = (Date.now() - lastActivityRef.current) / 1000;
+      const warningThresholdSeconds = Math.max(10, sessionTimeoutSeconds - 15);
+      if (idleSeconds >= sessionTimeoutSeconds) {
         setShowSessionTimeout(false);
         void cimsApi.logout().catch(() => { });
-        expireSession('Your session expired due to inactivity. Please sign in again.');
-      } else if (idleMinutes >= warningThreshold) {
-        setSessionWarningSeconds(Math.max(1, Math.ceil((sessionTimeoutMinutes - idleMinutes) * 60)));
+        expireSession('Your session expired after 1 minute of inactivity. Please sign in again.');
+      } else if (idleSeconds >= warningThresholdSeconds && !showSessionTimeoutRef.current) {
+        setSessionWarningSeconds(Math.max(1, Math.ceil(sessionTimeoutSeconds - idleSeconds)));
         setShowSessionTimeout(true);
       }
-    }, 10_000);
+    }, 1000);
 
     return () => {
       events.forEach((evt) => window.removeEventListener(evt, updateActivity));
       clearInterval(interval);
     };
-  }, [currentUser, sessionTimeoutMinutes, expireSession]);
+  }, [currentUser, sessionTimeoutSeconds, expireSession]);
 
   const handleStayLoggedIn = async () => {
     try {
@@ -475,8 +492,9 @@ function AppContent() {
       if (res && res.success) {
         lastActivityRef.current = Date.now();
         lastSessionRefreshRef.current = Date.now();
-        if (res.sessionTimeoutMinutes) setSessionTimeoutMinutes(res.sessionTimeoutMinutes);
-        if (res.expiresAt) setSessionWarningSeconds(Math.max(1, Math.ceil((new Date(res.expiresAt).getTime() - Date.now()) / 1000)));
+        if (res.sessionTimeoutSeconds && res.sessionTimeoutSeconds > 0) {
+          setSessionTimeoutSeconds(res.sessionTimeoutSeconds);
+        }
         setShowSessionTimeout(false);
       } else {
         await handleLogout();
@@ -513,7 +531,9 @@ function AppContent() {
         setTargetExceptionId(null);
         lastActivityRef.current = Date.now();
         lastSessionRefreshRef.current = Date.now();
-        if (authRes.sessionTimeoutMinutes) setSessionTimeoutMinutes(authRes.sessionTimeoutMinutes);
+        if (typeof (authRes as any).sessionTimeoutSeconds === 'number' && (authRes as any).sessionTimeoutSeconds > 0) {
+          setSessionTimeoutSeconds((authRes as any).sessionTimeoutSeconds);
+        }
         return { success: true };
       } else if (authRes && !authRes.success) {
         return { success: false, message: authRes.message || 'Invalid username/email or password.' };
@@ -1118,9 +1138,15 @@ function AppContent() {
         unreadNotificationCount={unreadNotifs}
         pendingApprovalCount={pendingApprovals}
         onOpenNotifications={() => setShowNotifications(true)}
-        onOpenApprovals={() => setActivePage('approvals')}
+        onOpenApprovals={() => {
+          setApprovalsNavSeq((n) => n + 1);
+          handleNavigate('approvals', { tab: 'assigned' });
+        }}
         onChangePassword={() => setShowChangePassword(true)}
-        onDelegateAuthority={() => setActivePage('approvals')}
+        onDelegateAuthority={() => {
+          setApprovalsNavSeq((n) => n + 1);
+          handleNavigate('approvals', { tab: 'delegations' });
+        }}
         onLogout={handleLogout}
         customers={customers}
         facilities={facilities}
@@ -1319,6 +1345,7 @@ function AppContent() {
                 branches={branches}
                 insurers={insurers}
                 initialTab={targetApprovalsTab}
+                navigationTrigger={approvalsNavSeq}
                 onApproveTask={handleApproveTask}
                 onRejectTask={handleRejectTask}
                 onReturnTask={handleReturnTask}

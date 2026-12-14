@@ -2447,7 +2447,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                             {orderedStages.map((st, idx) => (
                               <React.Fragment key={st.id || idx}>
                                 <span className="px-2 py-0.5 rounded bg-slate-100 border border-slate-300 text-[10px] font-bold text-[#00205B]">
-                                  {idx + 1}. {st.approverRole} <span className="text-slate-500 font-normal">({st.orgLevel})</span>
+                                  {idx + 1}. {String(st.approverRole || '').split(',').map((r: string) => r.trim()).filter(Boolean).join(' / ')} <span className="text-slate-500 font-normal">({st.orgLevel})</span>
                                 </span>
                                 {idx < orderedStages.length - 1 && <span className="text-slate-400">→</span>}
                               </React.Fragment>
@@ -3981,7 +3981,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
               <div className="flex justify-between items-center">
                 <div>
                   <h4 className="font-bold text-[#00205B]">Ordered Checker Approval Stages ({currentStages.length})</h4>
-                  <p className="text-[10px] text-[#5B6472]">Items progress strictly in stage order. District roles strictly route within the branch's District Office.</p>
+                  <p className="text-[10px] text-[#5B6472]">Stages advance in order. Assign one or multiple eligible roles per stage — any selected role can authorize that stage.</p>
                 </div>
                 <button
                   type="button"
@@ -3996,86 +3996,138 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
               </div>
 
               <div className="space-y-2">
-                {currentStages.map((stage, idx) => (
-                  <div key={idx} className="grid grid-cols-12 gap-2 items-center bg-white p-2 rounded border border-[#E2E8F0]">
-                    <div className="col-span-1 font-mono font-bold text-[#00205B] text-center">#{idx + 1}</div>
-                    <div className="col-span-4">
-                      <input
-                        type="text"
-                        value={stage.stageName}
-                        onChange={(e) => {
-                          const next = [...currentStages];
-                          next[idx] = { ...stage, stageName: e.target.value };
-                          updateStages(next);
-                        }}
-                        placeholder="Stage Name"
-                        className="input-field w-full text-xs"
-                      />
+                {currentStages.map((stage, idx) => {
+                  const selectedRoles = String(stage.approverRole || '')
+                    .split(',')
+                    .map((r: string) => r.trim())
+                    .filter(Boolean);
+                  const toggleStageRole = (roleCode: string) => {
+                    const exists = selectedRoles.includes(roleCode);
+                    let nextRoles: string[];
+                    if (exists) {
+                      if (selectedRoles.length <= 1) return; // Require at least one role per stage
+                      nextRoles = selectedRoles.filter((r: string) => r !== roleCode);
+                    } else {
+                      nextRoles = [...selectedRoles, roleCode];
+                    }
+                    const next = [...currentStages];
+                    next[idx] = {
+                      ...stage,
+                      approverRole: nextRoles.join(','),
+                      orgLevel: inferOrgLevelFromRole(nextRoles[0]),
+                    };
+                    updateStages(next);
+                  };
+                  return (
+                  <div key={idx} className="bg-white p-2.5 rounded border border-[#E2E8F0] space-y-2">
+                    <div className="grid grid-cols-12 gap-2 items-center">
+                      <div className="col-span-1 font-mono font-bold text-[#00205B] text-center">#{idx + 1}</div>
+                      <div className="col-span-5">
+                        <input
+                          type="text"
+                          value={stage.stageName}
+                          onChange={(e) => {
+                            const next = [...currentStages];
+                            next[idx] = { ...stage, stageName: e.target.value };
+                            updateStages(next);
+                          }}
+                          placeholder="Stage Name"
+                          className="input-field w-full text-xs"
+                        />
+                      </div>
+                      <div className="col-span-3">
+                        <select
+                          value={selectedRoles[0] || 'RM'}
+                          onChange={(e) => {
+                            const primary = e.target.value;
+                            const extras = selectedRoles.filter((r: string) => r !== primary && r !== selectedRoles[0]);
+                            const nextRoles = [primary, ...extras];
+                            const next = [...currentStages];
+                            next[idx] = {
+                              ...stage,
+                              approverRole: nextRoles.join(','),
+                              orgLevel: inferOrgLevelFromRole(primary),
+                            };
+                            updateStages(next);
+                          }}
+                          className="input-field w-full text-xs font-bold text-[#00205B]"
+                          title="Primary role for this stage"
+                        >
+                          {checkerRoles.map((r) => (
+                            <option key={r} value={r}>{r}</option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="col-span-2">
+                        <select
+                          value={stage.orgLevel}
+                          onChange={(e) => {
+                            const next = [...currentStages];
+                            next[idx] = { ...stage, orgLevel: e.target.value };
+                            updateStages(next);
+                          }}
+                          className="input-field w-full text-[11px]"
+                        >
+                          <option value="BRANCH">BRANCH</option>
+                          <option value="DISTRICT">DISTRICT</option>
+                          <option value="HEAD_OFFICE">HEAD_OFFICE</option>
+                        </select>
+                      </div>
+                      <div className="col-span-1 flex items-center justify-end gap-1">
+                        <button
+                          type="button"
+                          disabled={idx === 0}
+                          onClick={() => {
+                            const next = [...currentStages];
+                            [next[idx - 1], next[idx]] = [next[idx], next[idx - 1]];
+                            updateStages(next);
+                          }}
+                          className="px-1.5 py-0.5 rounded border border-slate-200 hover:bg-slate-100 disabled:opacity-30"
+                          title="Move Up"
+                        >↑</button>
+                        <button
+                          type="button"
+                          disabled={idx === currentStages.length - 1}
+                          onClick={() => {
+                            const next = [...currentStages];
+                            [next[idx + 1], next[idx]] = [next[idx], next[idx + 1]];
+                            updateStages(next);
+                          }}
+                          className="px-1.5 py-0.5 rounded border border-slate-200 hover:bg-slate-100 disabled:opacity-30"
+                          title="Move Down"
+                        >↓</button>
+                        <button
+                          type="button"
+                          disabled={currentStages.length <= 1}
+                          onClick={() => updateStages(currentStages.filter((_, i) => i !== idx))}
+                          className="px-1.5 py-0.5 rounded border border-rose-200 text-rose-700 hover:bg-rose-50 disabled:opacity-30"
+                          title="Remove Stage"
+                        >✕</button>
+                      </div>
                     </div>
-                    <div className="col-span-3">
-                      <select
-                        value={stage.approverRole}
-                        onChange={(e) => {
-                          const nextRole = e.target.value;
-                          const next = [...currentStages];
-                          next[idx] = { ...stage, approverRole: nextRole, orgLevel: inferOrgLevelFromRole(nextRole) };
-                          updateStages(next);
-                        }}
-                        className="input-field w-full text-xs font-bold text-[#00205B]"
-                      >
-                        {checkerRoles.map((r) => (
-                          <option key={r} value={r}>{r}</option>
-                        ))}
-                      </select>
-                    </div>
-                    <div className="col-span-2">
-                      <select
-                        value={stage.orgLevel}
-                        onChange={(e) => {
-                          const next = [...currentStages];
-                          next[idx] = { ...stage, orgLevel: e.target.value };
-                          updateStages(next);
-                        }}
-                        className="input-field w-full text-[11px]"
-                      >
-                        <option value="BRANCH">BRANCH</option>
-                        <option value="DISTRICT">DISTRICT</option>
-                        <option value="HEAD_OFFICE">HEAD_OFFICE</option>
-                      </select>
-                    </div>
-                    <div className="col-span-2 flex items-center justify-end gap-1">
-                      <button
-                        type="button"
-                        disabled={idx === 0}
-                        onClick={() => {
-                          const next = [...currentStages];
-                          [next[idx - 1], next[idx]] = [next[idx], next[idx - 1]];
-                          updateStages(next);
-                        }}
-                        className="px-1.5 py-0.5 rounded border border-slate-200 hover:bg-slate-100 disabled:opacity-30"
-                        title="Move Up"
-                      >↑</button>
-                      <button
-                        type="button"
-                        disabled={idx === currentStages.length - 1}
-                        onClick={() => {
-                          const next = [...currentStages];
-                          [next[idx + 1], next[idx]] = [next[idx], next[idx + 1]];
-                          updateStages(next);
-                        }}
-                        className="px-1.5 py-0.5 rounded border border-slate-200 hover:bg-slate-100 disabled:opacity-30"
-                        title="Move Down"
-                      >↓</button>
-                      <button
-                        type="button"
-                        disabled={currentStages.length <= 1}
-                        onClick={() => updateStages(currentStages.filter((_, i) => i !== idx))}
-                        className="px-1.5 py-0.5 rounded border border-rose-200 text-rose-700 hover:bg-rose-50 disabled:opacity-30"
-                        title="Remove Stage"
-                      >✕</button>
+                    <div className="pl-6 flex flex-wrap items-center gap-1.5">
+                      <span className="text-[10px] font-semibold text-slate-500 mr-1">Eligible Roles at Stage #{idx + 1}:</span>
+                      {checkerRoles.map((r) => {
+                        const checked = selectedRoles.includes(r);
+                        return (
+                          <button
+                            key={r}
+                            type="button"
+                            onClick={() => toggleStageRole(r)}
+                            className={`px-2 py-0.5 rounded text-[10px] font-semibold border transition ${
+                              checked
+                                ? 'bg-[#00205B] text-white border-[#00205B]'
+                                : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                            }`}
+                          >
+                            {checked ? '✓ ' : '+ '}{r}
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
 

@@ -5,6 +5,7 @@ import com.bank.cims.repository.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
+import java.time.LocalDate;
 import java.util.*;
 
 @Service
@@ -14,6 +15,7 @@ public class WorkflowAuthorizationService {
     @Autowired private WorkflowTaskRepository workflowTaskRepository;
     @Autowired private RoleHierarchyService roleHierarchyService;
     @Autowired private ApprovalHistoryRepository approvalHistoryRepository;
+    @Autowired(required = false) private DelegationRepository delegationRepository;
     @Autowired(required = false) private AuthorizationScopeService authorizationScopeService;
     @Autowired(required = false) private BranchRepository branchRepository;
     @Autowired(required = false) private OrganizationalUnitRepository organizationalUnitRepository;
@@ -94,27 +96,59 @@ public class WorkflowAuthorizationService {
                     + " is not authorized to perform transactional approvals.");
         }
 
-        // Strict stage candidate role match (canonicalized)
-        if (task.getCandidateRole() != null && !roleHierarchyService.isAuthorizedToActOn(user.getRole(), task.getCandidateRole())) {
-            throw new IllegalStateException("User role " + RoleHierarchyService.canonicalRole(user.getRole())
-                    + " is not authorized for workflow stage role " + task.getCandidateRole() + ".");
-        }
-
-        // Enforce Branch / District / Head Office organizational scope (+ IFB/CONVENTIONAL bankingType)
-        assertOrganizationalScope(user, task);
-        if (authorizationScopeService != null && task.getEntityId() != null) {
-            AuthorizationScopeService.Scope authScope = authorizationScopeService.resolve(user);
-            if (!isTaskBankingTypeAllowed(task, authScope)) {
-                throw new IllegalStateException("Organizational Scope Violation: Workflow task " + taskId
-                        + " belongs to a different banking classification (" + authScope.getBankingType() + " mismatch).");
+        // Strict stage candidate role match (supports multi-role stages AND active delegation authority)
+        User actingAuthority = user;
+        boolean directRoleMatch = task.getCandidateRole() == null
+                || roleHierarchyService.isAuthorizedToActOn(user.getRole(), task.getCandidateRole());
+        boolean directScopeOk = true;
+        if (directRoleMatch) {
+            try {
+                assertOrganizationalScope(user, task);
+                if (authorizationScopeService != null && task.getEntityId() != null) {
+                    AuthorizationScopeService.Scope authScope = authorizationScopeService.resolve(user);
+                    if (!isTaskBankingTypeAllowed(task, authScope)) {
+                        directScopeOk = false;
+                    }
+                }
+            } catch (IllegalStateException ex) {
+                directScopeOk = false;
             }
         }
 
-        // Module approval permission check (supports consolidated canonical role and legacy role codes)
-        String canonicalRole = RoleHierarchyService.canonicalRole(user.getRole());
+        if (!directRoleMatch || !directScopeOk) {
+            User delegator = resolveEffectiveDelegatorForTask(user, task);
+            if (delegator != null) {
+                actingAuthority = delegator;
+            } else if (!directRoleMatch) {
+                throw new IllegalStateException("User role " + RoleHierarchyService.canonicalRole(user.getRole())
+                        + " is not authorized for workflow stage role " + task.getCandidateRole() + ".");
+            } else {
+                // Re-throw the exact scope/bankingType violation message for the user
+                assertOrganizationalScope(user, task);
+                if (authorizationScopeService != null && task.getEntityId() != null) {
+                    AuthorizationScopeService.Scope authScope = authorizationScopeService.resolve(user);
+                    if (!isTaskBankingTypeAllowed(task, authScope)) {
+                        throw new IllegalStateException("Organizational Scope Violation: Workflow task " + taskId
+                                + " belongs to a different banking classification (" + authScope.getBankingType() + " mismatch).");
+                    }
+                }
+            }
+        } else {
+            assertOrganizationalScope(user, task);
+            if (authorizationScopeService != null && task.getEntityId() != null) {
+                AuthorizationScopeService.Scope authScope = authorizationScopeService.resolve(user);
+                if (!isTaskBankingTypeAllowed(task, authScope)) {
+                    throw new IllegalStateException("Organizational Scope Violation: Workflow task " + taskId
+                            + " belongs to a different banking classification (" + authScope.getBankingType() + " mismatch).");
+                }
+            }
+        }
+
+        // Module approval permission check (uses effective acting authority so delegated approvers work properly)
+        String canonicalRole = RoleHierarchyService.canonicalRole(actingAuthority.getRole());
         List<RolePermission> permissions = rolePermissionRepository.findByRoleCodeIgnoreCaseAndScreenNameIgnoreCase(canonicalRole, "Approvals");
-        if (permissions.isEmpty() && user.getRole() != null && !user.getRole().equalsIgnoreCase(canonicalRole)) {
-            permissions = rolePermissionRepository.findByRoleCodeIgnoreCaseAndScreenNameIgnoreCase(user.getRole(), "Approvals");
+        if (permissions.isEmpty() && actingAuthority.getRole() != null && !actingAuthority.getRole().equalsIgnoreCase(canonicalRole)) {
+            permissions = rolePermissionRepository.findByRoleCodeIgnoreCaseAndScreenNameIgnoreCase(actingAuthority.getRole(), "Approvals");
         }
         if (!permissions.isEmpty()) {
             List<RolePermission> activePerms = permissions.stream().filter(RolePermission::isActive).toList();
@@ -125,10 +159,72 @@ public class WorkflowAuthorizationService {
         return user;
     }
 
+    public boolean isDelegationActiveToday(Delegation d) {
+        if (d == null || !"Active".equalsIgnoreCase(d.getStatus())) return false;
+        LocalDate today = LocalDate.now();
+        try {
+            if (d.getStartDate() != null && !d.getStartDate().isBlank()) {
+                LocalDate start = LocalDate.parse(d.getStartDate().trim().substring(0, 10));
+                if (today.isBefore(start)) return false;
+            }
+            if (d.getEndDate() != null && !d.getEndDate().isBlank()) {
+                LocalDate end = LocalDate.parse(d.getEndDate().trim().substring(0, 10));
+                if (today.isAfter(end)) return false;
+            }
+        } catch (Exception ignored) {
+            return false;
+        }
+        return true;
+    }
+
+    public List<Delegation> findActiveDelegationsForDelegate(User delegateUser) {
+        if (delegationRepository == null || delegateUser == null) return List.of();
+        List<Delegation> active = new ArrayList<>();
+        for (Delegation d : delegationRepository.findAll()) {
+            if (!isDelegationActiveToday(d)) continue;
+            if (isSamePerson(d.getDelegateId(), delegateUser)) {
+                active.add(d);
+            }
+        }
+        return active;
+    }
+
+    /**
+     * If {@code delegateUser} holds an active, date-valid delegation from a peer/officer whose
+     * role and organizational scope qualify to act on {@code task}, returns that delegator.
+     */
+    public User resolveEffectiveDelegatorForTask(User delegateUser, WorkflowTask task) {
+        if (delegateUser == null || task == null) return null;
+        if (roleHierarchyService.isNeverApprovesRole(delegateUser.getRole())) return null;
+        for (Delegation d : findActiveDelegationsForDelegate(delegateUser)) {
+            User delegator = findUser(d.getDelegatorId());
+            if (delegator == null || !delegator.isActive()) continue;
+            if (isSamePerson(task.getMakerId(), delegator)) continue;
+            if (roleHierarchyService.isNeverApprovesRole(delegator.getRole())) continue;
+            if (task.getCandidateRole() != null && !roleHierarchyService.isAuthorizedToActOn(delegator.getRole(), task.getCandidateRole())) {
+                continue;
+            }
+            try {
+                assertOrganizationalScope(delegator, task);
+                if (authorizationScopeService != null && task.getEntityId() != null) {
+                    AuthorizationScopeService.Scope delScope = authorizationScopeService.resolve(delegator);
+                    if (!isTaskBankingTypeAllowed(task, delScope)) continue;
+                }
+                return delegator;
+            } catch (IllegalStateException ignored) {
+                // This delegator is out of task scope; check next delegation
+            }
+        }
+        return null;
+    }
+
     public void assertOrganizationalScope(User actor, WorkflowTask task) {
         if (actor == null || task == null) return;
         String stageRole = task.getCandidateRole() != null ? task.getCandidateRole() : actor.getRole();
-        String orgLevel = RoleHierarchyService.orgLevelForRole(stageRole);
+        List<String> stageRoles = RoleHierarchyService.parseRoles(stageRole);
+        String orgLevel = stageRoles.size() > 1
+                ? RoleHierarchyService.orgLevelForRole(actor.getRole())
+                : RoleHierarchyService.orgLevelForRole(stageRole);
 
         if ("DISTRICT".equals(orgLevel)) {
             String taskDistrict = resolveTaskDistrict(task);

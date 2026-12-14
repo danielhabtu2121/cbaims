@@ -208,6 +208,28 @@ interface PendingDocumentUpload extends PendingDocumentAttachment {
   docIndex: number;
 }
 
+function parseEarTagRange(tagSpec: string): { count: number | null; error: string | null } {
+  const trimmed = (tagSpec || '').trim();
+  if (!trimmed) return { count: null, error: null };
+  const m = /^([A-Za-z-]*?)(\d+)\s*(?:through|thru|to|\.\.|\s*-\s*|–|—)\s*([A-Za-z-]*?)(\d+)$/i.exec(trimmed);
+  if (!m) return { count: null, error: null };
+  const prefix1 = (m[1] || '').replace(/-$/, '').trim();
+  const prefix2 = (m[3] || '').replace(/-$/, '').trim();
+  if (prefix1 && prefix2 && prefix1.toLowerCase() !== prefix2.toLowerCase()) {
+    return { count: null, error: `Prefix mismatch in ear tag range ("${prefix1}" vs "${prefix2}").` };
+  }
+  const start = parseInt(m[2], 10);
+  const end = parseInt(m[4], 10);
+  if (end < start) {
+    return { count: null, error: `Invalid ear tag range: end (${end}) cannot be less than start (${start}).` };
+  }
+  const count = end - start + 1;
+  if (count > 100000) {
+    return { count: null, error: `Ear tag range (${count}) exceeds single-batch limit.` };
+  }
+  return { count, error: null };
+}
+
 function isSupportedDocumentFile(file: File): boolean {
   return Boolean(file && file.name);
 }
@@ -403,6 +425,7 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
     gpsCoordinates: initialDraft?.gpsCoordinates || '',
     propertyCertNumber: initialDraft?.propertyCertNumber || '',
     titleDeedNumber: initialDraft?.titleDeedNumber || '',
+    lhcNumber: (initialDraft as any)?.lhcNumber || '',
     registrationNumber: initialDraft?.registrationNumber || '',
     tinNumber: initialDraft?.tinNumber || '',
     buildingType: initialDraft?.buildingType || '',
@@ -511,6 +534,23 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
   const [valuationReportRef, setValuationReportRef] = useState<string>(() => draftState.valuationReportRef || '');
   const [valuatorOfficer, setValuatorOfficer] = useState<string>(() => draftState.valuatorOfficer || '');
   const [valuationReviewDate, setValuationReviewDate] = useState<string>(() => draftState.valuationReviewDate || '');
+
+  // ESG Screening & EMCR Registration Checklist (UAT #1)
+  const [esgExclusionFlag, setEsgExclusionFlag] = useState<boolean>(() => Boolean(draftState.esgExclusionFlag ?? (initialDraft as any)?.esgExclusionFlag ?? false));
+  const [esgScreeningStatus, setEsgScreeningStatus] = useState<'Pending' | 'Approved' | 'Failed'>(() => {
+    const saved = draftState.esgScreeningStatus || (initialDraft as any)?.esgScreeningStatus;
+    if (saved === 'Approved' || saved === 'Failed') return saved;
+    return 'Pending';
+  });
+  const [esgNotes, setEsgNotes] = useState<string>(() => draftState.esgNotes || (initialDraft as any)?.esgNotes || '');
+  const [emcrStatus, setEmcrStatus] = useState<'Pending' | 'Registered' | 'Not Registered'>(() => {
+    const saved = draftState.emcrStatus || (initialDraft as any)?.emcrStatus;
+    if (saved === 'Registered' || saved === 'Not Registered' || saved === 'Pending') return saved;
+    return 'Pending';
+  });
+  const [emcrRegistrationNumber, setEmcrRegistrationNumber] = useState<string>(
+    () => draftState.emcrRegistrationNumber || (initialDraft as any)?.emcrRegistrationNumber || ''
+  );
 
   const landValue = useMemo(
     () => (selectedCategory === 'Immovable Properties' ? parseEtb(landValueInput) : 0),
@@ -933,6 +973,19 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
       dedupedRules.push(rule);
     });
 
+    if (isTp && !seenKeys.has('third-party-consent')) {
+      dedupedRules.push({
+        id: 'RULE-THIRDPARTY-CONSENT-AUTO',
+        collateralCategory: selectedCategory || 'All Categories',
+        collateralType: 'All',
+        segment: 'All Segments',
+        ownershipCondition: 'Third-party-owned',
+        documentType: 'Third-Party Consent and Pledge Agreement / Letter of Consent',
+        mandatory: true,
+        exceptionAllowed: true,
+      } as MandatoryDocumentRule);
+    }
+
     return dedupedRules.map((rule) => ({
       name: rule.documentType,
       type: rule.documentType,
@@ -1143,6 +1196,11 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
         facilityAllocations,
         facilityLinkageTypes,
         collateralExceptions,
+        esgExclusionFlag,
+        esgScreeningStatus,
+        esgNotes,
+        emcrStatus,
+        emcrRegistrationNumber,
       })
       : undefined;
 
@@ -1197,6 +1255,12 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
       firstDegreeInsurer: firstDegreeInsurer,
       firstDegreePolicyExpiry: firstDegreePolicyExpiry,
       bankNotedAsSecondMortgagee: bankNotedAsSecondMortgagee,
+      esgExclusionFlag,
+      esgScreeningStatus: esgExclusionFlag ? 'Failed' : esgScreeningStatus,
+      esgNotes,
+      emcrStatus: selectedCategory === 'Movable Properties' ? emcrStatus : 'Not Required',
+      emcrRegistrationNumber: selectedCategory === 'Movable Properties' ? emcrRegistrationNumber : '',
+      identifierSource: 'CIMS_WIZARD',
       draftPayloadJson,
       // Asset details
       ...assetDetails,
@@ -1933,7 +1997,26 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                   <button
                     key={opt.type}
                     type="button"
-                    onClick={() => setOwnershipType(opt.type as any)}
+                    onClick={() => {
+                      setOwnershipType(opt.type as any);
+                      if (opt.type === 'Jointly-owned' && selectedBorrower && jointOwners.length === 0) {
+                        setJointOwners([
+                          {
+                            id: `own-joint-1`,
+                            name: selectedBorrower.name || 'Borrower Legal Owner',
+                            ownershipType: 'Jointly-owned',
+                            ownerType: selectedBorrower.customerType || 'Individual',
+                            idNumber: selectedBorrower.nationalId || selectedBorrower.businessRegNo || '',
+                            tin: selectedBorrower.taxIdNo || '',
+                            phone: selectedBorrower.phone || '+251911000000',
+                            relationship: 'Borrower',
+                            relationshipToBorrower: 'Self',
+                            percentage: 50,
+                            verificationStatus: 'Recorded',
+                          } as any,
+                        ]);
+                      }
+                    }}
                     className={`p-3 rounded-lg border text-left transition ${ownershipType === opt.type
                       ? 'border-[#00205B] bg-slate-50 shadow-xs ring-1 ring-[#00205B]'
                       : 'border-slate-200 bg-white hover:border-slate-300'
@@ -2181,7 +2264,12 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
               {ownershipType === 'Jointly-owned' && (
                 <div className="bg-white p-4 border border-slate-200 rounded-lg space-y-3">
                   <div className="flex justify-between items-center">
-                    <span className="font-bold text-slate-800 text-xs">Joint Legal Owners Register</span>
+                    <div>
+                      <span className="font-bold text-slate-800 text-xs block">Joint Legal Owners Register</span>
+                      <span className="text-[10px] text-slate-500">
+                        The selected borrower counts as Legal Owner #1. Add additional co-owners below so total share equals 100%.
+                      </span>
+                    </div>
                     <span
                       className={`px-2.5 py-0.5 rounded text-xs font-bold ${Math.abs(jointOwners.reduce((s, o) => s + (o.percentage || 0), 0) - 100) < 0.01
                         ? 'bg-emerald-100 text-emerald-800'
@@ -2225,7 +2313,7 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                       {jointOwners.length === 0 && (
                         <tr>
                           <td colSpan={6} className="p-4 text-center text-slate-400">
-                            No joint owners added yet. Minimum 2 owners required for joint ownership.
+                            No joint owners added yet. Selected borrower will be treated as Owner #1; add co-owners below (minimum 2 total owners).
                           </td>
                         </tr>
                       )}
@@ -2386,7 +2474,20 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
+                  <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                    <div>
+                      <label className="block font-semibold mb-1">
+                        LHC Number <span className="text-red-500">*</span>
+                      </label>
+                      <input
+                        type="text"
+                        value={(assetDetails as any).lhcNumber || ''}
+                        onChange={(e) => setAssetDetails({ ...assetDetails, lhcNumber: e.target.value } as any)}
+                        className="w-full p-2 border border-slate-300 rounded font-mono font-bold"
+                        placeholder="e.g. LHC-AA-04512"
+                        required
+                      />
+                    </div>
                     <div>
                       <label className="block font-semibold mb-1">Property Certificate Number</label>
                       <input
@@ -2419,26 +2520,37 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                     </div>
                   </div>
 
-                  {/* Under Construction Toggle & Conditional Fields */}
+                  {/* Under Construction Explicit Yes / No Selection & Conditional Fields */}
                   <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg space-y-3">
-                    <div className="flex items-center justify-between">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
                       <div>
-                        <span className="font-bold text-slate-800 text-xs">Is the Building Currently Under Construction?</span>
+                        <span className="font-bold text-slate-800 text-xs">Is the collateral building currently under construction? <span className="text-red-500">*</span></span>
                         <p className="text-[10px] text-slate-500">
-                          Toggling &quot;Yes&quot; reveals milestone progress fields and mandates a certified Bill of Quantities (BOQ).
+                          Select Yes or No explicitly. Selecting &quot;Yes&quot; reveals milestone progress fields and mandates a certified Bill of Quantities (BOQ).
                         </p>
                       </div>
-                      <label className="flex items-center gap-2 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={!!assetDetails.isUnderConstruction}
-                          onChange={(e) => setAssetDetails({ ...assetDetails, isUnderConstruction: e.target.checked })}
-                          className="w-4 h-4 text-[#00205B] rounded"
-                        />
-                        <span className="font-bold text-xs">
-                          {assetDetails.isUnderConstruction ? 'Yes (Under Construction)' : 'No (Completed Structure)'}
-                        </span>
-                      </label>
+                      <div className="flex items-center gap-3">
+                        <label className={`flex items-center gap-1.5 px-3 py-1.5 rounded border cursor-pointer text-xs font-bold ${!assetDetails.isUnderConstruction ? 'border-[#00205B] bg-blue-50 text-[#00205B]' : 'border-slate-300 bg-white text-slate-600'}`}>
+                          <input
+                            type="radio"
+                            name="wizUnderConstruction"
+                            checked={!assetDetails.isUnderConstruction}
+                            onChange={() => setAssetDetails({ ...assetDetails, isUnderConstruction: false })}
+                            className="text-[#00205B]"
+                          />
+                          <span>No (Completed Building)</span>
+                        </label>
+                        <label className={`flex items-center gap-1.5 px-3 py-1.5 rounded border cursor-pointer text-xs font-bold ${!!assetDetails.isUnderConstruction ? 'border-[#00205B] bg-amber-50 text-amber-900' : 'border-slate-300 bg-white text-slate-600'}`}>
+                          <input
+                            type="radio"
+                            name="wizUnderConstruction"
+                            checked={!!assetDetails.isUnderConstruction}
+                            onChange={() => setAssetDetails({ ...assetDetails, isUnderConstruction: true })}
+                            className="text-[#00205B]"
+                          />
+                          <span>Yes (Under Construction)</span>
+                        </label>
+                      </div>
                     </div>
 
                     {assetDetails.isUnderConstruction && (
@@ -2683,20 +2795,38 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                   {selectedSubtype.toLowerCase().includes('livestock') && (
                     <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
                       <div>
-                        <label className="block font-semibold mb-1">Plastic Ear-Tag Numbers / Range <span className="text-red-500">*</span></label>
+                        <label className="block font-semibold mb-1">
+                          Plastic Ear-Tag Numbers / Range <span className="text-slate-400 font-normal">(Optional)</span>
+                        </label>
                         <input
                           type="text"
                           value={assetDetails.livestockTagNumber || ''}
-                          onChange={(e) => setAssetDetails({ ...assetDetails, livestockTagNumber: e.target.value })}
+                          onChange={(e) => {
+                            const nextTag = e.target.value;
+                            const parsed = parseEarTagRange(nextTag);
+                            setAssetDetails({
+                              ...assetDetails,
+                              livestockTagNumber: nextTag,
+                              livestockQuantity: parsed.count !== null ? parsed.count : assetDetails.livestockQuantity,
+                            });
+                          }}
                           className="w-full p-2 border border-slate-300 rounded font-mono"
                           placeholder="e.g. TAG-00100 through TAG-00200"
                         />
+                        {parseEarTagRange(assetDetails.livestockTagNumber || '').error && (
+                          <div className="text-[10px] text-red-600 font-semibold mt-0.5">
+                            {parseEarTagRange(assetDetails.livestockTagNumber || '').error}
+                          </div>
+                        )}
                       </div>
                       <div>
-                        <label className="block font-semibold mb-1">Head Count (Quantity)</label>
+                        <label className="block font-semibold mb-1">
+                          Head Count (Quantity) <span className="text-red-500">*</span>
+                        </label>
                         <input
                           type="number"
-                          value={assetDetails.livestockQuantity || 100}
+                          min="1"
+                          value={assetDetails.livestockQuantity || ''}
                           onChange={(e) => setAssetDetails({ ...assetDetails, livestockQuantity: Number(e.target.value) })}
                           className="w-full p-2 border border-slate-300 rounded"
                         />
@@ -2860,6 +2990,71 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                   </div>
                 </div>
               )}
+
+              {/* 5.6 ESG EXCLUSION & EMCR REGULATORY SCREENING CHECKLIST */}
+              <div className="bg-white p-4 border border-slate-200 rounded-lg space-y-3">
+                <div className="border-b border-slate-100 pb-2">
+                  <h5 className="font-bold text-[#00205B] text-xs flex items-center gap-1.5">
+                    <Shield className="w-4 h-4 text-[#00205B]" />
+                    ESG Screening &amp; EMCR Regulatory Checklist
+                  </h5>
+                  <p className="text-[10px] text-slate-500">
+                    Mandatory NBE Environmental &amp; Social Governance screening (all assets) and EMCR Proclamation No. 1147/2019 verification (movable collateral).
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <div className="p-3 rounded border border-slate-200 bg-slate-50/60 space-y-2">
+                    <label className="block font-semibold text-slate-700 text-xs">
+                      NBE ESG Exclusion &amp; Environmental Screening <span className="text-red-500">*</span>
+                    </label>
+                    <select
+                      value={esgExclusionFlag ? 'Failed' : esgScreeningStatus}
+                      onChange={(e) => {
+                        const val = e.target.value as 'Pending' | 'Approved' | 'Failed';
+                        setEsgScreeningStatus(val);
+                        setEsgExclusionFlag(val === 'Failed');
+                      }}
+                      className="w-full p-2 border border-slate-300 rounded bg-white font-semibold text-xs"
+                    >
+                      <option value="Pending">-- Select ESG Screening Decision --</option>
+                      <option value="Approved">Cleared — Compliant with NBE ESG Directives</option>
+                      <option value="Failed">Excluded / Failed — Prohibited ESG Activity</option>
+                    </select>
+                    <input
+                      type="text"
+                      value={esgNotes}
+                      onChange={(e) => setEsgNotes(e.target.value)}
+                      placeholder="ESG screening remarks / due diligence notes..."
+                      className="w-full p-1.5 border border-slate-300 rounded text-xs bg-white"
+                    />
+                  </div>
+
+                  {selectedCategory === 'Movable Properties' && (
+                    <div className="p-3 rounded border border-slate-200 bg-slate-50/60 space-y-2">
+                      <label className="block font-semibold text-slate-700 text-xs">
+                        EMCR Registration Status (Proclamation No. 1147/2019) <span className="text-red-500">*</span>
+                      </label>
+                      <select
+                        value={emcrStatus}
+                        onChange={(e) => setEmcrStatus(e.target.value as 'Pending' | 'Registered' | 'Not Registered')}
+                        className="w-full p-2 border border-slate-300 rounded bg-white font-semibold text-xs"
+                      >
+                        <option value="Pending">-- Select EMCR Status --</option>
+                        <option value="Registered">Registered in EMCR</option>
+                        <option value="Not Registered">Not Registered in EMCR</option>
+                      </select>
+                      <input
+                        type="text"
+                        value={emcrRegistrationNumber}
+                        onChange={(e) => setEmcrRegistrationNumber(e.target.value)}
+                        placeholder="EMCR Registration Number *"
+                        className="w-full p-1.5 border border-slate-300 rounded text-xs font-mono bg-white"
+                      />
+                    </div>
+                  )}
+                </div>
+              </div>
             </div>
           )}
 
@@ -3603,10 +3798,10 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                 <div>
                   <h4 className="font-bold text-[#101828] text-sm flex items-center gap-2">
                     <Link2 className="w-4 h-4 text-[#00205B]" />
-                    Facility Linkage &amp; Cross-Collateralization
+                    Facility Linkage &amp; Cross-Collateralization <span className="text-[10px] font-normal text-slate-500">(Optional)</span>
                   </h4>
                   <p className="text-[#5B6472] text-[11px]">
-                    Link this collateral asset to one or more CBS loan accounts and allocate security coverage.
+                    Optionally link this collateral to one or more CBS loan accounts, or leave unselected to register unlinked collateral.
                   </p>
                 </div>
                 <div className="text-right">
@@ -4328,6 +4523,29 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                 onClick={() => {
                   if (currentStep === 1 && !selectedBorrowerId) {
                     dispatchInAppToast('Please select a borrower before continuing.', 'warning', 'Selection Required');
+                    return;
+                  }
+                  if (currentStep === 1 && selectedCategory === 'Immovable Properties' && !(assetDetails as any).lhcNumber?.trim()) {
+                    dispatchInAppToast('LHC Number is mandatory for immovable property registration.', 'warning', 'Mandatory Field Required');
+                    return;
+                  }
+                  if (currentStep === 1 && selectedCategory === 'Agricultural/Other' && selectedSubtype.toLowerCase().includes('livestock')) {
+                    const tagParsed = parseEarTagRange(assetDetails.livestockTagNumber || '');
+                    if (tagParsed.error) {
+                      dispatchInAppToast(tagParsed.error, 'warning', 'Validation Error');
+                      return;
+                    }
+                    if (!assetDetails.livestockQuantity || Number(assetDetails.livestockQuantity) <= 0) {
+                      dispatchInAppToast('Livestock head count (quantity) must be greater than zero.', 'warning', 'Mandatory Field Required');
+                      return;
+                    }
+                  }
+                  if (currentStep === 1 && (esgExclusionFlag || esgScreeningStatus !== 'Approved')) {
+                    dispatchInAppToast('Please complete and clear the ESG Screening Checklist before continuing.', 'warning', 'ESG Check Required');
+                    return;
+                  }
+                  if (currentStep === 1 && selectedCategory === 'Movable Properties' && (emcrStatus !== 'Registered' || !emcrRegistrationNumber.trim())) {
+                    dispatchInAppToast('Movable collateral requires EMCR Registered status and an EMCR Registration Number.', 'warning', 'EMCR Check Required');
                     return;
                   }
                   if (currentStep === 1 && securityRank === '2nd') {

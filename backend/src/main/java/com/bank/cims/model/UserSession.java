@@ -35,6 +35,9 @@ public class UserSession {
     @Column(name = "idle_timeout_minutes", nullable = false)
     private Integer idleTimeoutMinutes = 15;
 
+    @Column(name = "idle_timeout_seconds")
+    private Integer idleTimeoutSeconds = 60;
+
     @Column(name = "expires_at", nullable = false)
     private LocalDateTime expiresAt;
 
@@ -50,6 +53,10 @@ public class UserSession {
     public UserSession() {}
 
     public UserSession(String id, String userId, String username, String role, String clientIp, String userAgent, int idleTimeoutMinutes) {
+        this(id, userId, username, role, clientIp, userAgent, idleTimeoutMinutes, idleTimeoutMinutes * 60);
+    }
+
+    public UserSession(String id, String userId, String username, String role, String clientIp, String userAgent, int idleTimeoutMinutes, int idleTimeoutSeconds) {
         this.id = id;
         this.userId = userId;
         this.username = username;
@@ -57,9 +64,10 @@ public class UserSession {
         this.clientIp = clientIp;
         this.userAgent = userAgent;
         this.idleTimeoutMinutes = idleTimeoutMinutes;
+        this.idleTimeoutSeconds = Math.max(15, idleTimeoutSeconds);
         this.createdAt = LocalDateTime.now();
         this.lastActivityAt = this.createdAt;
-        this.expiresAt = this.createdAt.plusMinutes(idleTimeoutMinutes);
+        this.expiresAt = this.createdAt.plusSeconds(this.idleTimeoutSeconds);
         this.revoked = false;
     }
 
@@ -89,6 +97,9 @@ public class UserSession {
 
     public Integer getIdleTimeoutMinutes() { return idleTimeoutMinutes; }
     public void setIdleTimeoutMinutes(Integer idleTimeoutMinutes) { this.idleTimeoutMinutes = idleTimeoutMinutes; }
+
+    public Integer getIdleTimeoutSeconds() { return idleTimeoutSeconds; }
+    public void setIdleTimeoutSeconds(Integer idleTimeoutSeconds) { this.idleTimeoutSeconds = idleTimeoutSeconds; }
 
     public LocalDateTime getExpiresAt() { return expiresAt; }
     public void setExpiresAt(LocalDateTime expiresAt) { this.expiresAt = expiresAt; }

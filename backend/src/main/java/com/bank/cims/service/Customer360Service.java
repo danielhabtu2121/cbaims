@@ -29,6 +29,7 @@ public class Customer360Service {
     @Autowired private CimsExceptionRepository cimsExceptionRepository;
     @Autowired private AuditLogRepository auditLogRepository;
     @Autowired private ExposureCalculationService exposureCalculationService;
+    @Autowired(required = false) private AuthorizationScopeService authorizationScopeService;
 
     @Transactional(readOnly = true)
     public Customer360Dto getCustomer360(String customerIdOrCif) {
@@ -124,6 +125,26 @@ public class Customer360Service {
         }
 
         List<Collateral> collateralsList = new ArrayList<>(deduplicatedCollaterals.values());
+        if (authorizationScopeService != null && authorizationScopeService.currentUser() != null) {
+            AuthorizationScopeService.Scope scope = authorizationScopeService.currentScope();
+            if (scope.isRestricted() && !scope.isBankWide()) {
+                collateralsList = collateralsList.stream()
+                        .filter(c -> {
+                            if (!scope.getAllowedBranches().isEmpty()
+                                    && c.getBranch() != null && !c.getBranch().isBlank()
+                                    && !scope.branchAllowed(c.getBranch())) {
+                                return false;
+                            }
+                            return scope.allowsCollateral(c, Set.of());
+                        })
+                        .collect(Collectors.toList());
+                Set<String> visibleColKeys = collateralsList.stream()
+                        .flatMap(c -> java.util.stream.Stream.of(c.getId(), c.getCode()))
+                        .filter(Objects::nonNull)
+                        .collect(Collectors.toSet());
+                linkMap.entrySet().removeIf(e -> e.getValue().getCollateralId() != null && !visibleColKeys.contains(e.getValue().getCollateralId()));
+            }
+        }
         dto.setCollaterals(collateralsList);
         dto.setCollateralFacilityLinks(new ArrayList<>(linkMap.values()));
 

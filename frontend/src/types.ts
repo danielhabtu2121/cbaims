@@ -39,6 +39,7 @@ export interface UserSession {
   canEdit?: boolean;
   canDelete?: boolean;
   token?: string;
+  sessionTimeoutSeconds?: number;
   // Authoritative scope supplied by the backend authenticated user record.
   allowedSegments?: string[];
   allowedBranches?: string[];
@@ -408,6 +409,7 @@ export interface Collateral {
   owningSegment: BusinessSegmentName;
   registrationNumber?: string;
   titleDeedNumber?: string;
+  lhcNumber?: string;
   tinNumber?: string;
   gpsCoordinates?: string;
   gpsX?: number;
@@ -419,6 +421,11 @@ export interface Collateral {
   chassisNumber?: string;
   machinerySerialNo?: string;
   machineryPurchaseDate?: string;
+  emcrStatus?: string;
+  emcrRegistrationNumber?: string;
+  esgScreeningStatus?: string;
+  esgExclusionFlag?: boolean;
+  esgNotes?: string;
   financialInstrumentRef?: string;
   issuingEntity?: string;
   branch: string;

@@ -126,6 +126,10 @@ public class CimsService {
     @Autowired
     private DelegationRepository delegationRepository;
 
+    @Autowired(required = false)
+    @org.springframework.context.annotation.Lazy
+    private WorkflowAuthorizationService workflowAuthorizationService;
+
     @Autowired
     private ApprovalHierarchyConfigRepository approvalHierarchyConfigRepository;
 
@@ -218,6 +222,9 @@ public class CimsService {
 
     @Autowired
     private ExposureCalculationService exposureCalculationService;
+
+    @Autowired(required = false)
+    private InsuranceClaimRepository insuranceClaimRepository;
 
     private static final Set<String> NON_APPROVED_RECORD_STATUSES = Set.of(
             "draft", "pending approval", "pending exception approval", "rejected", "returned", "cancelled"
@@ -665,6 +672,15 @@ public class CimsService {
         }
     }
 
+    private boolean hasPermission(String userId, String screenName, String action) {
+        try {
+            assertUserPermission(userId, screenName, action);
+            return true;
+        } catch (RuntimeException ex) {
+            return false;
+        }
+    }
+
     /** Looks up a persisted user only. Never invents or auto-provisions an identity. */
     public User findUser(String value) {
         if (value == null || value.isBlank()) return null;
@@ -885,10 +901,14 @@ public class CimsService {
 
         var collateralPage = collateralRepository.findPaged(null, segFilter, btFilter, null, applyBranchFilter, branchesFilter, false, false, page500);
         List<Collateral> collaterals = collateralPage.getContent().stream()
-                .filter(c -> scope.allowsCollateral(c, customerIds)
-                        || (c.getId() != null && facilityLinkedCollateralKeys.contains(c.getId().trim().toUpperCase(Locale.ROOT)))
-                        || (c.getCode() != null && facilityLinkedCollateralKeys.contains(c.getCode().trim().toUpperCase(Locale.ROOT)))
-                        || (c.getCustomerId() != null && facilityCustomerKeys.contains(c.getCustomerId().trim().toUpperCase(Locale.ROOT))))
+                .filter(c -> {
+                    boolean branchOk = !applyBranchFilter || c.getBranch() == null || c.getBranch().isBlank() || scope.branchAllowed(c.getBranch());
+                    if (!branchOk) return false;
+                    return scope.allowsCollateral(c, customerIds)
+                            || (c.getId() != null && facilityLinkedCollateralKeys.contains(c.getId().trim().toUpperCase(Locale.ROOT)))
+                            || (c.getCode() != null && facilityLinkedCollateralKeys.contains(c.getCode().trim().toUpperCase(Locale.ROOT)))
+                            || (c.getCustomerId() != null && facilityCustomerKeys.contains(c.getCustomerId().trim().toUpperCase(Locale.ROOT)));
+                })
                 .toList();
         Set<String> collateralIds = collaterals.stream()
                 .flatMap(c -> java.util.stream.Stream.of(c.getId(), c.getCode()))
@@ -1249,6 +1269,11 @@ public class CimsService {
                 continue;
             }
 
+            if (workflowAuthorizationService != null
+                    && workflowAuthorizationService.resolveEffectiveDelegatorForTask(actor, t) != null) {
+                result.put(t.getId(), t);
+                continue;
+            }
             if (effectiveRole != null && !effectiveRole.isBlank() && !roleHierarchyService.isNeverApprovesRole(effectiveRole)) {
                 boolean roleMatch = effectiveRole.equalsIgnoreCase(t.getCandidateRole())
                         || roleHierarchyService.isAuthorizedToActOn(effectiveRole, t.getCandidateRole());
@@ -1293,6 +1318,41 @@ public class CimsService {
         }
     }
 
+    public boolean isCollateralAccessible(Collateral collateral) {
+        if (collateral == null) return false;
+        User user = resolveCurrentUser();
+        if (user == null) return true;
+        AuthorizationScopeService.Scope scope = authorizationScopeService.resolve(user);
+        if (scope.isBankWide()) return true;
+        if (scope.isRestricted() && !scope.getAllowedBranches().isEmpty()
+                && collateral.getBranch() != null && !collateral.getBranch().isBlank()
+                && !scope.branchAllowed(collateral.getBranch())) {
+            return false;
+        }
+        Set<String> customerIds = new HashSet<>();
+        if (collateral.getCustomerId() != null) customerIds.add(collateral.getCustomerId());
+        if (scope.allowsCollateral(collateral, customerIds)) return true;
+        if (!customerIds.isEmpty()) {
+            if (loanAccountRepository.findByCustomerIdIn(customerIds).stream().anyMatch(f -> scope.allowsFacility(f, null))) {
+                return true;
+            }
+        }
+        Set<String> colKeys = new HashSet<>();
+        if (collateral.getId() != null) colKeys.add(collateral.getId());
+        if (collateral.getCode() != null) colKeys.add(collateral.getCode());
+        if (!colKeys.isEmpty()) {
+            Set<String> facIds = loanCollateralLinkRepository.findByCollateralIdIn(colKeys).stream()
+                    .filter(l -> l.getStatus() == null || !"RELEASED".equalsIgnoreCase(l.getStatus().trim()))
+                    .flatMap(l -> java.util.stream.Stream.of(l.getLoanAccountId(), l.getFacilityId()))
+                    .filter(Objects::nonNull)
+                    .collect(java.util.stream.Collectors.toSet());
+            if (!facIds.isEmpty() && loanAccountRepository.findAllById(facIds).stream().anyMatch(f -> scope.allowsFacility(f, null))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     public void assertCollateralAccess(String collateralId) {
         if (collateralId == null || collateralId.isBlank()) return;
         User user = resolveCurrentUser();
@@ -1303,33 +1363,14 @@ public class CimsService {
                 .or(() -> collateralRepository.findByCode(collateralId))
                 .orElse(null);
         if (collateral == null) return;
-        Set<String> customerIds = new HashSet<>();
-        if (collateral.getCustomerId() != null) customerIds.add(collateral.getCustomerId());
-        if (!scope.allowsCollateral(collateral, customerIds)) {
-            boolean allowedViaFacility = false;
-            if (!customerIds.isEmpty()) {
-                allowedViaFacility = loanAccountRepository.findByCustomerIdIn(customerIds).stream()
-                        .anyMatch(f -> scope.allowsFacility(f, null));
-            }
-            if (!allowedViaFacility) {
-                Set<String> colKeys = new HashSet<>();
-                if (collateral.getId() != null) colKeys.add(collateral.getId());
-                if (collateral.getCode() != null) colKeys.add(collateral.getCode());
-                if (!colKeys.isEmpty()) {
-                    Set<String> facIds = loanCollateralLinkRepository.findByCollateralIdIn(colKeys).stream()
-                            .filter(l -> l.getStatus() == null || !"RELEASED".equalsIgnoreCase(l.getStatus().trim()))
-                            .flatMap(l -> java.util.stream.Stream.of(l.getLoanAccountId(), l.getFacilityId()))
-                            .filter(Objects::nonNull)
-                            .collect(java.util.stream.Collectors.toSet());
-                    if (!facIds.isEmpty()) {
-                        allowedViaFacility = loanAccountRepository.findAllById(facIds).stream()
-                                .anyMatch(f -> scope.allowsFacility(f, null));
-                    }
-                }
-            }
-            if (!allowedViaFacility) {
-                throw new IllegalStateException("Access denied: collateral " + collateralId + " is outside your assigned branch/segment scope.");
-            }
+        if (scope.isRestricted() && !scope.getAllowedBranches().isEmpty()
+                && collateral.getBranch() != null && !collateral.getBranch().isBlank()
+                && !scope.branchAllowed(collateral.getBranch())) {
+            throw new IllegalStateException("Access denied: collateral " + collateralId
+                    + " belongs to branch '" + collateral.getBranch() + "', which is outside your assigned branch/segment scope.");
+        }
+        if (!isCollateralAccessible(collateral)) {
+            throw new IllegalStateException("Access denied: collateral " + collateralId + " is outside your assigned branch/segment scope.");
         }
     }
 
@@ -5340,12 +5381,12 @@ public class CimsService {
         if (!effectivelyDraft) {
             // 1. Validate basic collateral data & ownership structure
             validationService.validateCollateralBasicData(collateral);
-            validationService.validateOwnership(collateral);
+            validationService.validateOwnership(collateral, exceptions);
 
             if ("Jointly-owned".equalsIgnoreCase(collateral.getOwnerType()) || "Joint".equalsIgnoreCase(collateral.getOwnerType())) {
                 validationService.validateJointOwnership(collateral.getOwners());
             } else if ("Third-party-owned".equalsIgnoreCase(collateral.getOwnerType())) {
-                validationService.validateThirdPartyOwnership(collateral);
+                validationService.validateThirdPartyOwnership(collateral, exceptions);
             }
 
             // 2. Admin Mandatory Document Compliance & Exception Handling
@@ -5702,10 +5743,15 @@ public class CimsService {
     // --- Request Collateral Release ---
     @Transactional
     public Map<String, Object> requestCollateralRelease(String collateralId, String reason, String userId) {
+        if (reason == null || reason.trim().isBlank()) {
+            throw new IllegalArgumentException("Release reason is mandatory when requesting collateral release.");
+        }
+        String cleanReason = reason.trim();
         Collateral collateral = collateralRepository.findById(collateralId)
                 .or(() -> collateralRepository.findByCode(collateralId))
                 .orElseThrow(() -> new IllegalArgumentException("Collateral not found: " + collateralId));
 
+        assertCollateralAccess(collateral.getId());
         validationService.validateCollateralRelease(collateral.getId());
 
         collateral.setStatus("Release Pending");
@@ -5713,13 +5759,225 @@ public class CimsService {
 
         WorkflowActionResultDto wfResult = workflowExecutionService.submitToWorkflow(
                 "Collateral", collateral.getId(), "COLLATERAL_RELEASE", userId,
-                "Collateral release requested: " + reason, null);
+                cleanReason, null);
+
+        logAudit(userId, "USER", "REQUEST_COLLATERAL_RELEASE", "Collateral", collateral.getId(),
+                "Status", "Active", "Release Pending",
+                "Release requested with reason: " + cleanReason);
 
         Map<String, Object> result = new HashMap<>();
         result.put("success", true);
         result.put("workflowTaskId", wfResult.getWorkflowTaskId());
+        result.put("releaseReason", cleanReason);
         result.put("message", "Collateral release request submitted for Checker approval.");
         return result;
+    }
+
+    @Transactional
+    public Map<String, Object> deleteCollateralDraft(String collateralId, String userId) {
+        return deleteNonApprovedCollateral(collateralId, "Draft", userId);
+    }
+
+    @Transactional
+    public Map<String, Object> deleteRejectedCollateral(String collateralId, String userId) {
+        return deleteNonApprovedCollateral(collateralId, "Rejected", userId);
+    }
+
+    private Map<String, Object> deleteNonApprovedCollateral(String collateralId, String expectedStatus, String userId) {
+        Collateral col = collateralRepository.findById(collateralId)
+                .or(() -> collateralRepository.findByCode(collateralId))
+                .orElseThrow(() -> new IllegalArgumentException("Collateral not found: " + collateralId));
+
+        String actualStatus = col.getStatus() != null ? col.getStatus().trim() : "";
+        if (!expectedStatus.equalsIgnoreCase(actualStatus) || "A".equalsIgnoreCase(col.getAuthStat())) {
+            throw new IllegalArgumentException("Only " + expectedStatus + " collaterals can be deleted (current status: "
+                    + actualStatus + ", authStat=" + col.getAuthStat() + "). Approved or pending records are protected.");
+        }
+
+        User actor = findUser(userId);
+        String actorRole = actor != null && actor.getRole() != null ? RoleHierarchyService.canonicalRole(actor.getRole()) : "";
+        if ("AUDITOR".equalsIgnoreCase(actorRole) || "AUDIT".equalsIgnoreCase(actorRole) || "RDONLY".equalsIgnoreCase(actorRole)) {
+            throw new IllegalStateException("Read-only accounts cannot delete collateral records.");
+        }
+
+        assertCollateralAccess(col.getId());
+
+        String maker = col.getMakerId() != null ? col.getMakerId().trim() : "";
+        String actorUser = actor != null && actor.getUsername() != null ? actor.getUsername().trim() : (userId != null ? userId.trim() : "");
+        String actorId = actor != null && actor.getId() != null ? actor.getId().trim() : "";
+        boolean isOwner = !maker.isBlank() && (maker.equalsIgnoreCase(actorUser) || (!actorId.isBlank() && maker.equalsIgnoreCase(actorId)));
+        boolean isAdmin = "SYSADMIN".equalsIgnoreCase(actorRole);
+
+        if ("Draft".equalsIgnoreCase(expectedStatus)) {
+            if (!isOwner && !isAdmin) {
+                throw new IllegalArgumentException("Authorization Error: Only the draft owner (" + maker + ") can delete this collateral draft.");
+            }
+        } else {
+            boolean hasColPerm = hasPermission(userId, "Collateral", "DELETE")
+                    || hasPermission(userId, "Collateral", "EDIT")
+                    || hasPermission(userId, "Collateral", "CREATE");
+            if (!isOwner && !isAdmin && !hasColPerm) {
+                throw new IllegalArgumentException("Authorization Error: You are not permitted to delete rejected collateral " + col.getCode() + ".");
+            }
+        }
+
+        boolean hasActiveLinks = loanCollateralLinkRepository.findByCollateralId(col.getId()).stream()
+                .anyMatch(l -> l.isEffectiveActive() || "Pending Approval".equalsIgnoreCase(l.getStatus()));
+        if (!hasActiveLinks && col.getCode() != null) {
+            hasActiveLinks = loanCollateralLinkRepository.findByCollateralId(col.getCode()).stream()
+                    .anyMatch(l -> l.isEffectiveActive() || "Pending Approval".equalsIgnoreCase(l.getStatus()));
+        }
+        if (hasActiveLinks) {
+            throw new IllegalArgumentException("Cannot delete collateral " + col.getCode() + ": active or pending facility links exist.");
+        }
+
+        boolean hasActivePolicies = insurancePolicyRepository.findByCollateralId(col.getId()).stream()
+                .anyMatch(p -> !"Rejected".equalsIgnoreCase(p.getStatus()) && !"Draft".equalsIgnoreCase(p.getStatus()) && !"Cancelled".equalsIgnoreCase(p.getStatus()));
+        if (hasActivePolicies) {
+            throw new IllegalArgumentException("Cannot delete collateral " + col.getCode() + ": associated insurance policies exist.");
+        }
+
+        // Preserve audit logs and remove dependent child rows safely
+        String colCodeOrId = col.getCode() != null ? col.getCode() : col.getId();
+        List<LoanCollateralLink> remLinks = new ArrayList<>(loanCollateralLinkRepository.findByCollateralId(col.getId()));
+        if (col.getCode() != null && !col.getCode().equalsIgnoreCase(col.getId())) {
+            remLinks.addAll(loanCollateralLinkRepository.findByCollateralId(col.getCode()));
+        }
+        for (LoanCollateralLink l : remLinks) {
+            loanCollateralLinkHistoryRepository.deleteAll(loanCollateralLinkHistoryRepository.findByLinkIdOrderByMakerDtStampDesc(l.getId()));
+        }
+        if (!remLinks.isEmpty()) loanCollateralLinkRepository.deleteAll(remLinks);
+
+        if (policyCollateralLinkRepository != null) {
+            List<PolicyCollateralLink> polLinks = policyCollateralLinkRepository.findByCollateralId(col.getId());
+            if (!polLinks.isEmpty()) policyCollateralLinkRepository.deleteAll(polLinks);
+        }
+
+        List<CimsException> excs = cimsExceptionRepository.findByCollateralId(col.getId());
+        for (CimsException ex : excs) {
+            cimsExceptionInvestigationNoteRepository.deleteAll(cimsExceptionInvestigationNoteRepository.findByExceptionIdOrderByCreatedAtDesc(ex.getId()));
+            cimsExceptionEscalationHistoryRepository.deleteAll(cimsExceptionEscalationHistoryRepository.findByExceptionIdOrderByEscalatedAtDesc(ex.getId()));
+            cimsExceptionAssignmentHistoryRepository.deleteAll(cimsExceptionAssignmentHistoryRepository.findByExceptionIdOrderByAssignedAtDesc(ex.getId()));
+        }
+        if (!excs.isEmpty()) cimsExceptionRepository.deleteAll(excs);
+
+        List<OwnershipDocument> colDocs = new ArrayList<>(ownershipDocumentRepository.findByCollateralId(col.getId()));
+        for (OwnershipDocument d : ownershipDocumentRepository.findByEntityId(col.getId())) {
+            if (colDocs.stream().noneMatch(x -> x.getId().equals(d.getId()))) colDocs.add(d);
+        }
+        if (!colDocs.isEmpty()) ownershipDocumentRepository.deleteAll(colDocs);
+
+        List<CollateralOwner> owners = collateralOwnerRepository.findByCollateralId(col.getId());
+        if (!owners.isEmpty()) collateralOwnerRepository.deleteAll(owners);
+        if (col.getDocuments() != null) col.getDocuments().clear();
+        if (col.getOwners() != null) col.getOwners().clear();
+
+        if ("Draft".equalsIgnoreCase(expectedStatus)) {
+            List<WorkflowTask> strayTasks = workflowTaskRepository.findByEntityId(col.getId()).stream()
+                    .filter(t -> "Draft".equalsIgnoreCase(t.getStatus()))
+                    .toList();
+            if (!strayTasks.isEmpty()) workflowTaskRepository.deleteAll(strayTasks);
+        }
+
+        collateralRepository.delete(col);
+        logAudit(userId, actorRole.isBlank() ? "USER" : actorRole,
+                "Draft".equalsIgnoreCase(expectedStatus) ? "DELETE_COLLATERAL_DRAFT" : "DELETE_REJECTED_COLLATERAL",
+                "Collateral", col.getId(),
+                "Status", expectedStatus, "Deleted",
+                "Deleted " + expectedStatus.toLowerCase(Locale.ROOT) + " collateral " + colCodeOrId + " (Customer: " + col.getCustomerId() + ")");
+
+        return Map.of("success", true, "message", expectedStatus + " collateral " + colCodeOrId + " deleted.");
+    }
+
+    @Transactional
+    public Map<String, Object> deletePolicyDraft(String policyId, String userId) {
+        return deleteNonApprovedPolicy(policyId, "Draft", userId);
+    }
+
+    @Transactional
+    public Map<String, Object> deleteRejectedPolicy(String policyId, String userId) {
+        return deleteNonApprovedPolicy(policyId, "Rejected", userId);
+    }
+
+    private Map<String, Object> deleteNonApprovedPolicy(String policyId, String expectedStatus, String userId) {
+        InsurancePolicy pol = insurancePolicyRepository.findById(policyId)
+                .or(() -> insurancePolicyRepository.findByPolicyNumber(policyId))
+                .orElseThrow(() -> new IllegalArgumentException("Insurance policy not found: " + policyId));
+
+        String actualStatus = pol.getStatus() != null ? pol.getStatus().trim() : "";
+        if (!expectedStatus.equalsIgnoreCase(actualStatus) || "A".equalsIgnoreCase(pol.getAuthStat())) {
+            throw new IllegalArgumentException("Only " + expectedStatus + " insurance policies can be deleted (current status: "
+                    + actualStatus + ", authStat=" + pol.getAuthStat() + "). Approved or active policies are protected.");
+        }
+
+        User actor = findUser(userId);
+        String actorRole = actor != null && actor.getRole() != null ? RoleHierarchyService.canonicalRole(actor.getRole()) : "";
+        if ("AUDITOR".equalsIgnoreCase(actorRole) || "AUDIT".equalsIgnoreCase(actorRole) || "RDONLY".equalsIgnoreCase(actorRole)) {
+            throw new IllegalStateException("Read-only accounts cannot delete insurance policies.");
+        }
+
+        if (pol.getCollateralId() != null && !pol.getCollateralId().isBlank()) {
+            collateralRepository.findById(pol.getCollateralId())
+                    .or(() -> collateralRepository.findByCode(pol.getCollateralId()))
+                    .ifPresent(col -> {
+                        if (authorizationScopeService != null && actor != null) {
+                            authorizationScopeService.assertCollateralBranchForInsurance(actor, col);
+                        }
+                    });
+        }
+
+        String maker = pol.getMakerId() != null ? pol.getMakerId().trim() : "";
+        String actorUser = actor != null && actor.getUsername() != null ? actor.getUsername().trim() : (userId != null ? userId.trim() : "");
+        String actorId = actor != null && actor.getId() != null ? actor.getId().trim() : "";
+        boolean isOwner = !maker.isBlank() && (maker.equalsIgnoreCase(actorUser) || (!actorId.isBlank() && maker.equalsIgnoreCase(actorId)));
+        boolean isAdmin = "SYSADMIN".equalsIgnoreCase(actorRole);
+
+        if ("Draft".equalsIgnoreCase(expectedStatus)) {
+            if (!isOwner && !isAdmin) {
+                throw new IllegalArgumentException("Authorization Error: Only the draft owner (" + maker + ") can delete this policy draft.");
+            }
+        } else {
+            boolean hasPolPerm = hasPermission(userId, "Insurance", "DELETE")
+                    || hasPermission(userId, "Insurance", "EDIT")
+                    || hasPermission(userId, "Insurance", "CREATE");
+            if (!isOwner && !isAdmin && !hasPolPerm) {
+                throw new IllegalArgumentException("Authorization Error: You are not permitted to delete rejected policy " + pol.getPolicyNumber() + ".");
+            }
+        }
+
+        if (insuranceClaimRepository != null && !insuranceClaimRepository.findByPolicyId(pol.getId()).isEmpty()) {
+            throw new IllegalArgumentException("Cannot delete policy " + pol.getPolicyNumber() + ": insurance claims exist.");
+        }
+
+        List<PolicyEndorsement> endorsements = policyEndorsementRepository.findByPolicyId(pol.getId());
+        if (!endorsements.isEmpty()) policyEndorsementRepository.deleteAll(endorsements);
+
+        if (policyCollateralLinkRepository != null) {
+            policyCollateralLinkRepository.deleteByPolicyId(pol.getId());
+        }
+
+        List<PolicyHistory> hist = policyHistoryRepository.findByPolicyIdOrderByTimestampDesc(pol.getId());
+        if (!hist.isEmpty()) policyHistoryRepository.deleteAll(hist);
+
+        List<OwnershipDocument> polDocs = ownershipDocumentRepository.findByEntityId(pol.getId());
+        if (!polDocs.isEmpty()) ownershipDocumentRepository.deleteAll(polDocs);
+
+        if ("Draft".equalsIgnoreCase(expectedStatus)) {
+            List<WorkflowTask> strayTasks = workflowTaskRepository.findByEntityId(pol.getId()).stream()
+                    .filter(t -> "Draft".equalsIgnoreCase(t.getStatus()))
+                    .toList();
+            if (!strayTasks.isEmpty()) workflowTaskRepository.deleteAll(strayTasks);
+        }
+
+        String polRef = pol.getPolicyNumber() != null ? pol.getPolicyNumber() : pol.getId();
+        insurancePolicyRepository.delete(pol);
+        logAudit(userId, actorRole.isBlank() ? "USER" : actorRole,
+                "Draft".equalsIgnoreCase(expectedStatus) ? "DELETE_POLICY_DRAFT" : "DELETE_REJECTED_POLICY",
+                "Insurance Policy", pol.getId(),
+                "Status", expectedStatus, "Deleted",
+                "Deleted " + expectedStatus.toLowerCase(Locale.ROOT) + " insurance policy " + polRef + " (Collateral: " + pol.getCollateralId() + ")");
+
+        return Map.of("success", true, "message", expectedStatus + " insurance policy " + polRef + " deleted.");
     }
 
     // --- Collateral 360 & Relationship Inspection ---
@@ -5852,7 +6110,16 @@ public class CimsService {
         if (col == null) return List.of();
 
         List<MandatoryDocumentRule> rules = mandatoryDocumentRuleRepository.findAll();
-        List<OwnershipDocument> docs = ownershipDocumentRepository.findByCollateralId(col.getId());
+        List<OwnershipDocument> docs = new ArrayList<>(ownershipDocumentRepository.findByCollateralId(col.getId()));
+        if (col.getCode() != null && !col.getCode().isBlank() && !col.getCode().equalsIgnoreCase(col.getId())) {
+            for (OwnershipDocument d : ownershipDocumentRepository.findByCollateralId(col.getCode())) {
+                if (docs.stream().noneMatch(x -> x.getId().equals(d.getId()))) docs.add(d);
+            }
+        }
+        docs = docs.stream()
+                .filter(d -> !"Rejected".equalsIgnoreCase(d.getVerificationStatus()))
+                .filter(d -> !"Archived".equalsIgnoreCase(d.getStatus()) && !"Deleted".equalsIgnoreCase(d.getStatus()))
+                .toList();
         List<Collateral360Dto.DocumentChecklistItemDto> checklist = new ArrayList<>();
 
         for (MandatoryDocumentRule rule : validationService.resolveApplicableDocumentRules(col, rules)) {
@@ -5863,7 +6130,8 @@ public class CimsService {
 
             boolean attached = matchedDoc != null && (
                 (matchedDoc.getFileContent() != null && !matchedDoc.getFileContent().isBlank()) ||
-                (matchedDoc.getDmsRef() != null && !matchedDoc.getDmsRef().isBlank())
+                (matchedDoc.getDmsRef() != null && !matchedDoc.getDmsRef().isBlank()) ||
+                (matchedDoc.getFileName() != null && !matchedDoc.getFileName().isBlank())
             );
 
             String status = attached ? "SATISFIED" : (rule.isMandatory() ? "MISSING" : "OPTIONAL");

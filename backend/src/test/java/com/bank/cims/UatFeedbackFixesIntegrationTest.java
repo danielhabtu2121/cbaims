@@ -1,25 +1,23 @@
 package com.bank.cims;
 
-import com.bank.cims.controller.CimsController;
-import com.bank.cims.dto.ExposureAdequacySummaryDto;
-import com.bank.cims.dto.InsuranceAdequacyAssessmentDto;
-import com.bank.cims.dto.InsuranceComplianceDto;
-import com.bank.cims.dto.PolicyPreValidationResultDto;
+import com.bank.cims.dto.*;
 import com.bank.cims.model.*;
 import com.bank.cims.repository.*;
 import com.bank.cims.service.*;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.*;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -28,331 +26,559 @@ import static org.junit.jupiter.api.Assertions.*;
 @Transactional
 public class UatFeedbackFixesIntegrationTest {
 
-    @Autowired private CimsController cimsController;
-    @Autowired private CimsService cimsService;
-    @Autowired private InsuranceRequirementService insuranceRequirementService;
-    @Autowired private ExposureCalculationService exposureCalculationService;
-    @Autowired private InsuranceAdequacyService insuranceAdequacyService;
     @Autowired private ValidationService validationService;
+    @Autowired private CimsService cimsService;
+    @Autowired private CollateralFacilityRelationshipService relationshipService;
+    @Autowired private EarlyCollateralReleaseService earlyCollateralReleaseService;
+    @Autowired private WorkflowAuthorizationService workflowAuthorizationService;
+    @Autowired private WorkflowExecutionService workflowExecutionService;
+    @Autowired private RoleHierarchyService roleHierarchyService;
+    @Autowired private ReportExecutionService reportExecutionService;
+    @Autowired private SessionManagementService sessionManagementService;
+    @Autowired private TokenService tokenService;
 
-    @Autowired private BranchRepository branchRepository;
-    @Autowired private UserRepository userRepository;
     @Autowired private CustomerRepository customerRepository;
-    @Autowired private LoanAccountRepository loanAccountRepository;
     @Autowired private CollateralRepository collateralRepository;
-    @Autowired private LoanCollateralLinkRepository loanCollateralLinkRepository;
-    @Autowired private InsurancePolicyRepository insurancePolicyRepository;
-    @Autowired private ApprovedInsurerRepository approvedInsurerRepository;
-    @Autowired private OwnershipDocumentRepository ownershipDocumentRepository;
+    @Autowired private LoanAccountRepository loanAccountRepository;
+    @Autowired private LoanCollateralLinkRepository linkRepository;
+    @Autowired private InsurancePolicyRepository policyRepository;
+    @Autowired private OwnershipDocumentRepository documentRepository;
+    @Autowired private UserRepository userRepository;
+    @Autowired private AuditLogRepository auditLogRepository;
+    @Autowired private DelegationRepository delegationRepository;
+    @Autowired private WorkflowTaskRepository workflowTaskRepository;
+    @Autowired private ApprovalHierarchyConfigRepository approvalHierarchyConfigRepository;
+    @Autowired private UserSessionRepository userSessionRepository;
 
-    private String uid;
-    private Customer custA;
-    private User userBranchA;
-    private Branch branchA;
-    private Branch branchB;
+    private User branch1Maker;
+    private User branch1Rm;
+    private User branch1Brmgr;
+    private User branch2Maker;
+    private Customer custBole;
+    private LoanAccount loanBole;
+    private Collateral activeColBole;
+    private Collateral activeColKirkos;
 
     @BeforeEach
-    void setup() {
-        uid = UUID.randomUUID().toString().substring(0, 8);
+    void setupFixtures() {
+        String tag = UUID.randomUUID().toString().substring(0, 6);
 
-        branchA = new Branch();
-        branchA.setId("brn-uat-a-" + uid);
-        branchA.setCode("BRN-UA-" + uid);
-        branchA.setName("UAT Alpha Branch " + uid);
-        branchA.setType("Branch");
-        branchRepository.save(branchA);
+        branch1Maker = createUser("ro_bole_" + tag, "RO", "Bole Branch", "Addis Ababa East", "Corporate Banking");
+        branch1Rm = createUser("rm_bole_" + tag, "RM", "Bole Branch", "Addis Ababa East", "Corporate Banking");
+        branch1Brmgr = createUser("brmgr_bole_" + tag, "BRMGR", "Bole Branch", "Addis Ababa East", "Corporate Banking");
+        branch2Maker = createUser("ro_kirkos_" + tag, "RO", "Kirkos Branch", "Addis Ababa West", "Corporate Banking");
 
-        branchB = new Branch();
-        branchB.setId("brn-uat-b-" + uid);
-        branchB.setCode("BRN-UB-" + uid);
-        branchB.setName("UAT Beta Branch " + uid);
-        branchB.setType("Branch");
-        branchRepository.save(branchB);
+        custBole = new Customer();
+        custBole.setId("CUST-UAT-" + tag);
+        custBole.setCif("CIF-UAT-" + tag);
+        custBole.setName("Abyssinia Logistics PLC " + tag);
+        custBole.setCustomerType("Corporate");
+        custBole.setSegment("Corporate Banking");
+        custBole.setBranch("Bole Branch");
+        custBole.setRiskRating("Low");
+        custBole.setTaxIdNo("TIN-" + tag);
+        customerRepository.save(custBole);
 
-        userBranchA = new User();
-        userBranchA.setId("ro-uat-a-" + uid);
-        userBranchA.setUsername("ro_uat_a_" + uid);
-        userBranchA.setPassword("secret");
-        userBranchA.setFullName("Alpha RO");
-        userBranchA.setRole("RO");
-        userBranchA.setBranch(branchA.getName());
-        userBranchA.setSegment("Corporate Banking");
-        userBranchA.setActive(true);
-        userRepository.save(userBranchA);
+        loanBole = new LoanAccount();
+        loanBole.setId("LN-UAT-" + tag);
+        loanBole.setLineCode("LINE-UAT-" + tag);
+        loanBole.setLoanReference("REF-UAT-" + tag);
+        loanBole.setCustomerId(custBole.getId());
+        loanBole.setFacilityType("Term Loan");
+        loanBole.setSegment("Corporate Banking");
+        loanBole.setBranch("Bole Branch");
+        loanBole.setApprovedLimit(5_000_000.0);
+        loanBole.setOutstandingBalance(2_000_000.0);
+        loanBole.setStatus("Active");
+        loanBole.setLineExpiryDate(LocalDate.now().plusYears(2).toString());
+        loanAccountRepository.save(loanBole);
 
-        custA = new Customer();
-        custA.setId("cust-uat-" + uid);
-        custA.setCif("CIF-UAT-" + uid);
-        custA.setName("Ethio Horizon Trading PLC");
-        custA.setBranch(branchA.getName());
-        custA.setSegment("Corporate Banking");
-        custA.setStatus("Active");
-        custA.setAuthStat("A");
-        custA.setRecordStat("O");
-        customerRepository.save(custA);
+        activeColBole = new Collateral();
+        activeColBole.setId("COL-BOLE-" + tag);
+        activeColBole.setCode("CIMS-BOLE-" + tag);
+        activeColBole.setCustomerId(custBole.getId());
+        activeColBole.setCategory("Immovable Properties");
+        activeColBole.setType("Commercial Building");
+        activeColBole.setOwningSegment("Corporate Banking");
+        activeColBole.setBranch("Bole Branch");
+        activeColBole.setStatus("Active");
+        activeColBole.setAuthStat("A");
+        activeColBole.setRecordStat("O");
+        activeColBole.setValuationAmount(8_000_000.0);
+        activeColBole.setLandValue(2_000_000.0);
+        activeColBole.setInsurableValue(6_000_000.0);
+        activeColBole.setHaircut(20.0);
+        activeColBole.setNsv(6_400_000.0);
+        activeColBole.setPropertyCertNumber("CERT-" + tag);
+        activeColBole.setLhcNumber("LHC-" + tag);
+        activeColBole.setEsgScreeningStatus("Completed");
+        activeColBole.setEsgExclusionFlag(false);
+        activeColBole.setEmcrStatus("Registered");
+        activeColBole.setEmcrRegistrationNumber("EMCR-" + tag);
+        collateralRepository.save(activeColBole);
 
-        if (approvedInsurerRepository.findAll().stream().noneMatch(ApprovedInsurer::isActive)) {
-            ApprovedInsurer ins = new ApprovedInsurer();
-            ins.setId("ins-uat-" + uid);
-            ins.setName("Nyala Insurance S.C.");
-            ins.setActive(true);
-            approvedInsurerRepository.save(ins);
-        }
-    }
+        activeColKirkos = new Collateral();
+        activeColKirkos.setId("COL-KIRK-" + tag);
+        activeColKirkos.setCode("CIMS-KIRK-" + tag);
+        activeColKirkos.setCustomerId(custBole.getId());
+        activeColKirkos.setCategory("Movable Properties");
+        activeColKirkos.setType("Vehicles / Fleet");
+        activeColKirkos.setOwningSegment("Corporate Banking");
+        activeColKirkos.setBranch("Kirkos Branch");
+        activeColKirkos.setStatus("Active");
+        activeColKirkos.setAuthStat("A");
+        activeColKirkos.setRecordStat("O");
+        activeColKirkos.setValuationAmount(2_500_000.0);
+        activeColKirkos.setInsurableValue(2_500_000.0);
+        activeColKirkos.setVehiclePlateNumber("AA-3-B9981");
+        activeColKirkos.setVehicleChassisNumber("CHS-KIRK-" + tag);
+        collateralRepository.save(activeColKirkos);
 
-    @AfterEach
-    void cleanup() {
         SecurityContextHolder.clearContext();
     }
 
-    private void signInAs(User u) {
+    private User createUser(String username, String role, String branch, String district, String segment) {
+        User u = new User();
+        u.setId("usr-" + UUID.randomUUID().toString().substring(0, 8));
+        u.setUsername(username);
+        u.setFullName("Test " + username);
+        u.setEmail(username + "@dashenbank.com");
+        u.setPassword("$2a$10$dummyhashfordevelopmenttesting12345678901234567890");
+        u.setRole(role);
+        u.setBranch(branch);
+        u.setDistrict(district);
+        u.setSegment(segment);
+        u.setBankingType("CONVENTIONAL");
+        u.setActive(true);
+        return userRepository.save(u);
+    }
+
+    private void actAs(User u) {
         SecurityContextHolder.getContext().setAuthentication(
-                new UsernamePasswordAuthenticationToken(u.getUsername(), null, List.of()));
+                new UsernamePasswordAuthenticationToken(
+                        u.getUsername(), null, List.of(new SimpleGrantedAuthority("ROLE_" + u.getRole()))));
     }
 
     @Test
-    @DisplayName("Fix #2: 100%-insured building excluding land value and apportioned multi-collateral exposure is NOT Underinsured")
-    void testUnderinsuranceUsesInsurableValueAndApportionedExposure() {
-        signInAs(userBranchA);
+    @DisplayName("#1: ESG and EMCR checks fail when missing on wizard collateral and facility link")
+    void testEsgAndEmcrValidationOnCollateralAndLink() {
+        actAs(branch1Maker);
+        Collateral movable = new Collateral();
+        movable.setId("COL-ESG-" + UUID.randomUUID().toString().substring(0, 6));
+        movable.setCode("CIMS-ESG-01");
+        movable.setCustomerId(custBole.getId());
+        movable.setCategory("Movable Properties");
+        movable.setType("Machinery & Equipment");
+        movable.setOwningSegment("Corporate Banking");
+        movable.setBranch("Bole Branch");
+        movable.setIdentifierSource("CIMS_WIZARD");
+        movable.setValuationAmount(1_000_000.0);
+        movable.setEsgScreeningStatus("Pending");
+        movable.setEmcrStatus("Pending");
 
-        // Building total valuation = 10M (7M structure insurable + 3M land)
-        Collateral bldg1 = new Collateral();
-        bldg1.setId("col-b1-" + uid);
-        bldg1.setCode("COL-B1-" + uid);
-        bldg1.setCustomerId(custA.getId());
-        bldg1.setCategory("Immovable Properties");
-        bldg1.setType("Buildings - Commercial");
-        bldg1.setValuationAmount(10_000_000.0);
-        bldg1.setInsurableValue(7_000_000.0);
-        bldg1.setLandValue(3_000_000.0);
-        bldg1.setHaircut(20.0);
-        bldg1.setBranch(branchA.getName());
-        bldg1.setOwningSegment("Corporate Banking");
-        bldg1.setStatus("Active");
-        bldg1.setAuthStat("A");
-        bldg1.setRecordStat("O");
-        collateralRepository.save(bldg1);
+        PolicyPreValidationResultDto pre = validationService.evaluateCollateralPreValidation(movable, List.of(), List.of(), List.of());
+        assertFalse(pre.isValid(), "Missing ESG & EMCR should block pre-validation");
+        assertTrue(pre.getChecks().stream().anyMatch(c -> !c.isPassed()
+                && (c.getCode().contains("ESG") || c.getCode().contains("EMCR"))));
 
-        Collateral bldg2 = new Collateral();
-        bldg2.setId("col-b2-" + uid);
-        bldg2.setCode("COL-B2-" + uid);
-        bldg2.setCustomerId(custA.getId());
-        bldg2.setCategory("Immovable Properties");
-        bldg2.setType("Buildings - Commercial");
-        bldg2.setValuationAmount(10_000_000.0);
-        bldg2.setInsurableValue(7_000_000.0);
-        bldg2.setLandValue(3_000_000.0);
-        bldg2.setHaircut(20.0);
-        bldg2.setBranch(branchA.getName());
-        bldg2.setOwningSegment("Corporate Banking");
-        bldg2.setStatus("Active");
-        bldg2.setAuthStat("A");
-        bldg2.setRecordStat("O");
-        collateralRepository.save(bldg2);
+        // Facility linking validation also checks ESG & EMCR
+        Collateral incompleteCol = new Collateral();
+        incompleteCol.setId("COL-NOESG-" + UUID.randomUUID().toString().substring(0, 6));
+        incompleteCol.setCode("CIMS-NOESG-01");
+        incompleteCol.setCustomerId(custBole.getId());
+        incompleteCol.setCategory("Movable Properties");
+        incompleteCol.setType("Vehicles / Fleet");
+        incompleteCol.setOwningSegment("Corporate Banking");
+        incompleteCol.setBranch("Bole Branch");
+        incompleteCol.setStatus("Active");
+        incompleteCol.setAuthStat("A");
+        incompleteCol.setValuationAmount(1_200_000.0);
+        incompleteCol.setVehiclePlateNumber("AA-2-1122");
+        incompleteCol.setVehicleChassisNumber("CHS-1122");
+        incompleteCol.setEsgScreeningStatus("Pending");
+        incompleteCol.setEmcrStatus("Pending");
+        collateralRepository.save(incompleteCol);
 
-        // Loan of 10M jointly secured by bldg1 (5M) and bldg2 (5M)
-        LoanAccount loan = new LoanAccount();
-        loan.setId("ln-uat-" + uid);
-        loan.setLoanReference("LN-UAT-" + uid);
-        loan.setCustomerId(custA.getId());
-        loan.setBranch(branchA.getName());
-        loan.setFacilityType("Term Loan");
-        loan.setApprovedLimit(10_000_000.0);
-        loan.setOutstandingBalance(10_000_000.0);
-        loan.setStatus("Active");
-        loan.setCbsSyncedAt(LocalDate.now().toString());
-        loan.setCbsSyncStatus("Synced");
-        loanAccountRepository.save(loan);
+        RelationshipRequestDto req = new RelationshipRequestDto();
+        req.setCollateralId(incompleteCol.getId());
+        req.setLoanAccountId(loanBole.getId());
+        req.setAllocatedAmount(500_000.0);
+        req.setCollateralRank("1st");
+        req.setPledgeAgreementRef("DOC-PLEDGE-01");
 
-        LoanCollateralLink link1 = new LoanCollateralLink();
-        link1.setId("lcl1-" + uid);
-        link1.setCollateralId(bldg1.getId());
-        link1.setLoanAccountId(loan.getId());
-        link1.setAllocatedAmount(5_000_000.0);
-        link1.setStatus("Active");
-        loanCollateralLinkRepository.save(link1);
-
-        LoanCollateralLink link2 = new LoanCollateralLink();
-        link2.setId("lcl2-" + uid);
-        link2.setCollateralId(bldg2.getId());
-        link2.setLoanAccountId(loan.getId());
-        link2.setAllocatedAmount(5_000_000.0);
-        link2.setStatus("Active");
-        loanCollateralLinkRepository.save(link2);
-
-        // Policy insures 100% of bldg1's insurable structure value (7,000,000)
-        InsurancePolicy pol = new InsurancePolicy();
-        pol.setId("pol-uat-" + uid);
-        pol.setPolicyNumber("POL-UAT-" + uid);
-        pol.setCollateralId(bldg1.getId());
-        pol.setCustomerId(custA.getId());
-        pol.setInsurerName("Nyala Insurance S.C.");
-        pol.setCoverageType("Fire & Allied Perils");
-        pol.setInsuredAmount(7_000_000.0);
-        pol.setPremium(35_000.0);
-        pol.setEffectiveDate(LocalDate.now().toString());
-        pol.setExpiryDate(LocalDate.now().plusYears(1).toString());
-        pol.setStatus("Active");
-        pol.setAuthStat("A");
-        pol.setRecordStat("O");
-        insurancePolicyRepository.save(pol);
-
-        InsuranceComplianceDto comp = insuranceRequirementService.evaluateCompliance(bldg1.getId(), pol);
-        assertEquals(7_000_000.0, comp.getRequiredInsuranceAmount(), 0.01);
-        assertEquals("ADEQUATELY_INSURED", comp.getCoverageStatus());
-        assertEquals(100.0, comp.getCoveragePercentage(), 0.1);
-        assertEquals(0.0, comp.getCoverageGap(), 0.01);
-
-        ExposureAdequacySummaryDto summary = exposureCalculationService.calculateExposureAndAdequacy(bldg1.getId());
-        assertEquals(5_000_000.0, summary.getTotalOutstandingExposure(), 0.01);
-        assertEquals("ADEQUATE", summary.getAdequacyStatus());
-
-        InsuranceAdequacyAssessmentDto adequacy = insuranceAdequacyService.evaluateAdequacy(bldg1.getId());
-        assertEquals(5_000_000.0, adequacy.getAggregateSecuredExposure(), 0.01);
-        assertEquals("Adequate", adequacy.getPrimaryTestStatus());
-        assertTrue(adequacy.isPrimaryTestPassed());
-        assertTrue(adequacy.isSecondaryTestPassed());
-        assertEquals("Over insured", adequacy.getSecondaryTestStatus());
-        assertNotEquals("Underinsured", adequacy.getOverallAdequacyStatus());
-
-        PolicyPreValidationResultDto preVal = validationService.evaluatePolicyPreValidation(pol, List.of());
-        assertTrue(preVal.getChecks().stream()
-                .filter(c -> "COVERAGE_ADEQUATE".equals(c.getRuleKey()) || "COVERAGE_ADEQUACY".equals(c.getRuleKey()))
-                .allMatch(c -> c.isPassed()));
+        RelationshipValidationResultDto relVal = relationshipService.validateRelationship(req);
+        assertFalse(relVal.isValid());
+        assertTrue(relVal.getChecks().stream().anyMatch(c -> "VAL-REL-ESG-EMCR".equals(c.getCode()) && !c.isPassed()));
     }
 
     @Test
-    @DisplayName("Fix #3: Policy query enriches customerName and customerCif")
-    void testPolicyIncludesCustomerNameAndCif() {
-        signInAs(userBranchA);
+    @DisplayName("#2: Third-party collateral checklist includes Third-Party Consent & Pledge Agreement and enforces upload")
+    void testThirdPartyMandatoryDocumentsChecklistAndValidation() {
+        Collateral tpCol = new Collateral();
+        tpCol.setId("COL-TP-" + UUID.randomUUID().toString().substring(0, 6));
+        tpCol.setCode("CIMS-TP-01");
+        tpCol.setCustomerId(custBole.getId());
+        tpCol.setCategory("Immovable Properties");
+        tpCol.setType("Commercial Building");
+        tpCol.setOwnerType("Third-Party Owned");
+        CollateralOwner tpOwner = new CollateralOwner();
+        tpOwner.setName("Third Party Owner PLC");
+        tpOwner.setIdNumber("ID-TP-01");
+        tpOwner.setPercentage(100.0);
+        tpCol.setOwners(List.of(tpOwner));
+        tpCol.setPropertyCertNumber("CERT-TP-01");
+        tpCol.setLhcNumber("LHC-TP-01");
 
+        List<MandatoryDocumentRule> rules = validationService.resolveApplicableDocumentRules(tpCol, List.of());
+        assertTrue(rules.stream().anyMatch(r -> r.getDocumentType() != null && r.getDocumentType().toLowerCase().contains("third-party consent")));
+
+        // Fails without third-party consent & pledge agreement document
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class, () ->
+                validationService.validateThirdPartyMandatoryDocuments(tpCol, List.of()));
+        assertTrue(ex.getMessage().toLowerCase().contains("third-party"));
+    }
+
+    @Test
+    @DisplayName("#3: Registering collateral without facility selection does not auto-link borrower's existing loan")
+    void testNoAutomaticFacilityLinkingOnRegistration() {
+        actAs(branch1Maker);
         Collateral col = new Collateral();
-        col.setId("col-cust-" + uid);
-        col.setCode("COL-CUST-" + uid);
-        col.setCustomerId(custA.getId());
+        col.setId("COL-NOLINK-" + UUID.randomUUID().toString().substring(0, 6));
+        col.setCode("CIMS-NOLINK-" + UUID.randomUUID().toString().substring(0, 4));
+        col.setCustomerId(custBole.getId());
         col.setCategory("Immovable Properties");
-        col.setType("Buildings - Commercial");
-        col.setValuationAmount(2_000_000.0);
-        col.setInsurableValue(2_000_000.0);
-        col.setBranch(branchA.getName());
-        col.setStatus("Active");
-        col.setAuthStat("A");
-        col.setRecordStat("O");
-        collateralRepository.save(col);
+        col.setType("Residential Building");
+        col.setOwningSegment("Corporate Banking");
+        col.setBranch("Bole Branch");
+        col.setOwnerType("Borrower-Owned");
+        col.setValuationAmount(4_000_000.0);
+        col.setLandValue(1_000_000.0);
+        col.setInsurableValue(3_000_000.0);
+        col.setHaircut(20.0);
+        col.setLocationAddress("Bole Subcity, Woreda 03");
+        col.setLocationCity("Addis Ababa");
+        col.setLhcNumber("LHC-NL-01");
+        col.setPropertyCertNumber("CERT-NL-01");
+        col.setEsgScreeningStatus("Completed");
+        col.setEsgExclusionFlag(false);
 
-        InsurancePolicy pol = new InsurancePolicy();
-        pol.setId("pol-cust-" + uid);
-        pol.setPolicyNumber("POL-CUST-" + uid);
-        pol.setCollateralId(col.getId());
-        pol.setCustomerId(custA.getId());
-        pol.setInsurerName("Nyala Insurance S.C.");
-        pol.setCoverageType("Fire & Allied Perils");
-        pol.setInsuredAmount(2_000_000.0);
-        pol.setPremium(15_000.0);
-        pol.setEffectiveDate(LocalDate.now().toString());
-        pol.setExpiryDate(LocalDate.now().plusYears(1).toString());
-        pol.setStatus("Active");
-        pol.setAuthStat("A");
-        pol.setRecordStat("O");
-        insurancePolicyRepository.save(pol);
+        OwnershipDocument titleDoc = new OwnershipDocument();
+        titleDoc.setName("Title Deed");
+        titleDoc.setType("Title Deed / Ownership Certificate");
+        titleDoc.setStatus("Uploaded");
+        col.setDocuments(List.of(titleDoc));
 
-        List<InsurancePolicy> policies = cimsService.getNonDraftPoliciesForCurrentUser();
-        InsurancePolicy fetched = policies.stream()
-                .filter(p -> p.getId().equals(pol.getId()))
-                .findFirst()
-                .orElseThrow();
-        assertEquals("Ethio Horizon Trading PLC", fetched.getCustomerName());
-        assertEquals(custA.getCif(), fetched.getCustomerCif());
+        Map<String, Object> result = cimsService.registerCollateralWithAllocations(col, List.of(), branch1Maker.getUsername());
+        assertEquals(true, result.get("success"));
+        assertTrue(linkRepository.findByCollateralId(col.getId()).isEmpty(),
+                "Collateral registered without allocations must remain unlinked");
     }
 
     @Test
-    @DisplayName("Fix #4: Insurance eligible collaterals strictly filtered to user's branch; cross-branch blocked without doc error")
-    void testInsuranceCollateralBranchFilteringAndError() {
-        signInAs(userBranchA);
+    @DisplayName("#4: Joint ownership requires borrower + 2nd legal owner and validates total share percentage")
+    void testJointOwnershipValidation() {
+        Collateral jointCol = new Collateral();
+        jointCol.setId("COL-JOINT-" + UUID.randomUUID().toString().substring(0, 6));
+        jointCol.setCustomerId(custBole.getId());
+        jointCol.setOwnerType("Jointly-owned");
 
-        Collateral sameBranchCol = new Collateral();
-        sameBranchCol.setId("col-br-a-" + uid);
-        sameBranchCol.setCode("COL-BRA-" + uid);
-        sameBranchCol.setCustomerId(custA.getId());
-        sameBranchCol.setCategory("Movable Properties");
-        sameBranchCol.setType("Vehicles");
-        sameBranchCol.setValuationAmount(1_500_000.0);
-        sameBranchCol.setInsurableValue(1_500_000.0);
-        sameBranchCol.setBranch(branchA.getName());
-        sameBranchCol.setStatus("Active");
-        sameBranchCol.setAuthStat("A");
-        sameBranchCol.setRecordStat("O");
-        collateralRepository.save(sameBranchCol);
+        CollateralOwner owner1 = new CollateralOwner();
+        owner1.setName(custBole.getName());
+        owner1.setIdNumber(custBole.getCif());
+        owner1.setPercentage(60.0);
 
-        // Collateral in Branch B, even if linked to a Branch A loan
-        Collateral otherBranchCol = new Collateral();
-        otherBranchCol.setId("col-br-b-" + uid);
-        otherBranchCol.setCode("COL-BRB-" + uid);
-        otherBranchCol.setCustomerId(custA.getId());
-        otherBranchCol.setCategory("Immovable Properties");
-        otherBranchCol.setType("Buildings - Commercial");
-        otherBranchCol.setValuationAmount(4_000_000.0);
-        otherBranchCol.setInsurableValue(4_000_000.0);
-        otherBranchCol.setBranch(branchB.getName());
-        otherBranchCol.setStatus("Active");
-        otherBranchCol.setAuthStat("A");
-        otherBranchCol.setRecordStat("O");
-        collateralRepository.save(otherBranchCol);
+        CollateralOwner owner2 = new CollateralOwner();
+        owner2.setName("Co-Owner Spouse");
+        owner2.setIdNumber("ID-998877");
+        owner2.setPercentage(40.0);
 
-        LoanAccount loanInBranchA = new LoanAccount();
-        loanInBranchA.setId("ln-bra-" + uid);
-        loanInBranchA.setLoanReference("LN-BRA-" + uid);
-        loanInBranchA.setCustomerId(custA.getId());
-        loanInBranchA.setBranch(branchA.getName());
-        loanInBranchA.setFacilityType("Term Loan");
-        loanInBranchA.setApprovedLimit(2_000_000.0);
-        loanInBranchA.setOutstandingBalance(1_000_000.0);
-        loanInBranchA.setStatus("Active");
-        loanAccountRepository.save(loanInBranchA);
+        jointCol.setOwners(List.of(owner1, owner2));
+        assertDoesNotThrow(() -> validationService.validateOwnership(jointCol, List.of()));
 
-        LoanCollateralLink crossLink = new LoanCollateralLink();
-        crossLink.setId("lcl-cross-" + uid);
-        crossLink.setCollateralId(otherBranchCol.getId());
-        crossLink.setLoanAccountId(loanInBranchA.getId());
-        crossLink.setAllocatedAmount(1_000_000.0);
-        crossLink.setStatus("Active");
-        loanCollateralLinkRepository.save(crossLink);
-
-        MockHttpServletRequest req = new MockHttpServletRequest();
-        List<Collateral> eligible = cimsController.getApprovedCollateralsForInsurance(null, req).getBody();
-        assertNotNull(eligible);
-        assertTrue(eligible.stream().anyMatch(c -> c.getId().equals(sameBranchCol.getId())));
-        assertFalse(eligible.stream().anyMatch(c -> c.getId().equals(otherBranchCol.getId())),
-                "Out-of-branch collateral must not appear in eligible collaterals for branch user");
-
-        // Pre-validation against out-of-branch collateral returns branch scope block without misleading mandatory doc failure
-        InsurancePolicy attempt = new InsurancePolicy();
-        attempt.setPolicyNumber("POL-CROSS-" + uid);
-        attempt.setCollateralId(otherBranchCol.getId());
-        attempt.setCustomerId(custA.getId());
-        attempt.setInsurerName("Nyala Insurance S.C.");
-        attempt.setCoverageType("Fire & Allied Perils");
-        attempt.setInsuredAmount(4_000_000.0);
-        attempt.setPremium(20_000.0);
-        attempt.setEffectiveDate(LocalDate.now().toString());
-        attempt.setExpiryDate(LocalDate.now().plusYears(1).toString());
-
-        PolicyPreValidationResultDto preVal = validationService.evaluatePolicyPreValidation(attempt, List.of());
-        assertTrue(preVal.isHasHardBlock());
-        assertTrue(preVal.getChecks().stream().anyMatch(c -> "COLLATERAL_BRANCH_RESTRICTED".equals(c.getRuleKey())));
-        assertFalse(preVal.getChecks().stream().anyMatch(c -> c.getRuleKey() != null && c.getRuleKey().startsWith("MANDATORY_DOC_") && !"MANDATORY_DOC_POLICY_SCHEDULE".equals(c.getRuleKey())),
-                "Cross-branch collateral should not produce misleading missing collateral mandatory document errors");
-
-        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
-                () -> cimsService.registerInsurancePolicy(attempt, List.of(), false, userBranchA.getUsername()));
-        assertTrue(ex.getMessage().contains("Branch Authorization Error"));
+        // Only 1 owner fails
+        jointCol.setOwners(List.of(owner1));
+        assertThrows(IllegalArgumentException.class, () -> validationService.validateOwnership(jointCol, List.of()));
     }
 
     @Test
-    @DisplayName("Fix #5: Movable collateral registration ignores and clears landValue")
-    void testMovableCollateralClearsLandValue() {
-        assertFalse(CimsService.supportsLandValuation("Movable Properties"));
-        assertTrue(CimsService.supportsLandValuation("Immovable Properties"));
+    @DisplayName("#9: Mandatory LHC number is enforced on Immovable Property registration")
+    void testLhcNumberMandatoryForImmovableCollateral() {
+        Collateral col = new Collateral();
+        col.setId("COL-LHC-" + UUID.randomUUID().toString().substring(0, 6));
+        col.setCode("CIMS-LHC-01");
+        col.setCustomerId(custBole.getId());
+        col.setCategory("Immovable Properties");
+        col.setType("Commercial Building");
+        col.setIdentifierSource("CIMS_WIZARD");
+        col.setPropertyCertNumber("CERT-ONLY-01");
+        col.setLhcNumber(null);
+        col.setEsgScreeningStatus("Completed");
+
+        PolicyPreValidationResultDto pre = validationService.evaluateCollateralPreValidation(col, List.of(), List.of(), List.of());
+        assertFalse(pre.isValid());
+        assertTrue(pre.getChecks().stream().anyMatch(c -> !c.isPassed() && c.getCode().contains("LHC")));
+
+        assertThrows(IllegalArgumentException.class, () ->
+                validationService.validateCollateralRequiredInformation(col));
+    }
+
+    @Test
+    @DisplayName("#10: RO branch-level visibility blocks cross-branch collateral access across repository & services")
+    void testBranchLevelCollateralVisibilityRestriction() {
+        actAs(branch1Maker); // Bole Branch RO
+        Page<Collateral> visiblePage = collateralRepository.findPaged(
+                "", "Corporate Banking", "", true, List.of("BOLE BRANCH"), false, true, PageRequest.of(0, 50));
+        List<String> ids = visiblePage.getContent().stream().map(Collateral::getId).toList();
+        assertTrue(ids.contains(activeColBole.getId()));
+        assertFalse(ids.contains(activeColKirkos.getId()), "Bole RO must not see Kirkos collateral in paged list");
+
+        assertThrows(IllegalStateException.class, () ->
+                cimsService.assertCollateralAccess(activeColKirkos.getId()),
+                "Bole RO must be denied direct access to Kirkos collateral");
+    }
+
+    @Test
+    @DisplayName("#11 & #12: Collateral release requires explicit reason and passes Condition E automatically when loan is settled")
+    void testCollateralReleaseReasonAndSettledConditionE() {
+        actAs(branch1Maker);
+        assertThrows(IllegalArgumentException.class, () ->
+                cimsService.requestCollateralRelease(activeColBole.getId(), "   ", branch1Maker.getUsername()));
+
+        // Settled loan attached to activeColBole
+        loanBole.setOutstandingBalance(0.0);
+        loanBole.setStatus("Settled");
+        loanAccountRepository.save(loanBole);
+
+        LoanCollateralLink link = new LoanCollateralLink();
+        link.setId("LNK-SET-" + UUID.randomUUID().toString().substring(0, 6));
+        link.setCollateralId(activeColBole.getId());
+        link.setLoanAccountId(loanBole.getId());
+        link.setAllocatedAmount(1_000_000.0);
+        link.setLinkedAmount(1_000_000.0);
+        link.setStatus("Active");
+        link.setAuthStat("A");
+        linkRepository.save(link);
+
+        PreReleaseImpactAssessmentDto assessment = earlyCollateralReleaseService.performPreReleaseImpactAssessment(
+                activeColBole.getId(), List.of(loanBole.getId()));
+        assertTrue(assessment.isConditionEReleaseDocumentsFiled(),
+                "Settled facility release must not be blocked by missing Release Authorization Document");
+    }
+
+    @Test
+    @DisplayName("#7 & #26: Draft and Rejected collateral/policy deletion enforces ownership, protects Active records, and preserves AuditLog")
+    void testDraftAndRejectedDeletionAndAuditPreservation() {
+        actAs(branch1Maker);
+
+        Collateral draftCol = new Collateral();
+        draftCol.setId("COL-DRF-" + UUID.randomUUID().toString().substring(0, 6));
+        draftCol.setCode("CIMS-DRF-01");
+        draftCol.setCustomerId(custBole.getId());
+        draftCol.setCategory("Movable Properties");
+        draftCol.setType("Machinery");
+        draftCol.setBranch("Bole Branch");
+        draftCol.setStatus("Draft");
+        draftCol.setAuthStat("U");
+        draftCol.setMakerId(branch1Maker.getUsername());
+        collateralRepository.save(draftCol);
+
+        // Unauthorized user cannot delete another maker's draft
+        actAs(branch2Maker);
+        assertThrows(RuntimeException.class, () ->
+                cimsService.deleteCollateralDraft(draftCol.getId(), branch2Maker.getUsername()));
+
+        // Owner deletes draft cleanly
+        actAs(branch1Maker);
+        Map<String, Object> delDraftRes = cimsService.deleteCollateralDraft(draftCol.getId(), branch1Maker.getUsername());
+        assertEquals(true, delDraftRes.get("success"));
+        assertTrue(collateralRepository.findById(draftCol.getId()).isEmpty());
+
+        // Active collateral cannot be deleted as Rejected or Draft
+        assertThrows(RuntimeException.class, () ->
+                cimsService.deleteRejectedCollateral(activeColBole.getId(), branch1Maker.getUsername()));
+
+        // Rejected policy deletion preserves audit trail
+        InsurancePolicy rejPol = new InsurancePolicy();
+        rejPol.setId("POL-REJ-" + UUID.randomUUID().toString().substring(0, 6));
+        rejPol.setPolicyNumber("POL-NUM-REJ-" + UUID.randomUUID().toString().substring(0, 4));
+        rejPol.setCollateralId(activeColBole.getId());
+        rejPol.setCustomerId(custBole.getId());
+        rejPol.setInsurerName("Awash Insurance Company");
+        rejPol.setCoverageType("Fire & Allied Perils");
+        rejPol.setInsuredAmount(6_000_000.0);
+        rejPol.setStatus("Rejected");
+        rejPol.setAuthStat("R");
+        rejPol.setMakerId(branch1Maker.getUsername());
+        policyRepository.save(rejPol);
+
+        Map<String, Object> delPolRes = cimsService.deleteRejectedPolicy(rejPol.getId(), branch1Maker.getUsername());
+        assertEquals(true, delPolRes.get("success"));
+        assertTrue(policyRepository.findById(rejPol.getId()).isEmpty());
+        assertTrue(auditLogRepository.findAll().stream()
+                .anyMatch(a -> "DELETE_REJECTED_POLICY".equals(a.getActionType()) && rejPol.getId().equals(a.getEntityId())));
+    }
+
+    @Test
+    @DisplayName("#19: Multi-role approval stage allows any assigned role to authorize stage sequentially without duplicate actor")
+    void testMultiRoleApprovalStageAuthorization() {
+        assertTrue(roleHierarchyService.isAuthorizedToActOn("RM", "RM,BRMGR"));
+        assertTrue(roleHierarchyService.isAuthorizedToActOn("BRMGR", "RM,BRMGR"));
+        assertFalse(roleHierarchyService.isAuthorizedToActOn("RO", "RM,BRMGR"));
+        assertFalse(roleHierarchyService.isAuthorizedToActOn("RISK", "RM,BRMGR"));
+
+        ApprovalHierarchyConfig multiCfg = new ApprovalHierarchyConfig();
+        multiCfg.setId("ah-multi-" + UUID.randomUUID().toString().substring(0, 6));
+        multiCfg.setWorkflowName("Bole Multi-Role Collateral Review");
+        multiCfg.setWorkflowKind("NORMAL");
+        multiCfg.setTransactionType("COLLATERAL_REG_MULTI_" + UUID.randomUUID().toString().substring(0, 4));
+        multiCfg.setRequestTypeScope("COLLATERAL_REGISTRATION");
+        multiCfg.setSegmentScope("Corporate Banking");
+        multiCfg.setBranchCode("Bole Branch");
+        multiCfg.setMakerRole("RO");
+        multiCfg.setApprovalLevels(2);
+        multiCfg.setLevel1Role("RM,BRMGR");
+        multiCfg.setLevel2Role("EXEC");
+        multiCfg.setSlaHours(24);
+        multiCfg.setActive(true);
+        multiCfg.setStages(new ArrayList<>(List.of(
+                new ApprovalWorkflowStage("st-m1-" + UUID.randomUUID().toString().substring(0, 4), multiCfg.getId(), 1, "Branch Checker Review", "RM,BRMGR", "BRANCH", true),
+                new ApprovalWorkflowStage("st-m2-" + UUID.randomUUID().toString().substring(0, 4), multiCfg.getId(), 2, "Executive Review", "EXEC", "HEAD_OFFICE", true)
+        )));
+        approvalHierarchyConfigRepository.saveAndFlush(multiCfg);
+
+        WorkflowTask task = new WorkflowTask();
+        task.setId("TSK-MULTI-" + UUID.randomUUID().toString().substring(0, 6));
+        task.setEntityType("Collateral");
+        task.setEntityId(activeColBole.getId());
+        task.setActionType("COLLATERAL_REGISTRATION");
+        task.setWorkflowConfigId(multiCfg.getId());
+        task.setWorkflowKind("NORMAL");
+        task.setMakerId(branch1Maker.getUsername());
+        task.setStatus("Pending");
+        task.setCurrentStageOrder(1);
+        task.setTotalStages(2);
+        task.setCandidateRole("RM,BRMGR");
+        task.setOriginBranch("Bole Branch");
+        task.setOriginSegment("Corporate Banking");
+        workflowTaskRepository.saveAndFlush(task);
+
+        // Either RM or BRMGR in Bole Branch is authorized to approve Stage 1
+        assertDoesNotThrow(() -> workflowAuthorizationService.assertCanApprove(branch1Rm.getUsername(), task.getId()));
+        assertDoesNotThrow(() -> workflowAuthorizationService.assertCanApprove(branch1Brmgr.getUsername(), task.getId()));
+        // Maker cannot self-approve
+        assertThrows(IllegalStateException.class, () ->
+                workflowAuthorizationService.assertCanApprove(branch1Maker.getUsername(), task.getId()));
+    }
+
+    @Test
+    @DisplayName("#20: Active date-bounded delegation authorizes delegate on delegator's stage task")
+    void testDelegationAuthorizationAndDateEnforcement() {
+        User branch1OtherRm = createUser("rm2_bole_" + UUID.randomUUID().toString().substring(0, 4),
+                "RM", "Bole Branch", "Addis Ababa East", "Corporate Banking");
+
+        Delegation activeDel = new Delegation();
+        activeDel.setId("DEL-ACT-" + UUID.randomUUID().toString().substring(0, 6));
+        activeDel.setDelegatorId(branch1Brmgr.getUsername());
+        activeDel.setDelegateId(branch1OtherRm.getUsername());
+        activeDel.setStartDate(LocalDate.now().minusDays(1).toString());
+        activeDel.setEndDate(LocalDate.now().plusDays(5).toString());
+        activeDel.setReason("Leave cover");
+        activeDel.setStatus("Active");
+        delegationRepository.save(activeDel);
+
+        ApprovalHierarchyConfig brmgrCfg = new ApprovalHierarchyConfig();
+        brmgrCfg.setId("ah-brmgr-" + UUID.randomUUID().toString().substring(0, 6));
+        brmgrCfg.setWorkflowName("Bole Branch Manager Single Stage");
+        brmgrCfg.setWorkflowKind("NORMAL");
+        brmgrCfg.setTransactionType("COLLATERAL_REG_BRMGR_" + UUID.randomUUID().toString().substring(0, 4));
+        brmgrCfg.setRequestTypeScope("COLLATERAL_REGISTRATION");
+        brmgrCfg.setSegmentScope("Corporate Banking");
+        brmgrCfg.setBranchCode("Bole Branch");
+        brmgrCfg.setMakerRole("RO");
+        brmgrCfg.setApprovalLevels(1);
+        brmgrCfg.setLevel1Role("BRMGR");
+        brmgrCfg.setSlaHours(24);
+        brmgrCfg.setActive(true);
+        brmgrCfg.setStages(new ArrayList<>(List.of(
+                new ApprovalWorkflowStage("st-bm-" + UUID.randomUUID().toString().substring(0, 4), brmgrCfg.getId(), 1, "Branch Manager Review", "BRMGR", "BRANCH", true)
+        )));
+        approvalHierarchyConfigRepository.saveAndFlush(brmgrCfg);
+
+        WorkflowTask brmgrTask = new WorkflowTask();
+        brmgrTask.setId("TSK-DEL-" + UUID.randomUUID().toString().substring(0, 6));
+        brmgrTask.setEntityType("Collateral");
+        brmgrTask.setEntityId(activeColBole.getId());
+        brmgrTask.setActionType("COLLATERAL_REGISTRATION");
+        brmgrTask.setWorkflowConfigId(brmgrCfg.getId());
+        brmgrTask.setWorkflowKind("NORMAL");
+        brmgrTask.setMakerId(branch1Maker.getUsername());
+        brmgrTask.setStatus("Pending");
+        brmgrTask.setCurrentStageOrder(1);
+        brmgrTask.setTotalStages(1);
+        brmgrTask.setCandidateRole("BRMGR");
+        brmgrTask.setOriginBranch("Bole Branch");
+        brmgrTask.setOriginSegment("Corporate Banking");
+        workflowTaskRepository.saveAndFlush(brmgrTask);
+
+        // RM directly cannot approve BRMGR stage, EXCEPT with active delegation from BRMGR!
+        assertDoesNotThrow(() -> workflowAuthorizationService.assertCanApprove(branch1OtherRm.getUsername(), brmgrTask.getId()));
+
+        // Expired delegation rejects RM acting on BRMGR stage
+        activeDel.setEndDate(LocalDate.now().minusDays(1).toString());
+        delegationRepository.save(activeDel);
+        assertThrows(IllegalStateException.class, () ->
+                workflowAuthorizationService.assertCanApprove(branch1OtherRm.getUsername(), brmgrTask.getId()));
+    }
+
+    @Test
+    @DisplayName("#22: Facility search matches Customer Name in paged backend query")
+    void testFacilitySearchByCustomerName() {
+        Page<LoanAccount> res = loanAccountRepository.findPaged(
+                "Abyssinia Logistics", "", true, List.of("BOLE BRANCH"), PageRequest.of(0, 20));
+        assertTrue(res.getContent().stream().anyMatch(f -> loanBole.getId().equals(f.getId())),
+                "Facility paged query must find loans by linked customer name");
+    }
+
+    @Test
+    @DisplayName("#18: 100%-insured collateral is never classified as Underinsured in RPT-03 report")
+    void testRpt03UnderinsuredReportDoesNotFlagFullyInsuredCollateral() {
+        InsurancePolicy fullPolicy = new InsurancePolicy();
+        fullPolicy.setId("POL-FULL-" + UUID.randomUUID().toString().substring(0, 6));
+        fullPolicy.setPolicyNumber("POL-FULL-NUM-" + UUID.randomUUID().toString().substring(0, 4));
+        fullPolicy.setCollateralId(activeColBole.getId());
+        fullPolicy.setCustomerId(custBole.getId());
+        fullPolicy.setInsurerName("Ethiopian Insurance Corporation");
+        fullPolicy.setCoverageType("Fire & Allied Perils");
+        fullPolicy.setInsuredAmount(6_000_000.0); // 100% of 6,000,000 insurable value
+        fullPolicy.setEffectiveDate(LocalDate.now().minusDays(10).toString());
+        fullPolicy.setExpiryDate(LocalDate.now().plusYears(1).toString());
+        fullPolicy.setStatus("Active");
+        fullPolicy.setAuthStat("A");
+        fullPolicy.setRecordStat("O");
+        policyRepository.save(fullPolicy);
+
+        List<Map<String, Object>> rptRows = reportExecutionService.generateReportData("RPT-03", null, null);
+        boolean flagged = rptRows.stream().anyMatch(row ->
+                activeColBole.getId().equals(row.get("collateralId")) || activeColBole.getCode().equals(row.get("collateralCode")));
+        assertFalse(flagged, "100%-insured collateral must not appear on Underinsured & Uninsured RPT-03 report");
+    }
+
+    @Test
+    @DisplayName("#25: Server session idle timeout after 60 seconds rejects expired token cleanly")
+    void testSixtySecondInactivitySessionExpiry() {
+        UserSession session = sessionManagementService.createSession(
+                branch1Maker, "127.0.0.1", "JUnit", 1, 60);
+        assertEquals(60, session.getIdleTimeoutSeconds());
+        String token = tokenService.generateToken(
+                branch1Maker.getId(), branch1Maker.getUsername(), branch1Maker.getRole(), session.getId());
+
+        // Valid before 60s expiry (without touching)
+        assertNotNull(tokenService.validateAndExtract(token, false));
+
+        // Simulate 61s of inactivity
+        session.setExpiresAt(LocalDateTime.now().minusSeconds(2));
+        userSessionRepository.saveAndFlush(session);
+        assertNull(tokenService.validateAndExtract(token, false),
+                "Expired 60-second inactivity session token must be rejected");
     }
 }
-

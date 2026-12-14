@@ -358,21 +358,47 @@ public class Stage4ComprehensiveGapVerificationTest {
     // SCENARIO 12: Agricultural / Livestock Subtype Validation
     // =========================================================================
     @Test
-    @DisplayName("Scenario 12: Livestock subtype validation requires tag, breed, and quantity")
+    @DisplayName("Scenario 12: Livestock ear tag is optional; range auto-calculates headcount and blocks reversed ranges")
     public void testScenario12_LivestockSubtypeValidation() {
-        Collateral livestock = new Collateral();
-        livestock.setCode("COL-LS-01");
-        livestock.setCategory("Agricultural / Other");
-        livestock.setType("Livestock");
         CollateralOwner owner = new CollateralOwner();
         owner.setTin("TIN-11223344");
-        livestock.setOwners(List.of(owner));
-        livestock.setLivestockTagNumber(null); // Missing tag
 
-        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class, () -> {
-            validationService.validateCollateralRequiredInformation(livestock);
-        });
-        assertTrue(ex.getMessage().contains("ear tag") || ex.getMessage().contains("identification certificate"));
+        // 1) Optional ear tag allowed when breed and positive quantity are provided
+        Collateral livestockOptionalTag = new Collateral();
+        livestockOptionalTag.setCode("COL-LS-01");
+        livestockOptionalTag.setCategory("Agricultural / Other");
+        livestockOptionalTag.setType("Livestock");
+        livestockOptionalTag.setValuationAmount(120_000.0);
+        livestockOptionalTag.setOwners(List.of(owner));
+        livestockOptionalTag.setLivestockTagNumber(null);
+        livestockOptionalTag.setLivestockBreed("Boran");
+        livestockOptionalTag.setLivestockQuantity(12);
+        assertDoesNotThrow(() -> validationService.validateCollateralRequiredInformation(livestockOptionalTag));
+
+        // 2) Tag range automatically calculates headcount (ET-0010 to ET-0025 => 16)
+        Collateral livestockRange = new Collateral();
+        livestockRange.setCode("COL-LS-02");
+        livestockRange.setCategory("Agricultural / Other");
+        livestockRange.setType("Livestock");
+        livestockRange.setValuationAmount(160_000.0);
+        livestockRange.setOwners(List.of(owner));
+        livestockRange.setLivestockBreed("Holstein");
+        livestockRange.setLivestockTagNumber("ET-0010 to ET-0025");
+        assertDoesNotThrow(() -> validationService.validateCollateralRequiredInformation(livestockRange));
+        assertEquals(16, livestockRange.getLivestockQuantity());
+
+        // 3) Reversed range (start > end) is rejected cleanly
+        Collateral livestockReversed = new Collateral();
+        livestockReversed.setCode("COL-LS-03");
+        livestockReversed.setCategory("Agricultural / Other");
+        livestockReversed.setType("Livestock");
+        livestockReversed.setValuationAmount(100_000.0);
+        livestockReversed.setOwners(List.of(owner));
+        livestockReversed.setLivestockBreed("Boran");
+        livestockReversed.setLivestockTagNumber("105-100");
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class, () ->
+                validationService.validateCollateralRequiredInformation(livestockReversed));
+        assertTrue(ex.getMessage().contains("reversed") || ex.getMessage().contains("start") || ex.getMessage().contains("range"));
     }
 
     // =========================================================================

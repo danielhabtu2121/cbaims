@@ -120,6 +120,7 @@ public class CbsEnrichmentService {
         if (req.getGpsCoordinates() != null) col.setGpsCoordinates(req.getGpsCoordinates());
         if (req.getTitleDeedNumber() != null) col.setTitleDeedNumber(req.getTitleDeedNumber());
         if (req.getPropertyCertNumber() != null) col.setPropertyCertNumber(req.getPropertyCertNumber());
+        if (req.getLhcNumber() != null) col.setLhcNumber(req.getLhcNumber());
         if (req.getRegistrationNumber() != null) col.setRegistrationNumber(req.getRegistrationNumber());
         if (req.getTinNumber() != null) col.setTinNumber(req.getTinNumber());
         if (req.getZipCode() != null) col.setZipCode(req.getZipCode());
