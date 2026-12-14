@@ -1476,26 +1476,6 @@ public class CollateralFacilityRelationshipService {
             }
         }
 
-        // Rule 3.4: ESG Exclusion & EMCR Regulatory Compliance (applicable to new & existing facility links)
-        if (validationService != null && !"CBS_SYNC".equalsIgnoreCase(req.getSource()) && !"MIGRATION".equalsIgnoreCase(req.getSource())) {
-            try {
-                validationService.validateEmcrAndEsgCompliance(col);
-                ValidationCheckItemDto check = new ValidationCheckItemDto(
-                        "VAL-REL-ESG-EMCR", "ESG & EMCR Regulatory Compliance", "Compliance", true, false,
-                        "ESG screening and EMCR registration requirements satisfied.", null, "None"
-                );
-                check.setSeverity("INFO");
-                result.addCheck(check);
-            } catch (IllegalArgumentException complianceEx) {
-                ValidationCheckItemDto check = new ValidationCheckItemDto(
-                        "VAL-REL-ESG-EMCR", "ESG & EMCR Regulatory Compliance", "Compliance", false, false,
-                        complianceEx.getMessage(), "ESG / EMCR Compliance Required", "High"
-                );
-                check.setSeverity("HARD_STOP");
-                result.addCheck(check);
-            }
-        }
-
         // Rule 3.5: Borrower-to-Loan Account Verification (US-04.5)
         if (req.getBorrowerCustomerId() != null && !req.getBorrowerCustomerId().isBlank()) {
             boolean loanBelongsToBorrower = isCustomerMatch(loan.getCustomerId(), req.getBorrowerCustomerId());

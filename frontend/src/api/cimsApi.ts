@@ -343,8 +343,8 @@ export const cimsApi = {
       requireDigit: true,
       maxFailedAttempts: 5,
       lockoutDurationMinutes: 15,
-      sessionTimeoutMinutes: 1,
-      sessionTimeoutSeconds: 60,
+      sessionTimeoutMinutes: 15,
+      sessionTimeoutSeconds: 900,
     };
   },
 

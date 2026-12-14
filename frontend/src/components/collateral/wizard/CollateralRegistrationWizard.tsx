@@ -535,23 +535,6 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
   const [valuatorOfficer, setValuatorOfficer] = useState<string>(() => draftState.valuatorOfficer || '');
   const [valuationReviewDate, setValuationReviewDate] = useState<string>(() => draftState.valuationReviewDate || '');
 
-  // ESG Screening & EMCR Registration Checklist (UAT #1)
-  const [esgExclusionFlag, setEsgExclusionFlag] = useState<boolean>(() => Boolean(draftState.esgExclusionFlag ?? (initialDraft as any)?.esgExclusionFlag ?? false));
-  const [esgScreeningStatus, setEsgScreeningStatus] = useState<'Pending' | 'Approved' | 'Failed'>(() => {
-    const saved = draftState.esgScreeningStatus || (initialDraft as any)?.esgScreeningStatus;
-    if (saved === 'Approved' || saved === 'Failed') return saved;
-    return 'Pending';
-  });
-  const [esgNotes, setEsgNotes] = useState<string>(() => draftState.esgNotes || (initialDraft as any)?.esgNotes || '');
-  const [emcrStatus, setEmcrStatus] = useState<'Pending' | 'Registered' | 'Not Registered'>(() => {
-    const saved = draftState.emcrStatus || (initialDraft as any)?.emcrStatus;
-    if (saved === 'Registered' || saved === 'Not Registered' || saved === 'Pending') return saved;
-    return 'Pending';
-  });
-  const [emcrRegistrationNumber, setEmcrRegistrationNumber] = useState<string>(
-    () => draftState.emcrRegistrationNumber || (initialDraft as any)?.emcrRegistrationNumber || ''
-  );
-
   const landValue = useMemo(
     () => (selectedCategory === 'Immovable Properties' ? parseEtb(landValueInput) : 0),
     [landValueInput, selectedCategory]
@@ -744,7 +727,7 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
     const timer = setTimeout(() => {
       cimsApi.getPagedCustomers(0, 50, q)
         .then((res) => { if (!cancelled) setSearchedCustomers(res?.content || []); })
-        .catch(() => {});
+        .catch(() => { });
     }, 250);
     return () => { cancelled = true; clearTimeout(timer); };
   }, [borrowerSearchQuery, tpCustomerSearchQuery]);
@@ -759,7 +742,7 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
     const timer = setTimeout(() => {
       cimsApi.getPagedFacilities(0, 50, q)
         .then((res) => { if (!cancelled) setSearchedFacilities(res?.content || []); })
-        .catch(() => {});
+        .catch(() => { });
     }, 250);
     return () => { cancelled = true; clearTimeout(timer); };
   }, [facilitySearchQuery]);
@@ -1196,11 +1179,6 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
         facilityAllocations,
         facilityLinkageTypes,
         collateralExceptions,
-        esgExclusionFlag,
-        esgScreeningStatus,
-        esgNotes,
-        emcrStatus,
-        emcrRegistrationNumber,
       })
       : undefined;
 
@@ -1255,11 +1233,6 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
       firstDegreeInsurer: firstDegreeInsurer,
       firstDegreePolicyExpiry: firstDegreePolicyExpiry,
       bankNotedAsSecondMortgagee: bankNotedAsSecondMortgagee,
-      esgExclusionFlag,
-      esgScreeningStatus: esgExclusionFlag ? 'Failed' : esgScreeningStatus,
-      esgNotes,
-      emcrStatus: selectedCategory === 'Movable Properties' ? emcrStatus : 'Not Required',
-      emcrRegistrationNumber: selectedCategory === 'Movable Properties' ? emcrRegistrationNumber : '',
       identifierSource: 'CIMS_WIZARD',
       draftPayloadJson,
       // Asset details
@@ -2990,71 +2963,6 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                   </div>
                 </div>
               )}
-
-              {/* 5.6 ESG EXCLUSION & EMCR REGULATORY SCREENING CHECKLIST */}
-              <div className="bg-white p-4 border border-slate-200 rounded-lg space-y-3">
-                <div className="border-b border-slate-100 pb-2">
-                  <h5 className="font-bold text-[#00205B] text-xs flex items-center gap-1.5">
-                    <Shield className="w-4 h-4 text-[#00205B]" />
-                    ESG Screening &amp; EMCR Regulatory Checklist
-                  </h5>
-                  <p className="text-[10px] text-slate-500">
-                    Mandatory NBE Environmental &amp; Social Governance screening (all assets) and EMCR Proclamation No. 1147/2019 verification (movable collateral).
-                  </p>
-                </div>
-
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                  <div className="p-3 rounded border border-slate-200 bg-slate-50/60 space-y-2">
-                    <label className="block font-semibold text-slate-700 text-xs">
-                      NBE ESG Exclusion &amp; Environmental Screening <span className="text-red-500">*</span>
-                    </label>
-                    <select
-                      value={esgExclusionFlag ? 'Failed' : esgScreeningStatus}
-                      onChange={(e) => {
-                        const val = e.target.value as 'Pending' | 'Approved' | 'Failed';
-                        setEsgScreeningStatus(val);
-                        setEsgExclusionFlag(val === 'Failed');
-                      }}
-                      className="w-full p-2 border border-slate-300 rounded bg-white font-semibold text-xs"
-                    >
-                      <option value="Pending">-- Select ESG Screening Decision --</option>
-                      <option value="Approved">Cleared — Compliant with NBE ESG Directives</option>
-                      <option value="Failed">Excluded / Failed — Prohibited ESG Activity</option>
-                    </select>
-                    <input
-                      type="text"
-                      value={esgNotes}
-                      onChange={(e) => setEsgNotes(e.target.value)}
-                      placeholder="ESG screening remarks / due diligence notes..."
-                      className="w-full p-1.5 border border-slate-300 rounded text-xs bg-white"
-                    />
-                  </div>
-
-                  {selectedCategory === 'Movable Properties' && (
-                    <div className="p-3 rounded border border-slate-200 bg-slate-50/60 space-y-2">
-                      <label className="block font-semibold text-slate-700 text-xs">
-                        EMCR Registration Status (Proclamation No. 1147/2019) <span className="text-red-500">*</span>
-                      </label>
-                      <select
-                        value={emcrStatus}
-                        onChange={(e) => setEmcrStatus(e.target.value as 'Pending' | 'Registered' | 'Not Registered')}
-                        className="w-full p-2 border border-slate-300 rounded bg-white font-semibold text-xs"
-                      >
-                        <option value="Pending">-- Select EMCR Status --</option>
-                        <option value="Registered">Registered in EMCR</option>
-                        <option value="Not Registered">Not Registered in EMCR</option>
-                      </select>
-                      <input
-                        type="text"
-                        value={emcrRegistrationNumber}
-                        onChange={(e) => setEmcrRegistrationNumber(e.target.value)}
-                        placeholder="EMCR Registration Number *"
-                        className="w-full p-1.5 border border-slate-300 rounded text-xs font-mono bg-white"
-                      />
-                    </div>
-                  )}
-                </div>
-              </div>
             </div>
           )}
 
@@ -4539,14 +4447,6 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                       dispatchInAppToast('Livestock head count (quantity) must be greater than zero.', 'warning', 'Mandatory Field Required');
                       return;
                     }
-                  }
-                  if (currentStep === 1 && (esgExclusionFlag || esgScreeningStatus !== 'Approved')) {
-                    dispatchInAppToast('Please complete and clear the ESG Screening Checklist before continuing.', 'warning', 'ESG Check Required');
-                    return;
-                  }
-                  if (currentStep === 1 && selectedCategory === 'Movable Properties' && (emcrStatus !== 'Registered' || !emcrRegistrationNumber.trim())) {
-                    dispatchInAppToast('Movable collateral requires EMCR Registered status and an EMCR Registration Number.', 'warning', 'EMCR Check Required');
-                    return;
                   }
                   if (currentStep === 1 && securityRank === '2nd') {
                     if (!firstDegreeHolderName.trim()) {

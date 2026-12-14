@@ -134,7 +134,7 @@ public class AuthController {
                     "message", "Session refreshed successfully.",
                     "expiresAt", refreshed.getExpiresAt().toString(),
                     "sessionTimeoutMinutes", refreshed.getIdleTimeoutMinutes(),
-                    "sessionTimeoutSeconds", refreshed.getIdleTimeoutSeconds() != null ? refreshed.getIdleTimeoutSeconds() : 60
+                    "sessionTimeoutSeconds", refreshed.getIdleTimeoutSeconds() != null ? refreshed.getIdleTimeoutSeconds() : 900
             ));
         } catch (Exception e) {
             return ResponseEntity.status(401).body(Map.of("success", false, "message", e.getMessage()));

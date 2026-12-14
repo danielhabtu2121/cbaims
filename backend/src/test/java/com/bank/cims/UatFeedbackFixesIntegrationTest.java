@@ -36,6 +36,7 @@ public class UatFeedbackFixesIntegrationTest {
     @Autowired private ReportExecutionService reportExecutionService;
     @Autowired private SessionManagementService sessionManagementService;
     @Autowired private TokenService tokenService;
+    @Autowired private ConfigurationService configurationService;
 
     @Autowired private CustomerRepository customerRepository;
     @Autowired private CollateralRepository collateralRepository;
@@ -111,10 +112,6 @@ public class UatFeedbackFixesIntegrationTest {
         activeColBole.setNsv(6_400_000.0);
         activeColBole.setPropertyCertNumber("CERT-" + tag);
         activeColBole.setLhcNumber("LHC-" + tag);
-        activeColBole.setEsgScreeningStatus("Completed");
-        activeColBole.setEsgExclusionFlag(false);
-        activeColBole.setEmcrStatus("Registered");
-        activeColBole.setEmcrRegistrationNumber("EMCR-" + tag);
         collateralRepository.save(activeColBole);
 
         activeColKirkos = new Collateral();
@@ -157,58 +154,6 @@ public class UatFeedbackFixesIntegrationTest {
         SecurityContextHolder.getContext().setAuthentication(
                 new UsernamePasswordAuthenticationToken(
                         u.getUsername(), null, List.of(new SimpleGrantedAuthority("ROLE_" + u.getRole()))));
-    }
-
-    @Test
-    @DisplayName("#1: ESG and EMCR checks fail when missing on wizard collateral and facility link")
-    void testEsgAndEmcrValidationOnCollateralAndLink() {
-        actAs(branch1Maker);
-        Collateral movable = new Collateral();
-        movable.setId("COL-ESG-" + UUID.randomUUID().toString().substring(0, 6));
-        movable.setCode("CIMS-ESG-01");
-        movable.setCustomerId(custBole.getId());
-        movable.setCategory("Movable Properties");
-        movable.setType("Machinery & Equipment");
-        movable.setOwningSegment("Corporate Banking");
-        movable.setBranch("Bole Branch");
-        movable.setIdentifierSource("CIMS_WIZARD");
-        movable.setValuationAmount(1_000_000.0);
-        movable.setEsgScreeningStatus("Pending");
-        movable.setEmcrStatus("Pending");
-
-        PolicyPreValidationResultDto pre = validationService.evaluateCollateralPreValidation(movable, List.of(), List.of(), List.of());
-        assertFalse(pre.isValid(), "Missing ESG & EMCR should block pre-validation");
-        assertTrue(pre.getChecks().stream().anyMatch(c -> !c.isPassed()
-                && (c.getCode().contains("ESG") || c.getCode().contains("EMCR"))));
-
-        // Facility linking validation also checks ESG & EMCR
-        Collateral incompleteCol = new Collateral();
-        incompleteCol.setId("COL-NOESG-" + UUID.randomUUID().toString().substring(0, 6));
-        incompleteCol.setCode("CIMS-NOESG-01");
-        incompleteCol.setCustomerId(custBole.getId());
-        incompleteCol.setCategory("Movable Properties");
-        incompleteCol.setType("Vehicles / Fleet");
-        incompleteCol.setOwningSegment("Corporate Banking");
-        incompleteCol.setBranch("Bole Branch");
-        incompleteCol.setStatus("Active");
-        incompleteCol.setAuthStat("A");
-        incompleteCol.setValuationAmount(1_200_000.0);
-        incompleteCol.setVehiclePlateNumber("AA-2-1122");
-        incompleteCol.setVehicleChassisNumber("CHS-1122");
-        incompleteCol.setEsgScreeningStatus("Pending");
-        incompleteCol.setEmcrStatus("Pending");
-        collateralRepository.save(incompleteCol);
-
-        RelationshipRequestDto req = new RelationshipRequestDto();
-        req.setCollateralId(incompleteCol.getId());
-        req.setLoanAccountId(loanBole.getId());
-        req.setAllocatedAmount(500_000.0);
-        req.setCollateralRank("1st");
-        req.setPledgeAgreementRef("DOC-PLEDGE-01");
-
-        RelationshipValidationResultDto relVal = relationshipService.validateRelationship(req);
-        assertFalse(relVal.isValid());
-        assertTrue(relVal.getChecks().stream().anyMatch(c -> "VAL-REL-ESG-EMCR".equals(c.getCode()) && !c.isPassed()));
     }
 
     @Test
@@ -259,8 +204,6 @@ public class UatFeedbackFixesIntegrationTest {
         col.setLocationCity("Addis Ababa");
         col.setLhcNumber("LHC-NL-01");
         col.setPropertyCertNumber("CERT-NL-01");
-        col.setEsgScreeningStatus("Completed");
-        col.setEsgExclusionFlag(false);
 
         OwnershipDocument titleDoc = new OwnershipDocument();
         titleDoc.setName("Title Deed");
@@ -312,7 +255,6 @@ public class UatFeedbackFixesIntegrationTest {
         col.setIdentifierSource("CIMS_WIZARD");
         col.setPropertyCertNumber("CERT-ONLY-01");
         col.setLhcNumber(null);
-        col.setEsgScreeningStatus("Completed");
 
         PolicyPreValidationResultDto pre = validationService.evaluateCollateralPreValidation(col, List.of(), List.of(), List.of());
         assertFalse(pre.isValid());
@@ -564,21 +506,24 @@ public class UatFeedbackFixesIntegrationTest {
     }
 
     @Test
-    @DisplayName("#25: Server session idle timeout after 60 seconds rejects expired token cleanly")
-    void testSixtySecondInactivitySessionExpiry() {
+    @DisplayName("#25: Server session idle timeout after 15 minutes (900 seconds) rejects expired token cleanly")
+    void testFifteenMinuteInactivitySessionExpiry() {
+        int configuredSeconds = configurationService.getSessionTimeoutSeconds();
+        assertEquals(900, configuredSeconds, "Default session timeout should be 900 seconds (15 minutes)");
+
         UserSession session = sessionManagementService.createSession(
-                branch1Maker, "127.0.0.1", "JUnit", 1, 60);
-        assertEquals(60, session.getIdleTimeoutSeconds());
+                branch1Maker, "127.0.0.1", "JUnit", 15, configuredSeconds);
+        assertEquals(900, session.getIdleTimeoutSeconds());
         String token = tokenService.generateToken(
                 branch1Maker.getId(), branch1Maker.getUsername(), branch1Maker.getRole(), session.getId());
 
-        // Valid before 60s expiry (without touching)
+        // Valid before 15-minute expiry (without touching)
         assertNotNull(tokenService.validateAndExtract(token, false));
 
-        // Simulate 61s of inactivity
+        // Simulate >15 minutes of inactivity
         session.setExpiresAt(LocalDateTime.now().minusSeconds(2));
         userSessionRepository.saveAndFlush(session);
         assertNull(tokenService.validateAndExtract(token, false),
-                "Expired 60-second inactivity session token must be rejected");
+                "Expired 15-minute inactivity session token must be rejected");
     }
 }

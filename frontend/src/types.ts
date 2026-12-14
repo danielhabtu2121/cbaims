@@ -421,11 +421,6 @@ export interface Collateral {
   chassisNumber?: string;
   machinerySerialNo?: string;
   machineryPurchaseDate?: string;
-  emcrStatus?: string;
-  emcrRegistrationNumber?: string;
-  esgScreeningStatus?: string;
-  esgExclusionFlag?: boolean;
-  esgNotes?: string;
   financialInstrumentRef?: string;
   issuingEntity?: string;
   branch: string;

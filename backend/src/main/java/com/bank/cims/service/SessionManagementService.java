@@ -53,7 +53,7 @@ public class SessionManagementService {
         if (session.getIdleTimeoutMinutes() != null && session.getIdleTimeoutMinutes() > 0) {
             return session.getIdleTimeoutMinutes() * 60;
         }
-        return 60;
+        return 900;
     }
 
     @Transactional
