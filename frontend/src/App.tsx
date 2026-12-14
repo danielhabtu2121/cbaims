@@ -402,9 +402,9 @@ function AppContent() {
     }
   }, [currentUser?.userId, activePage]);
 
-  // Session Inactivity Timeout Tracking (Default 60 seconds / 1 minute per security policy)
-  const [sessionTimeoutSeconds, setSessionTimeoutSeconds] = useState(60);
-  const [sessionWarningSeconds, setSessionWarningSeconds] = useState(15);
+  // Session Inactivity Timeout Tracking (Default 900 seconds / 15 minutes per security policy)
+  const [sessionTimeoutSeconds, setSessionTimeoutSeconds] = useState(900);
+  const [sessionWarningSeconds, setSessionWarningSeconds] = useState(60);
   const showSessionTimeoutRef = useRef<boolean>(false);
   const lastActivityRef = useRef<number>(Date.now());
   const lastSessionRefreshRef = useRef<number>(0);
@@ -458,7 +458,7 @@ function AppContent() {
           if (res && res.success === false) {
             setShowSessionTimeout(false);
             cimsApi.setCurrentUser(null);
-            expireSession('Your session expired after 1 minute of inactivity. Please sign in again.');
+            expireSession('Your session expired after 15 minutes of inactivity. Please sign in again.');
           }
         }).catch(() => { });
       }
@@ -469,11 +469,15 @@ function AppContent() {
 
     const interval = setInterval(() => {
       const idleSeconds = (Date.now() - lastActivityRef.current) / 1000;
-      const warningThresholdSeconds = Math.max(10, sessionTimeoutSeconds - 15);
+      const warningLeadSeconds = sessionTimeoutSeconds >= 120 ? 60 : 15;
+      const warningThresholdSeconds = Math.max(10, sessionTimeoutSeconds - warningLeadSeconds);
       if (idleSeconds >= sessionTimeoutSeconds) {
         setShowSessionTimeout(false);
         void cimsApi.logout().catch(() => { });
-        expireSession('Your session expired after 1 minute of inactivity. Please sign in again.');
+        const timeoutLabel = sessionTimeoutSeconds >= 60
+          ? `${Math.max(1, Math.round(sessionTimeoutSeconds / 60))} ${Math.round(sessionTimeoutSeconds / 60) === 1 ? 'minute' : 'minutes'}`
+          : `${sessionTimeoutSeconds} seconds`;
+        expireSession(`Your session expired after ${timeoutLabel} of inactivity. Please sign in again.`);
       } else if (idleSeconds >= warningThresholdSeconds && !showSessionTimeoutRef.current) {
         setSessionWarningSeconds(Math.max(1, Math.ceil(sessionTimeoutSeconds - idleSeconds)));
         setShowSessionTimeout(true);

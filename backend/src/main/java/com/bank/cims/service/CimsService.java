@@ -3197,54 +3197,6 @@ public class CimsService {
             }
         }
 
-        // ==========================================
-        // 12. ESG Exclusion Screening (Finding 36)
-        // ==========================================
-        for (Collateral c : allCollaterals) {
-            String excId = "exc-esg-" + c.getId();
-            boolean isEsgExcluded = c.isEsgExclusionFlag() || "Failed".equalsIgnoreCase(c.getEsgScreeningStatus()) ||
-                    "EXCLUDED".equalsIgnoreCase(c.getEsgScreeningStatus()) || "HIGH_RISK_PROHIBITED".equalsIgnoreCase(c.getEsgScreeningStatus());
-
-            if (isEsgExcluded) {
-                String desc = "ESG Exclusion Violation: Collateral " + c.getCode() + " (" + c.getCategory() +
-                        ") is flagged as prohibited under Bank Environmental & Social Governance (ESG) Exclusion List: " +
-                        (c.getEsgNotes() != null ? c.getEsgNotes() : "Prohibited environmental/social activity") + ". Asset cannot secure loan facilities.";
-                createOrUpdateException(excId, "ESG Exclusion Violation", "Collateral", c.getId(), "Critical", desc,
-                        null, c, facilityMap, customerMap, linksByCollateralId, result);
-            } else {
-                resolveExceptionIfOpen(excId, "Collateral passes ESG exclusion screening.", result);
-            }
-        }
-
-        // ==========================================
-        // 13. Movable Collateral EMCR Registration Check (Finding 36)
-        // ==========================================
-        for (Collateral c : allCollaterals) {
-            String cat = c.getCategory() != null ? c.getCategory().toLowerCase() : "";
-            String type = c.getType() != null ? c.getType().toLowerCase() : "";
-            boolean isMovable = cat.contains("movable") || cat.contains("vehicle") || cat.contains("machin") ||
-                    type.contains("vehicle") || type.contains("machin") || type.contains("movable") || type.contains("livestock");
-
-            String excId = "exc-emcr-" + c.getId();
-            if (isMovable && !"Released".equalsIgnoreCase(c.getStatus()) && !"Ended".equalsIgnoreCase(c.getStatus())) {
-                boolean hasEmcr = (c.getRegistrationNumber() != null && !c.getRegistrationNumber().isBlank())
-                        || (c.getEmcrRegistrationNumber() != null && !c.getEmcrRegistrationNumber().isBlank())
-                        || "Registered".equalsIgnoreCase(c.getEmcrStatus());
-
-                if (!hasEmcr) {
-                    String desc = "Missing EMCR Registration: Movable collateral " + c.getCode() + " (" + c.getCategory() +
-                            (c.getType() != null ? " / " + c.getType() : "") +
-                            ") is missing mandatory Electronic Movable Collateral Registry (EMCR) registration under Proclamation No. 1147/2019.";
-                    createOrUpdateException(excId, "Missing EMCR Registration", "Collateral", c.getId(), "High", desc,
-                            null, c, facilityMap, customerMap, linksByCollateralId, result);
-                } else {
-                    resolveExceptionIfOpen(excId, "Movable collateral EMCR registration verified.", result);
-                }
-            } else {
-                resolveExceptionIfOpen(excId, "Not a movable collateral or asset is released.", result);
-            }
-        }
-
         // Ensure all active open exceptions have computed SLA and assigned role (US-12.2 & BRD)
         List<CimsException> allActive = cimsExceptionRepository.findByStatusNot("Resolved");
         for (CimsException exc : allActive) {

@@ -294,24 +294,6 @@ public class Collateral {
     @Column(name = "active_release_request_id")
     private String activeReleaseRequestId;
 
-    @Column(name = "emcr_registration_number")
-    private String emcrRegistrationNumber;
-
-    @Column(name = "emcr_status")
-    private String emcrStatus = "Registered";
-
-    @Column(name = "emcr_registration_date")
-    private String emcrRegistrationDate;
-
-    @Column(name = "esg_exclusion_flag")
-    private boolean esgExclusionFlag = false;
-
-    @Column(name = "esg_screening_status")
-    private String esgScreeningStatus = "Approved";
-
-    @Column(name = "esg_notes")
-    private String esgNotes;
-
     @Column(name = "livestock_tag_number")
     private String livestockTagNumber;
 
@@ -833,24 +815,6 @@ public class Collateral {
 
     public String getActiveReleaseRequestId() { return activeReleaseRequestId; }
     public void setActiveReleaseRequestId(String activeReleaseRequestId) { this.activeReleaseRequestId = activeReleaseRequestId; }
-
-    public String getEmcrRegistrationNumber() { return emcrRegistrationNumber; }
-    public void setEmcrRegistrationNumber(String emcrRegistrationNumber) { this.emcrRegistrationNumber = emcrRegistrationNumber; }
-
-    public String getEmcrStatus() { return emcrStatus; }
-    public void setEmcrStatus(String emcrStatus) { this.emcrStatus = emcrStatus; }
-
-    public String getEmcrRegistrationDate() { return emcrRegistrationDate; }
-    public void setEmcrRegistrationDate(String emcrRegistrationDate) { this.emcrRegistrationDate = emcrRegistrationDate; }
-
-    public boolean isEsgExclusionFlag() { return esgExclusionFlag; }
-    public void setEsgExclusionFlag(boolean esgExclusionFlag) { this.esgExclusionFlag = esgExclusionFlag; }
-
-    public String getEsgScreeningStatus() { return esgScreeningStatus; }
-    public void setEsgScreeningStatus(String esgScreeningStatus) { this.esgScreeningStatus = esgScreeningStatus; }
-
-    public String getEsgNotes() { return esgNotes; }
-    public void setEsgNotes(String esgNotes) { this.esgNotes = esgNotes; }
 
     public String getLivestockTagNumber() { return livestockTagNumber; }
     public void setLivestockTagNumber(String livestockTagNumber) { this.livestockTagNumber = livestockTagNumber; }

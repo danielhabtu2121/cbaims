@@ -36,7 +36,7 @@ public class UserSession {
     private Integer idleTimeoutMinutes = 15;
 
     @Column(name = "idle_timeout_seconds")
-    private Integer idleTimeoutSeconds = 60;
+    private Integer idleTimeoutSeconds = 900;
 
     @Column(name = "expires_at", nullable = false)
     private LocalDateTime expiresAt;

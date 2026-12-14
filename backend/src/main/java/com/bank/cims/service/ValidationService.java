@@ -66,8 +66,6 @@ public class ValidationService {
             }
         }
 
-        validateEmcrAndEsgCompliance(collateral);
-
         if (configurationService.isApprovedInsurerRequired()) {
             if (policy.getInsurerName() == null || policy.getInsurerName().isBlank()) {
                 throw new IllegalArgumentException("Approved insurer is mandatory.");
@@ -140,7 +138,6 @@ public class ValidationService {
         }
 
         validateTaxonomy(collateral);
-        validateEmcrAndEsgCompliance(collateral);
         validateDuplicateCollateral(collateral);
         validateOwnership(collateral);
         validateCollateralDegree(collateral);
@@ -1208,78 +1205,6 @@ public class ValidationService {
         return false;
     }
 
-    public void validateEmcrAndEsgCompliance(Collateral collateral) {
-        if (collateral == null) return;
-        if (collateral.isEsgExclusionFlag() || "Failed".equalsIgnoreCase(collateral.getEsgScreeningStatus())
-                || ("CIMS_WIZARD".equalsIgnoreCase(collateral.getIdentifierSource()) && "Pending".equalsIgnoreCase(collateral.getEsgScreeningStatus()))) {
-            String reason = "Pending".equalsIgnoreCase(collateral.getEsgScreeningStatus())
-                    ? "ESG screening checklist must be completed and cleared prior to collateral/facility activation."
-                    : (collateral.getEsgNotes() != null && !collateral.getEsgNotes().isBlank() ? collateral.getEsgNotes() : "Prohibited commercial/environmental activity.");
-            throw new IllegalArgumentException("Collateral registration/activation denied: Asset violates Bank Environmental & Social Governance (ESG) Exclusion List under NBE Directives: " + reason);
-        }
-        String cat = collateral.getCategory() != null ? collateral.getCategory().toLowerCase() : "";
-        String type = collateral.getType() != null ? collateral.getType().toLowerCase() : "";
-        boolean isMovable = cat.contains("movable") || cat.contains("vehicle") || cat.contains("machin") ||
-                type.contains("vehicle") || type.contains("machin") || type.contains("movable") || type.contains("livestock");
-        if (isMovable && configurationService != null && configurationService.getBoolean("emcr_mandatory_enabled", true)) {
-            boolean explicitNotReg = "Not Registered".equalsIgnoreCase(collateral.getEmcrStatus())
-                    || "Pending".equalsIgnoreCase(collateral.getEmcrStatus())
-                    || "Excluded".equalsIgnoreCase(collateral.getEmcrStatus());
-            boolean wizardMissingEmcr = "CIMS_WIZARD".equalsIgnoreCase(collateral.getIdentifierSource())
-                    && (collateral.getEmcrRegistrationNumber() == null || collateral.getEmcrRegistrationNumber().isBlank());
-            boolean hasEmcr = (collateral.getRegistrationNumber() != null && !collateral.getRegistrationNumber().isBlank())
-                    || (collateral.getEmcrRegistrationNumber() != null && !collateral.getEmcrRegistrationNumber().isBlank())
-                    || "Registered".equalsIgnoreCase(collateral.getEmcrStatus());
-            if (explicitNotReg || wizardMissingEmcr || !hasEmcr) {
-                // Movable Property Security Right Proclamation No. 1147/2019 & EMCR Directive MCR/02/2020
-                throw new IllegalArgumentException("Regulatory Compliance Warning (EMCR): Movable collateral '" +
-                        collateral.getCode() + "' must be registered in the Electronic Movable Collateral Registry (EMCR) under Proclamation No. 1147/2019 prior to facility security activation.");
-            }
-        }
-    }
-
-    public void addEmcrAndEsgPreValidationChecks(PolicyPreValidationResultDto result, Collateral collateral) {
-        if (result == null || collateral == null) return;
-        boolean wizardSource = "CIMS_WIZARD".equalsIgnoreCase(collateral.getIdentifierSource());
-        boolean esgPending = wizardSource && (collateral.getEsgScreeningStatus() == null || collateral.getEsgScreeningStatus().isBlank()
-                || "Pending".equalsIgnoreCase(collateral.getEsgScreeningStatus()));
-        if (collateral.isEsgExclusionFlag() || "Failed".equalsIgnoreCase(collateral.getEsgScreeningStatus())) {
-            result.addCheck(new ValidationCheckItemDto("Compliance", "ESG Exclusion Screening", false,
-                    "ESG screening failed or exclusion activity detected under NBE Environmental & Social Governance Directives"
-                            + (collateral.getEsgNotes() != null && !collateral.getEsgNotes().isBlank() ? ": " + collateral.getEsgNotes() : "."),
-                    false, null, null, "ESG_COMPLIANCE_FAILED"));
-        } else if (esgPending) {
-            result.addCheck(new ValidationCheckItemDto("Compliance", "ESG Exclusion Screening", false,
-                    "ESG screening checklist must be completed and cleared prior to submission.",
-                    false, null, null, "ESG_SCREENING_PENDING"));
-        } else {
-            result.addCheck(new ValidationCheckItemDto("Compliance", "ESG Exclusion Screening", true,
-                    "ESG screening cleared under NBE Directives.", false, null, null, "ESG_COMPLIANCE_PASSED"));
-        }
-
-        String cat = collateral.getCategory() != null ? collateral.getCategory().toLowerCase(Locale.ROOT) : "";
-        String type = collateral.getType() != null ? collateral.getType().toLowerCase(Locale.ROOT) : "";
-        boolean isMovable = cat.contains("movable") || cat.contains("vehicle") || cat.contains("machin")
-                || type.contains("vehicle") || type.contains("machin") || type.contains("movable") || type.contains("livestock");
-        if (isMovable && configurationService != null && configurationService.getBoolean("emcr_mandatory_enabled", true)) {
-            boolean explicitNotReg = "Not Registered".equalsIgnoreCase(collateral.getEmcrStatus())
-                    || "Pending".equalsIgnoreCase(collateral.getEmcrStatus())
-                    || "Excluded".equalsIgnoreCase(collateral.getEmcrStatus());
-            boolean wizardMissingEmcr = wizardSource && (collateral.getEmcrRegistrationNumber() == null || collateral.getEmcrRegistrationNumber().isBlank());
-            boolean hasEmcr = (collateral.getRegistrationNumber() != null && !collateral.getRegistrationNumber().isBlank())
-                    || (collateral.getEmcrRegistrationNumber() != null && !collateral.getEmcrRegistrationNumber().isBlank())
-                    || "Registered".equalsIgnoreCase(collateral.getEmcrStatus());
-            if (explicitNotReg || wizardMissingEmcr || (wizardSource && !hasEmcr)) {
-                result.addCheck(new ValidationCheckItemDto("Compliance", "EMCR Registration (Proclamation 1147/2019)", false,
-                        "Movable collateral requires valid Electronic Movable Collateral Registry (EMCR) registration number and Registered status.",
-                        false, null, null, "EMCR_REGISTRATION_REQUIRED"));
-            } else {
-                result.addCheck(new ValidationCheckItemDto("Compliance", "EMCR Registration (Proclamation 1147/2019)", true,
-                        "EMCR registration verified.", false, null, null, "EMCR_REGISTRATION_VERIFIED"));
-            }
-        }
-    }
-
     public static Integer parseLivestockTagRangeCount(String tagSpec) {
         if (tagSpec == null || tagSpec.isBlank()) return null;
         String trimmed = tagSpec.trim();
@@ -2056,11 +1981,6 @@ public class ValidationService {
             }
         }
 
-        // 9. ESG & EMCR Compliance Check for linked collateral
-        if (collateral != null) {
-            addEmcrAndEsgPreValidationChecks(result, collateral);
-        }
-
         // Summary compilation
         boolean anyFailure = result.getChecks().stream().anyMatch(c -> !c.isPassed());
         boolean hasHardBlock = result.getChecks().stream().anyMatch(c -> !c.isPassed() && !c.isOverrideable());
@@ -2154,7 +2074,7 @@ public class ValidationService {
                     "Category '" + collateral.getCategory() + "' / Type '" + (collateral.getType() != null ? collateral.getType() : collateral.getCategory()) + "' matches taxonomy catalog.", false, null, null, "TAXONOMY_VALID"));
         }
 
-        // 3b. Immovable LHC Number, Livestock Tag Range & ESG/EMCR Compliance Checks
+        // 3b. Immovable LHC Number & Livestock Tag Range Checks
         String preCat = collateral.getCategory() != null ? collateral.getCategory().toLowerCase(Locale.ROOT) : "";
         String preType = collateral.getType() != null ? collateral.getType().toLowerCase(Locale.ROOT) : "";
         boolean preImmovable = preCat.contains("immovable") || preCat.contains("building") || preCat.contains("property")
@@ -2182,8 +2102,6 @@ public class ValidationService {
                         ex.getMessage(), false, null, null, "LIVESTOCK_RANGE_INVALID"));
             }
         }
-
-        addEmcrAndEsgPreValidationChecks(result, collateral);
 
         // 4. Valuation & NSV
         if (collateral.getValuationAmount() <= 0) {
@@ -2442,11 +2360,6 @@ public class ValidationService {
                     result.addCheck(check);
                 }
             }
-        }
-
-        // 9. ESG & EMCR Compliance Check for linked collateral
-        if (collateral != null) {
-            addEmcrAndEsgPreValidationChecks(result, collateral);
         }
 
         // Summary compilation
