@@ -51,6 +51,8 @@ public class RoleAndStateAccessVerificationTest {
     @Autowired private WorkflowAuthorizationService workflowAuthorizationService;
     @Autowired private AuthorizationScopeService authorizationScopeService;
     @Autowired private DashboardService dashboardService;
+    @Autowired private ValidationService validationService;
+    @Autowired private MandatoryDocumentRuleRepository mandatoryDocumentRuleRepository;
 
     private String tag;
     private Branch adamaBranch;
@@ -261,6 +263,8 @@ public class RoleAndStateAccessVerificationTest {
                 .andExpect(status().isOk());
         mockMvc.perform(get("/api/notifications").header("X-Forwarded-For", clientIp).header("Authorization", authHeader))
                 .andExpect(status().isOk());
+        mockMvc.perform(get("/api/collateral/document-matrix").header("X-Forwarded-For", clientIp).header("Authorization", authHeader))
+                .andExpect(status().isOk());
 
         return authHeader;
     }
@@ -410,5 +414,53 @@ public class RoleAndStateAccessVerificationTest {
                 delegate, task, active, Map.of(delegator.getUsername().toLowerCase(Locale.ROOT), delegator), new HashMap<>());
         assertNotNull(resolved);
         assertEquals(delegator.getUsername(), resolved.getUsername());
+    }
+
+    @Test
+    @DisplayName("Admin-configured mandatory document rules resolve across explicit Movable/Financial categories, All Sub-Types, and stem plurals")
+    void adminConfiguredDocumentRulesResolveCleanly() {
+        MandatoryDocumentRule explicitMovableTitle = new MandatoryDocumentRule(
+                "rule-mov-title-" + tag, "Movable Properties", "Movable Ownership Title Certificate", true);
+        explicitMovableTitle.setCollateralType("All Sub-Types");
+        explicitMovableTitle.setSegment("All Segments");
+        explicitMovableTitle.setOwnershipCondition("Any");
+        explicitMovableTitle.setApplicabilityCondition("Standard");
+
+        MandatoryDocumentRule vehicleRule = new MandatoryDocumentRule(
+                "rule-veh-com-" + tag, "Movable Properties", "Commercial Vehicle Permit", true);
+        vehicleRule.setCollateralType("Commercial Vehicle");
+        vehicleRule.setSegment("All Segments");
+
+        MandatoryDocumentRule financialRule = new MandatoryDocumentRule(
+                "rule-fin-share-" + tag, "Financial Assets", "Share Pledge Certificate", true);
+        financialRule.setCollateralType("All Sub-Types");
+        financialRule.setSegment("Corporate Banking");
+        financialRule.setApplicabilityCondition("Standard");
+
+        List<MandatoryDocumentRule> rules = List.of(explicitMovableTitle, vehicleRule, financialRule);
+
+        Collateral vehicleCol = new Collateral();
+        vehicleCol.setCategory("Movable Properties");
+        vehicleCol.setType("Vehicles");
+        vehicleCol.setOwningSegment("Corporate Banking");
+        vehicleCol.setOwnerType("Borrower-owned");
+
+        List<MandatoryDocumentRule> resolvedVehicle = validationService.resolveApplicableDocumentRules(vehicleCol, rules);
+        assertTrue(resolvedVehicle.stream().anyMatch(r -> r.getId().equals(explicitMovableTitle.getId())),
+                "Explicit Movable Properties rule with 'Title' in name should not be dropped");
+        assertTrue(resolvedVehicle.stream().anyMatch(r -> r.getId().equals(vehicleRule.getId())),
+                "Singular/plural subtype 'Commercial Vehicle' should match 'Vehicles'");
+        assertFalse(resolvedVehicle.stream().anyMatch(r -> r.getId().equals(financialRule.getId())),
+                "Financial Assets rule should not appear under Movable Properties");
+
+        Collateral financialCol = new Collateral();
+        financialCol.setCategory("Financial Assets");
+        financialCol.setType("Marketable Shares - Banks");
+        financialCol.setOwningSegment("Corporate Banking");
+        financialCol.setOwnerType("Borrower-owned");
+
+        List<MandatoryDocumentRule> resolvedFin = validationService.resolveApplicableDocumentRules(financialCol, rules);
+        assertTrue(resolvedFin.stream().anyMatch(r -> r.getId().equals(financialRule.getId())),
+                "Financial Assets rule with 'All Sub-Types' and 'Standard' must resolve cleanly");
     }
 }

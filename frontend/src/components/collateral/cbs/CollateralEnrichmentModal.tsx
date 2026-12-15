@@ -42,6 +42,7 @@ import {
 import { authenticatedFetch, cimsApi } from '../../../api/cimsApi';
 import { DocumentAttachmentPreviewModal, PendingDocumentAttachment } from '../../documents/DocumentAttachmentPreviewModal';
 import { EthiopianLocationFields } from '../../common/EthiopianLocationFields';
+import { resolveApplicableMandatoryDocumentRules } from '../../../utils/mandatoryDocRules';
 
 interface CollateralEnrichmentModalProps {
   collateral: Collateral;
@@ -385,11 +386,17 @@ export const CollateralEnrichmentModal: React.FC<CollateralEnrichmentModalProps>
     });
 
     const catLower = (category || '').toLowerCase();
-    const typeLower = (type || '').toLowerCase();
-    mandatoryRules.forEach((r) => {
-      const matchCat = !r.collateralCategory || r.collateralCategory.toLowerCase() === 'all' || catLower.includes(r.collateralCategory.toLowerCase());
-      const matchType = !r.collateralType || r.collateralType.toLowerCase() === 'all' || typeLower.includes(r.collateralType.toLowerCase());
-      if (matchCat && matchType && !addedTypes.has(r.documentType.toLowerCase())) {
+    const applicableRules = resolveApplicableMandatoryDocumentRules(mandatoryRules, {
+      category,
+      subtype: type,
+      segment: owningSegment || collateral.owningSegment || currentUser?.segment,
+      ownershipType: ownerType,
+      isUnderConstruction,
+      isSecondDegree: String(collateral.collateralRank || '').toLowerCase().includes('2nd'),
+      propertyCertNumber,
+    });
+    applicableRules.forEach((r) => {
+      if (r.documentType && !addedTypes.has(r.documentType.toLowerCase())) {
         addedTypes.add(r.documentType.toLowerCase());
         list.push({
           docType: r.documentType,

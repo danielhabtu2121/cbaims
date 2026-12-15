@@ -627,7 +627,13 @@ export const cimsApi = {
   async getTaxonomies(): Promise<CollateralTaxonomy[]> {
     try {
       const state = await this.fetchFullState();
-      return state.taxonomies || [];
+      if (Array.isArray(state.taxonomies) && state.taxonomies.length > 0) {
+        return state.taxonomies;
+      }
+    } catch { /* fall back to direct endpoint */ }
+    try {
+      const direct = await requestJson<CollateralTaxonomy[]>(`${API_BASE}/collateral/taxonomy`);
+      return Array.isArray(direct) ? direct : [];
     } catch {
       return [];
     }
@@ -636,7 +642,13 @@ export const cimsApi = {
   async getMandatoryDocRules(): Promise<MandatoryDocumentRule[]> {
     try {
       const state = await this.fetchFullState();
-      return state.mandatoryDocRules || [];
+      if (Array.isArray(state.mandatoryDocRules) && state.mandatoryDocRules.length > 0) {
+        return state.mandatoryDocRules;
+      }
+    } catch { /* fall back to direct endpoint */ }
+    try {
+      const direct = await requestJson<MandatoryDocumentRule[]>(`${API_BASE}/collateral/document-matrix`);
+      return Array.isArray(direct) ? direct : [];
     } catch {
       return [];
     }

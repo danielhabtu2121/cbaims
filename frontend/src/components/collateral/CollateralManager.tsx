@@ -1,5 +1,6 @@
 import { formatEtbNumber } from '../../utils/format.ts';
 import { isNonDraftRecord } from '../../utils/recordStatus.ts';
+import { resolveApplicableMandatoryDocumentRules } from '../../utils/mandatoryDocRules';
 import { AmountInput } from '../common/AmountInput';
 import React, { useState, useEffect, useMemo } from 'react';
 import {
@@ -723,34 +724,14 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
   // Authoritative Chain: Admin Configuration -> active mandatory-document rules -> registration wizard.
   // NO hardcoded fallback rules are permitted.
   const getRequiredDocs = (category?: string, type?: string, ownershipType?: string): MandatoryDocumentRule[] => {
-    const cat = (category || newCol.category || '').toLowerCase().trim();
-    const subType = (type || newCol.type || '').toLowerCase().trim();
-    const isThirdParty = (ownershipType || ownerDetails.ownershipType) === 'Third-party-owned';
-
-    // Match strictly from Admin configured rules (mandatoryDocRules)
-    const activeRules = (mandatoryDocRules || []).filter((r) => r.mandatory !== false);
-    return activeRules.filter((r) => {
-      const rc = (r.collateralCategory || '').toLowerCase().trim();
-      const rt = (r.collateralType || '').toLowerCase().trim();
-      const oc = (r.ownershipCondition || '').toLowerCase().trim();
-
-      // Check category match
-      const catMatch = !rc || rc === 'all' || rc === 'all categories' || rc === cat || rc.includes(cat) || cat.includes(rc);
-      if (!catMatch) return false;
-
-      // Check type / subtype match if rule specifies one
-      if (rt && rt !== 'all' && rt !== 'all types') {
-        const typeMatch = rt === subType || rt.includes(subType) || subType.includes(rt);
-        if (!typeMatch) return false;
-      }
-
-      // Check ownership condition if rule specifies one
-      if (oc && oc !== 'all' && oc !== 'any') {
-        if (oc.includes('third') && !isThirdParty) return false;
-        if (oc.includes('borrower') && isThirdParty) return false;
-      }
-
-      return true;
+    return resolveApplicableMandatoryDocumentRules(mandatoryDocRules || [], {
+      category: category || newCol.category,
+      subtype: type || newCol.type,
+      segment: newCol.owningSegment || currentUser?.segment,
+      ownershipType: ownershipType || ownerDetails.ownershipType,
+      isUnderConstruction: newCol.isUnderConstruction,
+      isSecondDegree: String(newCol.collateralRank || '').toLowerCase().includes('2nd'),
+      propertyCertNumber: newCol.propertyCertNumber,
     });
   };
 

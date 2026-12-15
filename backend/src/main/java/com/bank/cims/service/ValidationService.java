@@ -1302,7 +1302,9 @@ public class ValidationService {
         if (ruleCategory == null || ruleCategory.isBlank()
                 || "All".equalsIgnoreCase(ruleCategory.trim())
                 || "All Categories".equalsIgnoreCase(ruleCategory.trim())
-                || ruleCategory.toLowerCase().trim().startsWith("all")) {
+                || "All Category".equalsIgnoreCase(ruleCategory.trim())
+                || "Any".equalsIgnoreCase(ruleCategory.trim())
+                || ruleCategory.toLowerCase(Locale.ROOT).trim().startsWith("all categor")) {
             return true;
         }
 
@@ -1421,7 +1423,7 @@ public class ValidationService {
         int score = 0;
         if (!isAllSegments(rule.getSegment())) score += 1000;
         if (rule.isMandatory()) score += 100;
-        if (hasValue(rule.getCollateralType()) && !"all".equalsIgnoreCase(rule.getCollateralType().trim())) score += 10;
+        if (!isWildcardCollateralSubtype(rule.getCollateralType())) score += 10;
         if (hasValue(rule.getOwnershipCondition()) && !"all".equalsIgnoreCase(rule.getOwnershipCondition().trim())
                 && !"any".equalsIgnoreCase(rule.getOwnershipCondition().trim())) score += 5;
         if (hasValue(rule.getApplicabilityCondition()) && !"all".equalsIgnoreCase(rule.getApplicabilityCondition().trim())
@@ -1516,16 +1518,21 @@ public class ValidationService {
         boolean isCatMovable = !isCatImmovable && !isCatBusinessMortgage && (cat.contains("movable") || cat.contains("vehicle") || cat.contains("machin") ||
                                typ.contains("movable") || typ.contains("vehicle") || typ.contains("machin"));
 
-        String dt = rule.getDocumentType() != null ? rule.getDocumentType().toLowerCase() : "";
-        boolean isDocImmovable = dt.contains("title") || dt.contains("deed") || dt.contains("building plan") || dt.contains("cadastral") || dt.contains("lease");
-        boolean isDocMovable = dt.contains("vehicle") || dt.contains("logbook") || dt.contains("libre") || dt.contains("machin") || dt.contains("invoice") || dt.contains("customs");
+        String dt = rule.getDocumentType() != null ? rule.getDocumentType().toLowerCase(Locale.ROOT) : "";
+        boolean isDocImmovable = dt.contains("title deed") || dt.contains("building plan") || dt.contains("cadastral");
+        boolean isDocMovable = dt.contains("vehicle") || dt.contains("logbook") || dt.contains("libre") || dt.contains("machin");
 
-        boolean isRuleAllCategories = rule.getCollateralCategory() != null &&
-                (rule.getCollateralCategory().trim().equalsIgnoreCase("All") ||
-                 rule.getCollateralCategory().trim().equalsIgnoreCase("All Categories") ||
-                 rule.getCollateralCategory().toLowerCase().trim().startsWith("all"));
+        String rawRuleCat = rule.getCollateralCategory() != null ? rule.getCollateralCategory().trim() : "";
+        boolean isRuleAllCategories = rawRuleCat.isBlank()
+                || rawRuleCat.equalsIgnoreCase("All")
+                || rawRuleCat.equalsIgnoreCase("All Categories")
+                || rawRuleCat.equalsIgnoreCase("All Category")
+                || rawRuleCat.equalsIgnoreCase("Any")
+                || rawRuleCat.toLowerCase(Locale.ROOT).startsWith("all categor");
 
-        if (!isRuleAllCategories) {
+        // Guard generic "All Categories" rules against obvious cross-category immovable/movable leakage;
+        // explicit category rules configured by Admin must be respected.
+        if (isRuleAllCategories) {
             if (isCatMovable && isDocImmovable) {
                 return false;
             }
@@ -1535,14 +1542,24 @@ public class ValidationService {
         }
 
         // 2. Collateral Subtype match
-        if (rule.getCollateralType() != null && !rule.getCollateralType().isBlank() && !"All".equalsIgnoreCase(rule.getCollateralType().trim())) {
-            String cType = collateral.getType() != null ? collateral.getType().trim() : "";
-            String rType = rule.getCollateralType().trim();
-            boolean typeMatches = cType.equalsIgnoreCase(rType)
-                    || cType.toLowerCase().contains(rType.toLowerCase())
-                    || rType.toLowerCase().contains(cType.toLowerCase());
+        String rawRuleType = rule.getCollateralType() != null ? rule.getCollateralType().trim() : "";
+        if (!isWildcardCollateralSubtype(rawRuleType)) {
+            String cType = normalizeSubtypeStems(collateral.getType());
+            String rType = normalizeSubtypeStems(rawRuleType);
+            boolean typeMatches = !cType.isBlank() && (
+                    cType.equals(rType)
+                    || cType.contains(rType)
+                    || rType.contains(cType));
 
-            if (!typeMatches && rType.toLowerCase().contains("construction") && collateral.isUnderConstruction()) {
+            if (!typeMatches && rType.contains("construction")
+                    && (collateral.isUnderConstruction() || cType.contains("construction"))) {
+                typeMatches = true;
+            }
+            if (!typeMatches && rType.contains("land") && !rType.contains("building") && cType.contains("land")) {
+                typeMatches = true;
+            }
+            if (!typeMatches && rType.contains("building") && !rType.contains("land")
+                    && (cType.contains("building") || cType.contains("built"))) {
                 typeMatches = true;
             }
             if (!typeMatches) {
@@ -1551,35 +1568,80 @@ public class ValidationService {
         }
 
         // 4. Ownership condition match
-        if (rule.getOwnershipCondition() != null && !rule.getOwnershipCondition().isBlank() && !"All".equalsIgnoreCase(rule.getOwnershipCondition().trim())) {
-            String cond = rule.getOwnershipCondition().trim();
+        String rawOwnerCond = rule.getOwnershipCondition() != null ? rule.getOwnershipCondition().trim() : "";
+        if (!rawOwnerCond.isBlank()
+                && !"All".equalsIgnoreCase(rawOwnerCond)
+                && !"Any".equalsIgnoreCase(rawOwnerCond)
+                && !"All Ownership".equalsIgnoreCase(rawOwnerCond)
+                && !"Any Ownership".equalsIgnoreCase(rawOwnerCond)) {
             String cOwnerType = collateral.getOwnerType() != null ? collateral.getOwnerType().trim() : "Borrower-owned";
-            boolean tpRule = cond.equalsIgnoreCase("Third-party-owned") || cond.toLowerCase().contains("third party") || cond.toLowerCase().contains("thirdparty");
-            boolean tpCollateral = cOwnerType.equalsIgnoreCase("Third-party-owned") || cOwnerType.toLowerCase().contains("third party") || cOwnerType.toLowerCase().contains("thirdparty");
-            if (tpRule != tpCollateral && !cond.equalsIgnoreCase(cOwnerType)) {
+            boolean tpRule = rawOwnerCond.equalsIgnoreCase("Third-party-owned")
+                    || rawOwnerCond.toLowerCase(Locale.ROOT).contains("third");
+            boolean tpCollateral = cOwnerType.equalsIgnoreCase("Third-party-owned")
+                    || cOwnerType.toLowerCase(Locale.ROOT).contains("third");
+            if (tpRule != tpCollateral && !rawOwnerCond.equalsIgnoreCase(cOwnerType)) {
                 return false;
             }
         }
 
         // 5. Business / Applicability Condition match
-        if (rule.getApplicabilityCondition() != null && !rule.getApplicabilityCondition().isBlank() && !"All".equalsIgnoreCase(rule.getApplicabilityCondition().trim())) {
-            String appCond = rule.getApplicabilityCondition().trim().toLowerCase();
+        String rawAppCond = rule.getApplicabilityCondition() != null ? rule.getApplicabilityCondition().trim() : "";
+        if (!rawAppCond.isBlank()
+                && !"All".equalsIgnoreCase(rawAppCond)
+                && !"All Conditions".equalsIgnoreCase(rawAppCond)
+                && !"None".equalsIgnoreCase(rawAppCond)
+                && !"Standard".equalsIgnoreCase(rawAppCond)
+                && !"Standard Asset".equalsIgnoreCase(rawAppCond)) {
+            String appCond = rawAppCond.toLowerCase(Locale.ROOT);
+            String cType = collateral.getType() != null ? collateral.getType().toLowerCase(Locale.ROOT) : "";
             if (appCond.contains("construction") || appCond.contains("boq") || appCond.contains("remaining works")) {
-                String cType = collateral.getType() != null ? collateral.getType().toLowerCase() : "";
-                boolean underCon = collateral.isUnderConstruction() || cType.contains("construction") || cType.contains("under construction");
+                boolean underCon = collateral.isUnderConstruction() || cType.contains("construction");
                 if (!underCon) {
                     return false;
                 }
             }
-            if (appCond.contains("leasehold") || appCond.contains("lease fee")) {
-                String cType = collateral.getType() != null ? collateral.getType().toLowerCase() : "";
-                if (!cType.contains("lease")) {
+            if (appCond.contains("leasehold") || appCond.contains("lease fee")
+                    || "leased".equals(appCond) || "lease".equals(appCond)) {
+                String cert = collateral.getPropertyCertNumber() != null ? collateral.getPropertyCertNumber().toLowerCase(Locale.ROOT) : "";
+                if (!cType.contains("lease") && !cert.contains("lease")) {
                     return false;
                 }
             }
         }
 
         return true;
+    }
+
+    private boolean isWildcardCollateralSubtype(String subtype) {
+        if (subtype == null || subtype.isBlank()) return true;
+        String t = subtype.trim().toLowerCase(Locale.ROOT).replaceAll("\\s+", " ");
+        return t.equals("all")
+                || t.equals("any")
+                || t.equals("all types")
+                || t.equals("all type")
+                || t.equals("all sub-types")
+                || t.equals("all subtypes")
+                || t.equals("all sub types")
+                || t.equals("any sub-type")
+                || t.equals("any subtype");
+    }
+
+    private String normalizeSubtypeStems(String value) {
+        if (value == null || value.isBlank()) return "";
+        return value.toLowerCase(Locale.ROOT)
+                .replaceAll("[^a-z0-9]", " ")
+                .replaceAll("\\bmachineries\\b", "machinery")
+                .replaceAll("\\bvehicles\\b", "vehicle")
+                .replaceAll("\\bbuildings\\b", "building")
+                .replaceAll("\\bshares\\b", "share")
+                .replaceAll("\\bguarantees\\b", "guarantee")
+                .replaceAll("\\bproperties\\b", "property")
+                .replaceAll("\\breceipts\\b", "receipt")
+                .replaceAll("\\bproducts\\b", "product")
+                .replaceAll("\\brights\\b", "right")
+                .replaceAll("\\bsites\\b", "site")
+                .replaceAll("\\s+", " ")
+                .trim();
     }
 
     public void validateMandatoryPolicyDocuments(InsurancePolicy policy) {

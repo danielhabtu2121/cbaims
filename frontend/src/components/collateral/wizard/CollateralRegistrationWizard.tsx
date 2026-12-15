@@ -53,6 +53,7 @@ import {
 import { authenticatedFetch, cimsApi } from '../../../api/cimsApi';
 import { canMutate, findScreenPermission, isReadOnlyUser } from '../../../auth/session';
 import { formatEtbNumber, parseEtb } from '../../../utils/format';
+import { canonicalDocKey, resolveApplicableMandatoryDocumentRules } from '../../../utils/mandatoryDocRules';
 import { AmountInput } from '../../common/AmountInput';
 import { dispatchInAppToast } from '../../../context/NotificationContext';
 import {
@@ -165,44 +166,7 @@ const RELATIONSHIP_TYPES = [
   'Other',
 ];
 
-/**
- * Canonical requirement key for an Admin document rule / uploaded document.
- *
- * Only true aliases of the same physical document share a key. Distinct
- * documents such as a Title Deed and an Approved Building Plan must stay
- * separate, otherwise one uploaded file would wrongly satisfy the other and a
- * mandatory requirement would disappear from the checklist. Keep this mapping
- * aligned with ValidationService.documentRequirementKey on the backend.
- */
-function canonicalDocKey(value?: string): string {
-  const v = String(value || '').toLowerCase().replace(/[^a-z0-9]/g, ' ').replace(/\s+/g, ' ').trim();
-  if (!v) return '';
-  // Building plan / cadastral / site plan must be checked before title deed:
-  // legacy title-deed labels contain the words "Approved Plan".
-  if (v.includes('building plan') || v.includes('cadastral') || v.includes('site plan')) return 'building-plan';
-  if (v.includes('architectural')) return 'architectural-drawings';
-  if (v.includes('bill of quantity') || v.includes('boq')) return 'bill-of-quantity';
-  if (v.includes('building permit')) return 'building-permit';
-  if (v.includes('engineer progress') || v.includes('progress report')) return 'engineer-progress-report';
-  if (v.includes('title deed') || v.includes('certificate of title') || v.includes('property ownership')
-    || v.includes('ownership cert') || v.includes('lhc') || v.includes('land holding')) return 'title-deed';
-  if (v.includes('valuation')) return 'valuation-report';
-  if (v.includes('roadworthiness')) return 'roadworthiness-certificate';
-  if (v.includes('vehicle') || v.includes('logbook') || v.includes('libre')) return 'vehicle-registration';
-  if (v.includes('technical inspection') || v.includes('machine inspection')) return 'machine-technical-inspection';
-  if (v.includes('machinery') && (v.includes('ownership') || v.includes('cert'))) return 'machinery-ownership';
-  if (v.includes('customs')) return 'customs-clearance';
-  if (v.includes('consent') || v.includes('pledge') || v.includes('third party')) return 'third-party-consent';
-  if (v.includes('loan agreement') || v.includes('facility agreement') || v.includes('credit agreement')) return 'loan-agreement';
-  if (v.includes('purchase') || v.includes('invoice') || v.includes('bill of sale')) return 'purchase-document';
-  if (v.includes('registration letter') || (v.includes('registration') && v.includes('letter'))) return 'registration-letter';
-  if (v.includes('mortgage') && (v.includes('registration') || v.includes('confirmation'))) return 'mortgage-registration-confirmation';
-  if (v.includes('insurance')) return 'insurance';
-  if (v.includes('warehouse receipt')) return 'warehouse-receipt';
-  if (v.includes('veterinary')) return 'veterinary-health-certificate';
-  if (v.includes('ear tag') || v.includes('eartag')) return 'livestock-ear-tag';
-  return v;
-}
+// Canonical requirement-key and rule-filtering helpers live in utils/mandatoryDocRules.ts
 
 interface PendingDocumentUpload extends PendingDocumentAttachment {
   docIndex: number;
@@ -294,6 +258,23 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
   onNavigate,
 }) => {
   const draftState = useMemo(() => parseDraftPayload(initialDraft?.draftPayloadJson), [initialDraft?.draftPayloadJson]);
+  const [fallbackMandatoryDocRules, setFallbackMandatoryDocRules] = useState<MandatoryDocumentRule[]>([]);
+  useEffect(() => {
+    if (mandatoryDocRules && mandatoryDocRules.length > 0) return;
+    let cancelled = false;
+    cimsApi.getMandatoryDocRules()
+      .then((rules) => {
+        if (!cancelled && Array.isArray(rules) && rules.length > 0) {
+          setFallbackMandatoryDocRules(rules);
+        }
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [mandatoryDocRules]);
+  const effectiveMandatoryDocRules = useMemo(
+    () => (mandatoryDocRules && mandatoryDocRules.length > 0 ? mandatoryDocRules : fallbackMandatoryDocRules),
+    [mandatoryDocRules, fallbackMandatoryDocRules]
+  );
   const skipNextCategoryResetRef = useRef<boolean>(Boolean(initialDraft));
   const isReadOnly = isReadOnlyUser(currentUser);
   const isOriginalDraftCreator = Boolean(
@@ -875,110 +856,23 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
 
   // Build Dynamic Document Checklist exclusively from Admin-Configured Mandatory Rules (Directive 1)
   const dynamicDocumentChecklist = useMemo(() => {
-    if (!mandatoryDocRules || mandatoryDocRules.length === 0) return [];
-
-    const cat = (selectedCategory || '').toLowerCase().trim();
-    const sub = (selectedSubtype || '').toLowerCase().trim();
-    const isUnderCon = !!assetDetails.isUnderConstruction;
     const isTp = ownershipType === 'Third-party-owned';
-    const isSecDegree = securityRank === '2nd';
-
-    const isBusinessMortgage = cat.includes('business mortgage') || sub.includes('business mortgage');
-    const isFinancial = !isBusinessMortgage && (cat.includes('financial') || sub.includes('share') || sub.includes('treasury') || sub.includes('deposit') || sub.includes('bill of exchange'));
-    const isAgricultural = !isBusinessMortgage && !isFinancial && (cat.includes('agricultur') || cat.includes('livestock') || cat.includes('farm') || cat.includes('warehouse') || cat.includes('coffee') || cat.includes('intellectual'));
-    const isGuarantee = !isBusinessMortgage && !isFinancial && !isAgricultural && (cat.includes('guarantee') || sub.includes('guarantee'));
-    const isImmovable = !isBusinessMortgage && !isFinancial && !isAgricultural && !isGuarantee && (
-      cat.includes('immovable') || cat.includes('real estate') || cat.includes('building') || cat.includes('land') ||
-      sub.includes('building') || sub.includes('land') || sub.includes('real estate')
-    );
-    const isMovable = !isImmovable && !isBusinessMortgage && !isFinancial && !isAgricultural && !isGuarantee && (
-      cat.includes('movable') || cat.includes('vehicle') || cat.includes('machin') || cat.includes('equipment') ||
-      sub.includes('vehicle') || sub.includes('machin') || sub.includes('equipment')
-    );
-
-    // Only active rules configured in Admin
-    const activeRules = mandatoryDocRules.filter((r) => r.mandatory !== false && (r as any).active !== false);
-
-    // Filter rules relevant to selected asset category and subtype
-    const filteredRules = activeRules.filter((rule) => {
-      const rc = (rule.collateralCategory || '').toLowerCase().trim();
-      const rt = (rule.collateralType || '').toLowerCase().trim();
-      const oc = (rule.ownershipCondition || '').toLowerCase().trim();
-      const ac = (rule.applicabilityCondition || '').toLowerCase().trim();
-      const dt = (rule.documentType || '').toLowerCase().trim();
-      const rs = (rule.segment || 'All Segments').toLowerCase().trim();
-
-      // 0. Business segment scope: All Segments applies everywhere; a
-      // segment-specific rule only applies to that segment.
-      if (rs && rs !== 'all segments' && rs !== 'all' && rs !== 'any') {
-        const rn = rs.replace(/[^a-z0-9]/g, '');
-        const sn = (selectedSegment || '').toLowerCase().trim().replace(/[^a-z0-9]/g, '');
-        if (!sn || !(rn === sn || rn.includes(sn) || sn.includes(rn))) return false;
-      }
-
-      // Cross-category exclusion: Movable assets must NEVER require Immovable documents, and Immovable assets must NEVER require Movable documents
-      const docIsImmovable = dt.includes('title') || dt.includes('deed') || dt.includes('building plan') || dt.includes('cadastral') || dt.includes('lease');
-      const docIsMovable = dt.includes('vehicle') || dt.includes('logbook') || dt.includes('libre') || dt.includes('machin') || dt.includes('invoice') || dt.includes('customs');
-
-      if (isMovable && docIsImmovable) return false;
-      if (isImmovable && docIsMovable) return false;
-
-      // 1. Category match
-      if (rc && rc !== 'all' && rc !== 'all categories') {
-        const ruleIsBusinessMortgage = rc.includes('business mortgage');
-        const ruleIsFinancial = !ruleIsBusinessMortgage && rc.includes('financial');
-        const ruleIsGuarantee = !ruleIsBusinessMortgage && !ruleIsFinancial && rc.includes('guarantee');
-        const ruleIsAgricultural = !ruleIsBusinessMortgage && !ruleIsFinancial && !ruleIsGuarantee && (rc.includes('agricultur') || rc.includes('livestock') || rc.includes('farm') || rc.includes('warehouse') || rc.includes('other'));
-        const ruleIsImmovable = !ruleIsBusinessMortgage && !ruleIsFinancial && !ruleIsGuarantee && !ruleIsAgricultural && (rc.includes('immovable') || rc.includes('real estate') || rc.includes('building') || rc.includes('land'));
-        const ruleIsMovable = !ruleIsImmovable && !ruleIsBusinessMortgage && !ruleIsFinancial && !ruleIsGuarantee && !ruleIsAgricultural && (rc.includes('movable') || rc.includes('vehicle') || rc.includes('machin') || rc.includes('equipment'));
-
-        if (ruleIsBusinessMortgage && !isBusinessMortgage) return false;
-        if (!ruleIsBusinessMortgage && isBusinessMortgage) return false;
-        if (ruleIsFinancial && !isFinancial) return false;
-        if (!ruleIsFinancial && isFinancial) return false;
-        if (ruleIsAgricultural && !isAgricultural) return false;
-        if (ruleIsImmovable && !isImmovable) return false;
-        if (ruleIsMovable && !isMovable) return false;
-        if (ruleIsGuarantee && !isGuarantee) return false;
-      }
-
-      // 2. Subtype match if specified
-      if (rt && rt !== 'all' && rt !== 'all types') {
-        if (rt.includes('vehicle') && !sub.includes('vehicle')) return false;
-        if (rt.includes('machin') && !sub.includes('machin')) return false;
-        if (rt.includes('land') && !sub.includes('land') && sub.includes('building')) return false;
-        if (rt.includes('building') && !sub.includes('building') && sub.includes('land') && !sub.includes('built')) return false;
-        if (rt.includes('construction') && !isUnderCon && !sub.includes('construction')) return false;
-      }
-
-      // 3. Ownership condition if specified
-      if (oc && oc !== 'all' && oc !== 'any') {
-        if (oc.includes('third') && !isTp) return false;
-        if (oc.includes('borrower') && isTp) return false;
-      }
-
-      // 4. Applicability condition if specified
-      if (ac && ac !== 'none' && ac !== 'all') {
-        if (ac.includes('construction') && !isUnderCon) return false;
-        if (ac.includes('lease') && !sub.includes('lease') && !(assetDetails.propertyCertNumber || '').toLowerCase().includes('lease')) return false;
-        if ((ac.includes('second') || ac.includes('2nd')) && !isSecDegree) return false;
-      }
-
-      return true;
+    const dedupedRules = resolveApplicableMandatoryDocumentRules(effectiveMandatoryDocRules, {
+      category: selectedCategory,
+      subtype: selectedSubtype,
+      segment: selectedSegment,
+      ownershipType,
+      isUnderConstruction: !!assetDetails.isUnderConstruction,
+      isSecondDegree: securityRank === '2nd',
+      propertyCertNumber: assetDetails.propertyCertNumber,
     });
 
-    // Deduplicate within the filtered set of rules for this asset
-    const dedupedRules: MandatoryDocumentRule[] = [];
-    const seenKeys = new Set<string>();
-    filteredRules.forEach((rule) => {
-      const key = (canonicalDocKey(rule.documentType) || rule.documentType).toLowerCase();
-      if (!key || seenKeys.has(key)) return;
-      seenKeys.add(key);
-      dedupedRules.push(rule);
-    });
-
+    const seenKeys = new Set(
+      dedupedRules.map((rule) => (canonicalDocKey(rule.documentType) || rule.documentType || '').toLowerCase().trim())
+    );
+    const rulesWithThirdParty = [...dedupedRules];
     if (isTp && !seenKeys.has('third-party-consent')) {
-      dedupedRules.push({
+      rulesWithThirdParty.push({
         id: 'RULE-THIRDPARTY-CONSENT-AUTO',
         collateralCategory: selectedCategory || 'All Categories',
         collateralType: 'All',
@@ -990,7 +884,7 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
       } as MandatoryDocumentRule);
     }
 
-    return dedupedRules.map((rule) => ({
+    return rulesWithThirdParty.map((rule) => ({
       name: rule.documentType,
       type: rule.documentType,
       isMandatory: rule.mandatory !== false,
@@ -999,7 +893,7 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
       exceptionAllowed: rule.exceptionAllowed !== false,
     }));
   }, [
-    mandatoryDocRules,
+    effectiveMandatoryDocRules,
     selectedCategory,
     selectedSubtype,
     selectedSegment,
