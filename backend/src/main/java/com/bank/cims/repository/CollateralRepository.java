@@ -82,7 +82,50 @@ public interface CollateralRepository extends JpaRepository<Collateral, String> 
         return findPaged(query, segment, null, origin, applyBranchFilter, branches, approvedOnly, excludeDrafts, pageable);
     }
 
-    @Query("SELECT c FROM Collateral c WHERE (:origin IS NULL OR :origin = '' OR UPPER(c.originType) = UPPER(:origin)) " +
+    List<Collateral> findByStatusIgnoreCase(String status);
+
+    default org.springframework.data.domain.Page<Collateral> findPaged(
+            String query,
+            String segment,
+            String bankingType,
+            String origin,
+            boolean applyBranchFilter,
+            Collection<String> branches,
+            boolean approvedOnly,
+            boolean excludeDrafts,
+            Pageable pageable) {
+        if (applyBranchFilter && (branches == null || branches.isEmpty())) {
+            return org.springframework.data.domain.Page.empty(pageable);
+        }
+        String q = query != null ? query.trim() : "";
+        String seg = segment != null ? segment.trim() : "";
+        String bt = bankingType != null ? bankingType.trim() : "";
+        String orig = origin != null ? origin.trim() : "";
+        Collection<String> safeBranches = (branches != null && !branches.isEmpty()) ? branches : java.util.List.of("_NONE_");
+        if (q.isEmpty()) {
+            return findPagedNoSearch(seg, bt, orig, applyBranchFilter, safeBranches, approvedOnly, excludeDrafts, pageable);
+        }
+        return findPagedWithSearch(q, seg, bt, orig, applyBranchFilter, safeBranches, approvedOnly, excludeDrafts, pageable);
+    }
+
+    default org.springframework.data.domain.Slice<Collateral> findScopedSlice(
+            String segment,
+            String bankingType,
+            String origin,
+            boolean applyBranchFilter,
+            Collection<String> branches,
+            Pageable pageable) {
+        if (applyBranchFilter && (branches == null || branches.isEmpty())) {
+            return new org.springframework.data.domain.SliceImpl<>(java.util.List.of(), pageable, false);
+        }
+        String seg = segment != null ? segment.trim() : "";
+        String bt = bankingType != null ? bankingType.trim() : "";
+        String orig = origin != null ? origin.trim() : "";
+        Collection<String> safeBranches = (branches != null && !branches.isEmpty()) ? branches : java.util.List.of("_NONE_");
+        return findScopedSliceRaw(seg, bt, orig, applyBranchFilter, safeBranches, pageable);
+    }
+
+    @Query("SELECT c FROM Collateral c WHERE (:origin = '' OR UPPER(c.originType) = UPPER(:origin)) " +
            "AND (:applyBranchFilter = false " +
            "  OR (c.branch IS NOT NULL AND TRIM(c.branch) <> '' AND UPPER(TRIM(c.branch)) IN :branches) " +
            "  OR ((c.branch IS NULL OR TRIM(c.branch) = '') AND ( " +
@@ -96,8 +139,8 @@ public interface CollateralRepository extends JpaRepository<Collateral, String> 
            "    WHERE lnk.loanAccountId = l.id " +
            "      AND (lnk.status IS NULL OR UPPER(lnk.status) <> 'RELEASED') " +
            "      AND lnk.collateralId = c.id " +
-           "      AND (:segment IS NULL OR :segment = '' OR UPPER(l.segment) = UPPER(:segment)) " +
-           "      AND (:bankingType IS NULL OR :bankingType = '' OR UPPER(COALESCE(l.bankingType, 'CONVENTIONAL')) = UPPER(:bankingType)) " +
+           "      AND (:segment = '' OR UPPER(l.segment) = UPPER(:segment)) " +
+           "      AND (:bankingType = '' OR UPPER(COALESCE(l.bankingType, 'CONVENTIONAL')) = UPPER(:bankingType)) " +
            "      AND (:applyBranchFilter = false OR (l.branch IS NOT NULL AND UPPER(TRIM(l.branch)) IN :branches)) " +
            "  ) " +
            "  OR (c.code IS NOT NULL AND EXISTS ( " +
@@ -105,16 +148,113 @@ public interface CollateralRepository extends JpaRepository<Collateral, String> 
            "    WHERE lnk.loanAccountId = l.id " +
            "      AND (lnk.status IS NULL OR UPPER(lnk.status) <> 'RELEASED') " +
            "      AND lnk.collateralId = c.code " +
-           "      AND (:segment IS NULL OR :segment = '' OR UPPER(l.segment) = UPPER(:segment)) " +
-           "      AND (:bankingType IS NULL OR :bankingType = '' OR UPPER(COALESCE(l.bankingType, 'CONVENTIONAL')) = UPPER(:bankingType)) " +
+           "      AND (:segment = '' OR UPPER(l.segment) = UPPER(:segment)) " +
+           "      AND (:bankingType = '' OR UPPER(COALESCE(l.bankingType, 'CONVENTIONAL')) = UPPER(:bankingType)) " +
            "      AND (:applyBranchFilter = false OR (l.branch IS NOT NULL AND UPPER(TRIM(l.branch)) IN :branches)) " +
            "  )) " +
            "  OR ( " +
            "    NOT EXISTS (SELECT 1 FROM LoanCollateralLink lnk2 WHERE lnk2.collateralId = c.id AND (lnk2.status IS NULL OR UPPER(lnk2.status) <> 'RELEASED')) " +
            "    AND (c.code IS NULL OR NOT EXISTS (SELECT 1 FROM LoanCollateralLink lnk3 WHERE lnk3.collateralId = c.code AND (lnk3.status IS NULL OR UPPER(lnk3.status) <> 'RELEASED'))) " +
            "    AND ( " +
-           "      (:segment IS NULL OR :segment = '' OR UPPER(c.owningSegment) = UPPER(:segment)) " +
-           "      AND (:bankingType IS NULL OR :bankingType = '' OR UPPER(COALESCE(c.bankingType, 'CONVENTIONAL')) = UPPER(:bankingType)) " +
+           "      (:segment = '' OR UPPER(c.owningSegment) = UPPER(:segment)) " +
+           "      AND (:bankingType = '' OR UPPER(COALESCE(c.bankingType, 'CONVENTIONAL')) = UPPER(:bankingType)) " +
+           "      AND (:applyBranchFilter = false OR (c.branch IS NOT NULL AND UPPER(TRIM(c.branch)) IN :branches) " +
+           "        OR ((c.branch IS NULL OR TRIM(c.branch) = '') AND c.customerId IS NOT NULL AND EXISTS (SELECT 1 FROM LoanAccount l WHERE l.customerId = c.customerId AND l.branch IS NOT NULL AND UPPER(TRIM(l.branch)) IN :branches))) " +
+           "    ) " +
+           "  ) " +
+           ") " +
+           "AND (:excludeDrafts = false OR LOWER(TRIM(COALESCE(c.status, ''))) <> 'draft') " +
+           "AND (:approvedOnly = false OR (UPPER(TRIM(COALESCE(c.authStat, ''))) = 'A' " +
+           "AND LOWER(TRIM(COALESCE(c.status, ''))) NOT IN ('draft', 'pending approval', 'pending exception approval', 'rejected', 'returned', 'cancelled')))")
+    org.springframework.data.domain.Page<Collateral> findPagedNoSearch(
+            @Param("segment") String segment,
+            @Param("bankingType") String bankingType,
+            @Param("origin") String origin,
+            @Param("applyBranchFilter") boolean applyBranchFilter,
+            @Param("branches") Collection<String> branches,
+            @Param("approvedOnly") boolean approvedOnly,
+            @Param("excludeDrafts") boolean excludeDrafts,
+            Pageable pageable);
+
+    @Query("SELECT c FROM Collateral c WHERE (:origin = '' OR UPPER(c.originType) = UPPER(:origin)) " +
+           "AND (:applyBranchFilter = false " +
+           "  OR (c.branch IS NOT NULL AND TRIM(c.branch) <> '' AND UPPER(TRIM(c.branch)) IN :branches) " +
+           "  OR ((c.branch IS NULL OR TRIM(c.branch) = '') AND ( " +
+           "    EXISTS (SELECT 1 FROM LoanCollateralLink lnk, LoanAccount l WHERE lnk.loanAccountId = l.id AND (lnk.status IS NULL OR UPPER(lnk.status) <> 'RELEASED') AND lnk.collateralId = c.id AND l.branch IS NOT NULL AND UPPER(TRIM(l.branch)) IN :branches) " +
+           "    OR (c.code IS NOT NULL AND EXISTS (SELECT 1 FROM LoanCollateralLink lnk, LoanAccount l WHERE lnk.loanAccountId = l.id AND (lnk.status IS NULL OR UPPER(lnk.status) <> 'RELEASED') AND lnk.collateralId = c.code AND l.branch IS NOT NULL AND UPPER(TRIM(l.branch)) IN :branches)) " +
+           "    OR (c.customerId IS NOT NULL AND EXISTS (SELECT 1 FROM LoanAccount l WHERE l.customerId = c.customerId AND l.branch IS NOT NULL AND UPPER(TRIM(l.branch)) IN :branches)) " +
+           "  ))) " +
+           "AND ( " +
+           "  EXISTS ( " +
+           "    SELECT 1 FROM LoanCollateralLink lnk, LoanAccount l " +
+           "    WHERE lnk.loanAccountId = l.id " +
+           "      AND (lnk.status IS NULL OR UPPER(lnk.status) <> 'RELEASED') " +
+           "      AND lnk.collateralId = c.id " +
+           "      AND (:segment = '' OR UPPER(l.segment) = UPPER(:segment)) " +
+           "      AND (:bankingType = '' OR UPPER(COALESCE(l.bankingType, 'CONVENTIONAL')) = UPPER(:bankingType)) " +
+           "      AND (:applyBranchFilter = false OR (l.branch IS NOT NULL AND UPPER(TRIM(l.branch)) IN :branches)) " +
+           "  ) " +
+           "  OR (c.code IS NOT NULL AND EXISTS ( " +
+           "    SELECT 1 FROM LoanCollateralLink lnk, LoanAccount l " +
+           "    WHERE lnk.loanAccountId = l.id " +
+           "      AND (lnk.status IS NULL OR UPPER(lnk.status) <> 'RELEASED') " +
+           "      AND lnk.collateralId = c.code " +
+           "      AND (:segment = '' OR UPPER(l.segment) = UPPER(:segment)) " +
+           "      AND (:bankingType = '' OR UPPER(COALESCE(l.bankingType, 'CONVENTIONAL')) = UPPER(:bankingType)) " +
+           "      AND (:applyBranchFilter = false OR (l.branch IS NOT NULL AND UPPER(TRIM(l.branch)) IN :branches)) " +
+           "  )) " +
+           "  OR ( " +
+           "    NOT EXISTS (SELECT 1 FROM LoanCollateralLink lnk2 WHERE lnk2.collateralId = c.id AND (lnk2.status IS NULL OR UPPER(lnk2.status) <> 'RELEASED')) " +
+           "    AND (c.code IS NULL OR NOT EXISTS (SELECT 1 FROM LoanCollateralLink lnk3 WHERE lnk3.collateralId = c.code AND (lnk3.status IS NULL OR UPPER(lnk3.status) <> 'RELEASED'))) " +
+           "    AND ( " +
+           "      (:segment = '' OR UPPER(c.owningSegment) = UPPER(:segment)) " +
+           "      AND (:bankingType = '' OR UPPER(COALESCE(c.bankingType, 'CONVENTIONAL')) = UPPER(:bankingType)) " +
+           "      AND (:applyBranchFilter = false OR (c.branch IS NOT NULL AND UPPER(TRIM(c.branch)) IN :branches) " +
+           "        OR ((c.branch IS NULL OR TRIM(c.branch) = '') AND c.customerId IS NOT NULL AND EXISTS (SELECT 1 FROM LoanAccount l WHERE l.customerId = c.customerId AND l.branch IS NOT NULL AND UPPER(TRIM(l.branch)) IN :branches))) " +
+           "    ) " +
+           "  ) " +
+           ")")
+    org.springframework.data.domain.Slice<Collateral> findScopedSliceRaw(
+            @Param("segment") String segment,
+            @Param("bankingType") String bankingType,
+            @Param("origin") String origin,
+            @Param("applyBranchFilter") boolean applyBranchFilter,
+            @Param("branches") Collection<String> branches,
+            Pageable pageable);
+
+    @Query("SELECT c FROM Collateral c WHERE (:origin = '' OR UPPER(c.originType) = UPPER(:origin)) " +
+           "AND (:applyBranchFilter = false " +
+           "  OR (c.branch IS NOT NULL AND TRIM(c.branch) <> '' AND UPPER(TRIM(c.branch)) IN :branches) " +
+           "  OR ((c.branch IS NULL OR TRIM(c.branch) = '') AND ( " +
+           "    EXISTS (SELECT 1 FROM LoanCollateralLink lnk, LoanAccount l WHERE lnk.loanAccountId = l.id AND (lnk.status IS NULL OR UPPER(lnk.status) <> 'RELEASED') AND lnk.collateralId = c.id AND l.branch IS NOT NULL AND UPPER(TRIM(l.branch)) IN :branches) " +
+           "    OR (c.code IS NOT NULL AND EXISTS (SELECT 1 FROM LoanCollateralLink lnk, LoanAccount l WHERE lnk.loanAccountId = l.id AND (lnk.status IS NULL OR UPPER(lnk.status) <> 'RELEASED') AND lnk.collateralId = c.code AND l.branch IS NOT NULL AND UPPER(TRIM(l.branch)) IN :branches)) " +
+           "    OR (c.customerId IS NOT NULL AND EXISTS (SELECT 1 FROM LoanAccount l WHERE l.customerId = c.customerId AND l.branch IS NOT NULL AND UPPER(TRIM(l.branch)) IN :branches)) " +
+           "  ))) " +
+           "AND ( " +
+           "  EXISTS ( " +
+           "    SELECT 1 FROM LoanCollateralLink lnk, LoanAccount l " +
+           "    WHERE lnk.loanAccountId = l.id " +
+           "      AND (lnk.status IS NULL OR UPPER(lnk.status) <> 'RELEASED') " +
+           "      AND lnk.collateralId = c.id " +
+           "      AND (:segment = '' OR UPPER(l.segment) = UPPER(:segment)) " +
+           "      AND (:bankingType = '' OR UPPER(COALESCE(l.bankingType, 'CONVENTIONAL')) = UPPER(:bankingType)) " +
+           "      AND (:applyBranchFilter = false OR (l.branch IS NOT NULL AND UPPER(TRIM(l.branch)) IN :branches)) " +
+           "  ) " +
+           "  OR (c.code IS NOT NULL AND EXISTS ( " +
+           "    SELECT 1 FROM LoanCollateralLink lnk, LoanAccount l " +
+           "    WHERE lnk.loanAccountId = l.id " +
+           "      AND (lnk.status IS NULL OR UPPER(lnk.status) <> 'RELEASED') " +
+           "      AND lnk.collateralId = c.code " +
+           "      AND (:segment = '' OR UPPER(l.segment) = UPPER(:segment)) " +
+           "      AND (:bankingType = '' OR UPPER(COALESCE(l.bankingType, 'CONVENTIONAL')) = UPPER(:bankingType)) " +
+           "      AND (:applyBranchFilter = false OR (l.branch IS NOT NULL AND UPPER(TRIM(l.branch)) IN :branches)) " +
+           "  )) " +
+           "  OR ( " +
+           "    NOT EXISTS (SELECT 1 FROM LoanCollateralLink lnk2 WHERE lnk2.collateralId = c.id AND (lnk2.status IS NULL OR UPPER(lnk2.status) <> 'RELEASED')) " +
+           "    AND (c.code IS NULL OR NOT EXISTS (SELECT 1 FROM LoanCollateralLink lnk3 WHERE lnk3.collateralId = c.code AND (lnk3.status IS NULL OR UPPER(lnk3.status) <> 'RELEASED'))) " +
+           "    AND ( " +
+           "      (:segment = '' OR UPPER(c.owningSegment) = UPPER(:segment)) " +
+           "      AND (:bankingType = '' OR UPPER(COALESCE(c.bankingType, 'CONVENTIONAL')) = UPPER(:bankingType)) " +
            "      AND (:applyBranchFilter = false OR (c.branch IS NOT NULL AND UPPER(TRIM(c.branch)) IN :branches) " +
            "        OR ((c.branch IS NULL OR TRIM(c.branch) = '') AND c.customerId IS NOT NULL AND EXISTS (SELECT 1 FROM LoanAccount l WHERE l.customerId = c.customerId AND l.branch IS NOT NULL AND UPPER(TRIM(l.branch)) IN :branches))) " +
            "    ) " +
@@ -123,7 +263,7 @@ public interface CollateralRepository extends JpaRepository<Collateral, String> 
            "AND (:excludeDrafts = false OR LOWER(TRIM(COALESCE(c.status, ''))) <> 'draft') " +
            "AND (:approvedOnly = false OR (UPPER(TRIM(COALESCE(c.authStat, ''))) = 'A' " +
            "AND LOWER(TRIM(COALESCE(c.status, ''))) NOT IN ('draft', 'pending approval', 'pending exception approval', 'rejected', 'returned', 'cancelled'))) " +
-           "AND (:query IS NULL OR :query = '' OR LOWER(c.id) = LOWER(:query) OR LOWER(c.code) LIKE LOWER(CONCAT('%', :query, '%')) " +
+           "AND (LOWER(c.id) = LOWER(:query) OR LOWER(c.code) LIKE LOWER(CONCAT('%', :query, '%')) " +
            "OR (c.description IS NOT NULL AND LOWER(c.description) LIKE LOWER(CONCAT('%', :query, '%'))) " +
            "OR (c.titleDeedNumber IS NOT NULL AND LOWER(c.titleDeedNumber) LIKE LOWER(CONCAT('%', :query, '%'))) " +
            "OR (c.lhcNumber IS NOT NULL AND LOWER(c.lhcNumber) LIKE LOWER(CONCAT('%', :query, '%'))) " +
@@ -131,7 +271,7 @@ public interface CollateralRepository extends JpaRepository<Collateral, String> 
            "OR (c.vehicleChassisNumber IS NOT NULL AND LOWER(c.vehicleChassisNumber) LIKE LOWER(CONCAT('%', :query, '%'))) " +
            "OR (c.customerId IS NOT NULL AND LOWER(c.customerId) LIKE LOWER(CONCAT('%', :query, '%'))) " +
            "OR EXISTS (SELECT 1 FROM Customer cu WHERE (cu.id = c.customerId OR cu.cif = c.customerId) AND LOWER(cu.name) LIKE LOWER(CONCAT('%', :query, '%'))))")
-    org.springframework.data.domain.Page<Collateral> findPaged(
+    org.springframework.data.domain.Page<Collateral> findPagedWithSearch(
             @Param("query") String query,
             @Param("segment") String segment,
             @Param("bankingType") String bankingType,

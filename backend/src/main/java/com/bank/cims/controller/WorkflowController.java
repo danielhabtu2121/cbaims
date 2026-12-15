@@ -75,12 +75,13 @@ public class WorkflowController {
         User actor = currentActor();
         if (actor == null) return ResponseEntity.ok(List.of());
 
+        List<String> parsedActorRoles = RoleHierarchyService.parseRoles(actor.getRole());
         String canonicalActorRole = RoleHierarchyService.canonicalRole(actor.getRole());
         String effectiveStatus = (status == null || status.isBlank()) ? "ALL" : status.trim();
         AuthorizationScopeService.Scope scope = authorizationScopeService.resolve(actor);
         boolean isBankWideViewer = scope.isBankWide()
-                || "COMPLIANCE".equalsIgnoreCase(canonicalActorRole)
-                || "RISK".equalsIgnoreCase(canonicalActorRole);
+                || parsedActorRoles.contains("COMPLIANCE")
+                || parsedActorRoles.contains("RISK");
 
         List<WorkflowTask> allTasks = workflowTaskRepository.findAll();
         Map<String, List<ApprovalHistory>> historyByTaskId = new LinkedHashMap<>();
@@ -100,21 +101,27 @@ public class WorkflowController {
             String db = b.getDecidedAt() != null ? b.getDecidedAt() : "";
             return da.compareTo(db);
         };
+        List<Delegation> activeDelegations = workflowAuthorizationService.findActiveDelegationsForDelegate(actor);
+        Map<String, User> userCache = buildUserLookupCache();
+        Map<String, AuthorizationScopeService.Scope> scopeCache = new HashMap<>();
 
         LinkedHashMap<String, WorkflowTask> result = new LinkedHashMap<>();
 
         for (WorkflowTask t : allTasks) {
-            if ("Draft".equalsIgnoreCase(t.getStatus() != null ? t.getStatus().trim() : "")) {
+            if (t == null || "Draft".equalsIgnoreCase(t.getStatus() != null ? t.getStatus().trim() : "")) {
                 continue;
             }
             if ("Pending".equalsIgnoreCase(t.getStatus()) || "Pending Exception".equalsIgnoreCase(t.getStatus())) {
-                t = workflowExecutionService.syncTaskStageFromLiveConfig(t);
+                try {
+                    t = workflowExecutionService.syncTaskStageFromLiveConfig(t);
+                } catch (RuntimeException ignored) {}
             }
             if (!"ALL".equalsIgnoreCase(effectiveStatus) && !effectiveStatus.equalsIgnoreCase(t.getStatus())) {
                 continue;
             }
             List<ApprovalHistory> taskHist = mergeLinkedTaskHistory(t, historyByTaskId, childTasksByParent, chronoOrder);
-            if (isTaskVisibleToActor(t, actor, canonicalActorRole, scope, isBankWideViewer, taskHist)) {
+            if (isTaskVisibleToActor(t, actor, canonicalActorRole, parsedActorRoles, scope, isBankWideViewer, taskHist,
+                    activeDelegations, userCache, scopeCache)) {
                 t.setApprovalHistory(taskHist);
                 List<String> actors = taskHist.stream()
                         .map(ApprovalHistory::getActorId)
@@ -141,6 +148,7 @@ public class WorkflowController {
         User actor = currentActor();
         if (actor == null) return ResponseEntity.ok(List.of());
 
+        List<String> parsedActorRoles = RoleHierarchyService.parseRoles(actor.getRole());
         String canonicalActorRole = RoleHierarchyService.canonicalRole(actor.getRole());
         AuthorizationScopeService.Scope scope = authorizationScopeService.resolve(actor);
         boolean isBankWideViewer = scope.isBankWide();
@@ -163,6 +171,9 @@ public class WorkflowController {
             String db = b.getDecidedAt() != null ? b.getDecidedAt() : "";
             return da.compareTo(db);
         };
+        List<Delegation> activeDelegations = workflowAuthorizationService.findActiveDelegationsForDelegate(actor);
+        Map<String, User> userCache = buildUserLookupCache();
+        Map<String, AuthorizationScopeService.Scope> scopeCache = new HashMap<>();
 
         List<WorkflowTask> submissions = new ArrayList<>();
         for (WorkflowTask t : allTasks) {
@@ -170,16 +181,20 @@ public class WorkflowController {
                 continue;
             }
             if ("Pending".equalsIgnoreCase(t.getStatus()) || "Pending Exception".equalsIgnoreCase(t.getStatus())) {
-                t = workflowExecutionService.syncTaskStageFromLiveConfig(t);
+                try {
+                    t = workflowExecutionService.syncTaskStageFromLiveConfig(t);
+                } catch (RuntimeException ignored) {}
             }
             List<ApprovalHistory> taskHist = mergeLinkedTaskHistory(t, historyByTaskId, childTasksByParent, chronoOrder);
             boolean isMaker = workflowAuthorizationService.isSamePerson(t.getMakerId(), actor);
             boolean isAssignedUser = workflowAuthorizationService.isSamePerson(t.getCandidateUserId(), actor);
             boolean participated = taskHist.stream()
                     .anyMatch(h -> workflowAuthorizationService.isSamePerson(h.getActorId(), actor));
-            boolean inCheckerScope = isTaskVisibleToActor(t, actor, canonicalActorRole, scope, isBankWideViewer, taskHist)
-                    && (roleHierarchyService.isAuthorizedToActOn(canonicalActorRole, t.getCandidateRole())
-                    || workflowAuthorizationService.resolveEffectiveDelegatorForTask(actor, t) != null);
+            boolean inCheckerScope = isTaskVisibleToActor(t, actor, canonicalActorRole, parsedActorRoles, scope, isBankWideViewer, taskHist,
+                    activeDelegations, userCache, scopeCache)
+                    && (roleHierarchyService.isAuthorizedToActOn(actor.getRole(), t.getCandidateRole())
+                    || (!activeDelegations.isEmpty()
+                    && workflowAuthorizationService.resolveEffectiveDelegatorForTask(actor, t, activeDelegations, userCache, scopeCache) != null));
             if (isMaker || isAssignedUser || participated || inCheckerScope) {
                 t.setApprovalHistory(taskHist);
                 t.setActorIds(taskHist.stream().map(ApprovalHistory::getActorId).filter(Objects::nonNull).distinct().toList());
@@ -195,11 +210,24 @@ public class WorkflowController {
         return ResponseEntity.ok(submissions);
     }
 
+    private static final com.fasterxml.jackson.databind.ObjectMapper SHARED_OBJECT_MAPPER = new com.fasterxml.jackson.databind.ObjectMapper();
+
+    private Map<String, User> buildUserLookupCache() {
+        if (userRepository == null) return Collections.emptyMap();
+        Map<String, User> cache = new HashMap<>();
+        for (User u : userRepository.findAll()) {
+            if (u == null) continue;
+            if (u.getUsername() != null) cache.putIfAbsent(u.getUsername().trim().toLowerCase(Locale.ROOT), u);
+            if (u.getId() != null) cache.putIfAbsent(u.getId().trim().toLowerCase(Locale.ROOT), u);
+        }
+        return cache;
+    }
+
     private void enrichTaskPayloadCustomerContext(WorkflowTask t) {
         if (t == null || t.getEntityId() == null) return;
         String payloadJson = t.getPayloadDiffJson();
         try {
-            com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+            com.fasterxml.jackson.databind.ObjectMapper mapper = SHARED_OBJECT_MAPPER;
             Map<String, Object> payload = new LinkedHashMap<>();
             if (payloadJson != null && !payloadJson.isBlank()) {
                 try {
@@ -334,8 +362,12 @@ public class WorkflowController {
     }
 
     private boolean isTaskVisibleToActor(WorkflowTask t, User actor, String canonicalActorRole,
+                                         List<String> parsedActorRoles,
                                          AuthorizationScopeService.Scope scope, boolean isBankWideViewer,
-                                         List<ApprovalHistory> taskHistory) {
+                                         List<ApprovalHistory> taskHistory,
+                                         List<Delegation> activeDelegations,
+                                         Map<String, User> userCache,
+                                         Map<String, AuthorizationScopeService.Scope> scopeCache) {
         if (t == null) return false;
         boolean isExceptionTask = "EXCEPTION".equalsIgnoreCase(t.getWorkflowKind())
                 || "CimsException".equalsIgnoreCase(t.getEntityType())
@@ -356,7 +388,8 @@ public class WorkflowController {
         }
         // 2b. Active delegation authority: allow delegate to view & act on pending tasks belonging to their delegator
         if (("Pending".equalsIgnoreCase(t.getStatus()) || "Pending Exception".equalsIgnoreCase(t.getStatus()))
-                && workflowAuthorizationService.resolveEffectiveDelegatorForTask(actor, t) != null) {
+                && !activeDelegations.isEmpty()
+                && workflowAuthorizationService.resolveEffectiveDelegatorForTask(actor, t, activeDelegations, userCache, scopeCache) != null) {
             return true;
         }
         // Non-maker visibility respects actor's explicit bankingType (CONVENTIONAL / IFB) when configured
@@ -365,9 +398,9 @@ public class WorkflowController {
         }
         // 3. Bank-wide executive / sysadmin / audit / compliance / risk visibility
         if (isBankWideViewer) {
-            if ("RISK".equalsIgnoreCase(canonicalActorRole)) {
+            if ("RISK".equalsIgnoreCase(canonicalActorRole) || (parsedActorRoles.size() == 1 && parsedActorRoles.contains("RISK"))) {
                 if ("Pending".equalsIgnoreCase(t.getStatus())
-                        && roleHierarchyService.isAuthorizedToActOn(canonicalActorRole, t.getCandidateRole())) {
+                        && roleHierarchyService.isAuthorizedToActOn(actor.getRole(), t.getCandidateRole())) {
                     return true;
                 }
                 return isExceptionTask;
@@ -375,23 +408,31 @@ public class WorkflowController {
             return true;
         }
         // 4. HODEPT: segment-scoped visibility
-        if ("HODEPT".equalsIgnoreCase(canonicalActorRole)) {
+        if (parsedActorRoles.contains("HODEPT") || "HODEPT".equalsIgnoreCase(canonicalActorRole)) {
             if (t.getOriginSegment() == null || t.getOriginSegment().isBlank() || scope.getAllowedSegments().isEmpty()) {
                 return true;
             }
-            return scope.segmentAllowed(t.getOriginSegment());
+            if (scope.segmentAllowed(t.getOriginSegment())) return true;
         }
-        // 5. District-level (DISTDIR, SRMGMT): strictly scoped to tasks & exceptions in their assigned district
-        if (RoleHierarchyService.isDistrictScopedRole(canonicalActorRole)) {
+        // 5. District-level (DISTDIR, SRMGMT or district-assigned RISK/COMPLIANCE/AUDITOR): scoped to assigned district
+        if (RoleHierarchyService.isDistrictScopedRole(canonicalActorRole)
+                || parsedActorRoles.stream().anyMatch(RoleHierarchyService::isDistrictScopedRole)
+                || !scope.getAllowedDistricts().isEmpty()) {
             String taskDist = workflowAuthorizationService.resolveTaskDistrict(t);
-            if (taskDist == null || taskDist.isBlank()) return false;
-            java.util.Set<String> userDistTokens = workflowAuthorizationService.resolveUserDistrictTokens(actor);
-            if (userDistTokens.isEmpty()) return false;
-            return workflowAuthorizationService.expandDistrictTokens(taskDist).stream().anyMatch(userDistTokens::contains);
+            if (taskDist != null && !taskDist.isBlank()) {
+                java.util.Set<String> userDistTokens = workflowAuthorizationService.resolveUserDistrictTokens(actor);
+                if (!userDistTokens.isEmpty()
+                        && workflowAuthorizationService.expandDistrictTokens(taskDist).stream().anyMatch(userDistTokens::contains)) {
+                    return true;
+                }
+            }
+            if (RoleHierarchyService.isDistrictScopedRole(canonicalActorRole)) {
+                return false;
+            }
         }
         // 6. Branch-level (RM, BRMGR, MGRCOLLDOC, COLLDOCOFF, etc.): scoped to branch & segment + stage/workflow participation
         if ("Pending".equalsIgnoreCase(t.getStatus())
-                && roleHierarchyService.isAuthorizedToActOn(canonicalActorRole, t.getCandidateRole())) {
+                && roleHierarchyService.isAuthorizedToActOn(actor.getRole(), t.getCandidateRole())) {
             try {
                 workflowAuthorizationService.assertOrganizationalScope(actor, t);
                 return true;
@@ -400,7 +441,7 @@ public class WorkflowController {
             }
         }
         // Non-pending tasks and exceptions in the same operating branch for Branch Managers
-        if ("BRMGR".equalsIgnoreCase(canonicalActorRole)) {
+        if ("BRMGR".equalsIgnoreCase(canonicalActorRole) || parsedActorRoles.contains("BRMGR")) {
             String taskBr = workflowAuthorizationService.resolveTaskBranch(t);
             return taskBr != null && scope.branchAllowed(taskBr)
                     && (!isExceptionTask || roleHierarchyService.isAuthorizedToActOn("BRMGR", t.getCandidateRole()) || participated);
@@ -623,10 +664,10 @@ public class WorkflowController {
     public ResponseEntity<List<Delegation>> getDelegations() {
         User actor = currentActor();
         if (actor == null) return ResponseEntity.ok(List.of());
-        String canonicalRole = RoleHierarchyService.canonicalRole(actor.getRole());
-        boolean bankWide = "SYSADMIN".equalsIgnoreCase(canonicalRole)
-                || "EXEC".equalsIgnoreCase(canonicalRole)
-                || "AUDITOR".equalsIgnoreCase(canonicalRole);
+        List<String> actorRoles = RoleHierarchyService.parseRoles(actor.getRole());
+        boolean bankWide = actorRoles.contains("SYSADMIN")
+                || actorRoles.contains("EXEC")
+                || actorRoles.contains("AUDITOR");
         List<Delegation> all = delegationRepository.findAll();
         if (bankWide) {
             return ResponseEntity.ok(all);
@@ -642,16 +683,18 @@ public class WorkflowController {
     public ResponseEntity<List<Map<String, Object>>> getEligibleDelegates() {
         User actor = currentActor();
         if (actor == null || userRepository == null) return ResponseEntity.ok(List.of());
+        List<String> actorRoles = RoleHierarchyService.parseRoles(actor.getRole());
         String actorRole = RoleHierarchyService.canonicalRole(actor.getRole());
-        String actorOrgLevel = RoleHierarchyService.orgLevelForRole(actorRole);
-        boolean isSysAdmin = "SYSADMIN".equalsIgnoreCase(actorRole) || "EXEC".equalsIgnoreCase(actorRole);
+        String actorOrgLevel = RoleHierarchyService.orgLevelForRole(actor.getRole());
+        boolean isSysAdmin = actorRoles.contains("SYSADMIN") || actorRoles.contains("EXEC");
 
         List<Map<String, Object>> eligible = new ArrayList<>();
         for (User u : userRepository.findAll()) {
             if (u == null || !u.isActive()) continue;
             if (workflowAuthorizationService.isSamePerson(u.getUsername(), actor)) continue;
-            String candidateRole = RoleHierarchyService.canonicalRole(u.getRole());
-            if (roleHierarchyService.isNeverApprovesRole(candidateRole)) continue;
+            String candidateRole = RoleHierarchyService.canonicalizeRoleList(u.getRole());
+            if (candidateRole.isBlank()) candidateRole = RoleHierarchyService.canonicalRole(u.getRole());
+            if (roleHierarchyService.isNeverApprovesRole(u.getRole())) continue;
 
             boolean inScope = isSysAdmin;
             if (!inScope) {
@@ -700,11 +743,12 @@ public class WorkflowController {
             return ResponseEntity.status(401).body(Map.of("success", false, "error", "Authenticated user session is required."));
         }
         String actorRole = RoleHierarchyService.canonicalRole(actor.getRole());
-        if (roleHierarchyService.isNeverApprovesRole(actorRole)) {
+        List<String> actorRoles = RoleHierarchyService.parseRoles(actor.getRole());
+        if (roleHierarchyService.isNeverApprovesRole(actor.getRole())) {
             return ResponseEntity.badRequest().body(Map.of("success", false, "error", "Only approver-capable roles can delegate approval authority."));
         }
         // Always derive delegator from authenticated user unless SYSADMIN explicitly specifies another
-        String effectiveDelegator = ("SYSADMIN".equalsIgnoreCase(actorRole) && delegation.getDelegatorId() != null && !delegation.getDelegatorId().isBlank())
+        String effectiveDelegator = (actorRoles.contains("SYSADMIN") && delegation.getDelegatorId() != null && !delegation.getDelegatorId().isBlank())
                 ? delegation.getDelegatorId().trim()
                 : actor.getUsername();
         delegation.setDelegatorId(effectiveDelegator);

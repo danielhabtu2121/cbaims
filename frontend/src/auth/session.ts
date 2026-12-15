@@ -8,15 +8,23 @@ import { RoleCode, RolePermission, UserSession } from '../types';
  * persisted backend user. There are deliberately no client-side role defaults
  * or persona lookups here.
  */
+function parseRoleTokens(role?: string): string[] {
+  return String(role || '')
+    .split(',')
+    .map((r) => r.trim().toUpperCase())
+    .filter(Boolean);
+}
+
 function mergePermissionsForScreen(
   permissions: RolePermission[],
   role: string,
   matchesScreen: (screenKeyNormalized: string) => boolean
 ): RolePermission | undefined {
+  const roleTokens = parseRoleTokens(role);
   const matching = permissions.filter(
     (p) =>
       (p as any).active !== false &&
-      (!role || String(p.roleCode || '').toUpperCase() === role) &&
+      (roleTokens.length === 0 || roleTokens.includes(String(p.roleCode || '').trim().toUpperCase())) &&
       matchesScreen(screenKey(p.screenName))
   );
   if (matching.length === 0) return undefined;
@@ -34,6 +42,7 @@ export function toUserSession(raw: any, fallbackPermissions: RolePermission[] = 
   if (!raw) return null;
   const role = String(raw.role || '').trim().toUpperCase() as RoleCode;
   if (!role) return null;
+  const roleTokens = parseRoleTokens(role);
 
   const permissions = normalizePermissions(raw.permissions, fallbackPermissions, role);
   const approvalPermission = mergePermissionsForScreen(
@@ -64,7 +73,7 @@ export function toUserSession(raw: any, fallbackPermissions: RolePermission[] = 
     bankWide: raw.bankWide === true,
     readOnly: raw.readOnly === true,
     scopeRestricted: raw.scopeRestricted === true,
-    isAdmin: raw.isAdmin === true || role === 'SYSADMIN' || String(role).includes('SYSADMIN') || String(role).includes('ADMIN'),
+    isAdmin: raw.isAdmin === true || roleTokens.includes('SYSADMIN') || roleTokens.some((r) => r.includes('SYSADMIN') || r === 'ADMIN' || r.endsWith('_ADMIN')),
     active: raw.active !== false,
     email: raw.email,
     phone: raw.phone,
@@ -86,7 +95,8 @@ export function normalizePermissions(
 ): RolePermission[] {
   const source = Array.isArray(primary) && primary.length > 0 ? primary : fallback;
   if (!Array.isArray(source)) return [];
-  return source.filter((p: any) => !role || String(p?.roleCode || '').toUpperCase() === role);
+  const roleTokens = parseRoleTokens(role);
+  return source.filter((p: any) => roleTokens.length === 0 || roleTokens.includes(String(p?.roleCode || '').trim().toUpperCase()));
 }
 
 export function screenKey(value: string): string {

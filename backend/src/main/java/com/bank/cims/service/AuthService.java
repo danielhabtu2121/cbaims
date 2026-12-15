@@ -399,7 +399,8 @@ public class AuthService {
         m.put("name", u.getFullName());
         m.put("email", u.getEmail());
         m.put("phone", u.getPhone());
-        String normRole = RoleHierarchyService.canonicalRole(u.getRole());
+        String canonRoleList = RoleHierarchyService.canonicalizeRoleList(u.getRole());
+        String normRole = !canonRoleList.isBlank() ? canonRoleList : RoleHierarchyService.canonicalRole(u.getRole());
         m.put("role", normRole);
         m.put("roleName", roleDisplayName(normRole));
         m.put("branch", u.getBranch());
@@ -422,7 +423,9 @@ public class AuthService {
             }
         } catch (Exception ignored) { }
         m.put("branchCode", branchCode);
-        m.put("isAdmin", normRole.contains("SYSADMIN") || normRole.equals("ADMIN") || normRole.endsWith("_ADMIN"));
+        List<String> parsedRoles = RoleHierarchyService.parseRoles(normRole);
+        m.put("isAdmin", parsedRoles.stream().anyMatch(r -> r.contains("SYSADMIN") || r.equals("ADMIN") || r.endsWith("_ADMIN"))
+                || normRole.contains("SYSADMIN"));
 
         // Authoritative scope resolved from persisted assignment, not from the client.
         AuthorizationScopeService.Scope scope = authorizationScopeService.resolve(u);
@@ -434,11 +437,24 @@ public class AuthService {
         m.put("scopeRestricted", scope.isRestricted());
 
         try {
-            List<RolePermission> perms = rolePermissionRepository.findByRoleCodeIgnoreCase(normRole);
-            if (perms.isEmpty() && u.getRole() != null && !u.getRole().equalsIgnoreCase(normRole)) {
-                perms = rolePermissionRepository.findByRoleCodeIgnoreCase(u.getRole());
+            List<String> lookupRoles = !parsedRoles.isEmpty() ? parsedRoles : List.of(normRole);
+            Map<String, RolePermission> mergedPerms = new LinkedHashMap<>();
+            for (String rCode : lookupRoles) {
+                for (RolePermission p : rolePermissionRepository.findByRoleCodeIgnoreCase(rCode)) {
+                    if (p != null && p.isActive()) {
+                        String key = (rCode + "::" + p.getScreenName()).toUpperCase(Locale.ROOT);
+                        mergedPerms.putIfAbsent(key, p);
+                    }
+                }
             }
-            m.put("permissions", perms.stream().filter(RolePermission::isActive).toList());
+            if (mergedPerms.isEmpty() && u.getRole() != null && !u.getRole().equalsIgnoreCase(normRole)) {
+                for (RolePermission p : rolePermissionRepository.findByRoleCodeIgnoreCase(u.getRole())) {
+                    if (p != null && p.isActive()) {
+                        mergedPerms.putIfAbsent((u.getRole() + "::" + p.getScreenName()).toUpperCase(Locale.ROOT), p);
+                    }
+                }
+            }
+            m.put("permissions", new ArrayList<>(mergedPerms.values()));
         } catch (Exception ignored) {
             m.put("permissions", List.of());
         }
@@ -456,6 +472,15 @@ public class AuthService {
     }
 
     private String roleDisplayName(String role) {
+        if (role == null || role.isBlank()) return "Bank User";
+        List<String> roles = RoleHierarchyService.parseRoles(role);
+        if (roles.size() > 1) {
+            return roles.stream().map(this::singleRoleDisplayName).distinct().collect(java.util.stream.Collectors.joining(" / "));
+        }
+        return singleRoleDisplayName(roles.isEmpty() ? role : roles.get(0));
+    }
+
+    private String singleRoleDisplayName(String role) {
         if (role == null) return "Bank User";
         return switch (RoleHierarchyService.canonicalRole(role)) {
             case "SYSADMIN" -> "System Administrator";

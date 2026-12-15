@@ -105,7 +105,7 @@ public class SecurityAuthenticationInterceptor implements HandlerInterceptor {
         request.setAttribute("authenticatedUserId", user.getUsername());
         org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
                 new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
-                        user.getUsername(), null, List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_" + user.getRole()))
+                        user.getUsername(), null, buildAuthorities(user.getRole())
                 )
         );
         return true;
@@ -123,18 +123,42 @@ public class SecurityAuthenticationInterceptor implements HandlerInterceptor {
                 || uri.equals("/api/auth/policy");
     }
 
+    private List<org.springframework.security.core.authority.SimpleGrantedAuthority> buildAuthorities(String roleCsv) {
+        List<String> roles = com.bank.cims.service.RoleHierarchyService.parseRoles(roleCsv);
+        if (roles.isEmpty()) {
+            String fallback = (roleCsv != null && !roleCsv.isBlank()) ? roleCsv.trim().toUpperCase(Locale.ROOT) : "USER";
+            return List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_" + fallback));
+        }
+        return roles.stream()
+                .map(r -> new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_" + r))
+                .toList();
+    }
+
     private boolean isAdminRole(String role) {
         if (role == null || role.isBlank()) return false;
-        String r = role.trim().toUpperCase(Locale.ROOT);
-        return r.contains("SYSADMIN") || r.equals("ADMIN") || r.endsWith("_ADMIN");
+        for (String token : role.split(",")) {
+            String r = token.trim().toUpperCase(Locale.ROOT);
+            if (!r.isEmpty() && (r.contains("SYSADMIN") || r.equals("ADMIN") || r.endsWith("_ADMIN"))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private boolean isReadOnlyRole(String role) {
-        if (role == null) return true;
-        String r = role.trim().toUpperCase();
-        return r.equals("AUDITOR") || r.equals("AUDIT") || r.equals("RDONLY")
-                || r.startsWith("TEST_AUDIT") || r.equals("TEST_RISK_VIEW")
-                || r.equals("TEST_COMPLIANCE_VIEW") || r.equals("TEST_SYSADMIN");
+        if (role == null || role.isBlank()) return true;
+        List<String> tokens = Arrays.stream(role.split(","))
+                .map(s -> s.trim().toUpperCase(Locale.ROOT))
+                .filter(s -> !s.isEmpty())
+                .toList();
+        if (tokens.isEmpty()) return true;
+        return tokens.stream().allMatch(r -> {
+            String canon = com.bank.cims.service.RoleHierarchyService.canonicalRole(r);
+            return r.equals("AUDITOR") || r.equals("AUDIT") || r.equals("RDONLY")
+                    || canon.equals("AUDITOR") || canon.equals("RDONLY")
+                    || r.startsWith("TEST_AUDIT") || r.equals("TEST_RISK_VIEW")
+                    || r.equals("TEST_COMPLIANCE_VIEW") || r.equals("TEST_SYSADMIN");
+        });
     }
 
     private boolean isSelfServiceEndpoint(String uri) {

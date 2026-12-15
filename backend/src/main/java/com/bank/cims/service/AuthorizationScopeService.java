@@ -225,15 +225,26 @@ public class AuthorizationScopeService {
         return resolve(user);
     }
 
+    private static String pickPrimaryScopeRole(List<String> parsedRoles, String rawRole) {
+        if (parsedRoles == null || parsedRoles.isEmpty()) {
+            return RoleHierarchyService.canonicalRole(rawRole);
+        }
+        for (String r : List.of("SYSADMIN", "EXEC", "HODEPT", "DISTDIR", "SRMGMT", "BRMGR", "MGRCOLLDOC", "RM", "COLLDOCOFF", "RO", "RISK", "COMPLIANCE", "AUDITOR", "AUDIT", "RDONLY")) {
+            if (parsedRoles.contains(r)) return r;
+        }
+        return parsedRoles.get(0);
+    }
+
     public Scope resolve(User user) {
         if (user == null) return unrestricted(null);
 
         String rawRole = user.getRole() == null ? "" : user.getRole().trim().toUpperCase(Locale.ROOT);
-        String role = RoleHierarchyService.canonicalRole(rawRole);
+        List<String> parsedRoles = RoleHierarchyService.parseRoles(rawRole);
+        String role = pickPrimaryScopeRole(parsedRoles, rawRole);
         Scope scope = new Scope();
         scope.userId = user.getId();
         scope.username = user.getUsername();
-        scope.role = role;
+        scope.role = !parsedRoles.isEmpty() ? String.join(",", parsedRoles) : role;
         scope.branch = user.getBranch();
         scope.segment = user.getSegment();
         scope.district = user.getDistrictId() != null && !user.getDistrictId().isBlank() ? user.getDistrictId() : user.getDistrict();
@@ -257,16 +268,21 @@ public class AuthorizationScopeService {
                 }
             }
         }
-        scope.readOnly = READ_ONLY_BANK_WIDE_ROLES.contains(rawRole) || READ_ONLY_BANK_WIDE_ROLES.contains(role)
-                || rawRole.contains("AUDIT") || rawRole.contains("RDONLY") || rawRole.contains("TEST_RISK_VIEW")
-                || rawRole.contains("TEST_COMPLIANCE_VIEW");
+        scope.readOnly = !parsedRoles.isEmpty() && parsedRoles.stream().allMatch(r ->
+                READ_ONLY_BANK_WIDE_ROLES.contains(r) || r.contains("AUDIT") || r.contains("RDONLY")
+                || r.contains("TEST_RISK_VIEW") || r.contains("TEST_COMPLIANCE_VIEW"));
 
-        boolean bankWide = BANK_WIDE_ROLES.contains(role) || READ_ONLY_BANK_WIDE_ROLES.contains(rawRole)
-                || rawRole.contains("AUDIT") || rawRole.contains("RISK") || rawRole.contains("COMPLIANCE");
+        boolean hasExplicitDistrict = (!isBlank(user.getDistrictId()) && !isHeadOffice(user.getDistrictId()))
+                || (!isBlank(user.getDistrict()) && !isHeadOffice(user.getDistrict()) && !"ALL".equalsIgnoreCase(user.getDistrict().trim()) && !"ALL DISTRICTS".equalsIgnoreCase(user.getDistrict().trim()));
+        boolean isExplicitGovRoleOnly = !parsedRoles.isEmpty() && parsedRoles.stream().allMatch(r ->
+                READ_ONLY_BANK_WIDE_ROLES.contains(r) || r.contains("AUDIT") || r.contains("RISK") || r.contains("COMPLIANCE"));
+        boolean isBankWideRole = parsedRoles.stream().anyMatch(BANK_WIDE_ROLES::contains)
+                || READ_ONLY_BANK_WIDE_ROLES.contains(rawRole)
+                || (isExplicitGovRoleOnly && !hasExplicitDistrict);
         // Head-office users without an operating branch are not branch restricted.
         boolean headOffice = isHeadOffice(user.getBranch()) || isHeadOffice(user.getSegment());
 
-        if (bankWide) {
+        if (isBankWideRole) {
             scope.bankWide = true;
             scope.restricted = false;
             addSegments(scope, parseSegments(user.getSegmentIds()));
@@ -277,6 +293,9 @@ public class AuthorizationScopeService {
         }
 
         List<UserOrgAssignment> assignments = safeAssignments(user);
+        boolean isDistrictScoped = parsedRoles.stream().anyMatch(DISTRICT_SCOPED_ROLES::contains)
+                || (isExplicitGovRoleOnly && hasExplicitDistrict);
+
         // Branch scope: explicit organization assignments first, then the legacy branch field.
         Set<String> branchRefs = new LinkedHashSet<>();
         for (UserOrgAssignment a : assignments) {
@@ -289,15 +308,15 @@ public class AuthorizationScopeService {
             resolveBranch(ref).ifPresent(resolvedBranches::add);
         }
 
-        boolean branchScoped = !headOffice && !resolvedBranches.isEmpty() && !DISTRICT_SCOPED_ROLES.contains(role);
+        boolean branchScoped = !headOffice && !resolvedBranches.isEmpty() && !isDistrictScoped;
         if (branchScoped) {
             for (Branch b : resolvedBranches) addBranch(scope, b);
-        } else if (!headOffice && !isBlank(user.getBranch()) && !DISTRICT_SCOPED_ROLES.contains(role)) {
+        } else if (!headOffice && !isBlank(user.getBranch()) && !isDistrictScoped) {
             scope.allowedBranches.add(norm(user.getBranch()));
         }
 
         // Only Head Office segment users (non-branch, non-district) are locked by segment.
-        boolean isBranchOrDistrictScoped = branchScoped || DISTRICT_SCOPED_ROLES.contains(role);
+        boolean isBranchOrDistrictScoped = branchScoped || isDistrictScoped;
         Set<String> segments = new LinkedHashSet<>();
         if (!isBranchOrDistrictScoped) {
             if (user.getSegmentIds() != null && !user.getSegmentIds().isBlank()) {
@@ -312,7 +331,7 @@ public class AuthorizationScopeService {
         }
         addSegments(scope, segments);
 
-        if (DISTRICT_SCOPED_ROLES.contains(role)) {
+        if (isDistrictScoped) {
             Set<String> districtRefs = new LinkedHashSet<>();
             if (!isBlank(user.getDistrictId())) districtRefs.add(user.getDistrictId());
             if (!isBlank(user.getDistrict())) districtRefs.add(user.getDistrict());

@@ -801,7 +801,9 @@ export const cimsApi = {
       body: JSON.stringify(cust),
     });
     invalidateStateCache();
-    return res.json();
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw createApiError(res, data, 'Unable to register customer.');
+    return data;
   },
 
   // Maker-checker "maintain" (post-registration edit) for an already-authorized customer.
@@ -814,9 +816,9 @@ export const cimsApi = {
       body: JSON.stringify(changes),
     });
     invalidateStateCache();
-    const data = await res.json();
+    const data = await res.json().catch(() => ({}));
     if (!res.ok || data?.success === false) {
-      throw new Error(data?.error || 'Unable to submit customer changes for approval.');
+      throw createApiError(res, data, 'Unable to submit customer changes for approval.');
     }
     return data;
   },
@@ -828,8 +830,8 @@ export const cimsApi = {
       headers: { 'Content-Type': 'application/json', ...authHeaders() },
       body: JSON.stringify(col),
     });
-    const payload = await res.json();
-    if (!res.ok || payload?.success === false || payload?.error) throw new Error(payload?.error || payload?.message || 'Unable to register collateral.');
+    const payload = await res.json().catch(() => ({}));
+    if (!res.ok || payload?.success === false || payload?.error) throw createApiError(res, payload, 'Unable to register collateral.');
     invalidateStateCache();
     return payload;
   },
@@ -844,9 +846,9 @@ export const cimsApi = {
       body: JSON.stringify(changes),
     });
     invalidateStateCache();
-    const data = await res.json();
+    const data = await res.json().catch(() => ({}));
     if (!res.ok || data?.success === false) {
-      throw new Error(data?.error || 'Unable to submit collateral changes for approval.');
+      throw createApiError(res, data, 'Unable to submit collateral changes for approval.');
     }
     return data;
   },
@@ -1103,8 +1105,8 @@ export const cimsApi = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(policy),
     });
-    const payload = await res.json();
-    if (!res.ok || payload?.success === false || payload?.error) throw new Error(payload?.error || payload?.message || 'Unable to save policy.');
+    const payload = await res.json().catch(() => ({}));
+    if (!res.ok || payload?.success === false || payload?.error) throw createApiError(res, payload, 'Unable to save policy.');
     invalidateStateCache();
     return payload;
   },
@@ -1113,8 +1115,8 @@ export const cimsApi = {
     const res = await authenticatedFetch(`${API_BASE}/policies/submit?policyId=${encodeURIComponent(policyId)}&userId=${encodeURIComponent(userId)}`, {
       method: 'POST', headers: authHeaders(),
     });
-    const payload = await res.json();
-    if (!res.ok || payload?.success === false || payload?.error) throw new Error(payload?.error || payload?.message || 'Unable to submit policy for approval.');
+    const payload = await res.json().catch(() => ({}));
+    if (!res.ok || payload?.success === false || payload?.error) throw createApiError(res, payload, 'Unable to submit policy for approval.');
     invalidateStateCache();
     return payload;
   },
@@ -1125,8 +1127,8 @@ export const cimsApi = {
       headers: { ...authHeaders(), 'Content-Type': 'application/json' },
       body: JSON.stringify({ policy, documents }),
     });
-    const payload = await res.json();
-    if (!res.ok || payload?.success === false) throw new Error(payload?.message || payload?.error || 'Unable to amend policy.');
+    const payload = await res.json().catch(() => ({}));
+    if (!res.ok || payload?.success === false) throw createApiError(res, payload, 'Unable to amend policy.');
     invalidateStateCache();
     return payload;
   },
@@ -1149,8 +1151,8 @@ export const cimsApi = {
       headers: { ...authHeaders(), 'Content-Type': 'application/json' },
       body: JSON.stringify(bodyPayload),
     });
-    const payload = await res.json();
-    if (!res.ok || payload?.success === false) throw new Error(payload?.message || payload?.error || 'Unable to renew policy.');
+    const payload = await res.json().catch(() => ({}));
+    if (!res.ok || payload?.success === false) throw createApiError(res, payload, 'Unable to renew policy.');
     invalidateStateCache();
     return payload;
   },

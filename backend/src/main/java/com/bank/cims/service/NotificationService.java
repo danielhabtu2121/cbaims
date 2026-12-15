@@ -334,6 +334,10 @@ public class NotificationService {
     }
 
     public boolean isNotificationAccessibleToUser(Notification n, User u) {
+        return isNotificationAccessibleToUser(n, u, null);
+    }
+
+    public boolean isNotificationAccessibleToUser(Notification n, User u, AuthorizationScopeService.Scope preResolvedScope) {
         if (n == null || u == null) return false;
         if (n.isBankWide()) return true;
 
@@ -367,9 +371,12 @@ public class NotificationService {
                 || (n.getTargetSegment() != null && !n.getTargetSegment().isBlank());
 
         if (hasTargeting) {
-            var scope = authorizationScopeService.resolve(u);
+            var scope = preResolvedScope != null ? preResolvedScope : authorizationScopeService.resolve(u);
             boolean roleMatch = (n.getTargetRole() == null || n.getTargetRole().isBlank()
-                    || n.getTargetRole().equalsIgnoreCase(u.getRole()));
+                    || n.getTargetRole().equalsIgnoreCase(u.getRole())
+                    || !Collections.disjoint(
+                            RoleHierarchyService.parseRoles(n.getTargetRole()),
+                            RoleHierarchyService.parseRoles(u.getRole())));
             boolean branchMatch = scope.isBankWide()
                     || (n.getTargetBranch() == null || n.getTargetBranch().isBlank())
                     || n.getTargetBranch().equalsIgnoreCase(u.getBranch())
@@ -455,8 +462,9 @@ public class NotificationService {
 
     public long getUnreadCountForUser(User user) {
         if (user == null) return 0;
+        var resolvedScope = authorizationScopeService.resolve(user);
         return notificationRepository.findTop500ByOrderBySentAtDesc().stream()
-                .filter(n -> isNotificationAccessibleToUser(n, user))
+                .filter(n -> isNotificationAccessibleToUser(n, user, resolvedScope))
                 .filter(n -> !"READ".equalsIgnoreCase(n.getReadStatus()))
                 .count();
     }
@@ -483,9 +491,10 @@ public class NotificationService {
 
     public List<Notification> getNotificationsForUser(User user, String channel, String status, String recipient, String query, Integer limit) {
         List<Notification> all = notificationRepository.findTop500ByOrderBySentAtDesc();
+        var resolvedScope = user != null ? authorizationScopeService.resolve(user) : null;
 
         return all.stream()
-                .filter(n -> user == null || isNotificationAccessibleToUser(n, user))
+                .filter(n -> user == null || isNotificationAccessibleToUser(n, user, resolvedScope))
                 .filter(n -> channel == null || "ALL".equalsIgnoreCase(channel) || channel.equalsIgnoreCase(n.getChannel()))
                 .filter(n -> status == null || "ALL".equalsIgnoreCase(status) || status.equalsIgnoreCase(n.getStatus()))
                 .filter(n -> recipient == null || recipient.isBlank() || (n.getRecipient() != null && n.getRecipient().equalsIgnoreCase(recipient)))

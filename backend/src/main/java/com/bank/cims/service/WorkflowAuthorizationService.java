@@ -177,10 +177,29 @@ public class WorkflowAuthorizationService {
         return true;
     }
 
-    public List<Delegation> findActiveDelegationsForDelegate(User delegateUser) {
-        if (delegationRepository == null || delegateUser == null) return List.of();
+    public List<Delegation> findAllActiveDelegationsToday() {
+        if (delegationRepository == null) return List.of();
+        List<Delegation> candidates = delegationRepository.findByStatusIgnoreCase("Active");
         List<Delegation> active = new ArrayList<>();
-        for (Delegation d : delegationRepository.findAll()) {
+        for (Delegation d : candidates) {
+            if (isDelegationActiveToday(d)) {
+                active.add(d);
+            }
+        }
+        return active;
+    }
+
+    public List<Delegation> findActiveDelegationsForDelegate(User delegateUser) {
+        return findActiveDelegationsForDelegate(delegateUser, null);
+    }
+
+    public List<Delegation> findActiveDelegationsForDelegate(User delegateUser, Collection<Delegation> preloadedActiveDelegations) {
+        if (delegateUser == null) return List.of();
+        Collection<Delegation> source = preloadedActiveDelegations != null
+                ? preloadedActiveDelegations
+                : findAllActiveDelegationsToday();
+        List<Delegation> active = new ArrayList<>();
+        for (Delegation d : source) {
             if (!isDelegationActiveToday(d)) continue;
             if (isSamePerson(d.getDelegateId(), delegateUser)) {
                 active.add(d);
@@ -194,10 +213,33 @@ public class WorkflowAuthorizationService {
      * role and organizational scope qualify to act on {@code task}, returns that delegator.
      */
     public User resolveEffectiveDelegatorForTask(User delegateUser, WorkflowTask task) {
+        return resolveEffectiveDelegatorForTask(delegateUser, task, null, null, null);
+    }
+
+    public User resolveEffectiveDelegatorForTask(
+            User delegateUser,
+            WorkflowTask task,
+            Collection<Delegation> preloadedActiveForDelegate,
+            Map<String, User> userCache,
+            Map<String, AuthorizationScopeService.Scope> scopeCache) {
         if (delegateUser == null || task == null) return null;
         if (roleHierarchyService.isNeverApprovesRole(delegateUser.getRole())) return null;
-        for (Delegation d : findActiveDelegationsForDelegate(delegateUser)) {
-            User delegator = findUser(d.getDelegatorId());
+        List<Delegation> delegations = preloadedActiveForDelegate != null
+                ? (preloadedActiveForDelegate instanceof List<Delegation> l ? l : new ArrayList<>(preloadedActiveForDelegate))
+                : findActiveDelegationsForDelegate(delegateUser);
+        if (delegations.isEmpty()) return null;
+        for (Delegation d : delegations) {
+            if (!isDelegationActiveToday(d)) continue;
+            if (preloadedActiveForDelegate != null && !isSamePerson(d.getDelegateId(), delegateUser)) continue;
+            String delId = d.getDelegatorId();
+            if (delId == null || delId.isBlank()) continue;
+            User delegator = null;
+            if (userCache != null) {
+                delegator = userCache.get(delId.trim().toLowerCase(Locale.ROOT));
+            }
+            if (delegator == null) {
+                delegator = findUser(delId);
+            }
             if (delegator == null || !delegator.isActive()) continue;
             if (isSamePerson(task.getMakerId(), delegator)) continue;
             if (roleHierarchyService.isNeverApprovesRole(delegator.getRole())) continue;
@@ -207,7 +249,11 @@ public class WorkflowAuthorizationService {
             try {
                 assertOrganizationalScope(delegator, task);
                 if (authorizationScopeService != null && task.getEntityId() != null) {
-                    AuthorizationScopeService.Scope delScope = authorizationScopeService.resolve(delegator);
+                    final User effDelegator = delegator;
+                    String cacheKey = effDelegator.getId() != null ? effDelegator.getId() : effDelegator.getUsername();
+                    AuthorizationScopeService.Scope delScope = scopeCache != null && cacheKey != null
+                            ? scopeCache.computeIfAbsent(cacheKey, k -> authorizationScopeService.resolve(effDelegator))
+                            : authorizationScopeService.resolve(effDelegator);
                     if (!isTaskBankingTypeAllowed(task, delScope)) continue;
                 }
                 return delegator;

@@ -44,10 +44,17 @@ public class JwtTokenAuthenticationFilter extends OncePerRequestFilter {
                 if (user != null && user.isActive()) {
                     request.setAttribute("authenticatedUser", user);
                     request.setAttribute("authenticatedUserId", user.getUsername());
+                    List<SimpleGrantedAuthority> authorities = com.bank.cims.service.RoleHierarchyService.parseRoles(user.getRole()).stream()
+                            .map(r -> new SimpleGrantedAuthority("ROLE_" + r))
+                            .toList();
+                    if (authorities.isEmpty()) {
+                        String fallback = user.getRole() != null && !user.getRole().isBlank() ? user.getRole().trim() : "USER";
+                        authorities = List.of(new SimpleGrantedAuthority("ROLE_" + fallback));
+                    }
                     UsernamePasswordAuthenticationToken authToken = new UsernamePasswordAuthenticationToken(
                             user.getUsername(),
                             null,
-                            List.of(new SimpleGrantedAuthority("ROLE_" + user.getRole()))
+                            authorities
                     );
                     SecurityContextHolder.getContext().setAuthentication(authToken);
                 }

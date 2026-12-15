@@ -554,8 +554,8 @@ public class Collateral {
     @org.hibernate.annotations.BatchSize(size = 100)
     private List<CollateralOwner> owners = new ArrayList<>();
 
-    @OneToMany(cascade = CascadeType.ALL, orphanRemoval = true)
-    @JoinColumn(name = "collateral_id", foreignKey = @ForeignKey(ConstraintMode.NO_CONSTRAINT))
+    @OneToMany
+    @JoinColumn(name = "collateral_id", insertable = false, updatable = false, foreignKey = @ForeignKey(ConstraintMode.NO_CONSTRAINT))
     @com.fasterxml.jackson.annotation.JsonIgnore
     private List<OwnershipDocument> documents = new ArrayList<>();
 

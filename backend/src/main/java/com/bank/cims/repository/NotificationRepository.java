@@ -18,6 +18,7 @@ public interface NotificationRepository extends JpaRepository<Notification, Stri
     List<Notification> findByBankWideTrueOrderBySentAtDesc();
     List<Notification> findAllByOrderBySentAtDesc();
     List<Notification> findTop500ByOrderBySentAtDesc();
+    List<Notification> findTop500ByChannelIgnoreCaseOrderBySentAtDesc(String channel);
     List<Notification> findByChannelOrderBySentAtDesc(String channel);
     List<Notification> findByStatusOrderBySentAtDesc(String status);
     List<Notification> findByReadStatusOrderBySentAtDesc(String readStatus);

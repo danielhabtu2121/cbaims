@@ -284,30 +284,42 @@ public class AdminConfigController {
         if (user.getFullName() == null || user.getFullName().isBlank()) {
             user.setFullName(user.getUsername());
         }
-        String canonicalRole = RoleHierarchyService.canonicalRole(user.getRole());
+        String canonicalRole = RoleHierarchyService.canonicalizeRoleList(user.getRole());
         if (canonicalRole.isBlank()) canonicalRole = "RO";
         user.setRole(canonicalRole);
-        String roleUpper = canonicalRole.trim().toUpperCase(Locale.ROOT);
-        boolean isBankWideOrHoRole = Set.of(
-                "EXEC", "SYSADMIN", "AUDITOR", "AUDIT", "RISK", "COMPLIANCE", "RDONLY", "HODEPT"
-        ).contains(roleUpper)
-                || roleUpper.contains("AUDIT")
-                || roleUpper.contains("RISK")
-                || roleUpper.contains("COMPLIANCE");
+        List<String> parsedRoles = RoleHierarchyService.parseRoles(canonicalRole);
+        String primaryRole = parsedRoles.isEmpty() ? canonicalRole : parsedRoles.get(0);
+        boolean isDistrictRole = parsedRoles.stream().anyMatch(RoleHierarchyService::isDistrictScopedRole);
+        boolean isGovernanceRole = !parsedRoles.isEmpty() && parsedRoles.stream().allMatch(r -> {
+            String ru = r.toUpperCase(Locale.ROOT);
+            return Set.of("AUDITOR", "AUDIT", "RISK", "COMPLIANCE").contains(ru)
+                    || ru.contains("AUDIT") || ru.contains("RISK") || ru.contains("COMPLIANCE");
+        });
+        boolean isBankWideOrHoRole = !parsedRoles.isEmpty() && parsedRoles.stream().allMatch(r -> {
+            String ru = r.toUpperCase(Locale.ROOT);
+            return Set.of("EXEC", "SYSADMIN", "AUDITOR", "AUDIT", "RISK", "COMPLIANCE", "RDONLY", "HODEPT").contains(ru)
+                    || ru.contains("AUDIT") || ru.contains("RISK") || ru.contains("COMPLIANCE");
+        });
 
-        if (RoleHierarchyService.isDistrictScopedRole(canonicalRole)) {
-            String distRef = (user.getDistrictId() != null && !user.getDistrictId().isBlank())
-                    ? user.getDistrictId().trim()
-                    : (user.getDistrict() != null ? user.getDistrict().trim() : null);
-            if (distRef == null || distRef.isBlank()) {
+        String suppliedDistRef = (user.getDistrictId() != null && !user.getDistrictId().isBlank())
+                ? user.getDistrictId().trim()
+                : (user.getDistrict() != null && !user.getDistrict().isBlank()
+                        && !"Head Office".equalsIgnoreCase(user.getDistrict().trim())
+                        && !"All".equalsIgnoreCase(user.getDistrict().trim())
+                        && !"All Districts".equalsIgnoreCase(user.getDistrict().trim())
+                        ? user.getDistrict().trim()
+                        : null);
+
+        if (isDistrictRole || (isGovernanceRole && suppliedDistRef != null)) {
+            if (suppliedDistRef == null || suppliedDistRef.isBlank()) {
                 throw new IllegalArgumentException("District-level officers (" + canonicalRole + ") must be assigned to a District Office.");
             }
-            Optional<OrganizationalUnit> matchedDistrict = resolveCanonicalDistrict(distRef);
+            Optional<OrganizationalUnit> matchedDistrict = resolveCanonicalDistrict(suppliedDistRef);
             if (matchedDistrict.isPresent()) {
                 user.setDistrictId(matchedDistrict.get().getId());
                 user.setDistrict(matchedDistrict.get().getName());
             } else {
-                user.setDistrict(distRef);
+                user.setDistrict(suppliedDistRef);
             }
             user.setBranch("Head Office");
         } else if (isBankWideOrHoRole) {

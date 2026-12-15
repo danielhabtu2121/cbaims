@@ -10,4 +10,5 @@ import java.util.List;
 public interface DelegationRepository extends JpaRepository<Delegation, String> {
     List<Delegation> findByDelegatorIdAndStatus(String delegatorId, String status);
     List<Delegation> findByDelegateIdAndStatus(String delegateId, String status);
+    List<Delegation> findByStatusIgnoreCase(String status);
 }

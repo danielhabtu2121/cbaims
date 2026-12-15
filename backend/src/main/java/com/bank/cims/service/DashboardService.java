@@ -143,6 +143,9 @@ public class DashboardService {
 
     @org.springframework.context.event.EventListener(org.springframework.boot.context.event.ApplicationReadyEvent.class)
     public void warmUpCacheOnStartup() {
+        if (!dashboardCacheEnabled) {
+            return;
+        }
         java.util.concurrent.CompletableFuture.runAsync(() -> {
             try {
                 getOrLoadRawSnapshot();
@@ -304,7 +307,8 @@ public class DashboardService {
         ResolvedScope scope = new ResolvedScope();
         scope.user = user;
         String rawRole = user.getRole() == null ? "RDONLY" : user.getRole().trim().toUpperCase();
-        String role = RoleHierarchyService.canonicalRole(rawRole);
+        List<String> parsedRoles = RoleHierarchyService.parseRoles(rawRole);
+        String role = pickPrimaryScopeRole(parsedRoles, rawRole);
         scope.role = role;
 
         List<String> allSegments = getCanonicalSegments();
@@ -378,10 +382,6 @@ public class DashboardService {
         switch (role) {
             case "EXEC":
             case "SYSADMIN":
-            case "AUDITOR":
-            case "AUDIT":
-            case "RISK":
-            case "COMPLIANCE":
             case "RDONLY":
                 scope.scopeLevel = "BANK_WIDE";
                 scope.isBankWide = true;
@@ -402,13 +402,75 @@ public class DashboardService {
                 auth.setPermittedDrillLevels(Set.of("BANK", "SEGMENT", "DISTRICT", "AREA", "BRANCH", "CUSTOMER", "FACILITY", "COLLATERAL", "POLICY"));
                 break;
 
-            case "HODEPT":
+            case "AUDITOR":
+            case "AUDIT":
+            case "RISK":
+            case "COMPLIANCE": {
+                String explicitGovDist = resolveExplicitUserDistrict(user);
+                if (explicitGovDist != null) {
+                    scope.scopeLevel = "DISTRICT";
+                    scope.isBankWide = false;
+                    scope.allowedSegments = userAssignedSegments.isEmpty() ? allSegments : userAssignedSegments;
+                    if (reqSegment != null && !reqSegment.equalsIgnoreCase("ALL")) {
+                        if (scope.allowedSegments.stream().noneMatch(s -> isSegmentMatch(s, reqSegment))) {
+                            throw new IllegalArgumentException("Access Denied: User is not authorized for segment: " + reqSegment);
+                        }
+                        scope.effectiveSegment = reqSegment;
+                    } else {
+                        scope.effectiveSegment = userAssignedSegments.size() == 1 ? userAssignedSegments.get(0) : null;
+                    }
+                    if (reqDistrict != null && !reqDistrict.equalsIgnoreCase("ALL") && !isSameDistrictName(reqDistrict, explicitGovDist)) {
+                        throw new IllegalArgumentException("Access Denied: Officer is locked to district '" + explicitGovDist + "', cannot access district: " + reqDistrict);
+                    }
+                    scope.effectiveDistrict = explicitGovDist;
+                    scope.lockedSegment = userAssignedSegments.size() == 1;
+                    scope.lockedDistrict = true;
+                    if (reqBranch != null && !reqBranch.equalsIgnoreCase("ALL")) {
+                        if (isBranchInDistrict(reqBranch, explicitGovDist)) {
+                            scope.effectiveBranch = reqBranch;
+                        } else {
+                            throw new IllegalArgumentException("Access Denied: Branch '" + reqBranch + "' is outside assigned district: " + explicitGovDist);
+                        }
+                    } else {
+                        scope.effectiveBranch = null;
+                    }
+                    scope.lockedBranch = false;
+
+                    auth.setRootLevel("DISTRICT");
+                    auth.setRootEntity(explicitGovDist);
+                    auth.setAllowedDistricts(List.of(explicitGovDist));
+                    auth.setAllowedBranches(allBranches.stream().filter(b -> isBranchInDistrict(b.getName(), explicitGovDist)).map(Branch::getName).toList());
+                    auth.setAllowedSegments(scope.allowedSegments);
+                    auth.setLockedDistrict(true);
+                    auth.setPermittedDrillLevels(Set.of("DISTRICT", "AREA", "BRANCH", "CUSTOMER", "FACILITY", "COLLATERAL", "POLICY"));
+                } else {
+                    scope.scopeLevel = "BANK_WIDE";
+                    scope.isBankWide = true;
+                    scope.allowedSegments = allSegments;
+                    scope.effectiveSegment = (reqSegment != null && !reqSegment.equalsIgnoreCase("ALL")) ? reqSegment : null;
+                    scope.effectiveDistrict = (reqDistrict != null && !reqDistrict.equalsIgnoreCase("ALL")) ? reqDistrict : null;
+                    scope.effectiveBranch = (reqBranch != null && !reqBranch.equalsIgnoreCase("ALL")) ? reqBranch : null;
+                    scope.lockedSegment = false;
+                    scope.lockedDistrict = false;
+                    scope.lockedBranch = false;
+
+                    auth.setRootLevel("BANK");
+                    auth.setRootEntity("Bank-Wide");
+                    auth.setBankWide(true);
+                    auth.setAllowedSegments(allSegments);
+                    auth.setAllowedDistricts(allDistrictNames);
+                    auth.setAllowedBranches(allBranchNames);
+                    auth.setPermittedDrillLevels(Set.of("BANK", "SEGMENT", "DISTRICT", "AREA", "BRANCH", "CUSTOMER", "FACILITY", "COLLATERAL", "POLICY"));
+                }
+                break;
+            }
+
+            case "HODEPT": {
+                List<String> hoSegments = userAssignedSegments.isEmpty() ? allSegments : userAssignedSegments;
+                boolean singleSeg = hoSegments.size() == 1;
                 scope.scopeLevel = "SEGMENT";
                 scope.isBankWide = false;
-                if (userAssignedSegments.isEmpty()) {
-                    throw new org.springframework.security.access.AccessDeniedException("Access Denied: no business segment is assigned to user " + user.getUsername());
-                }
-                scope.allowedSegments = userAssignedSegments;
+                scope.allowedSegments = hoSegments;
                 if (reqSegment != null && !reqSegment.equalsIgnoreCase("ALL")) {
                     if (scope.allowedSegments.stream().anyMatch(s -> isSegmentMatch(s, reqSegment))) {
                         scope.effectiveSegment = reqSegment;
@@ -416,22 +478,23 @@ public class DashboardService {
                         throw new IllegalArgumentException("Access Denied: User is locked to segment " + scope.allowedSegments + ", cannot access requested segment: " + reqSegment);
                     }
                 } else {
-                    scope.effectiveSegment = scope.allowedSegments.get(0);
+                    scope.effectiveSegment = singleSeg ? scope.allowedSegments.get(0) : null;
                 }
                 scope.effectiveDistrict = (reqDistrict != null && !reqDistrict.equalsIgnoreCase("ALL")) ? reqDistrict : null;
                 scope.effectiveBranch = (reqBranch != null && !reqBranch.equalsIgnoreCase("ALL")) ? reqBranch : null;
-                scope.lockedSegment = true;
+                scope.lockedSegment = singleSeg;
                 scope.lockedDistrict = false;
                 scope.lockedBranch = false;
 
                 auth.setRootLevel("SEGMENT");
-                auth.setRootEntity(scope.effectiveSegment);
+                auth.setRootEntity(scope.effectiveSegment != null ? scope.effectiveSegment : "All Assigned Segments");
                 auth.setAllowedSegments(scope.allowedSegments);
                 auth.setAllowedDistricts(allDistrictNames);
                 auth.setAllowedBranches(allBranchNames);
-                auth.setLockedSegment(true);
+                auth.setLockedSegment(singleSeg);
                 auth.setPermittedDrillLevels(Set.of("SEGMENT", "DISTRICT", "AREA", "BRANCH", "CUSTOMER", "FACILITY", "COLLATERAL", "POLICY"));
                 break;
+            }
 
             case "DISTDIR":
             case "SRMGMT":
@@ -446,9 +509,7 @@ public class DashboardService {
                 } else {
                     scope.effectiveSegment = userAssignedSegments.size() == 1 ? userAssignedSegments.get(0) : null;
                 }
-                String resolvedDist = resolveDistrictForBranch(user.getBranch());
-                final String assignedDistrict = (user.getDistrict() != null && !user.getDistrict().isBlank())
-                        ? user.getDistrict() : resolvedDist;
+                final String assignedDistrict = resolveUserAssignedDistrict(user);
                 if (assignedDistrict == null || assignedDistrict.isBlank()) {
                     throw new org.springframework.security.access.AccessDeniedException("Access Denied: no district assignment is configured for user " + user.getUsername());
                 }
@@ -461,7 +522,7 @@ public class DashboardService {
 
                 if (reqBranch != null && !reqBranch.equalsIgnoreCase("ALL")) {
                     if (isBranchInDistrict(reqBranch, assignedDistrict)) {
-                        scope.effectiveBranch = reqBranch;
+                        scope.effectiveBranch = resolveCanonicalBranchName(reqBranch);
                     } else {
                         throw new IllegalArgumentException("Access Denied: Branch '" + reqBranch + "' is outside assigned district: " + assignedDistrict);
                     }
@@ -486,11 +547,35 @@ public class DashboardService {
             case "RO":
             case "CRO":
             case "BRO":
+            case "COLLDOCOFF":
+            case "MGRCOLLDOC": {
                 if (user.getBranch() == null || user.getBranch().isBlank()) {
                     throw new org.springframework.security.access.AccessDeniedException("Access Denied: no branch assignment is configured for user " + user.getUsername());
                 }
-                if (reqBranch != null && !reqBranch.equalsIgnoreCase("ALL") && !reqBranch.equalsIgnoreCase(user.getBranch())) {
-                    throw new IllegalArgumentException("Access Denied: Branch user is locked to branch '" + user.getBranch() + "', cannot access branch: " + reqBranch);
+                String canonicalUserBranch = resolveCanonicalBranchName(user.getBranch());
+                boolean branchIsHo = "Head Office".equalsIgnoreCase(canonicalUserBranch)
+                        || "All Branches".equalsIgnoreCase(canonicalUserBranch);
+                if (branchIsHo && ("COLLDOCOFF".equals(role) || "MGRCOLLDOC".equals(role))) {
+                    scope.scopeLevel = "BANK_WIDE";
+                    scope.isBankWide = true;
+                    scope.allowedSegments = allSegments;
+                    scope.effectiveSegment = (reqSegment != null && !reqSegment.equalsIgnoreCase("ALL")) ? reqSegment : null;
+                    scope.effectiveDistrict = (reqDistrict != null && !reqDistrict.equalsIgnoreCase("ALL")) ? reqDistrict : null;
+                    scope.effectiveBranch = (reqBranch != null && !reqBranch.equalsIgnoreCase("ALL")) ? reqBranch : null;
+                    scope.lockedSegment = false;
+                    scope.lockedDistrict = false;
+                    scope.lockedBranch = false;
+                    auth.setRootLevel("BANK");
+                    auth.setRootEntity("Bank-Wide");
+                    auth.setBankWide(true);
+                    auth.setAllowedSegments(allSegments);
+                    auth.setAllowedDistricts(allDistrictNames);
+                    auth.setAllowedBranches(allBranchNames);
+                    auth.setPermittedDrillLevels(Set.of("BANK", "SEGMENT", "DISTRICT", "AREA", "BRANCH", "CUSTOMER", "FACILITY", "COLLATERAL", "POLICY"));
+                    break;
+                }
+                if (reqBranch != null && !reqBranch.equalsIgnoreCase("ALL") && !isSameBranch(reqBranch, canonicalUserBranch)) {
+                    throw new IllegalArgumentException("Access Denied: Branch user is locked to branch '" + canonicalUserBranch + "', cannot access branch: " + reqBranch);
                 }
                 scope.scopeLevel = "BRANCH";
                 scope.isBankWide = false;
@@ -500,8 +585,11 @@ public class DashboardService {
                 } else {
                     scope.effectiveSegment = null;
                 }
-                scope.effectiveBranch = user.getBranch();
-                String branchDist = resolveDistrictForBranch(user.getBranch());
+                scope.effectiveBranch = canonicalUserBranch;
+                String branchDist = resolveDistrictForBranch(canonicalUserBranch);
+                if (branchDist == null || branchDist.isBlank()) {
+                    branchDist = resolveDistrictForBranch(user.getBranch());
+                }
                 scope.effectiveDistrict = (branchDist != null && !branchDist.isBlank()) ? branchDist : user.getDistrict();
                 scope.portfolioOwner = null; // Branch/Segment/BankingType scope governs visibility
                 scope.lockedSegment = false;
@@ -509,8 +597,8 @@ public class DashboardService {
                 scope.lockedBranch = true;
 
                 auth.setRootLevel("BRANCH");
-                auth.setRootEntity(user.getBranch());
-                auth.setAllowedBranches(List.of(user.getBranch()));
+                auth.setRootEntity(canonicalUserBranch);
+                auth.setAllowedBranches(List.of(canonicalUserBranch));
                 auth.setAllowedSegments(scope.allowedSegments);
                 auth.setAllowedDistricts(scope.effectiveDistrict != null && !scope.effectiveDistrict.isBlank()
                         ? List.of(scope.effectiveDistrict) : Collections.emptyList());
@@ -519,6 +607,7 @@ public class DashboardService {
                 auth.setLockedSegment(scope.lockedSegment);
                 auth.setPermittedDrillLevels(Set.of("BRANCH", "CUSTOMER", "FACILITY", "COLLATERAL", "POLICY"));
                 break;
+            }
 
             default:
                 // Auditor, Compliance, Risk, Collateral Doc Officer, Sysadmin: check organizational assignment
@@ -608,6 +697,36 @@ public class DashboardService {
     private volatile long orgCacheLoadedAtMs = 0L;
     private volatile Map<String, Set<String>> cachedDistrictBranchesUpper = Collections.emptyMap();
     private volatile Map<String, String> cachedBranchToDistrict = Collections.emptyMap();
+    private volatile Map<String, String> cachedBranchTokenToName = Collections.emptyMap();
+    private volatile Map<String, Set<String>> cachedBranchAliases = Collections.emptyMap();
+
+    private static String pickPrimaryScopeRole(List<String> parsedRoles, String rawRole) {
+        if (parsedRoles == null || parsedRoles.isEmpty()) {
+            return RoleHierarchyService.canonicalRole(rawRole);
+        }
+        for (String r : List.of("SYSADMIN", "EXEC", "HODEPT", "DISTDIR", "SRMGMT", "BRMGR", "MGRCOLLDOC", "RM", "COLLDOCOFF", "RO", "RISK", "COMPLIANCE", "AUDITOR", "RDONLY")) {
+            if (parsedRoles.contains(r)) return r;
+        }
+        return parsedRoles.get(0);
+    }
+
+    private String resolveExplicitUserDistrict(User user) {
+        if (user == null) return null;
+        if (user.getDistrictId() != null && !user.getDistrictId().isBlank()) {
+            String resolved = resolveCanonicalDistrictName(user.getDistrictId());
+            if (resolved != null && !"Head Office".equalsIgnoreCase(resolved) && !"All Districts".equalsIgnoreCase(resolved)) {
+                return resolved;
+            }
+        }
+        if (user.getDistrict() != null && !user.getDistrict().isBlank()) {
+            String d = user.getDistrict().trim();
+            if (!"Head Office".equalsIgnoreCase(d) && !"All".equalsIgnoreCase(d) && !"All Districts".equalsIgnoreCase(d)) {
+                String resolved = resolveCanonicalDistrictName(d);
+                return resolved != null ? resolved : d;
+            }
+        }
+        return null;
+    }
 
     private synchronized void ensureOrgHierarchyCache() {
         long now = System.currentTimeMillis();
@@ -617,6 +736,8 @@ public class DashboardService {
         Map<String, Set<String>> distToBranches = new HashMap<>();
         Map<String, String> branchToDist = new HashMap<>();
         Map<String, String> districtIdToName = new HashMap<>();
+        Map<String, String> tokenToName = new HashMap<>();
+        Map<String, Set<String>> aliasesByNameUpper = new HashMap<>();
         if (organizationalUnitRepository != null) {
             for (OrganizationalUnit ou : organizationalUnitRepository.findByUnitType("DISTRICT")) {
                 if (ou.getId() != null && ou.getName() != null && !ou.getName().isBlank()) {
@@ -641,6 +762,22 @@ public class DashboardService {
                 districtIdToName.putIfAbsent(b.getId().toUpperCase(Locale.ROOT), canonical);
                 if (b.getCode() != null) districtIdToName.putIfAbsent(b.getCode().toUpperCase(Locale.ROOT), canonical);
                 districtIdToName.putIfAbsent(b.getName().trim().toUpperCase(Locale.ROOT), canonical);
+            } else if (b.getName() != null && !b.getName().isBlank()) {
+                String canonName = b.getName().trim();
+                Set<String> tokens = aliasesByNameUpper.computeIfAbsent(canonName.toUpperCase(Locale.ROOT), k -> new HashSet<>());
+                for (String rawTok : new String[]{b.getName(), b.getId(), b.getCode(), b.getCbsBranchCode()}) {
+                    if (rawTok != null && !rawTok.isBlank()) {
+                        String tUp = rawTok.trim().toUpperCase(Locale.ROOT);
+                        tokens.add(tUp);
+                        tokenToName.putIfAbsent(tUp, canonName);
+                        if (tUp.startsWith("BRN-")) tokens.add(tUp.substring(4));
+                        if (tUp.startsWith("CBS-")) tokens.add(tUp.substring(4));
+                        if (tUp.endsWith(" BRANCH")) tokens.add(tUp.substring(0, tUp.length() - 7).trim());
+                    }
+                }
+                for (String tUp : tokens) {
+                    tokenToName.putIfAbsent(tUp, canonName);
+                }
             }
         }
         for (DistrictHierarchy dh : hierarchies) {
@@ -651,6 +788,11 @@ public class DashboardService {
             if (dh.getBranchName() != null && !dh.getBranchName().isBlank()) {
                 String bUpper = dh.getBranchName().trim().toUpperCase(Locale.ROOT);
                 distToBranches.computeIfAbsent(dUpper, k -> new HashSet<>()).add(bUpper);
+                Set<String> bAliases = aliasesByNameUpper.get(bUpper);
+                if (bAliases != null) {
+                    distToBranches.get(dUpper).addAll(bAliases);
+                    for (String al : bAliases) branchToDist.putIfAbsent(al, dName);
+                }
                 if (!rawDist.equalsIgnoreCase(dName)) {
                     distToBranches.computeIfAbsent(rawDist.toUpperCase(Locale.ROOT), k -> new HashSet<>()).add(bUpper);
                 }
@@ -675,19 +817,57 @@ public class DashboardService {
                     }
                 }
                 if (distName != null && !distName.isBlank()) {
-                    distToBranches.computeIfAbsent(distName.toUpperCase(Locale.ROOT), k -> new HashSet<>()).add(bUpper);
+                    Set<String> targetSet = distToBranches.computeIfAbsent(distName.toUpperCase(Locale.ROOT), k -> new HashSet<>());
+                    targetSet.add(bUpper);
                     distToBranches.computeIfAbsent(pUpper, k -> new HashSet<>()).add(bUpper);
-                    if (b.getId() != null) {
-                        distToBranches.computeIfAbsent(distName.toUpperCase(Locale.ROOT), k -> new HashSet<>()).add(b.getId().trim().toUpperCase(Locale.ROOT));
-                        branchToDist.putIfAbsent(b.getId().trim().toUpperCase(Locale.ROOT), distName);
+                    Set<String> bAliases = aliasesByNameUpper.get(bUpper);
+                    if (bAliases != null) {
+                        targetSet.addAll(bAliases);
+                        for (String al : bAliases) branchToDist.putIfAbsent(al, distName);
                     }
                     branchToDist.putIfAbsent(bUpper, distName);
                 }
             }
         }
+        Map<String, Set<String>> byAnyToken = new HashMap<>();
+        for (Map.Entry<String, Set<String>> e : aliasesByNameUpper.entrySet()) {
+            for (String tok : e.getValue()) {
+                byAnyToken.put(tok, e.getValue());
+            }
+        }
         cachedDistrictBranchesUpper = distToBranches;
         cachedBranchToDistrict = branchToDist;
+        cachedBranchTokenToName = tokenToName;
+        cachedBranchAliases = byAnyToken;
         orgCacheLoadedAtMs = now;
+    }
+
+    private String resolveCanonicalBranchName(String rawBranch) {
+        if (rawBranch == null || rawBranch.isBlank()) return rawBranch;
+        ensureOrgHierarchyCache();
+        String up = rawBranch.trim().toUpperCase(Locale.ROOT);
+        String hit = cachedBranchTokenToName.get(up);
+        if (hit != null) return hit;
+        if (up.endsWith(" BRANCH")) {
+            hit = cachedBranchTokenToName.get(up.substring(0, up.length() - 7).trim());
+            if (hit != null) return hit;
+        }
+        return rawBranch.trim();
+    }
+
+    private boolean isSameBranch(String branchA, String branchB) {
+        if (branchA == null || branchB == null || branchA.isBlank() || branchB.isBlank()) return false;
+        String aUp = branchA.trim().toUpperCase(Locale.ROOT);
+        String bUp = branchB.trim().toUpperCase(Locale.ROOT);
+        if (aUp.equals(bUp)) return true;
+        ensureOrgHierarchyCache();
+        Set<String> aSet = cachedBranchAliases.get(aUp);
+        if (aSet != null && aSet.contains(bUp)) return true;
+        Set<String> bSet = cachedBranchAliases.get(bUp);
+        if (bSet != null && bSet.contains(aUp)) return true;
+        String ca = resolveCanonicalBranchName(branchA);
+        String cb = resolveCanonicalBranchName(branchB);
+        return ca != null && ca.equalsIgnoreCase(cb);
     }
 
     private String resolveUserAssignedDistrict(User user) {
@@ -799,12 +979,12 @@ public class DashboardService {
 
     public void checkLeafEntityAccess(ResolvedScope scope, String branch, String segment) {
         if (scope.lockedBranch) {
-            if (branch == null || branch.isBlank() || !branch.equalsIgnoreCase(scope.effectiveBranch)) {
+            if (branch == null || branch.isBlank() || !isSameBranch(branch, scope.effectiveBranch)) {
                 throw new IllegalArgumentException("Access Denied: Record belongs to branch '" + branch + "' outside user authorized branch: " + scope.effectiveBranch);
             }
         }
         if (scope.lockedDistrict && scope.effectiveDistrict != null) {
-            if (branch == null || branch.isBlank() || (!branch.equalsIgnoreCase(scope.effectiveBranch) && !isBranchInDistrict(branch, scope.effectiveDistrict))) {
+            if (branch == null || branch.isBlank() || (!isSameBranch(branch, scope.effectiveBranch) && !isBranchInDistrict(branch, scope.effectiveDistrict))) {
                 throw new IllegalArgumentException("Access Denied: Record belongs to branch '" + branch + "' outside user authorized district: " + scope.effectiveDistrict);
             }
         }
@@ -942,7 +1122,7 @@ public class DashboardService {
             }
 
             if (scope.effectiveBranch != null && !scope.effectiveBranch.equalsIgnoreCase("ALL")) {
-                if (c.getBranch() == null || c.getBranch().isBlank() || !c.getBranch().equalsIgnoreCase(scope.effectiveBranch)) return false;
+                if (c.getBranch() == null || c.getBranch().isBlank() || !isSameBranch(c.getBranch(), scope.effectiveBranch)) return false;
             }
 
             // RM/RO/SRM/BRM portfolio scope: check actual portfolio assignment data, DO NOT equate to entire branch (§6)
@@ -1051,7 +1231,7 @@ public class DashboardService {
             }
 
             if (scope.effectiveBranch != null && !scope.effectiveBranch.equalsIgnoreCase("ALL")) {
-                if (f.getBranch() != null && !f.getBranch().equalsIgnoreCase(scope.effectiveBranch)) return false;
+                if (f.getBranch() != null && !isSameBranch(f.getBranch(), scope.effectiveBranch)) return false;
             }
 
             if (scope.portfolioOwner != null) {
@@ -1191,7 +1371,7 @@ public class DashboardService {
             }
 
             if (scope.effectiveBranch != null && !scope.effectiveBranch.equalsIgnoreCase("ALL")) {
-                if (c.getBranch() != null && !c.getBranch().equalsIgnoreCase(scope.effectiveBranch)) return false;
+                if (c.getBranch() != null && !isSameBranch(c.getBranch(), scope.effectiveBranch)) return false;
             }
 
             if (scope.portfolioOwner != null) {

@@ -456,15 +456,13 @@ public class CimsService {
         if (actor == null) return Map.of("collaterals", List.of(), "policies", List.of(), "links", List.of());
         String actorNorm = normalizeActorIdentity(actor.getUsername());
         String actorIdNorm = normalizeActorIdentity(actor.getId());
-        List<Collateral> colDrafts = collateralRepository.findAll().stream()
-                .filter(c -> "Draft".equalsIgnoreCase(c.getStatus()))
+        List<Collateral> colDrafts = collateralRepository.findByStatusIgnoreCase("Draft").stream()
                 .filter(c -> {
                     String m = normalizeActorIdentity(c.getMakerId());
                     return !m.isEmpty() && (m.equals(actorNorm) || m.equals(actorIdNorm));
                 })
                 .toList();
-        List<InsurancePolicy> polDrafts = insurancePolicyRepository.findAll().stream()
-                .filter(p -> "Draft".equalsIgnoreCase(p.getStatus()))
+        List<InsurancePolicy> polDrafts = insurancePolicyRepository.findByStatusIgnoreCase("Draft").stream()
                 .filter(p -> {
                     String m = normalizeActorIdentity(p.getMakerId());
                     return !m.isEmpty() && (m.equals(actorNorm) || m.equals(actorIdNorm));
@@ -861,8 +859,8 @@ public class CimsService {
                 : List.of("_NONE_");
         var page500 = org.springframework.data.domain.PageRequest.of(0, 500);
 
-        var facilityPage = loanAccountRepository.findPaged(null, segFilter, btFilter, applyBranchFilter, branchesFilter, page500);
-        List<LoanAccount> facilities = facilityPage.getContent().stream()
+        var facilitySlice = loanAccountRepository.findScopedSlice(segFilter, btFilter, applyBranchFilter, branchesFilter, page500);
+        List<LoanAccount> facilities = facilitySlice.getContent().stream()
                 .filter(f -> scope.allowsFacility(f, null))
                 .toList();
         Set<String> facilityIds = facilities.stream().map(LoanAccount::getId).filter(Objects::nonNull)
@@ -888,8 +886,8 @@ public class CimsService {
                 .map(s -> s.trim().toUpperCase(Locale.ROOT))
                 .collect(java.util.stream.Collectors.toSet());
 
-        var customerPage = customerRepository.findPaged(null, segFilter, btFilter, applyBranchFilter, branchesFilter, page500);
-        List<Customer> customers = customerPage.getContent().stream()
+        var customerSlice = customerRepository.findScopedSlice(segFilter, btFilter, applyBranchFilter, branchesFilter, page500);
+        List<Customer> customers = customerSlice.getContent().stream()
                 .filter(c -> scope.allowsCustomer(c)
                         || (c.getId() != null && facilityCustomerKeys.contains(c.getId().trim().toUpperCase(Locale.ROOT)))
                         || (c.getCif() != null && facilityCustomerKeys.contains(c.getCif().trim().toUpperCase(Locale.ROOT))))
@@ -899,8 +897,8 @@ public class CimsService {
                 .filter(Objects::nonNull)
                 .collect(java.util.stream.Collectors.toSet());
 
-        var collateralPage = collateralRepository.findPaged(null, segFilter, btFilter, null, applyBranchFilter, branchesFilter, false, false, page500);
-        List<Collateral> collaterals = collateralPage.getContent().stream()
+        var collateralSlice = collateralRepository.findScopedSlice(segFilter, btFilter, null, applyBranchFilter, branchesFilter, page500);
+        List<Collateral> collaterals = collateralSlice.getContent().stream()
                 .filter(c -> {
                     boolean branchOk = !applyBranchFilter || c.getBranch() == null || c.getBranch().isBlank() || scope.branchAllowed(c.getBranch());
                     if (!branchOk) return false;
@@ -1000,9 +998,9 @@ public class CimsService {
         state.put("loans", facilities);
         state.put("collaterals", collaterals);
         state.put("links", links);
-        state.put("totalCustomersCount", customerPage.getTotalElements());
-        state.put("totalFacilitiesCount", facilityPage.getTotalElements());
-        state.put("totalCollateralsCount", collateralPage.getTotalElements());
+        state.put("totalCustomersCount", (long) customers.size());
+        state.put("totalFacilitiesCount", (long) facilities.size());
+        state.put("totalCollateralsCount", (long) collaterals.size());
         state.put("totalLinksCount", (long) links.size());
         state.put("policies", policies);
         state.put("endorsements", endorsements);
@@ -1015,10 +1013,11 @@ public class CimsService {
                             || n.getRecipient().equalsIgnoreCase(currentUser.getUsername()))
                     .toList());
         List<AuditLog> scopedAuditLogs;
+        List<User> cachedUsersList = userRepository.findAll();
         if ("SYSADMIN".equals(scope.getRole()) || (scope.isReadOnly() && scope.isBankWide())) {
             scopedAuditLogs = auditLogRepository.findTop500ByOrderByTimestampDesc();
         } else if (scope.isReadOnly() && !scope.isBankWide()) {
-            Set<String> scopedActorIdentities = userRepository.findAll().stream()
+            Set<String> scopedActorIdentities = cachedUsersList.stream()
                     .filter(u -> u.getDistrict() != null && scope.districtAllowed(u.getDistrict()))
                     .flatMap(u -> java.util.stream.Stream.of(u.getId(), u.getUsername()))
                     .filter(Objects::nonNull)
@@ -1051,7 +1050,7 @@ public class CimsService {
                 ? organizationalUnitRepository.findByUnitTypeAndActiveTrue("DISTRICT")
                 : List.of());
         state.put("users", "SYSADMIN".equals(scope.getRole())
-                ? userRepository.findAll().stream().map(this::safeUserView).toList()
+                ? cachedUsersList.stream().map(this::safeUserView).toList()
                 : List.of(safeUserView(currentUser)));
         state.put("rolePermissions", rolePermissionRepository.findAll());
         state.put("workflowTasks", tasks);
@@ -1096,7 +1095,8 @@ public class CimsService {
     private boolean isWorkflowTaskVisible(WorkflowTask t, User currentUser,
                                           Set<String> customerIds, Set<String> collateralIds, Set<String> collateralCodes,
                                           Set<String> policyIds, Set<String> policyNumbers, Set<String> facilityIds,
-                                          Set<String> linkIds, Set<String> exceptionIds) {
+                                          Set<String> linkIds, Set<String> exceptionIds,
+                                          Set<String> preloadedActedTaskIds) {
         if (t == null) return false;
         if (currentUser != null) {
             String actorNorm = normalizeActorIdentity(currentUser.getUsername());
@@ -1108,11 +1108,13 @@ public class CimsService {
                 }
             }
             if (t.getId() != null) {
-                boolean actedPreviously = approvalHistoryRepository.findByWorkflowTaskIdOrderByDecidedAtDesc(t.getId()).stream()
-                        .anyMatch(h -> {
-                            String hNorm = normalizeActorIdentity(h.getActorId());
-                            return !hNorm.isEmpty() && (hNorm.equals(actorNorm) || hNorm.equals(actorIdNorm));
-                        });
+                boolean actedPreviously = preloadedActedTaskIds != null
+                        ? preloadedActedTaskIds.contains(t.getId())
+                        : approvalHistoryRepository.findByWorkflowTaskIdOrderByDecidedAtDesc(t.getId()).stream()
+                                .anyMatch(h -> {
+                                    String hNorm = normalizeActorIdentity(h.getActorId());
+                                    return !hNorm.isEmpty() && (hNorm.equals(actorNorm) || hNorm.equals(actorIdNorm));
+                                });
                 if (actedPreviously) return true;
             }
         }
@@ -1238,12 +1240,15 @@ public class CimsService {
 
         LinkedHashMap<String, WorkflowTask> result = new LinkedHashMap<>();
         Map<String, String> userBranchByIdentity = new HashMap<>();
-        if (scope.isRestricted() && !scope.getAllowedBranches().isEmpty()) {
-            for (User u : userRepository.findAll()) {
-                if (u.getBranch() != null && !u.getBranch().isBlank()) {
-                    if (u.getUsername() != null) userBranchByIdentity.put(normalizeActorIdentity(u.getUsername()), u.getBranch());
-                    if (u.getId() != null) userBranchByIdentity.put(normalizeActorIdentity(u.getId()), u.getBranch());
-                }
+        Map<String, User> userCache = new HashMap<>();
+        List<User> allUsers = userRepository.findAll();
+        for (User u : allUsers) {
+            if (u == null) continue;
+            if (u.getUsername() != null) userCache.putIfAbsent(u.getUsername().trim().toLowerCase(Locale.ROOT), u);
+            if (u.getId() != null) userCache.putIfAbsent(u.getId().trim().toLowerCase(Locale.ROOT), u);
+            if (scope.isRestricted() && !scope.getAllowedBranches().isEmpty() && u.getBranch() != null && !u.getBranch().isBlank()) {
+                if (u.getUsername() != null) userBranchByIdentity.put(normalizeActorIdentity(u.getUsername()), u.getBranch());
+                if (u.getId() != null) userBranchByIdentity.put(normalizeActorIdentity(u.getId()), u.getBranch());
             }
         }
         String actorUserNorm = normalizeActorIdentity(actor.getUsername());
@@ -1254,6 +1259,10 @@ public class CimsService {
                         || normalizeActorIdentity(h.getActorId()).equalsIgnoreCase(actorIdNorm)))
                 .map(ApprovalHistory::getWorkflowTaskId)
                 .collect(java.util.stream.Collectors.toSet());
+        List<Delegation> activeDelegations = workflowAuthorizationService != null
+                ? workflowAuthorizationService.findActiveDelegationsForDelegate(actor)
+                : List.of();
+        Map<String, AuthorizationScopeService.Scope> scopeCache = new HashMap<>();
 
         for (WorkflowTask t : allTasks) {
             if (!"ALL".equalsIgnoreCase(effectiveStatus) && !effectiveStatus.equalsIgnoreCase(t.getStatus())) {
@@ -1269,8 +1278,8 @@ public class CimsService {
                 continue;
             }
 
-            if (workflowAuthorizationService != null
-                    && workflowAuthorizationService.resolveEffectiveDelegatorForTask(actor, t) != null) {
+            if (workflowAuthorizationService != null && !activeDelegations.isEmpty()
+                    && workflowAuthorizationService.resolveEffectiveDelegatorForTask(actor, t, activeDelegations, userCache, scopeCache) != null) {
                 result.put(t.getId(), t);
                 continue;
             }
@@ -1281,7 +1290,7 @@ public class CimsService {
                 boolean sameBranchAsMaker = makerBranch != null && scope.branchAllowed(makerBranch);
                 if (roleMatch && (!scope.isRestricted() || sameBranchAsMaker || t.getEntityId() == null || t.getEntityType() == null
                         || isWorkflowTaskVisible(t, actor, customerIds, collateralIds, collateralCodes,
-                        policyIds, policyNumbers, facilityIds, linkIds, exceptionIds))) {
+                        policyIds, policyNumbers, facilityIds, linkIds, exceptionIds, actedTaskIds))) {
                     result.put(t.getId(), t);
                 }
             }
@@ -5312,12 +5321,14 @@ public class CimsService {
             throw new IllegalArgumentException("Collateral charge ranking (1st degree, 2nd degree, etc.) is mandatory.");
         }
 
-        // Preserve persisted document collection reference so Hibernate orphanRemoval does not wipe kept docs on merge
-        if (existingCollateral != null && existingCollateral.getDocuments() != null) {
-            collateral.setDocuments(new ArrayList<>(existingCollateral.getDocuments()));
-        }
+        // Preserve any transient pre-attached OwnershipDocuments supplied directly on collateral.getDocuments()
+        List<OwnershipDocument> transientPreAttachedDocs = (documents == null || documents.isEmpty())
+                && collateral.getDocuments() != null && !collateral.getDocuments().isEmpty()
+                ? new ArrayList<>(collateral.getDocuments())
+                : Collections.emptyList();
 
-        // Initialize or preserve owners
+        // Initialize or preserve owners separately before saving Collateral to prevent Hibernate batch UPDATE errors on preset IDs
+        List<CollateralOwner> desiredOwners = new ArrayList<>();
         if (collateral.getOwners() == null || collateral.getOwners().isEmpty()) {
             String oType = collateral.getOwnerType() != null ? collateral.getOwnerType().trim() : "Borrower-owned";
             if (!isDraft && "Third-party-owned".equalsIgnoreCase(oType)) {
@@ -5333,23 +5344,49 @@ public class CimsService {
                 owner.setOwnerType(customer.getCustomerType() != null ? customer.getCustomerType() : "Corporate");
                 owner.setVerificationStatus("Recorded");
                 owner.setMakerId(userId);
-                collateral.setOwners(new ArrayList<>(List.of(owner)));
-            } else {
-                collateral.setOwners(new ArrayList<>());
+                desiredOwners.add(owner);
             }
         } else {
             for (CollateralOwner owner : collateral.getOwners()) {
+                if (owner == null) continue;
                 if (owner.getId() == null || owner.getId().isBlank()) {
                     owner.setId("own-" + UUID.randomUUID().toString().substring(0, 8));
                 }
                 owner.setCollateralId(collateral.getId());
                 owner.setVerificationStatus("Recorded");
                 owner.setMakerId(userId);
+                desiredOwners.add(owner);
             }
         }
 
-        // Ensure collateral is persisted first to satisfy foreign key integrity on attached documents
-        collateral = collateralRepository.save(collateral);
+        // Detach collections during initial Collateral save so orphanRemoval/preset child IDs do not cause stale batch UPDATE counts
+        collateral.setOwners(new ArrayList<>());
+        collateral.setDocuments(new ArrayList<>());
+        collateral = collateralRepository.saveAndFlush(collateral);
+
+        if (collateralOwnerRepository != null) {
+            if (isEditingDraft) {
+                List<CollateralOwner> existingOwners = collateralOwnerRepository.findByCollateralId(collateral.getId());
+                if (!existingOwners.isEmpty()) {
+                    Set<String> keepOwnerIds = desiredOwners.stream()
+                            .map(CollateralOwner::getId)
+                            .filter(Objects::nonNull)
+                            .collect(java.util.stream.Collectors.toSet());
+                    List<CollateralOwner> removedOwners = existingOwners.stream()
+                            .filter(o -> o.getId() != null && !keepOwnerIds.contains(o.getId()))
+                            .toList();
+                    if (!removedOwners.isEmpty()) {
+                        collateralOwnerRepository.deleteAll(removedOwners);
+                    }
+                }
+            }
+            if (!desiredOwners.isEmpty()) {
+                List<CollateralOwner> persistedOwners = collateralOwnerRepository.saveAll(desiredOwners);
+                collateral.getOwners().addAll(persistedOwners);
+            }
+        } else {
+            collateral.getOwners().addAll(desiredOwners);
+        }
 
         // Save/sync attached documents in DMS before mandatory document validation
         List<OwnershipDocument> syncedDocs = syncEntityDraftDocuments(
@@ -5362,12 +5399,22 @@ public class CimsService {
                 null,
                 "Attached during collateral registration",
                 isEditingDraft);
-        if (collateral.getDocuments() == null) {
-            collateral.setDocuments(new ArrayList<>(syncedDocs));
-        } else {
-            collateral.getDocuments().clear();
-            collateral.getDocuments().addAll(syncedDocs);
+        if (!transientPreAttachedDocs.isEmpty()) {
+            List<OwnershipDocument> savedPre = new ArrayList<>(syncedDocs);
+            for (OwnershipDocument td : transientPreAttachedDocs) {
+                if (td == null) continue;
+                if (td.getId() == null || td.getId().isBlank()) {
+                    td.setId("doc-" + UUID.randomUUID().toString().substring(0, 8));
+                }
+                td.setEntityType("Collateral");
+                td.setEntityId(collateral.getId());
+                td.setCollateralId(collateral.getId());
+                if (td.getStatus() == null || td.getStatus().isBlank()) td.setStatus("Active");
+                savedPre.add(ownershipDocumentRepository.save(td));
+            }
+            syncedDocs = savedPre;
         }
+        collateral.setDocuments(new ArrayList<>(syncedDocs));
 
         boolean effectivelyDraft = isDraft;
         List<CimsException> createdExceptions = new ArrayList<>();
