@@ -48,8 +48,12 @@ public class SecurityAuthenticationInterceptor implements HandlerInterceptor {
             return false;
         }
 
+        Object cachedHeader = request.getAttribute("authenticatedAuthHeader");
+        boolean filterValidated = authHeader.equals(cachedHeader);
         boolean touchSession = !"/api/auth/session/validate".equals(uri);
-        TokenService.TokenClaims claims = tokenService.validateAndExtract(authHeader, touchSession);
+        TokenService.TokenClaims claims = filterValidated
+                ? (TokenService.TokenClaims) request.getAttribute("authenticatedTokenClaims")
+                : tokenService.validateAndExtract(authHeader, touchSession);
         if (claims == null) {
             writeError(response, HttpServletResponse.SC_UNAUTHORIZED, "Invalid or expired session token. Please re-authenticate.");
             return false;
@@ -58,7 +62,9 @@ public class SecurityAuthenticationInterceptor implements HandlerInterceptor {
         String userId = claims.userId != null && !claims.userId.isBlank() ? claims.userId : claims.username;
 
         // 5. Verify user existence, active status, and account lockout in database
-        User user = findUser(userId);
+        User user = filterValidated && Boolean.TRUE.equals(request.getAttribute("authenticatedUserLookupDone"))
+                ? (User) request.getAttribute("authenticatedLookupUser")
+                : findUser(userId);
         if (user == null) {
             writeError(response, HttpServletResponse.SC_UNAUTHORIZED, "User account not recognized. Please sign in with valid bank credentials.");
             return false;

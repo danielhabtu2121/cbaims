@@ -1,5 +1,6 @@
 package com.bank.cims.service;
 
+import com.bank.cims.dto.OwnershipDocumentSummaryDto;
 import com.bank.cims.dto.PolicyPreValidationResultDto;
 import com.bank.cims.dto.ValidationCheckItemDto;
 import com.bank.cims.model.*;
@@ -127,10 +128,35 @@ public class ValidationService {
                 });
         }
         
-        // Ensure owning business segment is active
+        // Ensure owning business segment is active (normalize retired V69 flat IFB label to canonical segment)
         if (collateral.getOwningSegment() != null && !collateral.getOwningSegment().isBlank() && businessSegmentRepository != null) {
+            String rawSeg = collateral.getOwningSegment().trim();
+            String segUpper = rawSeg.toUpperCase(Locale.ROOT);
+            if ("IFB".equals(segUpper) || "SEG-4".equals(segUpper) || segUpper.contains("INTEREST-FREE") || segUpper.contains("INTEREST FREE")) {
+                if (collateral.getBankingType() == null || collateral.getBankingType().isBlank()
+                        || "CONVENTIONAL".equalsIgnoreCase(collateral.getBankingType())) {
+                    collateral.setBankingType("IFB");
+                }
+                List<BusinessSegment> allSegs = businessSegmentRepository.findAll();
+                rawSeg = allSegs.stream()
+                        .filter(s -> s.isActive() && "Corporate Banking".equalsIgnoreCase(s.getName()))
+                        .map(BusinessSegment::getName)
+                        .findFirst()
+                        .orElseGet(() -> allSegs.stream()
+                                .filter(BusinessSegment::isActive)
+                                .map(BusinessSegment::getName)
+                                .findFirst()
+                                .orElse("Corporate Banking"));
+                collateral.setOwningSegment(rawSeg);
+            } else {
+                String canonical = com.bank.cims.service.cbs.CbsMapper.resolveBusinessSegment(rawSeg);
+                if (canonical != null && !canonical.isBlank()) {
+                    rawSeg = canonical;
+                }
+            }
+            final String lookupSeg = rawSeg;
             businessSegmentRepository.findAll().stream()
-                .filter(s -> s.getName().equalsIgnoreCase(collateral.getOwningSegment().trim()) || s.getId().equalsIgnoreCase(collateral.getOwningSegment().trim()))
+                .filter(s -> s.getName().equalsIgnoreCase(lookupSeg) || s.getId().equalsIgnoreCase(lookupSeg))
                 .findFirst()
                 .ifPresent(s -> {
                     if (!s.isActive()) throw new IllegalArgumentException("Cannot activate collateral under inactive business segment: " + s.getName());
@@ -321,32 +347,25 @@ public class ValidationService {
 
     public void validateThirdPartyMandatoryDocuments(Collateral collateral, List<Map<String, Object>> attachedExceptions) {
         if (!configurationService.areMandatoryDocumentRulesEnabled()) return;
-        List<OwnershipDocument> docs = new ArrayList<>();
-        if (ownershipDocumentRepository != null) {
-            docs.addAll(ownershipDocumentRepository.findAll());
-        }
-        if (collateral.getDocuments() != null && !collateral.getDocuments().isEmpty()) {
-            for (OwnershipDocument attached : collateral.getDocuments()) {
-                if (attached != null) docs.add(attached);
-            }
-        }
+        List<OwnershipDocumentSummaryDto> docs = loadCollateralDocSummaries(collateral);
+        Set<OwnershipDocumentSummaryDto> attachedDocs = appendAttachedDocSummaries(docs, collateral.getDocuments());
 
         boolean hasPledge = docs.stream().anyMatch(d ->
-                (documentBelongsToCollateral(d, collateral) || (collateral.getDocuments() != null && collateral.getDocuments().contains(d))) &&
+                (documentBelongsToCollateral(d, collateral) || attachedDocs.contains(d)) &&
                 !"Rejected".equalsIgnoreCase(d.getVerificationStatus()) &&
                 !"Archived".equalsIgnoreCase(d.getStatus()) &&
                 (d.getExpiryDate() == null || !parseDate(d.getExpiryDate(), "doc expiry").isBefore(LocalDate.now())) &&
-                ((d.getFileContent() != null && !d.getFileContent().isBlank()) || (d.getDmsRef() != null && !d.getDmsRef().isBlank()) || (d.getFileName() != null && !d.getFileName().isBlank())) &&
+                d.hasAuthenticReference(true) &&
                 (docTypeMatches("Third-Party Consent and Pledge Agreement", d.getType()) ||
                  docTypeMatches("Third-Party Consent and Pledge Agreement", d.getName()))
         );
 
         boolean hasConsent = docs.stream().anyMatch(d ->
-                (documentBelongsToCollateral(d, collateral) || (collateral.getDocuments() != null && collateral.getDocuments().contains(d))) &&
+                (documentBelongsToCollateral(d, collateral) || attachedDocs.contains(d)) &&
                 !"Rejected".equalsIgnoreCase(d.getVerificationStatus()) &&
                 !"Archived".equalsIgnoreCase(d.getStatus()) &&
                 (d.getExpiryDate() == null || !parseDate(d.getExpiryDate(), "doc expiry").isBefore(LocalDate.now())) &&
-                ((d.getFileContent() != null && !d.getFileContent().isBlank()) || (d.getDmsRef() != null && !d.getDmsRef().isBlank()) || (d.getFileName() != null && !d.getFileName().isBlank())) &&
+                d.hasAuthenticReference(true) &&
                 (docTypeMatches("Letter of Consent", d.getType()) ||
                  docTypeMatches("Letter of Consent", d.getName()))
         );
@@ -531,7 +550,7 @@ public class ValidationService {
     }
 
     private void validateDuplicateCollateral(Collateral collateral) {
-        List<Collateral> existing = collateralRepository.findAll();
+        List<Collateral> existing = collateralRepository.findPotentialDuplicatesForCollateral(collateral);
         boolean isSecondDegree = collateral.getCollateralRank() != null && "2nd".equalsIgnoreCase(collateral.getCollateralRank().trim());
 
         for (Collateral c : existing) {
@@ -1003,10 +1022,8 @@ public class ValidationService {
     public void validateMandatoryDocuments(Collateral collateral) {
         if (!configurationService.areMandatoryDocumentRulesEnabled()) return;
         List<MandatoryDocumentRule> rules = mandatoryDocumentRuleRepository.findAll();
-        List<OwnershipDocument> docs = new ArrayList<>(ownershipDocumentRepository.findAll());
-        if (collateral.getDocuments() != null) {
-            docs.addAll(collateral.getDocuments());
-        }
+        List<OwnershipDocumentSummaryDto> docs = loadCollateralDocSummaries(collateral);
+        appendAttachedDocSummaries(docs, collateral.getDocuments());
         List<String> missingMandatoryDocs = new ArrayList<>();
 
         for (MandatoryDocumentRule rule : resolveApplicableDocumentRules(collateral, rules)) {
@@ -1034,9 +1051,7 @@ public class ValidationService {
                 if (!typeMatch) return false;
 
                 // 2. Actual authentic file / reference must exist (metadata record without file is not sufficient)
-                boolean hasContent = (d.getFileContent() != null && !d.getFileContent().isBlank())
-                        || (d.getDmsRef() != null && !d.getDmsRef().isBlank());
-                return hasContent;
+                return d.hasAuthenticReference(false);
             });
 
             if (!satisfied) {
@@ -1073,10 +1088,46 @@ public class ValidationService {
         validateMandatoryDocuments(collateral);
     }
 
+    private List<OwnershipDocumentSummaryDto> loadCollateralDocSummaries(Collateral collateral) {
+        if (ownershipDocumentRepository == null || collateral == null) {
+            return new ArrayList<>();
+        }
+        List<String> keys = new ArrayList<>(2);
+        if (collateral.getId() != null && !collateral.getId().isBlank()) keys.add(collateral.getId());
+        if (collateral.getCode() != null && !collateral.getCode().isBlank()) keys.add(collateral.getCode());
+        return new ArrayList<>(ownershipDocumentRepository.findScanSummariesByKeysIgnoreCase(keys));
+    }
+
+    private Set<OwnershipDocumentSummaryDto> appendAttachedDocSummaries(
+            List<OwnershipDocumentSummaryDto> target,
+            List<OwnershipDocument> attachedDocs) {
+        Set<OwnershipDocumentSummaryDto> attachedSet = Collections.newSetFromMap(new IdentityHashMap<>());
+        if (attachedDocs != null) {
+            for (OwnershipDocument attached : attachedDocs) {
+                if (attached != null) {
+                    OwnershipDocumentSummaryDto dto = OwnershipDocumentSummaryDto.fromEntity(attached);
+                    target.add(dto);
+                    attachedSet.add(dto);
+                }
+            }
+        }
+        return attachedSet;
+    }
+
     public boolean documentBelongsToCollateral(OwnershipDocument d, Collateral collateral) {
-        if (d == null || collateral == null) return false;
-        if (same(collateral.getId(), d.getCollateralId()) || same(collateral.getCode(), d.getCollateralId())) return true;
-        if (same(collateral.getId(), d.getEntityId()) || same(collateral.getCode(), d.getEntityId())) return true;
+        if (d == null) return false;
+        return documentMatchesCollateralKeys(d.getCollateralId(), d.getEntityId(), collateral);
+    }
+
+    public boolean documentBelongsToCollateral(OwnershipDocumentSummaryDto d, Collateral collateral) {
+        if (d == null) return false;
+        return documentMatchesCollateralKeys(d.getCollateralId(), d.getEntityId(), collateral);
+    }
+
+    private boolean documentMatchesCollateralKeys(String docCollateralId, String docEntityId, Collateral collateral) {
+        if (collateral == null) return false;
+        if (same(collateral.getId(), docCollateralId) || same(collateral.getCode(), docCollateralId)) return true;
+        if (same(collateral.getId(), docEntityId) || same(collateral.getCode(), docEntityId)) return true;
         return false;
     }
 
@@ -1533,16 +1584,18 @@ public class ValidationService {
 
     public void validateMandatoryPolicyDocuments(InsurancePolicy policy) {
         if (!configurationService.areMandatoryDocumentRulesEnabled()) return;
-        List<OwnershipDocument> docs = new ArrayList<>(ownershipDocumentRepository.findAll());
-        if (policy.getDocuments() != null) {
-            docs.addAll(policy.getDocuments());
-        }
-
         String polId = policy.getId() != null ? policy.getId().trim() : "";
         String polNum = policy.getPolicyNumber() != null ? policy.getPolicyNumber().trim() : "";
         String colId = policy.getCollateralId() != null ? policy.getCollateralId().trim() : "";
         String renewedFromId = policy.getRenewedFromPolicyId() != null ? policy.getRenewedFromPolicyId().trim() : "";
         String replacesId = policy.getReplacesPolicyId() != null ? policy.getReplacesPolicyId().trim() : "";
+
+        List<OwnershipDocumentSummaryDto> docs = new ArrayList<>();
+        if (ownershipDocumentRepository != null) {
+            docs.addAll(ownershipDocumentRepository.findScanSummariesByKeysIgnoreCase(
+                    Arrays.asList(polId, polNum, colId, renewedFromId, replacesId)));
+        }
+        appendAttachedDocSummaries(docs, policy.getDocuments());
 
         boolean hasSchedule = docs.stream().anyMatch(d -> {
             if ("Rejected".equalsIgnoreCase(d.getVerificationStatus()) || "Archived".equalsIgnoreCase(d.getStatus())) return false;
@@ -1554,9 +1607,7 @@ public class ValidationService {
             if (!matchesEntity) return false;
             String dt = ((d.getType() != null ? d.getType() : "") + " " + (d.getName() != null ? d.getName() : "")).toLowerCase();
             boolean isSched = dt.contains("schedule") || dt.contains("certificate") || dt.contains("policy doc");
-            boolean hasContent = (d.getFileContent() != null && !d.getFileContent().isBlank())
-                    || (d.getDmsRef() != null && !d.getDmsRef().isBlank());
-            return isSched && hasContent;
+            return isSched && d.hasAuthenticReference(false);
         });
 
         if (!hasSchedule) {
@@ -1753,7 +1804,7 @@ public class ValidationService {
         } else {
             // Check duplicate
             String polNum = policy.getPolicyNumber().trim();
-            boolean isDuplicate = insurancePolicyRepository.findAll().stream().anyMatch(p ->
+            boolean isDuplicate = insurancePolicyRepository.findAllByPolicyNumberTrimmedIgnoreCase(polNum).stream().anyMatch(p ->
                     !polNum.equalsIgnoreCase(policy.getId()) &&
                     polNum.equalsIgnoreCase(p.getPolicyNumber()) &&
                     !"Cancelled".equalsIgnoreCase(p.getStatus()) &&
@@ -1943,7 +1994,7 @@ public class ValidationService {
         if (branchAuthorized && collateral != null && configurationService.areMandatoryDocumentRulesEnabled()) {
             final Collateral targetCol = collateral;
             List<MandatoryDocumentRule> rules = mandatoryDocumentRuleRepository.findAll();
-            List<OwnershipDocument> existingDocs = ownershipDocumentRepository.findAll();
+            List<OwnershipDocumentSummaryDto> existingDocs = loadCollateralDocSummaries(targetCol);
 
             for (MandatoryDocumentRule rule : resolveApplicableDocumentRules(targetCol, rules)) {
                 if (!rule.isMandatory()) continue;
@@ -1954,7 +2005,7 @@ public class ValidationService {
                         !"Rejected".equalsIgnoreCase(d.getVerificationStatus()) &&
                         !"Archived".equalsIgnoreCase(d.getStatus()) &&
                         (docTypeMatches(rule.getDocumentType(), d.getType()) || docTypeMatches(rule.getDocumentType(), d.getName())) &&
-                        ((d.getFileContent() != null && !d.getFileContent().isBlank()) || (d.getDmsRef() != null && !d.getDmsRef().isBlank()))
+                        d.hasAuthenticReference(false)
                 );
 
                 // Check newly attached docs

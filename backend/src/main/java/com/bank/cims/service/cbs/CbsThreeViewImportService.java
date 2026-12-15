@@ -16,7 +16,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDateTime;
 import java.util.*;
@@ -113,7 +114,18 @@ public class CbsThreeViewImportService {
     @Autowired
     private ExposureCalculationService exposureCalculationService;
 
+    @Autowired(required = false)
+    private PlatformTransactionManager transactionManager;
+
     private final ObjectMapper objectMapper = new ObjectMapper();
+
+    private <T> T executeInTransaction(java.util.function.Supplier<T> work) {
+        if (transactionManager == null) {
+            return work.get();
+        }
+        TransactionTemplate template = new TransactionTemplate(transactionManager);
+        return template.execute(status -> work.get());
+    }
 
     // =========================================================================
     // Dry-Run Preview of Three Views
@@ -320,48 +332,78 @@ public class CbsThreeViewImportService {
     // Production 3-View Import Execution (Dependency Order)
     // =========================================================================
 
-    @Transactional
     public CbsThreeViewImportResultDto executeThreeViewsImport(String batchRef, String userId, Integer chunkSize) {
         int effectiveChunkSize = (chunkSize != null && chunkSize > 0) ? chunkSize : 50;
         String startTime = LocalDateTime.now().toString();
         String batchId = "batch-" + UUID.randomUUID().toString().substring(0, 8);
         String finalBatchRef = (batchRef != null && !batchRef.isBlank()) ? batchRef.trim() : "CBS-3V-" + System.currentTimeMillis();
 
-        CbsImportBatch batch = new CbsImportBatch();
-        batch.setId(batchId);
-        batch.setBatchReference(finalBatchRef);
-        batch.setStartTime(startTime);
-        batch.setStatus("RUNNING");
-        batch.setSourceSystem("REAL".equalsIgnoreCase(cbsGateway.getMode()) ? "CBS_ORACLE_REAL" : "CBS_SIM");
-        batch.setCreatedBy(userId != null ? userId : "SYSTEM_IMPORTER");
-        batch = batchRepository.save(batch);
+        CbsImportBatch initialBatch = new CbsImportBatch();
+        initialBatch.setId(batchId);
+        initialBatch.setBatchReference(finalBatchRef);
+        initialBatch.setStartTime(startTime);
+        initialBatch.setStatus("RUNNING");
+        initialBatch.setSourceSystem("REAL".equalsIgnoreCase(cbsGateway.getMode()) ? "CBS_ORACLE_REAL" : "CBS_SIM");
+        initialBatch.setCreatedBy(userId != null ? userId : "SYSTEM_IMPORTER");
+        final CbsImportBatch batch = executeInTransaction(() -> batchRepository.save(initialBatch));
 
         CbsThreeViewImportResultDto result = new CbsThreeViewImportResultDto();
         result.setBatchId(batchId);
         result.setBatchReference(finalBatchRef);
         result.setStartTime(startTime);
 
-        // Step 1: Bulk Fetch from Adapter (Facilities & Collaterals first to isolate required customer CIFs)
-        List<CbsFacilityViewRow> facilityRows = cbsGateway.fetchFacilityViewRows();
-        List<CbsCollateralViewRow> collateralRows = cbsGateway.fetchCollateralViewRows();
+        // Step 1: Bulk Fetch from Adapter (Oracle CBS views) OUTSIDE any PostgreSQL transaction
+        // so slow Oracle queries never hold a HikariCP database connection.
+        final List<CbsFacilityViewRow> facilityRows;
+        final List<CbsCollateralViewRow> collateralRows;
+        final List<CbsCustomerViewRow> customerRows;
+        final Map<String, CbsFacilityViewRow> latestFacilityByCif = new HashMap<>();
+        try {
+            facilityRows = cbsGateway.fetchFacilityViewRows();
+            collateralRows = cbsGateway.fetchCollateralViewRows();
 
-        Set<String> neededImportCifs = new HashSet<>();
-        Map<String, CbsFacilityViewRow> latestFacilityByCif = new HashMap<>();
-        for (CbsFacilityViewRow f : facilityRows) {
-            if (f.getCustomerId() != null && !f.getCustomerId().isBlank()) {
-                String cifKey = f.getCustomerId().trim().toUpperCase();
-                neededImportCifs.add(f.getCustomerId().trim());
-                latestFacilityByCif.merge(cifKey, f, this::pickMoreRecentFacilityRow);
+            Set<String> neededImportCifs = new HashSet<>();
+            for (CbsFacilityViewRow f : facilityRows) {
+                if (f.getCustomerId() != null && !f.getCustomerId().isBlank()) {
+                    String cifKey = f.getCustomerId().trim().toUpperCase();
+                    neededImportCifs.add(f.getCustomerId().trim());
+                    latestFacilityByCif.merge(cifKey, f, this::pickMoreRecentFacilityRow);
+                }
             }
-        }
-        for (CbsCollateralViewRow c : collateralRows) {
-            if (c.getCollateralOwnerCif() != null && !c.getCollateralOwnerCif().isBlank()) neededImportCifs.add(c.getCollateralOwnerCif().trim());
-            if (c.getBorrowerCif() != null && !c.getBorrowerCif().isBlank()) neededImportCifs.add(c.getBorrowerCif().trim());
+            for (CbsCollateralViewRow c : collateralRows) {
+                if (c.getCollateralOwnerCif() != null && !c.getCollateralOwnerCif().isBlank()) neededImportCifs.add(c.getCollateralOwnerCif().trim());
+                if (c.getBorrowerCif() != null && !c.getBorrowerCif().isBlank()) neededImportCifs.add(c.getBorrowerCif().trim());
+            }
+
+            customerRows = ("REAL".equalsIgnoreCase(cbsGateway.getMode()) && !neededImportCifs.isEmpty())
+                    ? cbsGateway.fetchCustomerViewRowsByCifs(neededImportCifs)
+                    : cbsGateway.fetchCustomerViewRows();
+        } catch (RuntimeException ex) {
+            executeInTransaction(() -> {
+                batch.setEndTime(LocalDateTime.now().toString());
+                batch.setStatus("FAILED");
+                batchRepository.save(batch);
+                return null;
+            });
+            throw ex;
         }
 
-        List<CbsCustomerViewRow> customerRows = ("REAL".equalsIgnoreCase(cbsGateway.getMode()) && !neededImportCifs.isEmpty())
-                ? cbsGateway.fetchCustomerViewRowsByCifs(neededImportCifs)
-                : cbsGateway.fetchCustomerViewRows();
+        return executeInTransaction(() -> persistThreeViewsImport(
+                batch, result, effectiveChunkSize, startTime, batchId, finalBatchRef,
+                facilityRows, collateralRows, customerRows, latestFacilityByCif));
+    }
+
+    private CbsThreeViewImportResultDto persistThreeViewsImport(
+            CbsImportBatch batch,
+            CbsThreeViewImportResultDto result,
+            int effectiveChunkSize,
+            String startTime,
+            String batchId,
+            String finalBatchRef,
+            List<CbsFacilityViewRow> facilityRows,
+            List<CbsCollateralViewRow> collateralRows,
+            List<CbsCustomerViewRow> customerRows,
+            Map<String, CbsFacilityViewRow> latestFacilityByCif) {
 
         batch.setCustomerRows(customerRows.size());
         batch.setFacilityRows(facilityRows.size());

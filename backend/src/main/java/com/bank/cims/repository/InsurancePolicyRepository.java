@@ -17,6 +17,15 @@ public interface InsurancePolicyRepository extends JpaRepository<InsurancePolicy
     List<InsurancePolicy> findByCustomerIdAndStatus(String customerId, String status);
     List<InsurancePolicy> findByStatus(String status);
     Optional<InsurancePolicy> findFirstByPolicyNumberIgnoreCase(String policyNumber);
+    @org.springframework.data.jpa.repository.Query("SELECT p FROM InsurancePolicy p WHERE p.policyNumber IS NOT NULL AND UPPER(TRIM(p.policyNumber)) = UPPER(TRIM(:policyNumber))")
+    List<InsurancePolicy> findAllByPolicyNumberTrimmedIgnoreCaseRaw(@org.springframework.data.repository.query.Param("policyNumber") String policyNumber);
+
+    default List<InsurancePolicy> findAllByPolicyNumberTrimmedIgnoreCase(String policyNumber) {
+        if (policyNumber == null || policyNumber.isBlank()) return java.util.Collections.emptyList();
+        return findAllByPolicyNumberTrimmedIgnoreCaseRaw(policyNumber.trim());
+    }
+
+    List<InsurancePolicy> findByPreviousPolicyId(String previousPolicyId);
     default Optional<InsurancePolicy> findByPolicyNumber(String policyNumber) {
         return findFirstByPolicyNumberIgnoreCase(policyNumber);
     }

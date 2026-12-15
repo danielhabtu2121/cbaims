@@ -84,6 +84,12 @@ public class DocumentController {
         return ownershipDocumentRepository.findById(id).filter(this::isDocumentVisible).isPresent();
     }
 
+    private List<OwnershipDocument> findVersionLineage(String rootId, String docId) {
+        return ownershipDocumentRepository.findVersionLineage(rootId, docId).stream()
+                .sorted((a, b) -> Integer.compare(b.getVersion(), a.getVersion()))
+                .toList();
+    }
+
     private java.util.function.Predicate<OwnershipDocument> buildDocumentVisibilityFilter() {
         com.bank.cims.model.User actor = authorizationScopeService.currentUser();
         com.bank.cims.service.AuthorizationScopeService.Scope scope = authorizationScopeService.currentScope();
@@ -506,10 +512,8 @@ public class DocumentController {
         if (!isDocumentVisible(doc)) return ResponseEntity.notFound().build();
         String rootId = doc.getParentDocumentId() != null ? doc.getParentDocumentId() : doc.getId();
 
-        List<OwnershipDocument> versions = ownershipDocumentRepository.findAll().stream()
-                .filter(d -> d.getId().equals(rootId) || rootId.equals(d.getParentDocumentId()) || d.getId().equals(id))
+        List<OwnershipDocument> versions = findVersionLineage(rootId, id).stream()
                 .filter(this::isDocumentVisible)
-                .sorted((a, b) -> Integer.compare(b.getVersion(), a.getVersion()))
                 .toList();
 
         return ResponseEntity.ok(versions);
@@ -525,10 +529,8 @@ public class DocumentController {
         if (!isDocumentVisible(doc)) return ResponseEntity.notFound().build();
         String rootId = doc.getParentDocumentId() != null ? doc.getParentDocumentId() : doc.getId();
 
-        List<OwnershipDocument> versions = ownershipDocumentRepository.findAll().stream()
-                .filter(d -> d.getId().equals(rootId) || rootId.equals(d.getParentDocumentId()) || d.getId().equals(id))
+        List<OwnershipDocument> versions = findVersionLineage(rootId, id).stream()
                 .filter(this::isDocumentVisible)
-                .sorted((a, b) -> Integer.compare(b.getVersion(), a.getVersion()))
                 .toList();
 
         List<String> docIds = versions.stream().map(OwnershipDocument::getId).toList();
@@ -804,10 +806,7 @@ public class DocumentController {
         }
         if (bytes == null) {
             String rootId = doc.getParentDocumentId() != null ? doc.getParentDocumentId() : doc.getId();
-            List<OwnershipDocument> versions = ownershipDocumentRepository.findAll().stream()
-                    .filter(d -> d.getId().equals(rootId) || rootId.equals(d.getParentDocumentId()) || d.getId().equals(id))
-                    .sorted((a, b) -> Integer.compare(b.getVersion(), a.getVersion()))
-                    .toList();
+            List<OwnershipDocument> versions = findVersionLineage(rootId, id);
             for (OwnershipDocument v : versions) {
                 bytes = tryDecodeBase64File(v.getFileContent());
                 if (bytes == null && v.getDmsRef() != null && !v.getDmsRef().isBlank()) {
@@ -855,10 +854,7 @@ public class DocumentController {
         }
         if (bytes == null) {
             String rootId = doc.getParentDocumentId() != null ? doc.getParentDocumentId() : doc.getId();
-            List<OwnershipDocument> versions = ownershipDocumentRepository.findAll().stream()
-                    .filter(d -> d.getId().equals(rootId) || rootId.equals(d.getParentDocumentId()) || d.getId().equals(id))
-                    .sorted((a, b) -> Integer.compare(b.getVersion(), a.getVersion()))
-                    .toList();
+            List<OwnershipDocument> versions = findVersionLineage(rootId, id);
             for (OwnershipDocument v : versions) {
                 bytes = tryDecodeBase64File(v.getFileContent());
                 if (bytes != null) {

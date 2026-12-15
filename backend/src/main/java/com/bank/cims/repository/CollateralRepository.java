@@ -144,4 +144,33 @@ public interface CollateralRepository extends JpaRepository<Collateral, String> 
 
     @Query("SELECT UPPER(TRIM(c.customerId)), COUNT(c) FROM Collateral c WHERE c.customerId IS NOT NULL AND UPPER(TRIM(c.customerId)) IN :custKeys GROUP BY UPPER(TRIM(c.customerId))")
     List<Object[]> countByCustomerKeys(@Param("custKeys") Collection<String> custKeys);
+
+    @Query("SELECT c FROM Collateral c WHERE " +
+           "(:code <> '' AND LOWER(c.code) = LOWER(:code)) OR " +
+           "(:titleDeedNumber <> '' AND c.titleDeedNumber IS NOT NULL AND LOWER(c.titleDeedNumber) = LOWER(:titleDeedNumber)) OR " +
+           "(:propertyCertNumber <> '' AND c.propertyCertNumber IS NOT NULL AND LOWER(c.propertyCertNumber) = LOWER(:propertyCertNumber)) OR " +
+           "(:registrationNumber <> '' AND c.registrationNumber IS NOT NULL AND LOWER(c.registrationNumber) = LOWER(:registrationNumber)) OR " +
+           "(:vehiclePlateNumber <> '' AND c.vehiclePlateNumber IS NOT NULL AND LOWER(c.vehiclePlateNumber) = LOWER(:vehiclePlateNumber)) OR " +
+           "(:vehicleChassisNumber <> '' AND c.vehicleChassisNumber IS NOT NULL AND LOWER(c.vehicleChassisNumber) = LOWER(:vehicleChassisNumber))")
+    List<Collateral> findPotentialDuplicates(
+            @Param("code") String code,
+            @Param("titleDeedNumber") String titleDeedNumber,
+            @Param("propertyCertNumber") String propertyCertNumber,
+            @Param("registrationNumber") String registrationNumber,
+            @Param("vehiclePlateNumber") String vehiclePlateNumber,
+            @Param("vehicleChassisNumber") String vehicleChassisNumber);
+
+    default List<Collateral> findPotentialDuplicatesForCollateral(Collateral collateral) {
+        if (collateral == null) return java.util.Collections.emptyList();
+        String code = collateral.getCode() != null && !collateral.getCode().isBlank() ? collateral.getCode() : "";
+        String title = collateral.getTitleDeedNumber() != null && !collateral.getTitleDeedNumber().isBlank() ? collateral.getTitleDeedNumber() : "";
+        String propCert = collateral.getPropertyCertNumber() != null && !collateral.getPropertyCertNumber().isBlank() ? collateral.getPropertyCertNumber() : "";
+        String reg = collateral.getRegistrationNumber() != null && !collateral.getRegistrationNumber().isBlank() ? collateral.getRegistrationNumber() : "";
+        String plate = collateral.getVehiclePlateNumber() != null && !collateral.getVehiclePlateNumber().isBlank() ? collateral.getVehiclePlateNumber() : "";
+        String chassis = collateral.getVehicleChassisNumber() != null && !collateral.getVehicleChassisNumber().isBlank() ? collateral.getVehicleChassisNumber() : "";
+        if (code.isEmpty() && title.isEmpty() && propCert.isEmpty() && reg.isEmpty() && plate.isEmpty() && chassis.isEmpty()) {
+            return java.util.Collections.emptyList();
+        }
+        return findPotentialDuplicates(code, title, propCert, reg, plate, chassis);
+    }
 }

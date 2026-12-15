@@ -326,20 +326,41 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
     return scoped.length ? scoped : branches.filter((b) => String(b.name) === currentUser.branch || String(b.code) === currentUser.branchCode);
   }, [branches, currentUser.allowedBranches, currentUser.bankWide, currentUser.branch, currentUser.branchCode]);
 
+  const activeSegments = useMemo(() => {
+    const act = segments.filter((s) => s.active !== false);
+    return act.length > 0 ? act : segments;
+  }, [segments]);
+
   const authorizedSegments = useMemo(() => {
-    if (currentUser.bankWide === true) return segments;
+    if (currentUser.bankWide === true) return activeSegments;
     const allowed = currentUser.allowedSegments?.length
       ? currentUser.allowedSegments
       : (currentUser.segment ? [currentUser.segment] : []);
     const normalized = allowed.map((v) => String(v).trim().toLowerCase());
-    const scoped = segments.filter((s) =>
+    const scoped = activeSegments.filter((s) =>
       normalized.includes(String(s.name || '').toLowerCase()) || normalized.includes(String(s.id || '').toLowerCase())
     );
-    return scoped.length ? scoped : segments.filter((s) => String(s.name) === currentUser.segment);
-  }, [segments, currentUser.allowedSegments, currentUser.bankWide, currentUser.segment]);
+    if (scoped.length > 0) return scoped;
+    const exactPrimary = activeSegments.filter((s) => String(s.name) === currentUser.segment);
+    return exactPrimary.length > 0 ? exactPrimary : activeSegments;
+  }, [activeSegments, currentUser.allowedSegments, currentUser.bankWide, currentUser.segment]);
+
+  const resolveActiveSegmentName = (candidate?: string | null): string => {
+    const trimmed = String(candidate || '').trim();
+    if (trimmed) {
+      const match = authorizedSegments.find(
+        (s) =>
+          s.active !== false &&
+          (String(s.name || '').trim().toLowerCase() === trimmed.toLowerCase()
+            || String(s.id || '').trim().toLowerCase() === trimmed.toLowerCase())
+      );
+      if (match?.name) return match.name;
+    }
+    return authorizedSegments[0]?.name || activeSegments[0]?.name || 'Corporate Banking';
+  };
 
   const initialBranch = initialDraft?.branch || draftState.selectedBranch || currentUser.branch || currentUser.branchCode || authorizedBranches[0]?.name || '';
-  const initialSegment = initialDraft?.owningSegment || draftState.selectedSegment || currentUser.segment || authorizedSegments[0]?.name || '';
+  const initialSegment = resolveActiveSegmentName(initialDraft?.owningSegment || draftState.selectedSegment || currentUser.segment);
 
   // 11 Wizard Steps
   const [currentStep, setCurrentStep] = useState<number>(() => Number(draftState.currentStep) || 1);
@@ -1760,7 +1781,9 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                   </label>
                   <select
                     value={selectedSegment}
-                    onChange={(e) => setSelectedSegment(e.target.value)} disabled title="Assigned from your authenticated user configuration"
+                    onChange={(e) => setSelectedSegment(e.target.value)}
+                    disabled={authorizedSegments.length <= 1}
+                    title={authorizedSegments.length <= 1 ? 'Assigned from your authenticated user configuration' : 'Select one of your authorized active business segments'}
                     className="w-full p-2 border border-slate-300 rounded focus:ring-1 focus:ring-blue-500 bg-white"
                   >
                     {authorizedSegments.map((s) => (

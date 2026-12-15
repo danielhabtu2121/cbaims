@@ -30,11 +30,17 @@ public class JwtTokenAuthenticationFilter extends OncePerRequestFilter {
         if (authHeader != null && !authHeader.isBlank()) {
             boolean touchSession = !"/api/auth/session/validate".equals(request.getRequestURI());
             TokenService.TokenClaims claims = tokenService.validateAndExtract(authHeader, touchSession);
+            request.setAttribute("authenticatedAuthHeader", authHeader);
             if (claims != null) {
+                request.setAttribute("authenticatedTokenClaims", claims);
                 String userId = claims.userId != null && !claims.userId.isBlank() ? claims.userId : claims.username;
                 User user = userRepository.findById(userId)
                         .or(() -> userRepository.findByUsername(userId))
                         .orElse(null);
+                request.setAttribute("authenticatedUserLookupDone", Boolean.TRUE);
+                if (user != null) {
+                    request.setAttribute("authenticatedLookupUser", user);
+                }
                 if (user != null && user.isActive()) {
                     request.setAttribute("authenticatedUser", user);
                     request.setAttribute("authenticatedUserId", user.getUsername());

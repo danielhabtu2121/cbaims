@@ -1,6 +1,7 @@
 package com.bank.cims.service;
 
 import com.bank.cims.dto.InsuranceComplianceDto;
+import com.bank.cims.dto.OwnershipDocumentSummaryDto;
 import com.bank.cims.model.*;
 import com.bank.cims.repository.*;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -444,7 +445,7 @@ public class InsuranceRequirementService {
             return;
         }
 
-        List<InsurancePolicy> existingPolicies = insurancePolicyRepository.findAll();
+        List<InsurancePolicy> existingPolicies = insurancePolicyRepository.findAllByPolicyNumberTrimmedIgnoreCase(policy.getPolicyNumber());
         for (InsurancePolicy p : existingPolicies) {
             if (policy.getId() != null && policy.getId().equalsIgnoreCase(p.getId())) continue;
 
@@ -478,7 +479,16 @@ public class InsuranceRequirementService {
 
     private void validateMandatoryDocuments(Collateral collateral, InsurancePolicy policy, List<Map<String, Object>> attachedDocs, InsuranceComplianceDto dto) {
         List<MandatoryDocumentRule> rules = mandatoryDocumentRuleRepository.findAll();
-        List<OwnershipDocument> existingDocs = ownershipDocumentRepository.findAll();
+        List<String> keys = new ArrayList<>(4);
+        if (collateral != null) {
+            if (collateral.getId() != null) keys.add(collateral.getId());
+            if (collateral.getCode() != null) keys.add(collateral.getCode());
+        }
+        if (policy != null) {
+            if (policy.getId() != null) keys.add(policy.getId());
+            if (policy.getPolicyNumber() != null) keys.add(policy.getPolicyNumber());
+        }
+        List<OwnershipDocumentSummaryDto> existingDocs = ownershipDocumentRepository.findScanSummariesByKeysIgnoreCase(keys);
         List<String> missing = new ArrayList<>();
 
         for (MandatoryDocumentRule rule : rules) {
@@ -490,7 +500,7 @@ public class InsuranceRequirementService {
                 if ("Rejected".equalsIgnoreCase(d.getVerificationStatus()) || "Archived".equalsIgnoreCase(d.getStatus())) return false;
                 boolean typeMatch = docTypeMatches(rule.getDocumentType(), d.getType()) || docTypeMatches(rule.getDocumentType(), d.getName());
                 if (!typeMatch) return false;
-                return (d.getFileContent() != null && !d.getFileContent().isBlank()) || (d.getDmsRef() != null && !d.getDmsRef().isBlank());
+                return d.hasAuthenticReference(false);
             });
 
             if (!satisfied && attachedDocs != null) {
@@ -519,7 +529,7 @@ public class InsuranceRequirementService {
         }
     }
 
-    private boolean documentBelongsTo(OwnershipDocument d, Collateral collateral, InsurancePolicy policy) {
+    private boolean documentBelongsTo(OwnershipDocumentSummaryDto d, Collateral collateral, InsurancePolicy policy) {
         if (d == null) return false;
         if (collateral != null) {
             if (same(collateral.getId(), d.getCollateralId()) || same(collateral.getCode(), d.getCollateralId())) return true;

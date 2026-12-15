@@ -16,8 +16,34 @@ public interface OwnershipDocumentRepository extends JpaRepository<OwnershipDocu
     List<OwnershipDocument> findByCollateralIdIn(Collection<String> collateralIds);
     List<OwnershipDocument> findByEntityTypeAndEntityId(String entityType, String entityId);
     List<OwnershipDocument> findByEntityId(String entityId);
+    List<OwnershipDocument> findByEntityIdIn(Collection<String> entityIds);
+    List<OwnershipDocument> findByParentDocumentId(String parentDocumentId);
     default List<OwnershipDocument> findByCustomerId(String customerId) {
         return findByEntityId(customerId);
+    }
+
+    @Query("SELECT d FROM OwnershipDocument d WHERE d.id = :rootId OR d.parentDocumentId = :rootId OR d.id = :docId")
+    List<OwnershipDocument> findVersionLineage(@Param("rootId") String rootId, @Param("docId") String docId);
+
+    @Query("SELECT d FROM OwnershipDocument d WHERE LOWER(d.id) = LOWER(:ref) OR LOWER(COALESCE(d.dmsRef, '')) = LOWER(:ref) OR LOWER(COALESCE(d.fileUrl, '')) = LOWER(:ref) OR LOWER(COALESCE(d.name, '')) = LOWER(:ref)")
+    List<OwnershipDocument> findMatchingReferenceRaw(@Param("ref") String ref);
+
+    default List<OwnershipDocument> findMatchingReference(String ref) {
+        if (ref == null || ref.isBlank()) return java.util.Collections.emptyList();
+        return findMatchingReferenceRaw(ref.trim());
+    }
+
+    @Query("SELECT d FROM OwnershipDocument d WHERE UPPER(TRIM(COALESCE(d.collateralId, ''))) IN :keys OR UPPER(TRIM(COALESCE(d.entityId, ''))) IN :keys")
+    List<OwnershipDocument> findByAssociatedKeysUpper(@Param("keys") Collection<String> keys);
+
+    default List<OwnershipDocument> findByAssociatedKeysIgnoreCase(Collection<String> rawKeys) {
+        if (rawKeys == null || rawKeys.isEmpty()) return java.util.Collections.emptyList();
+        java.util.Set<String> keys = new java.util.LinkedHashSet<>();
+        for (String k : rawKeys) {
+            if (k != null && !k.isBlank()) keys.add(k.trim().toUpperCase(java.util.Locale.ROOT));
+        }
+        if (keys.isEmpty()) return java.util.Collections.emptyList();
+        return findByAssociatedKeysUpper(keys);
     }
 
     @Query("SELECT new com.bank.cims.dto.OwnershipDocumentSummaryDto(d.id, d.entityType, d.entityId, d.collateralId, d.name, d.type, d.verificationStatus, d.status, d.expiryDate, d.version, d.isLatest) FROM OwnershipDocument d")
@@ -25,4 +51,20 @@ public interface OwnershipDocumentRepository extends JpaRepository<OwnershipDocu
 
     @Query("SELECT new com.bank.cims.dto.OwnershipDocumentSummaryDto(d.id, d.entityType, d.entityId, d.collateralId, d.name, d.type, d.verificationStatus, d.status, d.expiryDate, d.version, d.isLatest) FROM OwnershipDocument d WHERE d.collateralId IN :collateralIds")
     List<OwnershipDocumentSummaryDto> findSummariesByCollateralIdIn(@Param("collateralIds") Collection<String> collateralIds);
+
+    @Query("SELECT new com.bank.cims.dto.OwnershipDocumentSummaryDto(d.id, d.entityType, d.entityId, d.collateralId, d.name, d.type, d.verificationStatus, d.status, d.expiryDate, d.version, d.isLatest, d.dmsRef, d.fileName, CASE WHEN (d.fileContent IS NOT NULL AND d.fileContent <> '') THEN true ELSE false END) FROM OwnershipDocument d")
+    List<OwnershipDocumentSummaryDto> findAllScanSummaries();
+
+    @Query("SELECT new com.bank.cims.dto.OwnershipDocumentSummaryDto(d.id, d.entityType, d.entityId, d.collateralId, d.name, d.type, d.verificationStatus, d.status, d.expiryDate, d.version, d.isLatest, d.dmsRef, d.fileName, CASE WHEN (d.fileContent IS NOT NULL AND d.fileContent <> '') THEN true ELSE false END) FROM OwnershipDocument d WHERE UPPER(TRIM(COALESCE(d.collateralId, ''))) IN :keys OR UPPER(TRIM(COALESCE(d.entityId, ''))) IN :keys")
+    List<OwnershipDocumentSummaryDto> findScanSummariesByAssociatedKeysUpper(@Param("keys") Collection<String> keys);
+
+    default List<OwnershipDocumentSummaryDto> findScanSummariesByKeysIgnoreCase(Collection<String> rawKeys) {
+        if (rawKeys == null || rawKeys.isEmpty()) return java.util.Collections.emptyList();
+        java.util.Set<String> keys = new java.util.LinkedHashSet<>();
+        for (String k : rawKeys) {
+            if (k != null && !k.isBlank()) keys.add(k.trim().toUpperCase(java.util.Locale.ROOT));
+        }
+        if (keys.isEmpty()) return java.util.Collections.emptyList();
+        return findScanSummariesByAssociatedKeysUpper(keys);
+    }
 }

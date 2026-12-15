@@ -188,12 +188,14 @@ public class AdminConfigController {
             @RequestHeader(value = "X-User-Id", required = false) String headerUserId,
             @RequestParam(required = false) String adminUserId) {
         String actor = resolveAndVerifyAdminUser(headerUserId, adminUserId);
-        businessSegmentRepository.findById(id).ifPresent(s -> {
-            s.setActive(active);
-            businessSegmentRepository.save(s);
-            cimsService.logAudit(actor, "SYSADMIN", "TOGGLE_SEGMENT_STATUS", "BusinessSegment", id, "Active", String.valueOf(!active), String.valueOf(active), "Toggled business segment active status");
-        });
-        return ResponseEntity.ok(Map.of("success", true));
+        BusinessSegment seg = businessSegmentRepository.findById(id)
+                .or(() -> businessSegmentRepository.findFirstByNameIgnoreCase(id))
+                .orElseThrow(() -> new IllegalArgumentException("Business segment not found: " + id));
+        boolean prev = seg.isActive();
+        seg.setActive(active);
+        BusinessSegment saved = businessSegmentRepository.save(seg);
+        cimsService.logAudit(actor, "SYSADMIN", "TOGGLE_SEGMENT_STATUS", "BusinessSegment", saved.getId(), "Active", String.valueOf(prev), String.valueOf(active), "Toggled business segment active status");
+        return ResponseEntity.ok(Map.of("success", true, "segment", saved));
     }
 
     // --- Users ---

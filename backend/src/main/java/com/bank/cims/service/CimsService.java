@@ -1655,11 +1655,7 @@ public class CimsService {
             c.setCheckerDtStamp(LocalDateTime.now().toString()); c.setOnceAuth("Y");
             customerRepository.save(c);
         } else if ("Document".equalsIgnoreCase(entityType) || "Ownership Document".equalsIgnoreCase(entityType) || "Collateral Document".equalsIgnoreCase(entityType) || "OwnershipDocument".equalsIgnoreCase(entityType)) {
-            OwnershipDocument doc = ownershipDocumentRepository.findById(entityId)
-                    .orElseGet(() -> ownershipDocumentRepository.findAll().stream()
-                            .filter(d -> entityId.equalsIgnoreCase(d.getId()) || entityId.equalsIgnoreCase(d.getName()))
-                            .findFirst()
-                            .orElseThrow(() -> new IllegalStateException("Document not found: " + entityId)));
+            OwnershipDocument doc = requireDocumentByIdOrName(entityId);
             doc.setVerificationStatus("Verified");
             doc.setStatus("Active");
             ownershipDocumentRepository.save(doc);
@@ -1706,11 +1702,7 @@ public class CimsService {
             c.setRecordStat("R"); c.setAuthStat("R"); c.setCheckerId(checkerId);
             c.setCheckerDtStamp(LocalDateTime.now().toString()); customerRepository.save(c);
         } else if ("Document".equalsIgnoreCase(entityType) || "Ownership Document".equalsIgnoreCase(entityType) || "Collateral Document".equalsIgnoreCase(entityType) || "OwnershipDocument".equalsIgnoreCase(entityType)) {
-            OwnershipDocument doc = ownershipDocumentRepository.findById(entityId)
-                    .orElseGet(() -> ownershipDocumentRepository.findAll().stream()
-                            .filter(d -> entityId.equalsIgnoreCase(d.getId()) || entityId.equalsIgnoreCase(d.getName()))
-                            .findFirst()
-                            .orElseThrow(() -> new IllegalStateException("Document not found: " + entityId)));
+            OwnershipDocument doc = requireDocumentByIdOrName(entityId);
             doc.setVerificationStatus("Rejected");
             doc.setStatus("Rejected");
             ownershipDocumentRepository.save(doc);
@@ -2107,16 +2099,20 @@ public class CimsService {
             c.setRecordStat("U"); c.setAuthStat("U"); c.setCheckerId(checkerId);
             c.setCheckerDtStamp(LocalDateTime.now().toString()); cimsCustomerSave(c);
         } else if ("Document".equalsIgnoreCase(entityType) || "Ownership Document".equalsIgnoreCase(entityType) || "Collateral Document".equalsIgnoreCase(entityType) || "OwnershipDocument".equalsIgnoreCase(entityType)) {
-            OwnershipDocument doc = ownershipDocumentRepository.findById(entityId)
-                    .orElseGet(() -> ownershipDocumentRepository.findAll().stream()
-                            .filter(d -> entityId.equalsIgnoreCase(d.getId()) || entityId.equalsIgnoreCase(d.getName()))
-                            .findFirst()
-                            .orElseThrow(() -> new IllegalStateException("Document not found: " + entityId)));
+            OwnershipDocument doc = requireDocumentByIdOrName(entityId);
             doc.setVerificationStatus("Pending");
             ownershipDocumentRepository.save(doc);
         } else {
             logAudit(checkerId, resolveActorRole(checkerId), "RETURN_WORKFLOW_GENERIC", entityType, entityId, "Status", "Pending", "Returned", note);
         }
+    }
+
+    private OwnershipDocument requireDocumentByIdOrName(String entityId) {
+        return ownershipDocumentRepository.findById(entityId)
+                .orElseGet(() -> ownershipDocumentRepository.findMatchingReference(entityId).stream()
+                        .filter(d -> entityId.equalsIgnoreCase(d.getId()) || entityId.equalsIgnoreCase(d.getName()))
+                        .findFirst()
+                        .orElseThrow(() -> new IllegalStateException("Document not found: " + entityId)));
     }
 
     private void cimsCustomerSave(Customer customer) {
@@ -2231,6 +2227,8 @@ public class CimsService {
         }
         if (collateral.getOwningSegment() == null || collateral.getOwningSegment().isBlank()) {
             collateral.setOwningSegment("Corporate Banking");
+        } else {
+            normalizeCollateralOwningSegment(collateral, null, userId);
         }
         if (collateral.getBranch() == null || collateral.getBranch().isBlank()) {
             collateral.setBranch("Main Branch");
@@ -2637,7 +2635,8 @@ public class CimsService {
 
         // 3. Prevent Accidental Overwrite: Check if an active document of matching type or name already exists
         if (!forceNew) {
-            List<OwnershipDocument> existingDocs = ownershipDocumentRepository.findAll().stream()
+            List<OwnershipDocument> existingDocs = ownershipDocumentRepository.findByAssociatedKeysIgnoreCase(
+                    Arrays.asList(finalEntityId, finalCollateralId)).stream()
                     .filter(d -> "Active".equalsIgnoreCase(d.getStatus()) && d.isLatest())
                     .filter(d -> {
                         boolean entityMatches = (finalEntityId != null && (finalEntityId.equalsIgnoreCase(d.getEntityId()) || finalEntityId.equalsIgnoreCase(d.getCollateralId()))) ||
@@ -2726,7 +2725,7 @@ public class CimsService {
         String rootParentId = oldDoc.getParentDocumentId() != null ? oldDoc.getParentDocumentId() : oldDoc.getId();
 
         // Mark existing versions in chain as not latest, and find absolute max version in lineage
-        List<OwnershipDocument> allDocs = ownershipDocumentRepository.findAll();
+        List<OwnershipDocument> allDocs = ownershipDocumentRepository.findVersionLineage(rootParentId, parentDocId);
         for (OwnershipDocument d : allDocs) {
             if (d.getId().equals(rootParentId) || rootParentId.equals(d.getParentDocumentId()) || d.getId().equals(parentDocId)) {
                 if (d.getVersion() > maxVersion) {
@@ -2824,7 +2823,7 @@ public class CimsService {
 
         List<InsurancePolicy> allPolicies = insurancePolicyRepository.findAll();
         List<Collateral> allCollaterals = collateralRepository.findAll();
-        List<OwnershipDocument> allDocs = ownershipDocumentRepository.findAll();
+        List<OwnershipDocumentSummaryDto> allDocs = ownershipDocumentRepository.findAllScanSummaries();
         List<ApprovedInsurer> approvedInsurers = approvedInsurerRepository.findAll();
         List<MandatoryDocumentRule> mandatoryRules = mandatoryDocumentRuleRepository.findAll();
         List<LoanCollateralLink> allLinks = loanCollateralLinkRepository.findAll();
@@ -3000,7 +2999,7 @@ public class CimsService {
                             validationService.docTypeMatches(rule.getDocumentType(), d.getType()) &&
                             !"Rejected".equalsIgnoreCase(d.getVerificationStatus()) &&
                             !"Archived".equalsIgnoreCase(d.getStatus()) &&
-                            ((d.getFileContent() != null && !d.getFileContent().isBlank()) || (d.getDmsRef() != null && !d.getDmsRef().isBlank())));
+                            d.hasAuthenticReference(false));
 
                     String excId = "exc-doc-" + c.getId() + "-" + rule.getId();
                     if (!found) {
@@ -3020,7 +3019,7 @@ public class CimsService {
         // 5. Document Nearing Expiry Detection
         // ==========================================
         LocalDate warningDate = today.plusDays(configurationService.getDocumentExpiryWarningDays());
-        for (OwnershipDocument d : allDocs) {
+        for (OwnershipDocumentSummaryDto d : allDocs) {
             if (d.getExpiryDate() == null || d.getExpiryDate().isBlank()) continue;
             try {
                 LocalDate exp = LocalDate.parse(d.getExpiryDate().substring(0, 10));
@@ -4360,19 +4359,20 @@ public class CimsService {
                     if (colOpt.isPresent()) {
                         Collateral col = colOpt.get();
                         List<MandatoryDocumentRule> mandatoryRules = mandatoryDocumentRuleRepository.findAll();
-                        List<OwnershipDocument> allDocs = ownershipDocumentRepository.findAll();
+                        List<OwnershipDocumentSummaryDto> colDocs = ownershipDocumentRepository.findScanSummariesByKeysIgnoreCase(
+                                Arrays.asList(col.getId(), col.getCode()));
 
                         for (MandatoryDocumentRule rule : mandatoryRules) {
                             if (!rule.isMandatory() || !validationService.categoryMatches(rule.getCollateralCategory(), col)) {
                                 continue;
                             }
                             if (exc.getId() != null && exc.getId().contains(rule.getId())) {
-                                boolean found = allDocs.stream().anyMatch(d ->
+                                boolean found = colDocs.stream().anyMatch(d ->
                                         validationService.documentBelongsToCollateral(d, col) &&
                                         validationService.docTypeMatches(rule.getDocumentType(), d.getType()) &&
                                         !"Rejected".equalsIgnoreCase(d.getVerificationStatus()) &&
                                         !"Archived".equalsIgnoreCase(d.getStatus()) &&
-                                        ((d.getFileContent() != null && !d.getFileContent().isBlank()) || (d.getDmsRef() != null && !d.getDmsRef().isBlank())));
+                                        d.hasAuthenticReference(false));
 
                                 if (!found) {
                                     throw new IllegalArgumentException("Cannot resolve Missing Mandatory Document because required document '" +
@@ -4648,7 +4648,7 @@ public class CimsService {
         } else {
             // Find by dmsRef or storage path
             final String targetRef = dmsRef;
-            doc = ownershipDocumentRepository.findAll().stream()
+            doc = ownershipDocumentRepository.findMatchingReference(targetRef).stream()
                     .filter(d -> targetRef.equalsIgnoreCase(d.getId())
                             || targetRef.equalsIgnoreCase(d.getDmsRef())
                             || targetRef.equalsIgnoreCase(d.getFileUrl())
@@ -5178,6 +5178,52 @@ public class CimsService {
         return registerCollateralWithAllocations(collateral, allocations, documents, null, false, userId);
     }
 
+    /**
+     * Normalizes collateral owning segment: converts retired V69 flat IFB labels or 'ALL'
+     * to an active canonical sub-segment and preserves IFB banking classification.
+     */
+    private void normalizeCollateralOwningSegment(Collateral collateral, Customer customer, String userId) {
+        if (collateral == null) return;
+        String raw = collateral.getOwningSegment() != null ? collateral.getOwningSegment().trim() : "";
+        if (raw.isEmpty() || "ALL".equalsIgnoreCase(raw) || "All Segments".equalsIgnoreCase(raw)) {
+            raw = (customer != null && customer.getSegment() != null && !customer.getSegment().isBlank())
+                    ? customer.getSegment().trim()
+                    : "";
+        }
+        String upper = raw.toUpperCase(Locale.ROOT);
+        boolean isLegacyIfb = "IFB".equals(upper) || "SEG-4".equals(upper)
+                || upper.contains("INTEREST-FREE") || upper.contains("INTEREST FREE");
+        if (isLegacyIfb) {
+            if (collateral.getBankingType() == null || collateral.getBankingType().isBlank()
+                    || "CONVENTIONAL".equalsIgnoreCase(collateral.getBankingType())) {
+                collateral.setBankingType("IFB");
+            }
+            raw = "";
+        }
+        if (raw.isEmpty()) {
+            User actor = findUser(userId);
+            String actorSeg = actor != null && actor.getSegment() != null ? actor.getSegment().trim() : "";
+            String actorUpper = actorSeg.toUpperCase(Locale.ROOT);
+            if (!actorSeg.isEmpty() && !"ALL".equalsIgnoreCase(actorSeg)
+                    && !"IFB".equals(actorUpper) && !actorUpper.contains("INTEREST-FREE") && !actorUpper.contains("INTEREST FREE")) {
+                raw = actorSeg;
+            }
+        }
+        if (raw.isEmpty() && businessSegmentRepository != null) {
+            raw = businessSegmentRepository.findAll().stream()
+                    .filter(BusinessSegment::isActive)
+                    .map(BusinessSegment::getName)
+                    .findFirst()
+                    .orElse("Corporate Banking");
+        }
+        String canonical = com.bank.cims.service.cbs.CbsMapper.resolveBusinessSegment(raw);
+        if (canonical != null && !canonical.isBlank()) {
+            collateral.setOwningSegment(canonical);
+        } else if (collateral.getOwningSegment() == null || collateral.getOwningSegment().isBlank()) {
+            collateral.setOwningSegment("Corporate Banking");
+        }
+    }
+
     @Transactional
     public Map<String, Object> registerCollateralWithAllocations(
             Collateral collateral,
@@ -5245,11 +5291,7 @@ public class CimsService {
         if (collateral.getOwnerType() == null || collateral.getOwnerType().isBlank()) {
             collateral.setOwnerType("Borrower-owned");
         }
-        if (collateral.getOwningSegment() == null || collateral.getOwningSegment().isBlank()) {
-            String fallbackSeg = customer != null && customer.getSegment() != null && !customer.getSegment().isBlank()
-                    ? customer.getSegment() : "Corporate Banking";
-            collateral.setOwningSegment(fallbackSeg);
-        }
+        normalizeCollateralOwningSegment(collateral, customer, userId);
         if (collateral.getBankingType() == null || collateral.getBankingType().isBlank()) {
             String fallbackBt = customer != null && customer.getBankingType() != null && !customer.getBankingType().isBlank()
                     ? customer.getBankingType() : "CONVENTIONAL";
@@ -7480,12 +7522,15 @@ public class CimsService {
                 : (renewedFrom.isPresent() ? renewedFrom : replaces);
         Optional<InsurancePolicy> replacedByDirect = policy.getReplacedByPolicyId() != null
                 ? insurancePolicyRepository.findById(policy.getReplacedByPolicyId()) : Optional.empty();
-        List<InsurancePolicy> renewedInto = insurancePolicyRepository.findAll().stream()
-                .filter(p -> policy.getId().equals(p.getRenewedFromPolicyId()) || policy.getId().equals(p.getPreviousPolicyId()))
-                .toList();
-        List<InsurancePolicy> replacedBy = insurancePolicyRepository.findAll().stream()
-                .filter(p -> policy.getId().equals(p.getReplacesPolicyId()))
-                .toList();
+        Map<String, InsurancePolicy> renewedIntoById = new LinkedHashMap<>();
+        for (InsurancePolicy rp : insurancePolicyRepository.findByRenewedFromPolicyId(policy.getId())) {
+            renewedIntoById.put(rp.getId(), rp);
+        }
+        for (InsurancePolicy rp : insurancePolicyRepository.findByPreviousPolicyId(policy.getId())) {
+            renewedIntoById.put(rp.getId(), rp);
+        }
+        List<InsurancePolicy> renewedInto = new ArrayList<>(renewedIntoById.values());
+        List<InsurancePolicy> replacedBy = insurancePolicyRepository.findByReplacesPolicyId(policy.getId());
 
         // Collect all linked policy IDs so old/renewed policy documents remain visible across the chain
         Set<String> chainPolicyIds = new LinkedHashSet<>();
@@ -7497,9 +7542,7 @@ public class CimsService {
         renewedInto.forEach(p -> chainPolicyIds.add(p.getId()));
         replacedBy.forEach(p -> chainPolicyIds.add(p.getId()));
 
-        List<OwnershipDocument> preservedDocuments = ownershipDocumentRepository.findAll().stream()
-                .filter(d -> d.getEntityId() != null && chainPolicyIds.contains(d.getEntityId()))
-                .toList();
+        List<OwnershipDocument> preservedDocuments = ownershipDocumentRepository.findByEntityIdIn(chainPolicyIds);
 
         List<Notification> policyNotifications = notificationRepository.findAllByOrderBySentAtDesc().stream()
                 .filter(n -> policy.getId().equals(n.getPolicyId()) || policy.getId().equals(n.getEntityId()))

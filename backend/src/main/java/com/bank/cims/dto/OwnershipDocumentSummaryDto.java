@@ -12,6 +12,9 @@ public class OwnershipDocumentSummaryDto {
     private String expiryDate;
     private int version;
     private boolean isLatest;
+    private String dmsRef;
+    private String fileName;
+    private boolean hasFileContent;
 
     public OwnershipDocumentSummaryDto() {}
 
@@ -29,6 +32,32 @@ public class OwnershipDocumentSummaryDto {
         this.expiryDate = expiryDate;
         this.version = version;
         this.isLatest = isLatest;
+    }
+
+    public OwnershipDocumentSummaryDto(String id, String entityType, String entityId, String collateralId,
+                                      String name, String type, String verificationStatus, String status,
+                                      String expiryDate, int version, boolean isLatest,
+                                      String dmsRef, String fileName, boolean hasFileContent) {
+        this(id, entityType, entityId, collateralId, name, type, verificationStatus, status, expiryDate, version, isLatest);
+        this.dmsRef = dmsRef;
+        this.fileName = fileName;
+        this.hasFileContent = hasFileContent;
+    }
+
+    public static OwnershipDocumentSummaryDto fromEntity(com.bank.cims.model.OwnershipDocument d) {
+        boolean hasContent = d.getFileContent() != null && !d.getFileContent().isBlank();
+        return new OwnershipDocumentSummaryDto(
+                d.getId(), d.getEntityType(), d.getEntityId(), d.getCollateralId(),
+                d.getName(), d.getType(), d.getVerificationStatus(), d.getStatus(),
+                d.getExpiryDate(), d.getVersion(), d.isLatest(),
+                d.getDmsRef(), d.getFileName(), hasContent
+        );
+    }
+
+    public boolean hasAuthenticReference(boolean includeFileName) {
+        return hasFileContent
+                || (dmsRef != null && !dmsRef.isBlank())
+                || (includeFileName && fileName != null && !fileName.isBlank());
     }
 
     public String getId() { return id; }
@@ -63,4 +92,13 @@ public class OwnershipDocumentSummaryDto {
 
     public boolean isLatest() { return isLatest; }
     public void setLatest(boolean latest) { isLatest = latest; }
+
+    public String getDmsRef() { return dmsRef; }
+    public void setDmsRef(String dmsRef) { this.dmsRef = dmsRef; }
+
+    public String getFileName() { return fileName; }
+    public void setFileName(String fileName) { this.fileName = fileName; }
+
+    public boolean isHasFileContent() { return hasFileContent; }
+    public void setHasFileContent(boolean hasFileContent) { this.hasFileContent = hasFileContent; }
 }

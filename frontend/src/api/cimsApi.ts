@@ -1517,7 +1517,11 @@ export const cimsApi = {
   },
 
   // Admin Configuration
-  async saveSegment(seg: Partial<BusinessSegment>, userId = 'SYSADMIN'): Promise<any> { return requestJson<any>(`${API_BASE}/admin/segments/save?adminUserId=${encodeURIComponent(userId)}`, { method: 'POST', body: JSON.stringify(seg) }); },
+  async saveSegment(seg: Partial<BusinessSegment>, userId = 'SYSADMIN'): Promise<any> {
+    const res = await requestJson<any>(`${API_BASE}/admin/segments/save?adminUserId=${encodeURIComponent(userId)}`, { method: 'POST', body: JSON.stringify(seg) });
+    invalidateStateCache();
+    return res;
+  },
   async saveUser(user: any, adminUserId = 'SYSADMIN'): Promise<any> {
     const payload = {
       ...user,
@@ -1569,7 +1573,11 @@ export const cimsApi = {
   async reassignPortfolio(payload: any, adminUserId = 'SYSADMIN'): Promise<any> { return requestJson<any>(`${API_BASE}/admin/portfolio-assignments/reassign?adminUserId=${encodeURIComponent(adminUserId)}`, { method: 'POST', body: JSON.stringify(payload) }); },
   async getUnassignedRecords(): Promise<any[]> { return requestJson<any[]>(`${API_BASE}/admin/unassigned-records`); },
   async getImpactPreview(payload: any, adminUserId = 'SYSADMIN'): Promise<any> { return requestJson<any>(`${API_BASE}/admin/impact-preview?adminUserId=${encodeURIComponent(adminUserId)}`, { method: 'POST', body: JSON.stringify(payload) }); },
-  async toggleSegmentStatus(segmentId: string, active: boolean, userId = 'SYSADMIN'): Promise<any> { return requestJson<any>(`${API_BASE}/admin/segments/${encodeURIComponent(segmentId)}/toggle-status?active=${active}&adminUserId=${encodeURIComponent(userId)}`, { method: 'POST' }); },
+  async toggleSegmentStatus(segmentId: string, active: boolean, userId = 'SYSADMIN'): Promise<any> {
+    const res = await requestJson<any>(`${API_BASE}/admin/segments/${encodeURIComponent(segmentId)}/toggle-status?active=${active}&adminUserId=${encodeURIComponent(userId)}`, { method: 'POST' });
+    invalidateStateCache();
+    return res;
+  },
   async toggleUserStatus(userId: string, active: boolean, adminUserId = 'SYSADMIN'): Promise<any> { return requestJson<any>(`${API_BASE}/admin/users/${encodeURIComponent(userId)}/toggle-status?active=${active}&adminUserId=${encodeURIComponent(adminUserId)}`, { method: 'POST' }); },
 
   async getAdminRuntimeConfiguration(): Promise<any> { return requestJson<any>(`${API_BASE}/admin/runtime`); },
