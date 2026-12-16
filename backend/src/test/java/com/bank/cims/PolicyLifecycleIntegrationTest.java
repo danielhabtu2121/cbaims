@@ -235,11 +235,11 @@ public class PolicyLifecycleIntegrationTest {
         String taskId = (String) amendResult.get("workflowTaskId");
         assertNotNull(taskId);
 
-        // Check pending amendment state
+        // Check pending amendment state: live policy retains original authorized amount/version until Checker approves
         InsurancePolicy pendingAmend = insurancePolicyRepository.findById(policy.getId()).orElseThrow();
         assertEquals("Pending Approval", pendingAmend.getStatus());
-        assertEquals(2, pendingAmend.getVersion(), "Version must increment to 2");
-        assertEquals(14000000.0, pendingAmend.getInsuredAmount());
+        assertEquals(1, pendingAmend.getVersion(), "Live version remains 1 until amendment is authorized");
+        assertEquals(10000000.0, pendingAmend.getInsuredAmount(), "Live insured amount must not change prior to authorization");
         // Verify previous value preserved in history
         assertTrue(pendingAmend.getHistoryJson().contains("10000000"), "Previous insured amount must be recorded in history");
         assertTrue(pendingAmend.getHistoryJson().contains("Increased collateral valuation adjustment"));
@@ -249,6 +249,8 @@ public class PolicyLifecycleIntegrationTest {
         InsurancePolicy activePol = insurancePolicyRepository.findById(policy.getId()).orElseThrow();
         assertEquals("Active", activePol.getStatus());
         assertEquals("A", activePol.getAuthStat());
+        assertEquals(2, activePol.getVersion(), "Version must increment to 2 upon authorization");
+        assertEquals(14000000.0, activePol.getInsuredAmount(), "Amended insured amount applies after authorization");
         assertTrue(activePol.getHistoryJson().contains("AMENDMENT_APPROVED"));
     }
 

@@ -47,6 +47,7 @@ interface DashboardContainerProps {
   onNavigate: (pageId: any, params?: any) => void;
   onApproveTask?: (taskId: string, comments: string) => Promise<void>;
   onRejectTask?: (taskId: string, comments: string) => Promise<void>;
+  refreshVersion?: number;
 }
 
 export const DashboardContainer: React.FC<DashboardContainerProps> = ({
@@ -59,6 +60,7 @@ export const DashboardContainer: React.FC<DashboardContainerProps> = ({
   onNavigate,
   onApproveTask,
   onRejectTask,
+  refreshVersion = 0,
 }) => {
   const activeSegment = selectedSegment || currentUser.segment || (segments[0]?.name || '');
   const [activeTab, setActiveTab] = useState<'hierarchy' | 'portfolio'>('hierarchy');
@@ -151,9 +153,9 @@ export const DashboardContainer: React.FC<DashboardContainerProps> = ({
 
   useEffect(() => {
     if (activeTab !== 'hierarchy') {
-      fetchDashboardData();
+      fetchDashboardData(refreshVersion > 0);
     }
-  }, [fetchDashboardData, activeTab]);
+  }, [fetchDashboardData, activeTab, refreshVersion]);
 
   const handleExportCsv = () => {
     const url = cimsApi.getDashboardExportUrl({
@@ -326,6 +328,7 @@ export const DashboardContainer: React.FC<DashboardContainerProps> = ({
           branches={branches}
           onNavigate={onNavigate}
           onRefreshTelemetry={fetchDashboardData}
+          refreshVersion={refreshVersion}
         />
       )}
 
@@ -337,6 +340,7 @@ export const DashboardContainer: React.FC<DashboardContainerProps> = ({
             district={filterDistrict && filterDistrict !== 'ALL' ? filterDistrict : undefined}
             branch={filterBranch && filterBranch !== 'ALL' ? filterBranch : undefined}
             initialStatus={filterStatus}
+            refreshVersion={refreshVersion}
             onDrillToCollateral={(id) => onNavigate('collateral-detail', { id })}
             onDrillToCustomer={(cif) => onNavigate('customer-360', { cif })}
           />

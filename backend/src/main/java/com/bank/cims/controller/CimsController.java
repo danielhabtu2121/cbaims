@@ -12,6 +12,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -116,7 +117,9 @@ public class CimsController {
             }
             if (effSeg != null && !effSeg.isBlank()) {
                 String segUpper = effSeg.trim().toUpperCase();
-                if ("IFB".equals(segUpper) || segUpper.contains("INTEREST-FREE") || segUpper.contains("INTEREST FREE")) {
+                if ("ALL".equals(segUpper) || "ALL SEGMENTS".equals(segUpper)) {
+                    effSeg = null;
+                } else if ("IFB".equals(segUpper) || segUpper.contains("INTEREST-FREE") || segUpper.contains("INTEREST FREE")) {
                     if (effBt == null) effBt = "IFB";
                     effSeg = null;
                 } else {
@@ -157,7 +160,7 @@ public class CimsController {
                     return new PagedScope(effSeg, effBt, true, upperBranches);
                 }
             }
-            return new PagedScope(effSeg, effBt, false, List.of("__NONE__"));
+            return new PagedScope(effSeg, effBt, true, List.of("__NONE__"));
         } catch (IllegalArgumentException ex) {
             throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.FORBIDDEN, ex.getMessage());
         }
@@ -281,14 +284,18 @@ public class CimsController {
         Page<Collateral> res = collateralRepository.findPaged(
                 q, pScope.segment(), pScope.bankingType(), orig, pScope.applyBranchFilter(), pScope.branches(), false, true,
                 PageRequest.of(Math.max(page, 0), safeSize));
-        if (branchOnly && pScope.applyBranchFilter()) {
-            List<Collateral> strict = filterStrictCollateralBranch(res.getContent(), pScope);
+        if (pScope.applyBranchFilter()) {
+            List<Collateral> strict = filterStrictCollateralBranch(res.getContent(), pScope, branchOnly);
             return ResponseEntity.ok(new org.springframework.data.domain.PageImpl<>(strict, res.getPageable(), strict.size()));
         }
         return ResponseEntity.ok(res);
     }
 
     private List<Collateral> filterStrictCollateralBranch(List<Collateral> candidates, PagedScope pScope) {
+        return filterStrictCollateralBranch(candidates, pScope, true);
+    }
+
+    private List<Collateral> filterStrictCollateralBranch(List<Collateral> candidates, PagedScope pScope, boolean requireBranchOnly) {
         if (candidates == null || candidates.isEmpty() || !pScope.applyBranchFilter() || authorizationScopeService == null) {
             return candidates != null ? candidates : List.of();
         }
@@ -297,11 +304,13 @@ public class CimsController {
             return candidates;
         }
         com.bank.cims.service.AuthorizationScopeService.Scope authScope = authorizationScopeService.resolve(actor);
-        if (authScope.isBankWide() || !authScope.isRestricted() || authScope.getAllowedBranches().isEmpty()) {
+        if (authScope.isBankWide() || !authScope.isRestricted()) {
             return candidates;
         }
         return candidates.stream()
-                .filter(c -> c.getBranch() != null && !c.getBranch().isBlank() && authScope.branchAllowed(c.getBranch()))
+                .filter(c -> authScope.allowsCollateral(c, Set.of())
+                        && (!requireBranchOnly || authScope.isDistrictScoped()
+                            || (c.getBranch() != null && !c.getBranch().isBlank() && authScope.branchAllowed(c.getBranch()))))
                 .toList();
     }
 
@@ -587,10 +596,11 @@ public class CimsController {
         String orig = (origin != null && !origin.isBlank() && !"ALL".equalsIgnoreCase(origin))
                 ? origin.trim().toUpperCase(java.util.Locale.ROOT)
                 : null;
-        return ResponseEntity.ok(collateralRepository.findPaged(
+        List<Collateral> collaterals = collateralRepository.findPaged(
                 null, pScope.segment(), pScope.bankingType(), orig,
                 pScope.applyBranchFilter(), pScope.branches(), false, approvedOnly,
-                PageRequest.of(0, 500)).getContent());
+                PageRequest.of(0, 500)).getContent();
+        return ResponseEntity.ok(filterStrictCollateralBranch(collaterals, pScope, false));
     }
 
     @GetMapping({"/collaterals/approved", "/insurance/eligible-collaterals"})
@@ -1044,12 +1054,12 @@ public class CimsController {
             }
 
             if (payload.containsKey("policy")) {
-                policy = mapper.convertValue(payload.get("policy"), InsurancePolicy.class);
+                policy = extractPolicyFromPayload(mapper, payload.get("policy"));
                 if (payload.containsKey("documents")) {
                     documents = (List<Map<String, Object>>) payload.get("documents");
                 }
             } else {
-                policy = mapper.convertValue(payload, InsurancePolicy.class);
+                policy = extractPolicyFromPayload(mapper, payload);
                 if (payload.containsKey("documents")) {
                     documents = (List<Map<String, Object>>) payload.get("documents");
                 }
@@ -1058,11 +1068,25 @@ public class CimsController {
                 isDraft = true;
             }
             return ResponseEntity.ok(cimsService.registerInsurancePolicy(policy, documents, isDraft, userId));
-        } catch (IllegalArgumentException e) {
+        } catch (IllegalArgumentException | IllegalStateException e) {
             return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage()));
         } catch (Exception e) {
             return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage() != null ? e.getMessage() : "Policy registration failed"));
         }
+    }
+
+    @SuppressWarnings("unchecked")
+    private InsurancePolicy extractPolicyFromPayload(ObjectMapper mapper, Object rawPolicyObj) {
+        if (rawPolicyObj instanceof Map<?, ?> rawMap) {
+            Map<String, Object> sanitized = new LinkedHashMap<>();
+            for (Map.Entry<?, ?> entry : rawMap.entrySet()) {
+                String k = entry.getKey() != null ? entry.getKey().toString() : null;
+                if (k == null || "documents".equals(k)) continue;
+                sanitized.put(k, entry.getValue());
+            }
+            return mapper.convertValue(sanitized, InsurancePolicy.class);
+        }
+        return mapper.convertValue(rawPolicyObj, InsurancePolicy.class);
     }
 
     @PostMapping("/policies/pre-validate")
@@ -1072,12 +1096,12 @@ public class CimsController {
         InsurancePolicy policy = null;
         List<Map<String, Object>> documents = null;
         if (payload.containsKey("policy")) {
-            policy = mapper.convertValue(payload.get("policy"), InsurancePolicy.class);
+            policy = extractPolicyFromPayload(mapper, payload.get("policy"));
             if (payload.containsKey("documents")) {
                 documents = (List<Map<String, Object>>) payload.get("documents");
             }
         } else {
-            policy = mapper.convertValue(payload, InsurancePolicy.class);
+            policy = extractPolicyFromPayload(mapper, payload);
             if (payload.containsKey("documents")) {
                 documents = (List<Map<String, Object>>) payload.get("documents");
             }
@@ -1151,7 +1175,7 @@ public class CimsController {
             String effectiveReason = reason;
 
             if (payload.containsKey("policy")) {
-                policy = mapper.convertValue(payload.get("policy"), InsurancePolicy.class);
+                policy = extractPolicyFromPayload(mapper, payload.get("policy"));
                 if (payload.containsKey("documents")) {
                     documents = (List<Map<String, Object>>) payload.get("documents");
                 }
@@ -1159,7 +1183,7 @@ public class CimsController {
                     effectiveReason = (String) payload.get("reason");
                 }
             } else {
-                policy = mapper.convertValue(payload, InsurancePolicy.class);
+                policy = extractPolicyFromPayload(mapper, payload);
                 if (payload.containsKey("documents")) {
                     documents = (List<Map<String, Object>>) payload.get("documents");
                 }
@@ -1168,8 +1192,10 @@ public class CimsController {
                 effectiveReason = "Policy terms amended by maker";
             }
             return ResponseEntity.ok(cimsService.amendPolicy(id, policy, documents, effectiveReason, userId));
-        } catch (IllegalArgumentException e) {
-            return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage()));
+        } catch (IllegalArgumentException | IllegalStateException e) {
+            return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage() != null ? e.getMessage() : "Policy amendment validation failed"));
+        } catch (Exception e) {
+            return ResponseEntity.internalServerError().body(Map.of("success", false, "message", e.getMessage() != null ? e.getMessage() : "Policy amendment failed"));
         }
     }
 
@@ -1193,18 +1219,18 @@ public class CimsController {
                     documents = (List<Map<String, Object>>) payload.get("documents");
                 }
                 if (payload.containsKey("policy")) {
-                    policyToRenew = mapper.convertValue(payload.get("policy"), InsurancePolicy.class);
+                    policyToRenew = extractPolicyFromPayload(mapper, payload.get("policy"));
                 } else {
-                    policyToRenew = mapper.convertValue(payload, InsurancePolicy.class);
+                    policyToRenew = extractPolicyFromPayload(mapper, payload);
                 }
-                if (payload.containsKey("newAmount")) {
-                    policyToRenew.setInsuredAmount(((Number) payload.get("newAmount")).doubleValue());
+                if (payload.get("newAmount") instanceof Number numAmt) {
+                    policyToRenew.setInsuredAmount(numAmt.doubleValue());
                 }
-                if (payload.containsKey("newPremium")) {
-                    policyToRenew.setPremium(((Number) payload.get("newPremium")).doubleValue());
+                if (payload.get("newPremium") instanceof Number numPrem) {
+                    policyToRenew.setPremium(numPrem.doubleValue());
                 }
-                if (payload.containsKey("newExpiryDate")) {
-                    policyToRenew.setExpiryDate((String) payload.get("newExpiryDate"));
+                if (payload.get("newExpiryDate") != null) {
+                    policyToRenew.setExpiryDate(String.valueOf(payload.get("newExpiryDate")));
                 }
             }
 
@@ -1212,8 +1238,10 @@ public class CimsController {
             if (newPremium != null && newPremium > 0) policyToRenew.setPremium(newPremium);
             if (newExpiryDate != null && !newExpiryDate.isBlank()) policyToRenew.setExpiryDate(newExpiryDate);
             return ResponseEntity.ok(cimsService.renewPolicy(id, policyToRenew, documents, userId));
-        } catch (IllegalArgumentException e) {
-            return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage()));
+        } catch (IllegalArgumentException | IllegalStateException e) {
+            return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage() != null ? e.getMessage() : "Policy renewal validation failed"));
+        } catch (Exception e) {
+            return ResponseEntity.internalServerError().body(Map.of("success", false, "message", e.getMessage() != null ? e.getMessage() : "Policy renewal failed"));
         }
     }
 
@@ -1243,8 +1271,10 @@ public class CimsController {
             }
 
             return ResponseEntity.ok(cimsService.endorsePolicy(id, effNo, effDesc, effDate, effDocId, documents, userId));
-        } catch (IllegalArgumentException e) {
-            return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage()));
+        } catch (IllegalArgumentException | IllegalStateException e) {
+            return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage() != null ? e.getMessage() : "Policy endorsement validation failed"));
+        } catch (Exception e) {
+            return ResponseEntity.internalServerError().body(Map.of("success", false, "message", e.getMessage() != null ? e.getMessage() : "Policy endorsement failed"));
         }
     }
 
@@ -1263,19 +1293,21 @@ public class CimsController {
             String effReason = reason;
 
             if (payload.containsKey("replacement")) {
-                replacement = mapper.convertValue(payload.get("replacement"), InsurancePolicy.class);
+                replacement = extractPolicyFromPayload(mapper, payload.get("replacement"));
                 if (payload.containsKey("documents")) documents = (List<Map<String, Object>>) payload.get("documents");
                 if ((effReason == null || effReason.isBlank()) && payload.containsKey("reason")) {
                     effReason = (String) payload.get("reason");
                 }
             } else {
-                replacement = mapper.convertValue(payload, InsurancePolicy.class);
+                replacement = extractPolicyFromPayload(mapper, payload);
                 if (payload.containsKey("documents")) documents = (List<Map<String, Object>>) payload.get("documents");
             }
             if (effReason == null || effReason.isBlank()) effReason = "Policy replacement";
             return ResponseEntity.ok(cimsService.replacePolicy(id, replacement, documents, effReason, userId));
-        } catch (IllegalArgumentException e) {
-            return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage()));
+        } catch (IllegalArgumentException | IllegalStateException e) {
+            return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage() != null ? e.getMessage() : "Policy replacement validation failed"));
+        } catch (Exception e) {
+            return ResponseEntity.internalServerError().body(Map.of("success", false, "message", e.getMessage() != null ? e.getMessage() : "Policy replacement failed"));
         }
     }
 
@@ -1299,8 +1331,10 @@ public class CimsController {
             }
             if (effReason == null || effReason.isBlank()) effReason = "Borrower requested cancellation";
             return ResponseEntity.ok(cimsService.cancelPolicy(id, documents, effReason, userId));
-        } catch (IllegalArgumentException e) {
-            return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage()));
+        } catch (IllegalArgumentException | IllegalStateException e) {
+            return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage() != null ? e.getMessage() : "Policy cancellation validation failed"));
+        } catch (Exception e) {
+            return ResponseEntity.internalServerError().body(Map.of("success", false, "message", e.getMessage() != null ? e.getMessage() : "Policy cancellation failed"));
         }
     }
 
@@ -1346,8 +1380,10 @@ public class CimsController {
             }
             if (effReason == null || effReason.isBlank()) effReason = "Facility matured without claim";
             return ResponseEntity.ok(cimsService.closePolicy(id, documents, effReason, userId));
-        } catch (IllegalArgumentException e) {
-            return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage()));
+        } catch (IllegalArgumentException | IllegalStateException e) {
+            return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage() != null ? e.getMessage() : "Policy closure failed"));
+        } catch (Exception e) {
+            return ResponseEntity.internalServerError().body(Map.of("success", false, "message", e.getMessage() != null ? e.getMessage() : "Policy closure failed"));
         }
     }
 
@@ -1371,8 +1407,10 @@ public class CimsController {
             }
             if (effReason == null || effReason.isBlank()) effReason = "Reopened for active facility coverage";
             return ResponseEntity.ok(cimsService.reopenPolicy(id, documents, effReason, userId));
-        } catch (IllegalArgumentException e) {
-            return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage()));
+        } catch (IllegalArgumentException | IllegalStateException e) {
+            return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage() != null ? e.getMessage() : "Policy reopening failed"));
+        } catch (Exception e) {
+            return ResponseEntity.internalServerError().body(Map.of("success", false, "message", e.getMessage() != null ? e.getMessage() : "Policy reopening failed"));
         }
     }
 

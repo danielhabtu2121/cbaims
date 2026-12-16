@@ -1,5 +1,8 @@
-import { formatEtb } from '../../../utils/format';
+import { formatEtb, formatEtbNumber } from '../../../utils/format';
 import React, { useState, useEffect, useCallback } from 'react';
+import * as XLSX from 'xlsx';
+import jsPDF from 'jspdf';
+import autoTable from 'jspdf-autotable';
 
 import {
   Search,
@@ -14,6 +17,8 @@ import {
   CheckCircle2,
   AlertTriangle,
   XCircle,
+  FileSpreadsheet,
+  FileText,
 } from 'lucide-react';
 
 import { DashboardPortfolioRow, PaginatedPortfolioResponse } from '../../../types';
@@ -26,6 +31,7 @@ interface PaginatedPortfolioGridProps {
   district?: string;
   branch?: string;
   initialStatus?: string;
+  refreshVersion?: number;
   onDrillToCollateral?: (collateralId: string) => void;
   onDrillToCustomer?: (cif: string) => void;
   className?: string;
@@ -37,6 +43,7 @@ export const PaginatedPortfolioGrid: React.FC<PaginatedPortfolioGridProps> = ({
   district,
   branch,
   initialStatus,
+  refreshVersion = 0,
   onDrillToCollateral,
   onDrillToCustomer,
   className = '',
@@ -91,7 +98,7 @@ export const PaginatedPortfolioGrid: React.FC<PaginatedPortfolioGridProps> = ({
 
   useEffect(() => {
     fetchPortfolio();
-  }, [fetchPortfolio]);
+  }, [fetchPortfolio, refreshVersion]);
 
   const handleSort = (field: string) => {
     if (sortField === field) {
@@ -109,6 +116,22 @@ export const PaginatedPortfolioGrid: React.FC<PaginatedPortfolioGridProps> = ({
     setPage(0);
   };
 
+  const [exportingFormat, setExportingFormat] = useState<'CSV' | 'XLSX' | 'PDF' | null>(null);
+
+  const fetchFilteredExportRows = async (): Promise<DashboardPortfolioRow[]> => {
+    return cimsApi.getDashboardPortfolio({
+      userId,
+      segment: segment && segment !== 'ALL' ? segment : undefined,
+      district: district && district !== 'ALL' ? district : undefined,
+      branch: branch && branch !== 'ALL' ? branch : undefined,
+      category: category !== 'ALL' ? category : undefined,
+      status: status !== 'ALL' ? status : undefined,
+      search: search.trim() || undefined,
+      sortField,
+      sortDir,
+    });
+  };
+
   const handleExportCsv = () => {
     const url = cimsApi.getDashboardExportUrl({
       userId,
@@ -117,8 +140,125 @@ export const PaginatedPortfolioGrid: React.FC<PaginatedPortfolioGridProps> = ({
       branch: branch && branch !== 'ALL' ? branch : undefined,
       category: category !== 'ALL' ? category : undefined,
       status: status !== 'ALL' ? status : undefined,
+      search: search.trim() || undefined,
+      sortField,
+      sortDir,
     });
     window.open(url, '_blank');
+  };
+
+  const handleExportExcel = async () => {
+    setExportingFormat('XLSX');
+    try {
+      const rows = await fetchFilteredExportRows();
+      if (!rows || rows.length === 0) {
+        alert('No portfolio records match the selected filters to export.');
+        return;
+      }
+      const sheetRows = rows.map((r) => ({
+        'Collateral Code': r.collateralCode || '',
+        'Customer Name': r.customerName || '',
+        CIF: r.cif || '',
+        Segment: r.segment || '',
+        District: r.district || '',
+        Branch: r.branch || '',
+        Category: r.collateralCategory || '',
+        'Collateral Type': r.collateralType || '',
+        'Facility Ref': r.facilityRef || '',
+        'Market Value (ETB)': Number(r.marketValue || 0),
+        'Haircut (%)': Number(r.haircut || 0),
+        'Net Security Value (ETB)': Number(r.netSecurity || 0),
+        'Allocated Secured Exposure (ETB)': Number(r.allocatedExposure ?? r.outstandingExposure ?? 0),
+        'Required Insurance (ETB)': Number(r.insuranceRequired || 0),
+        'Active Insured Amount (ETB)': Number(r.insuredAmount || 0),
+        'Insurance Gap (ETB)': Number(r.insuranceGap || 0),
+        'Coverage (%)': Number(r.coveragePct || 0),
+        'Adequacy Status': r.adequacyStatus || '',
+        'Policy Number': r.policyNumber || '',
+        Insurer: r.insurerName || '',
+        'Policy Status': r.policyStatus || '',
+        'Expiry Date': r.expiryDate || '',
+      }));
+      const ws = XLSX.utils.json_to_sheet(sheetRows);
+      ws['!cols'] = [
+        { wch: 16 }, { wch: 24 }, { wch: 14 }, { wch: 18 }, { wch: 18 }, { wch: 20 },
+        { wch: 18 }, { wch: 20 }, { wch: 16 }, { wch: 18 }, { wch: 12 }, { wch: 20 },
+        { wch: 22 }, { wch: 20 }, { wch: 20 }, { wch: 18 }, { wch: 13 }, { wch: 16 },
+        { wch: 18 }, { wch: 22 }, { wch: 14 }, { wch: 14 },
+      ];
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, 'Portfolio Export');
+      XLSX.writeFile(wb, `Dashen_CBAIMS_Portfolio_${new Date().toISOString().slice(0, 10)}.xlsx`);
+    } catch (err: any) {
+      alert(err?.message || 'Failed to export Excel workbook.');
+    } finally {
+      setExportingFormat(null);
+    }
+  };
+
+  const handleExportPdf = async () => {
+    setExportingFormat('PDF');
+    try {
+      const rows = await fetchFilteredExportRows();
+      if (!rows || rows.length === 0) {
+        alert('No portfolio records match the selected filters to export.');
+        return;
+      }
+      const doc = new jsPDF('landscape');
+      doc.setFillColor(0, 32, 91);
+      doc.rect(0, 0, 297, 22, 'F');
+      doc.setTextColor(255, 255, 255);
+      doc.setFontSize(13);
+      doc.setFont('helvetica', 'bold');
+      doc.text('DASHEN BANK S.C. — CBAIMS COLLATERAL & INSURANCE PORTFOLIO EXPORT', 14, 10);
+      doc.setFontSize(8);
+      doc.setFont('helvetica', 'normal');
+      const scopeSummary = [
+        `Segment: ${segment || 'ALL'}`,
+        `District: ${district || 'ALL'}`,
+        `Branch: ${branch || 'ALL'}`,
+        `Category: ${category}`,
+        `Adequacy: ${status}`,
+        search.trim() ? `Search: "${search.trim()}"` : '',
+      ].filter(Boolean).join(' | ');
+      doc.text(
+        `Generated: ${new Date().toISOString().replace('T', ' ').substring(0, 19)} | Records: ${rows.length} | ${scopeSummary}`,
+        14,
+        17
+      );
+
+      autoTable(doc, {
+        startY: 27,
+        head: [[
+          'Collateral', 'Borrower / CIF', 'Branch', 'Category',
+          'Market Value', 'Allocated Exp.', 'Req. Cover', 'Active Cover',
+          'Gap', 'Status', 'Policy No.', 'Expiry',
+        ]],
+        body: rows.map((r) => [
+          r.collateralCode || '',
+          `${r.customerName || ''}\n${r.cif || ''}`,
+          r.branch || '',
+          r.collateralCategory || '',
+          formatEtbNumber(Number(r.marketValue || 0)),
+          formatEtbNumber(Number(r.allocatedExposure ?? r.outstandingExposure ?? 0)),
+          formatEtbNumber(Number(r.insuranceRequired || 0)),
+          formatEtbNumber(Number(r.insuredAmount || 0)),
+          formatEtbNumber(Number(r.insuranceGap || 0)),
+          r.adequacyStatus || '',
+          r.policyNumber || '—',
+          r.expiryDate || '—',
+        ]),
+        styles: { fontSize: 7, cellPadding: 2 },
+        headStyles: { fillColor: [0, 32, 91], textColor: [255, 255, 255], fontStyle: 'bold' },
+        alternateRowStyles: { fillColor: [248, 250, 252] },
+      });
+
+      doc.save(`Dashen_CBAIMS_Portfolio_${new Date().toISOString().slice(0, 10)}.pdf`);
+    } catch (err: any) {
+      alert(err?.message || 'Failed to generate portfolio PDF.');
+    } finally {
+      setExportingFormat(null);
+    }
   };
 
   const formatCurrency = (val?: number) => formatEtb(val);
@@ -133,13 +273,30 @@ export const PaginatedPortfolioGrid: React.FC<PaginatedPortfolioGridProps> = ({
           </h4>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
           <button
             onClick={handleExportCsv}
-            className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-lg flex items-center gap-1.5 border border-slate-300 transition-colors"
+            disabled={exportingFormat !== null}
+            className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-lg flex items-center gap-1.5 border border-slate-300 transition-colors cursor-pointer disabled:opacity-50"
           >
-            <Download className="w-3.5 h-3.5" />
-            <span>Export Scoped CSV</span>
+            <FileText className="w-3.5 h-3.5" />
+            <span>Export CSV</span>
+          </button>
+          <button
+            onClick={handleExportExcel}
+            disabled={exportingFormat !== null}
+            className="px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-bold rounded-lg flex items-center gap-1.5 border border-emerald-300 transition-colors cursor-pointer disabled:opacity-50"
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-700" />
+            <span>{exportingFormat === 'XLSX' ? 'Exporting XLSX…' : 'Export Excel (XLSX)'}</span>
+          </button>
+          <button
+            onClick={handleExportPdf}
+            disabled={exportingFormat !== null}
+            className="px-3 py-1.5 bg-[#00205B] hover:bg-[#0E284E] text-white text-xs font-bold rounded-lg flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer disabled:opacity-50"
+          >
+            <Download className="w-3.5 h-3.5 text-[#EAA023]" />
+            <span>{exportingFormat === 'PDF' ? 'Generating PDF…' : 'Export PDF'}</span>
           </button>
           <button
             onClick={fetchPortfolio}

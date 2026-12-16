@@ -260,7 +260,14 @@ public class DashboardController {
             @RequestParam(required = false) String branch,
             @RequestParam(required = false) String category,
             @RequestParam(required = false) String status,
-            @RequestParam(required = false) String expiry) {
+            @RequestParam(required = false) String expiry,
+            @RequestParam(required = false) String search,
+            @RequestParam(required = false) String sortField,
+            @RequestParam(required = false) String sortDir) {
+        if ((search != null && !search.isBlank()) || (sortField != null && !sortField.isBlank())) {
+            return ResponseEntity.ok(dashboardService.getFilteredSortedPortfolio(
+                    userId, segment, district, branch, category, status, expiry, search, sortField, sortDir));
+        }
         return ResponseEntity.ok(dashboardService.getPortfolio(userId, segment, district, branch, category, status, expiry));
     }
 
@@ -281,8 +288,11 @@ public class DashboardController {
             @RequestParam(required = false) String branch,
             @RequestParam(required = false) String category,
             @RequestParam(required = false) String status,
-            @RequestParam(required = false) String expiry) {
-        String csv = dashboardService.exportPortfolioCsv(userId, segment, district, branch, category, status, expiry);
+            @RequestParam(required = false) String expiry,
+            @RequestParam(required = false) String search,
+            @RequestParam(required = false) String sortField,
+            @RequestParam(required = false) String sortDir) {
+        String csv = dashboardService.exportPortfolioCsv(userId, segment, district, branch, category, status, expiry, search, sortField, sortDir);
         return ResponseEntity.ok()
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"CDIMS_Portfolio_Export.csv\"")
                 .contentType(MediaType.parseMediaType("text/csv"))

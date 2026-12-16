@@ -60,6 +60,7 @@ public class AuthorizationScopeService {
         private boolean bankWide;
         private boolean readOnly;
         private boolean restricted;
+        private boolean districtScoped;
         private final Set<String> allowedSegments = new LinkedHashSet<>();
         private final Set<String> allowedBranches = new LinkedHashSet<>();
         private final Set<String> allowedDistricts = new LinkedHashSet<>();
@@ -75,6 +76,7 @@ public class AuthorizationScopeService {
         public boolean isBankWide() { return bankWide; }
         public boolean isReadOnly() { return readOnly; }
         public boolean isRestricted() { return restricted; }
+        public boolean isDistrictScoped() { return districtScoped; }
         public Set<String> getAllowedSegments() { return allowedSegments; }
         public Set<String> getAllowedBranches() { return allowedBranches; }
         public Set<String> getAllowedDistricts() { return allowedDistricts; }
@@ -83,7 +85,16 @@ public class AuthorizationScopeService {
         public boolean segmentAllowed(String value) {
             if (!restricted || allowedSegments.isEmpty() || isBlank(value)) return true;
             String v = norm(value);
-            return allowedSegments.contains(v);
+            if (allowedSegments.contains(v)) return true;
+            String vGroup = ValidationService.canonicalBusinessSegmentGroup(value);
+            if (!vGroup.isEmpty() && !"IFB".equals(vGroup)) {
+                for (String allowed : allowedSegments) {
+                    if (vGroup.equals(ValidationService.canonicalBusinessSegmentGroup(allowed))) {
+                        return true;
+                    }
+                }
+            }
+            return false;
         }
 
         public boolean branchAllowed(String... values) {
@@ -111,13 +122,25 @@ public class AuthorizationScopeService {
         }
 
         public boolean districtAllowed(String value) {
-            if (!restricted || allowedDistricts.isEmpty() || isBlank(value)) return true;
+            if (!restricted || allowedDistricts.isEmpty()) return true;
+            if (isBlank(value)) return false;
             String v = norm(value);
             if (allowedDistricts.contains(v)) return true;
+            String vToken = normDistrictToken(value);
             for (String allowed : allowedDistricts) {
-                if (v.contains(allowed) || allowed.contains(v)) return true;
+                if (v.equals(allowed)) return true;
+                String aToken = normDistrictToken(allowed);
+                if (!vToken.isEmpty() && vToken.equals(aToken)) return true;
             }
             return false;
+        }
+
+        private static String normDistrictToken(String value) {
+            if (value == null) return "";
+            return value.trim().toLowerCase(Locale.ROOT)
+                    .replaceAll("\\bdistrict\\b", "")
+                    .replaceAll("\\s+", " ")
+                    .trim();
         }
 
         public boolean bankingTypeAllowed(String entityBankingType, String cifOrCustomerId) {
@@ -142,17 +165,21 @@ public class AuthorizationScopeService {
             if (c == null) return true;
             if (!bankingTypeAllowed(c.getBankingType(), c.getCustomerId())) return false;
             if (bankWide) return true;
-            if (!allowedBranches.isEmpty() && !isBlank(c.getBranch())) {
-                if (!branchAllowed(c.getBranch())) return false;
+            if (districtScoped) {
+                boolean branchInDistrict = !isBlank(c.getBranch()) && !allowedBranches.isEmpty() && branchAllowed(c.getBranch());
+                boolean explicitDistrictMatch = !isBlank(c.getDistrict()) && districtAllowed(c.getDistrict());
+                if (!branchInDistrict && !explicitDistrictMatch) return false;
+            } else if (!allowedBranches.isEmpty()) {
+                if (isBlank(c.getBranch()) || !branchAllowed(c.getBranch())) return false;
+            } else if (!allowedDistricts.isEmpty()) {
+                if (isBlank(c.getDistrict()) || !districtAllowed(c.getDistrict())) return false;
             }
-            if (!allowedDistricts.isEmpty() && !isBlank(c.getDistrict())) {
-                if (!districtAllowed(c.getDistrict())) return false;
+            if (!segmentAllowed(c.getOwningSegment())) {
+                if (c.getCustomerId() != null && visibleCustomerIds != null && visibleCustomerIds.contains(c.getCustomerId())) {
+                    return true;
+                }
+                return false;
             }
-            if (c.getCustomerId() != null && visibleCustomerIds != null
-                    && visibleCustomerIds.contains(c.getCustomerId())) return true;
-            if (!segmentAllowed(c.getOwningSegment())) return false;
-            if (!allowedBranches.isEmpty() && !branchAllowed(c.getBranch())) return false;
-            if (!allowedDistricts.isEmpty() && !districtAllowed(c.getDistrict())) return false;
             return true;
         }
 
@@ -160,17 +187,21 @@ public class AuthorizationScopeService {
             if (f == null) return true;
             if (!bankingTypeAllowed(f.getBankingType(), f.getCustomerId())) return false;
             if (bankWide) return true;
-            if (!allowedBranches.isEmpty() && !isBlank(f.getBranch())) {
-                if (!branchAllowed(f.getBranch())) return false;
+            if (districtScoped) {
+                boolean branchInDistrict = !isBlank(f.getBranch()) && !allowedBranches.isEmpty() && branchAllowed(f.getBranch());
+                boolean explicitDistrictMatch = !isBlank(f.getDistrict()) && districtAllowed(f.getDistrict());
+                if (!branchInDistrict && !explicitDistrictMatch) return false;
+            } else if (!allowedBranches.isEmpty()) {
+                if (isBlank(f.getBranch()) || !branchAllowed(f.getBranch())) return false;
+            } else if (!allowedDistricts.isEmpty()) {
+                if (isBlank(f.getDistrict()) || !districtAllowed(f.getDistrict())) return false;
             }
-            if (!allowedDistricts.isEmpty() && !isBlank(f.getDistrict())) {
-                if (!districtAllowed(f.getDistrict())) return false;
+            if (!segmentAllowed(f.getSegment())) {
+                if (f.getCustomerId() != null && visibleCustomerIds != null && visibleCustomerIds.contains(f.getCustomerId())) {
+                    return true;
+                }
+                return false;
             }
-            if (f.getCustomerId() != null && visibleCustomerIds != null
-                    && visibleCustomerIds.contains(f.getCustomerId())) return true;
-            if (!segmentAllowed(f.getSegment())) return false;
-            if (!allowedBranches.isEmpty() && !branchAllowed(f.getBranch())) return false;
-            if (!allowedDistricts.isEmpty() && !districtAllowed(f.getDistrict())) return false;
             return true;
         }
 
@@ -199,13 +230,15 @@ public class AuthorizationScopeService {
 
     public User currentUser() {
         try {
-            var attrs = (ServletRequestAttributes) RequestContextHolder.getRequestAttributes();
-            if (attrs == null) return null;
-            HttpServletRequest request = attrs.getRequest();
-            Object bound = request.getAttribute("authenticatedUser");
-            if (bound instanceof User u) return u;
+            var attrs = RequestContextHolder.getRequestAttributes();
+            if (attrs instanceof ServletRequestAttributes servletAttrs) {
+                HttpServletRequest request = servletAttrs.getRequest();
+                Object bound = request.getAttribute("authenticatedUser");
+                if (bound instanceof User u) return u;
+            }
             var auth = org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
-            if (auth != null && auth.getName() != null) {
+            if (auth != null && auth.isAuthenticated() && auth.getName() != null
+                    && !"anonymousUser".equalsIgnoreCase(auth.getName())) {
                 String principal = auth.getName();
                 return userRepository.findByUsernameIgnoreCase(principal)
                         .or(() -> userRepository.findById(principal))
@@ -313,6 +346,7 @@ public class AuthorizationScopeService {
         addSegments(scope, segments);
 
         if (DISTRICT_SCOPED_ROLES.contains(role)) {
+            scope.districtScoped = true;
             Set<String> districtRefs = new LinkedHashSet<>();
             if (!isBlank(user.getDistrictId())) districtRefs.add(user.getDistrictId());
             if (!isBlank(user.getDistrict())) districtRefs.add(user.getDistrict());
@@ -384,6 +418,12 @@ public class AuthorizationScopeService {
             }
             if (scope.allowedBranches.isEmpty()) {
                 for (Branch b : resolvedBranches) addBranch(scope, b);
+            }
+            if (scope.allowedDistricts.isEmpty()) {
+                scope.allowedDistricts.add("__NONE__");
+            }
+            if (scope.allowedBranches.isEmpty()) {
+                scope.allowedBranches.add("__NONE__");
             }
         }
 

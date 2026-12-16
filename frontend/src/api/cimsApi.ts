@@ -177,6 +177,21 @@ async function requestJson<T>(url: string, options: RequestInit = {}): Promise<T
   return payload as T;
 }
 
+async function requestActionJson<T extends { success?: boolean; error?: string; message?: string; failures?: string[] }>(
+  url: string,
+  options: RequestInit = {},
+  fallbackError = 'Request failed.'
+): Promise<T> {
+  const payload = await requestJson<T>(url, options);
+  if (payload && payload.success === false) {
+    const errMsg = Array.isArray(payload.failures) && payload.failures.length > 0
+      ? payload.failures.join('; ')
+      : (payload.error || payload.message || fallbackError);
+    throw new Error(errMsg);
+  }
+  return payload;
+}
+
 export interface FullCimsState {
   customers: Customer[];
   facilities: LoanAccount[];
@@ -1120,15 +1135,14 @@ export const cimsApi = {
   },
 
   async amendPolicy(policyId: string, policy: Partial<InsurancePolicy>, reason: string, userId = 'CRO_USER', documents?: any[]): Promise<any> {
-    const res = await authenticatedFetch(`${API_BASE}/policies/${encodeURIComponent(policyId)}/amend?reason=${encodeURIComponent(reason)}&userId=${encodeURIComponent(userId)}`, {
-      method: 'POST',
-      headers: { ...authHeaders(), 'Content-Type': 'application/json' },
-      body: JSON.stringify({ policy, documents }),
-    });
-    const payload = await res.json();
-    if (!res.ok || payload?.success === false) throw new Error(payload?.message || payload?.error || 'Unable to amend policy.');
-    invalidateStateCache();
-    return payload;
+    return requestActionJson<any>(
+      `${API_BASE}/policies/${encodeURIComponent(policyId)}/amend?reason=${encodeURIComponent(reason)}&userId=${encodeURIComponent(userId)}`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ policy, reason, documents }),
+      },
+      'Unable to amend policy.'
+    );
   },
 
   async getPolicyHistory(policyId: string): Promise<any> {
@@ -1140,19 +1154,26 @@ export const cimsApi = {
   },
 
   async renewPolicy(policyId: string, newAmount: number, newPremium: number, newExpiryDate: string, userId = 'CRO_USER', documents?: any[], policyNumber?: string): Promise<any> {
-    const bodyPayload: Record<string, any> = { newAmount, newPremium, newExpiryDate, documents };
+    const bodyPayload: Record<string, any> = {
+      newAmount,
+      newPremium,
+      newExpiryDate,
+      insuredAmount: newAmount,
+      premium: newPremium,
+      expiryDate: newExpiryDate,
+      documents: documents || [],
+    };
     if (policyNumber && policyNumber.trim()) {
       bodyPayload.policyNumber = policyNumber.trim();
     }
-    const res = await authenticatedFetch(`${API_BASE}/policies/${encodeURIComponent(policyId)}/renew?newAmount=${newAmount}&newPremium=${newPremium}&newExpiryDate=${encodeURIComponent(newExpiryDate)}&userId=${encodeURIComponent(userId)}`, {
-      method: 'POST',
-      headers: { ...authHeaders(), 'Content-Type': 'application/json' },
-      body: JSON.stringify(bodyPayload),
-    });
-    const payload = await res.json();
-    if (!res.ok || payload?.success === false) throw new Error(payload?.message || payload?.error || 'Unable to renew policy.');
-    invalidateStateCache();
-    return payload;
+    return requestActionJson<any>(
+      `${API_BASE}/policies/${encodeURIComponent(policyId)}/renew?newAmount=${newAmount}&newPremium=${newPremium}&newExpiryDate=${encodeURIComponent(newExpiryDate)}&userId=${encodeURIComponent(userId)}`,
+      {
+        method: 'POST',
+        body: JSON.stringify(bodyPayload),
+      },
+      'Unable to renew policy.'
+    );
   },
 
   async resolveOverduePolicyCase(policyId: string, resolutionType: string, resolutionNotes: string, documents?: any[]): Promise<any> {
@@ -1166,60 +1187,46 @@ export const cimsApi = {
 
   // Workflow / Dual Control
   async approveWorkflowTask(taskId: string, comments = 'Approved by Checker', userId = 'BRMGR_USER', role = 'BRMGR'): Promise<any> {
-    const res = await authenticatedFetch(`${API_BASE}/workflow/tasks/${taskId}/approve?userId=${userId}&role=${role}&comments=${encodeURIComponent(comments)}`, {
-      method: 'POST',
-    });
-    const payload = await res.json();
-    if (!res.ok || payload?.success === false) throw new Error(payload?.error || payload?.message || 'Unable to approve workflow task.');
-    invalidateStateCache();
-    return payload;
+    return requestActionJson<any>(
+      `${API_BASE}/workflow/tasks/${encodeURIComponent(taskId)}/approve?userId=${encodeURIComponent(userId)}&role=${encodeURIComponent(role)}&comments=${encodeURIComponent(comments)}`,
+      { method: 'POST' },
+      'Unable to approve workflow task.'
+    );
   },
 
   async rejectWorkflowTask(taskId: string, comments: string, userId = 'BRMGR_USER', role = 'BRMGR'): Promise<any> {
-    const res = await authenticatedFetch(`${API_BASE}/workflow/tasks/${taskId}/reject?userId=${userId}&role=${role}&comments=${encodeURIComponent(comments)}`, {
-      method: 'POST',
-    });
-    const payload = await res.json();
-    if (!res.ok || payload?.success === false) throw new Error(payload?.error || payload?.message || 'Unable to reject workflow task.');
-    invalidateStateCache();
-    return payload;
+    return requestActionJson<any>(
+      `${API_BASE}/workflow/tasks/${encodeURIComponent(taskId)}/reject?userId=${encodeURIComponent(userId)}&role=${encodeURIComponent(role)}&comments=${encodeURIComponent(comments)}`,
+      { method: 'POST' },
+      'Unable to reject workflow task.'
+    );
   },
 
   async returnWorkflowTask(taskId: string, correctionNote: string, userId = 'BRMGR_USER', role = 'BRMGR'): Promise<any> {
-    const res = await authenticatedFetch(`${API_BASE}/workflow/tasks/${taskId}/return?userId=${userId}&role=${role}&correctionNote=${encodeURIComponent(correctionNote)}`, {
-      method: 'POST',
-    });
-    const payload = await res.json();
-    if (!res.ok || payload?.success === false) throw new Error(payload?.error || payload?.message || 'Unable to return workflow task.');
-    invalidateStateCache();
-    return payload;
+    return requestActionJson<any>(
+      `${API_BASE}/workflow/tasks/${encodeURIComponent(taskId)}/return?userId=${encodeURIComponent(userId)}&role=${encodeURIComponent(role)}&correctionNote=${encodeURIComponent(correctionNote)}`,
+      { method: 'POST' },
+      'Unable to return workflow task.'
+    );
   },
 
   async resubmitWorkflowTask(taskId: string, userId: string): Promise<any> {
-    const res = await authenticatedFetch(`${API_BASE}/workflow/tasks/${taskId}/resubmit?userId=${encodeURIComponent(userId)}`, {
-      method: 'POST', headers: authHeaders(),
-    });
-    const payload = await res.json();
-    if (!res.ok || payload?.success === false) throw new Error(payload?.error || payload?.message || 'Unable to resubmit workflow task.');
-    invalidateStateCache();
-    return payload;
+    return requestActionJson<any>(
+      `${API_BASE}/workflow/tasks/${encodeURIComponent(taskId)}/resubmit?userId=${encodeURIComponent(userId)}`,
+      { method: 'POST' },
+      'Unable to resubmit workflow task.'
+    );
   },
 
   async bulkApproveWorkflowTasks(taskIds: string[], comments = 'Bulk approved', userId = 'BRMGR_USER', role = 'BRMGR'): Promise<any> {
-    const res = await authenticatedFetch(`${API_BASE}/workflow/bulk-approve?userId=${userId}&role=${role}&comments=${encodeURIComponent(comments)}`, {
-      method: 'POST',
-      headers: { ...authHeaders(), 'Content-Type': 'application/json' },
-      body: JSON.stringify(taskIds),
-    });
-    const payload = await res.json();
-    if (!res.ok || payload?.success === false) {
-      const errMsg = Array.isArray(payload?.failures) && payload.failures.length > 0
-        ? payload.failures.join('; ')
-        : (payload?.error || payload?.message || 'Unable to bulk authorize tasks.');
-      throw new Error(errMsg);
-    }
-    invalidateStateCache();
-    return payload;
+    return requestActionJson<any>(
+      `${API_BASE}/workflow/bulk-approve?userId=${encodeURIComponent(userId)}&role=${encodeURIComponent(role)}&comments=${encodeURIComponent(comments)}`,
+      {
+        method: 'POST',
+        body: JSON.stringify(taskIds),
+      },
+      'Unable to bulk authorize tasks.'
+    );
   },
 
   async createDelegation(delegation: Partial<Delegation>): Promise<Delegation> {
@@ -1452,13 +1459,10 @@ export const cimsApi = {
       versionNotes: fileDetails?.versionNotes,
       forceNew: fileDetails?.forceNew,
     };
-    const res = await authenticatedFetch(`${API_BASE}/documents/upload`, {
+    return requestActionJson<any>(`${API_BASE}/documents/upload`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
-    });
-    invalidateStateCache();
-    return res.json();
+    }, 'Unable to upload document.');
   },
 
   async fetchDocumentVersions(docId: string): Promise<OwnershipDocument[]> {
@@ -1852,6 +1856,9 @@ export const cimsApi = {
     category?: string;
     status?: string;
     expiry?: string;
+    search?: string;
+    sortField?: string;
+    sortDir?: string;
   } = {}): Promise<import('../types').DashboardPortfolioRow[]> {
     const q = new URLSearchParams();
     if (params.userId) q.set('userId', params.userId);
@@ -1861,6 +1868,9 @@ export const cimsApi = {
     if (params.category && params.category !== 'ALL') q.set('category', params.category);
     if (params.status && params.status !== 'ALL') q.set('status', params.status);
     if (params.expiry && params.expiry !== 'ALL') q.set('expiry', params.expiry);
+    if (params.search) q.set('search', params.search);
+    if (params.sortField) q.set('sortField', params.sortField);
+    if (params.sortDir) q.set('sortDir', params.sortDir);
     const qs = q.toString() ? `?${q.toString()}` : '';
     return requestJson<import('../types').DashboardPortfolioRow[]>(`${API_BASE}/dashboard/portfolio${qs}`);
   },
@@ -1888,6 +1898,9 @@ export const cimsApi = {
     category?: string;
     status?: string;
     expiry?: string;
+    search?: string;
+    sortField?: string;
+    sortDir?: string;
   } = {}): string {
     const q = new URLSearchParams();
     if (params.userId) q.set('userId', params.userId);
@@ -1897,6 +1910,9 @@ export const cimsApi = {
     if (params.category && params.category !== 'ALL') q.set('category', params.category);
     if (params.status && params.status !== 'ALL') q.set('status', params.status);
     if (params.expiry && params.expiry !== 'ALL') q.set('expiry', params.expiry);
+    if (params.search) q.set('search', params.search);
+    if (params.sortField) q.set('sortField', params.sortField);
+    if (params.sortDir) q.set('sortDir', params.sortDir);
     const qs = q.toString() ? `?${q.toString()}` : '';
     return `${API_BASE}/dashboard/export${qs}`;
   },

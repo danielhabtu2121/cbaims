@@ -1018,6 +1018,7 @@ export interface Collateral360Dto {
   insurancePolicies: InsurancePolicy[];
   workflowTasks: WorkflowTask[];
   documentChecklist: DocumentChecklistItemDto[];
+  documents?: OwnershipDocument[];
   auditHistory: AuditLog[];
   netCollateralValue: number;
   totalAllocatedAmount: number;
@@ -1087,6 +1088,8 @@ export interface InsurancePolicy {
   loanAccountId?: string;
   endorsementCount?: number;
   version: number;
+  modNo?: number;
+  documents?: OwnershipDocument[];
   historyJson?: string;
   makerId?: string;
   makerDtStamp?: string;
@@ -2102,6 +2105,15 @@ export interface EntryTimeExceptionRequest {
   collateralId?: string;
   customerId?: string;
   severity?: string;
+  exceptions?: Array<{
+    exceptionType: string;
+    failedRequirement: string;
+    ruleKey?: string;
+    reason?: string;
+    comments?: string;
+    evidenceDocument?: string;
+    severity?: string;
+  }>;
 }
 
 // ==========================================

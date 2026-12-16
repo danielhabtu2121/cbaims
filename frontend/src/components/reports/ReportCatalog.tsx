@@ -1,5 +1,5 @@
 import { formatEtbNumber } from '../../utils/format.ts';
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   BarChart3,
   FileSpreadsheet,
@@ -95,8 +95,47 @@ export const ReportCatalog: React.FC<ReportCatalogProps> = ({
   const [filterBankingType, setFilterBankingType] = useState<string>('All');
   const [filterSegment, setFilterSegment] = useState<string>('All');
   const [filterBranch, setFilterBranch] = useState<string>('All');
+  const [filterRm, setFilterRm] = useState<string>('All');
+  const [dateFrom, setDateFrom] = useState<string>('');
+  const [dateTo, setDateTo] = useState<string>('');
+  const [complianceStatusFilter, setComplianceStatusFilter] = useState<string>('All');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [subFilter, setSubFilter] = useState<string>('All'); // For report-specific filters (e.g. renewal window, severity)
+  const [serverReportRows, setServerReportRows] = useState<Record<string, any[]>>({});
+  const [loadingServerReport, setLoadingServerReport] = useState<boolean>(false);
+
+  useEffect(() => {
+    const serverBackedCodes = ['RPT-02', 'RPT-11', 'RPT-12', 'RPT-13'];
+    if (activeTab !== 'preview' || !serverBackedCodes.includes(selectedReportCode)) {
+      return;
+    }
+    let cancelled = false;
+    setLoadingServerReport(true);
+    const params = new URLSearchParams();
+    params.set('reportType', selectedReportCode);
+    if (filterSegment && filterSegment !== 'All') params.set('segment', filterSegment);
+    if (filterBranch && filterBranch !== 'All') params.set('branch', filterBranch);
+    if (filterRm && filterRm !== 'All') params.set('rm', filterRm);
+    if (dateFrom) params.set('dateFrom', dateFrom);
+    if (dateTo) params.set('dateTo', dateTo);
+    const effComp = selectedReportCode === 'RPT-11' ? subFilter : complianceStatusFilter;
+    if (effComp && effComp !== 'All') params.set('complianceStatus', effComp);
+
+    authenticatedFetch(`/api/reports/data?${params.toString()}`)
+      .then((res) => (res.ok ? res.json() : []))
+      .then((data) => {
+        if (!cancelled && Array.isArray(data)) {
+          setServerReportRows((prev) => ({ ...prev, [selectedReportCode]: data }));
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setLoadingServerReport(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab, selectedReportCode, filterSegment, filterBranch, filterRm, dateFrom, dateTo, complianceStatusFilter, subFilter]);
 
   // Schedule Modal
   const [showScheduleModal, setShowScheduleModal] = useState(false);
@@ -172,6 +211,24 @@ export const ReportCatalog: React.FC<ReportCatalogProps> = ({
       desc: 'Granular user authentication, privileged mutations, and document access security activity trail with channel tracking.',
       category: 'Security & Forensics',
     },
+    {
+      code: 'RPT-11',
+      name: 'Cross-Collateral Report',
+      desc: 'Cross-collateralization register identifying collaterals securing multiple facilities and facilities supported by multiple assets with security rank.',
+      category: 'Cross-Collateral & Linkage',
+    },
+    {
+      code: 'RPT-12',
+      name: 'Branch-Wise Compliance Report',
+      desc: 'Branch-level insurance compliance summary showing insured assets, coverage ratios, gaps, expiring/expired policies, and open exceptions.',
+      category: 'Compliance & Governance',
+    },
+    {
+      code: 'RPT-13',
+      name: 'RM-Wise Compliance Report',
+      desc: 'Relationship Manager compliance scorecard attributing collateral & insurance adequacy strictly to each RM-managed facility portfolio.',
+      category: 'Compliance & Governance',
+    },
   ];
 
   // Helper maps for high-performance cross-referencing
@@ -208,6 +265,18 @@ export const ReportCatalog: React.FC<ReportCatalogProps> = ({
     segments.forEach((s) => s.name && set.add(s.name));
     return Array.from(set).sort();
   }, [collaterals, facilities, segments]);
+
+  const availableRms = useMemo(() => {
+    const set = new Set<string>();
+    facilities.forEach((f) => {
+      if (f.rmUserId && String(f.rmUserId).trim()) set.add(String(f.rmUserId).trim());
+    });
+    const rpt13Rows = serverReportRows['RPT-13'] || [];
+    rpt13Rows.forEach((r: any) => {
+      if (r.RmUsername && r.RmUsername !== 'Unassigned') set.add(String(r.RmUsername));
+    });
+    return Array.from(set).sort();
+  }, [facilities, serverReportRows]);
 
   // ==========================================
   // DYNAMIC REPORT GENERATOR DISPATCHER
@@ -246,7 +315,9 @@ export const ReportCatalog: React.FC<ReportCatalogProps> = ({
           { header: 'Collateral Code', key: 'Collateral Code' },
           { header: 'Description', key: 'Description' },
           { header: 'Category', key: 'Category' },
+          { header: 'Security Rank', key: 'Security Rank' },
           { header: 'Borrower / Customer', key: 'Customer Name' },
+          { header: 'Ownership Breakdown', key: 'Ownership Breakdown' },
           { header: 'Valuation (ETB)', key: 'Valuation', align: 'right', isCurrency: true },
           { header: 'Insured Amount (ETB)', key: 'Insured Amount', align: 'right', isCurrency: true },
           { header: 'Coverage %', key: 'Coverage %', align: 'right', isPercent: true },
@@ -261,11 +332,18 @@ export const ReportCatalog: React.FC<ReportCatalogProps> = ({
           const ins = c.insuredAmount || 0;
           const gap = Math.max(0, val - ins);
           const pct = val > 0 ? (ins / val) * 100 : 100;
+          const ownersList = (c.owners || []).filter((o) => !o.status || o.status === 'Active');
+          const ownershipSummary =
+            ownersList.length > 0
+              ? ownersList.map((o) => `${o.name || 'Owner'} (${Number(o.percentage ?? 100).toFixed(1)}%)`).join('; ')
+              : `${c.ownerType || 'Borrower-owned'} (100%)`;
           return {
             'Collateral Code': c.code,
             Description: c.description,
             Category: c.category,
+            'Security Rank': c.collateralRank === '2nd' ? '2nd-Degree' : '1st-Degree',
             'Customer Name': customerMap[c.customerId || ''] || c.customerId || 'Bank Customer',
+            'Ownership Breakdown': ownershipSummary,
             Valuation: val,
             'Insured Amount': ins,
             'Coverage %': `${pct.toFixed(1)}%`,
@@ -306,9 +384,24 @@ export const ReportCatalog: React.FC<ReportCatalogProps> = ({
           { header: 'Expiry Date', key: 'Expiry Date' },
           { header: 'Days Remaining', key: 'Days Remaining', align: 'center' },
           { header: 'Renewal Urgency', key: 'Renewal Urgency', isStatus: true },
+          { header: 'Renewal Start Date', key: 'Renewal Start Date' },
+          { header: 'Renewal Completion Date', key: 'Renewal Completion Date' },
+          { header: 'Turnaround Time', key: 'Turnaround Time', align: 'center' },
           { header: 'Responsible RM', key: 'Responsible RM' },
           { header: 'Branch', key: 'Branch' },
         ];
+
+        const serverRpt02ByKey: Record<string, any> = {};
+        (serverReportRows['RPT-02'] || []).forEach((sr: any) => {
+          if (sr.PolicyId) serverRpt02ByKey[String(sr.PolicyId)] = sr;
+          if (sr.PolicyNumber) serverRpt02ByKey[String(sr.PolicyNumber)] = sr;
+        });
+
+        const childRenewalMap: Record<string, InsurancePolicy> = {};
+        policies.forEach((cand) => {
+          const parentKey = cand.renewedFromPolicyId || (cand as any).previousPolicyId;
+          if (parentKey) childRenewalMap[String(parentKey)] = cand;
+        });
 
         const allRows = policies.map((p) => {
           const col = collaterals.find((c) => c.id === p.collateralId || c.code === p.collateralId);
@@ -316,10 +409,45 @@ export const ReportCatalog: React.FC<ReportCatalogProps> = ({
           const daysRem = Math.ceil((expTime - Date.now()) / (1000 * 60 * 60 * 24));
 
           let urgency = 'Active / Adequate';
-          if (daysRem < 0) urgency = 'Expired';
+          if ((p.status || '').toLowerCase() === 'renewed') urgency = 'Renewed';
+          else if (daysRem < 0) urgency = 'Expired';
           else if (daysRem <= 30) urgency = 'Critical Renewal (<=30d)';
           else if (daysRem <= 60) urgency = 'Due in 60 Days';
           else if (daysRem <= 90) urgency = 'Due in 90 Days';
+
+          const serverRow = serverRpt02ByKey[p.id] || serverRpt02ByKey[p.policyNumber];
+          let renStart = serverRow?.RenewalStartDate ? String(serverRow.RenewalStartDate).slice(0, 10) : '';
+          let renComplete = serverRow?.RenewalCompletionDate ? String(serverRow.RenewalCompletionDate).slice(0, 10) : '';
+          let tatLabel = serverRow?.TurnaroundTime || '—';
+
+          if (!serverRow) {
+            const target = p.renewedFromPolicyId ? p : childRenewalMap[p.id];
+            if (target) {
+              renStart = target.makerDtStamp ? String(target.makerDtStamp).slice(0, 10) : '';
+              const finished =
+                target.authStat === 'A' &&
+                (['Active', 'Approved'].includes(target.status || '') || p.status === 'Renewed');
+              if (finished) {
+                const rawEnd = target.checkerDtStamp || (p as any).resolvedAt || '';
+                renComplete = rawEnd ? String(rawEnd).slice(0, 10) : '';
+                if (target.makerDtStamp && rawEnd) {
+                  const diffMs = new Date(rawEnd).getTime() - new Date(target.makerDtStamp).getTime();
+                  if (!Number.isNaN(diffMs) && diffMs >= 0) {
+                    const mins = Math.round(diffMs / 60000);
+                    tatLabel =
+                      mins < 60
+                        ? `${mins} min`
+                        : mins < 1440
+                          ? `${Math.floor(mins / 60)} hr(s)`
+                          : `${Math.floor(mins / 1440)}d ${Math.floor((mins % 1440) / 60)}h`;
+                  }
+                }
+              } else {
+                renComplete = '';
+                tatLabel = 'Pending';
+              }
+            }
+          }
 
           return {
             'Policy Number': p.policyNumber,
@@ -331,6 +459,9 @@ export const ReportCatalog: React.FC<ReportCatalogProps> = ({
             'Expiry Date': p.expiryDate || 'N/A',
             'Days Remaining': daysRem,
             'Renewal Urgency': urgency,
+            'Renewal Start Date': renStart || '—',
+            'Renewal Completion Date': renComplete || '—',
+            'Turnaround Time': tatLabel,
             'Responsible RM': col?.checkerId || col?.makerId || 'Branch RM',
             Segment: col?.owningSegment || 'Corporate',
             Branch: col?.branch || 'Head Office',
@@ -892,6 +1023,165 @@ export const ReportCatalog: React.FC<ReportCatalogProps> = ({
         break;
       }
 
+      // ----------------------------------------------------
+      // RPT-11: Cross-Collateral & Multi-Facility Report
+      // ----------------------------------------------------
+      case 'RPT-11': {
+        columns = [
+          { header: 'Pattern', key: 'Pattern' },
+          { header: 'Collateral Code', key: 'Collateral Code' },
+          { header: 'Category', key: 'Category' },
+          { header: 'Security Rank', key: 'Security Rank' },
+          { header: 'Facility Ref', key: 'Facility Ref' },
+          { header: 'Facility Type', key: 'Facility Type' },
+          { header: 'Customer Name', key: 'Customer Name' },
+          { header: 'Linkage Type', key: 'Linkage Type', isStatus: true },
+          { header: 'Facs / Col', key: 'Col Facs', align: 'center' },
+          { header: 'Cols / Fac', key: 'Fac Cols', align: 'center' },
+          { header: 'Allocated (ETB)', key: 'Allocated Amount', align: 'right', isCurrency: true },
+          { header: 'Branch', key: 'Branch' },
+          { header: 'Status', key: 'Status', isStatus: true },
+        ];
+
+        const rawCross = serverReportRows['RPT-11'] || [];
+        const allRows = rawCross.map((sr: any) => ({
+          Pattern: sr.RelationshipPattern || 'Cross-Collateral',
+          'Collateral Code': sr.CollateralCode || 'N/A',
+          Category: sr.CollateralCategory || 'N/A',
+          'Security Rank': sr.SecurityRank || '1st-Degree',
+          'Facility Ref': sr.FacilityRef || 'N/A',
+          'Facility Type': sr.FacilityType || 'N/A',
+          'Customer Name': sr.CustomerName || 'N/A',
+          'Linkage Type': sr.LinkageType || 'Primary',
+          'Col Facs': sr.CollateralFacilitiesCount ?? 1,
+          'Fac Cols': sr.FacilityCollateralsCount ?? 1,
+          'Allocated Amount': Number(sr.AllocatedAmount || 0),
+          Segment: sr.Segment || 'Corporate',
+          Branch: sr.Branch || 'Head Office',
+          Status: sr.Status || 'Authorized',
+        }));
+
+        rows = allRows.filter(matchGeneral);
+        const uniqueCols = new Set(rows.map((r) => r['Collateral Code'])).size;
+        const uniqueFacs = new Set(rows.map((r) => r['Facility Ref'])).size;
+        const totalAlloc = rows.reduce((s, r) => s + Number(r['Allocated Amount'] || 0), 0);
+
+        kpis = [
+          { label: 'Cross-Linked Records', value: rows.length.toLocaleString(), subtext: 'Active multi-link exposures' },
+          { label: 'Shared Collaterals', value: uniqueCols.toLocaleString(), subtext: 'Backing multiple facilities' },
+          { label: 'Multi-Backed Facilities', value: uniqueFacs.toLocaleString(), subtext: 'Supported credit lines' },
+          { label: 'Total Allocated Security', value: `ETB ${(totalAlloc / 1e6).toFixed(1)}M`, subtext: `ETB ${formatEtbNumber(totalAlloc)}` },
+        ];
+        break;
+      }
+
+      // ----------------------------------------------------
+      // RPT-12: Branch-Wise Compliance Report
+      // ----------------------------------------------------
+      case 'RPT-12': {
+        columns = [
+          { header: 'Branch', key: 'Branch' },
+          { header: 'Customers', key: 'Customers', align: 'center' },
+          { header: 'Collaterals', key: 'Total Collaterals', align: 'center' },
+          { header: 'Ins. Required', key: 'Ins Required Assets', align: 'center' },
+          { header: 'Adequately Insured', key: 'Adequately Insured', align: 'center' },
+          { header: 'Underinsured', key: 'Underinsured', align: 'center' },
+          { header: 'Uninsured', key: 'Uninsured', align: 'center' },
+          { header: 'Expiring <=30d', key: 'Expiring 30d', align: 'center' },
+          { header: 'Expired Policies', key: 'Expired Policies', align: 'center' },
+          { header: 'Open Exceptions', key: 'Open Exceptions', align: 'center' },
+          { header: 'Required Insurance (ETB)', key: 'Required Insurance', align: 'right', isCurrency: true },
+          { header: 'Active Insurance (ETB)', key: 'Active Insurance', align: 'right', isCurrency: true },
+          { header: 'Insurance Gap (ETB)', key: 'Insurance Gap', align: 'right', isCurrency: true, isDanger: true },
+          { header: 'Compliance Rate', key: 'Compliance Rate', align: 'right', isPercent: true },
+          { header: 'Compliance Status', key: 'Compliance Status', isStatus: true },
+        ];
+
+        const rawBranch = serverReportRows['RPT-12'] || [];
+        const allRows = rawBranch.map((sr: any) => ({
+          Branch: sr.Branch || 'N/A',
+          Customers: sr.Customers ?? 0,
+          'Total Collaterals': sr.TotalCollaterals ?? 0,
+          'Ins Required Assets': sr.InsuranceRequiredAssets ?? 0,
+          'Adequately Insured': sr.AdequatelyInsured ?? 0,
+          Underinsured: sr.Underinsured ?? 0,
+          Uninsured: sr.Uninsured ?? 0,
+          'Expiring 30d': sr.ExpiringWithin30Days ?? 0,
+          'Expired Policies': sr.ExpiredPolicies ?? 0,
+          'Open Exceptions': sr.OpenExceptions ?? 0,
+          'Required Insurance': Number(sr.InsuranceRequired || 0),
+          'Active Insurance': Number(sr.ActiveInsurance || 0),
+          'Insurance Gap': Number(sr.InsuranceGap || 0),
+          'Compliance Rate': `${Number(sr.ComplianceRatePct ?? 100).toFixed(1)}%`,
+          'Compliance Status': sr.ComplianceStatus || 'Compliant',
+        }));
+
+        rows = allRows.filter(matchGeneral);
+        const totalCols = rows.reduce((s, r) => s + Number(r['Total Collaterals'] || 0), 0);
+        const totalGap = rows.reduce((s, r) => s + Number(r['Insurance Gap'] || 0), 0);
+        const nonCompliant = rows.filter((r) => r['Compliance Status'] !== 'Compliant').length;
+
+        kpis = [
+          { label: 'Branches Audited', value: rows.length.toLocaleString(), subtext: 'Authorized branch scope' },
+          { label: 'Total Portfolio Assets', value: totalCols.toLocaleString(), subtext: 'Active collateral base' },
+          { label: 'Branches With Gaps', value: nonCompliant.toLocaleString(), subtext: 'Require follow-up', color: nonCompliant > 0 ? 'text-amber-700' : 'text-emerald-700' },
+          { label: 'Total Branch Gap', value: `ETB ${(totalGap / 1e6).toFixed(1)}M`, subtext: `ETB ${formatEtbNumber(totalGap)}`, color: totalGap > 0 ? 'text-red-700' : 'text-emerald-700' },
+        ];
+        break;
+      }
+
+      // ----------------------------------------------------
+      // RPT-13: RM-Wise Compliance Report
+      // ----------------------------------------------------
+      case 'RPT-13': {
+        columns = [
+          { header: 'RM User ID', key: 'RM User' },
+          { header: 'Relationship Manager', key: 'Relationship Manager' },
+          { header: 'Branch(es)', key: 'Branch' },
+          { header: 'Customers', key: 'Customers', align: 'center' },
+          { header: 'Collaterals', key: 'Total Collaterals', align: 'center' },
+          { header: 'Adequately Insured', key: 'Adequately Insured', align: 'center' },
+          { header: 'Underinsured', key: 'Underinsured', align: 'center' },
+          { header: 'Uninsured', key: 'Uninsured', align: 'center' },
+          { header: 'Expiring <=30d', key: 'Expiring 30d', align: 'center' },
+          { header: 'Expired Policies', key: 'Expired Policies', align: 'center' },
+          { header: 'Open Exceptions', key: 'Open Exceptions', align: 'center' },
+          { header: 'Insurance Gap (ETB)', key: 'Insurance Gap', align: 'right', isCurrency: true, isDanger: true },
+          { header: 'Compliance Rate', key: 'Compliance Rate', align: 'right', isPercent: true },
+          { header: 'Compliance Status', key: 'Compliance Status', isStatus: true },
+        ];
+
+        const rawRm = serverReportRows['RPT-13'] || [];
+        const allRows = rawRm.map((sr: any) => ({
+          'RM User': sr.RmUsername || 'Unassigned',
+          'Relationship Manager': sr.RelationshipManager || sr.RmUsername || 'Unassigned',
+          Branch: sr.Branch || 'N/A',
+          Customers: sr.Customers ?? 0,
+          'Total Collaterals': sr.TotalCollaterals ?? 0,
+          'Adequately Insured': sr.AdequatelyInsured ?? 0,
+          Underinsured: sr.Underinsured ?? 0,
+          Uninsured: sr.Uninsured ?? 0,
+          'Expiring 30d': sr.ExpiringWithin30Days ?? 0,
+          'Expired Policies': sr.ExpiredPolicies ?? 0,
+          'Open Exceptions': sr.OpenExceptions ?? 0,
+          'Insurance Gap': Number(sr.InsuranceGap || 0),
+          'Compliance Rate': `${Number(sr.ComplianceRatePct ?? 100).toFixed(1)}%`,
+          'Compliance Status': sr.ComplianceStatus || 'Compliant',
+        }));
+
+        rows = allRows.filter(matchGeneral);
+        const totalGap = rows.reduce((s, r) => s + Number(r['Insurance Gap'] || 0), 0);
+        const rmBreaches = rows.filter((r) => r['Compliance Status'] !== 'Compliant').length;
+
+        kpis = [
+          { label: 'Relationship Managers', value: rows.length.toLocaleString(), subtext: 'Portfolio attribution' },
+          { label: 'Compliant Portfolios', value: (rows.length - rmBreaches).toLocaleString(), subtext: 'Zero active gaps', color: 'text-emerald-700' },
+          { label: 'Portfolios With Gaps', value: rmBreaches.toLocaleString(), subtext: 'Action required', color: rmBreaches > 0 ? 'text-amber-700' : 'text-emerald-700' },
+          { label: 'Total RM Exposure Gap', value: `ETB ${(totalGap / 1e6).toFixed(1)}M`, subtext: `ETB ${formatEtbNumber(totalGap)}`, color: totalGap > 0 ? 'text-red-700' : 'text-emerald-700' },
+        ];
+        break;
+      }
+
       default:
         break;
     }
@@ -911,6 +1201,7 @@ export const ReportCatalog: React.FC<ReportCatalogProps> = ({
     documents,
     customerMap,
     insurers,
+    serverReportRows,
   ]);
 
   const activeReportDef = reportDefinitions.find((r) => r.code === selectedReportCode);
@@ -1071,7 +1362,7 @@ export const ReportCatalog: React.FC<ReportCatalogProps> = ({
             }`}
         >
           <BarChart3 className="w-4 h-4 text-[#EAA023]" />
-          Standard Report Catalog (10 Standard Reports)
+          Standard Report Catalog ({reportDefinitions.length} Standard Reports)
         </button>
         <button
           onClick={() => setActiveTab('preview')}
@@ -1101,10 +1392,10 @@ export const ReportCatalog: React.FC<ReportCatalogProps> = ({
           <div className="flex items-center justify-between bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
             <div>
               <h2 className="font-extrabold text-sm text-[#00205B]">Centralized CBAIMS Audit & Regulatory Catalog</h2>
-              <p className="text-xs text-slate-500 mt-0.5">Select any of the 10 standard portfolio reports to view live data, execute multi-dimensional filters, and export to Excel or PDF.</p>
+              <p className="text-xs text-slate-500 mt-0.5">Select any of the {reportDefinitions.length} standard portfolio reports to view live data, execute multi-dimensional filters, and export to Excel or PDF.</p>
             </div>
             <span className="px-3 py-1 bg-amber-50 text-[#00205B] text-xs font-bold rounded-lg border border-amber-200 shadow-2xs">
-              10 Ready Reports
+              {reportDefinitions.length} Ready Reports
             </span>
           </div>
 
@@ -1300,12 +1591,83 @@ export const ReportCatalog: React.FC<ReportCatalogProps> = ({
                 </div>
               )}
 
-              {(searchQuery || filterSegment !== 'All' || filterBranch !== 'All' || subFilter !== 'All') && (
+              {selectedReportCode === 'RPT-11' && (
+                <div className="flex items-center gap-1.5">
+                  <span className="text-slate-500 font-semibold">Relationship Pattern:</span>
+                  <select
+                    value={subFilter}
+                    onChange={(e) => setSubFilter(e.target.value)}
+                    className="py-1.5 px-2.5 rounded-lg border border-slate-300 text-xs font-semibold bg-white text-slate-700 shadow-2xs focus:ring-1 focus:ring-[#00205B]"
+                  >
+                    <option value="All">All Cross-Collateral Patterns</option>
+                    <option value="Collateral Securing Multiple Facilities">Collateral Securing Multiple Facilities</option>
+                    <option value="Facility Supported by Multiple Collaterals">Facility Supported by Multiple Collaterals</option>
+                    <option value="Many-to-Many Cross-Collateral">Many-to-Many Cross-Collateral</option>
+                  </select>
+                </div>
+              )}
+
+              {(selectedReportCode === 'RPT-12' || selectedReportCode === 'RPT-13') && (
+                <>
+                  {selectedReportCode === 'RPT-13' && (
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-slate-500 font-semibold">RM:</span>
+                      <select
+                        value={filterRm}
+                        onChange={(e) => setFilterRm(e.target.value)}
+                        className="py-1.5 px-2.5 rounded-lg border border-slate-300 text-xs font-semibold bg-white text-slate-700 shadow-2xs focus:ring-1 focus:ring-[#00205B]"
+                      >
+                        <option value="All">All RMs</option>
+                        {availableRms.map((rm) => (
+                          <option key={rm} value={rm}>{rm}</option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-slate-500 font-semibold">Compliance:</span>
+                    <select
+                      value={complianceStatusFilter}
+                      onChange={(e) => setComplianceStatusFilter(e.target.value)}
+                      className="py-1.5 px-2.5 rounded-lg border border-slate-300 text-xs font-semibold bg-white text-slate-700 shadow-2xs focus:ring-1 focus:ring-[#00205B]"
+                    >
+                      <option value="All">All Statuses</option>
+                      <option value="Compliant">Compliant</option>
+                      <option value="Partial Gap">Partial Gap</option>
+                      <option value="Critical">Critical Non-Compliance</option>
+                    </select>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-slate-500 font-semibold">From:</span>
+                    <input
+                      type="date"
+                      value={dateFrom}
+                      onChange={(e) => setDateFrom(e.target.value)}
+                      className="py-1 px-2 rounded-lg border border-slate-300 text-xs bg-white text-slate-700"
+                    />
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-slate-500 font-semibold">To:</span>
+                    <input
+                      type="date"
+                      value={dateTo}
+                      onChange={(e) => setDateTo(e.target.value)}
+                      className="py-1 px-2 rounded-lg border border-slate-300 text-xs bg-white text-slate-700"
+                    />
+                  </div>
+                </>
+              )}
+
+              {(searchQuery || filterSegment !== 'All' || filterBranch !== 'All' || subFilter !== 'All' || filterRm !== 'All' || complianceStatusFilter !== 'All' || dateFrom || dateTo) && (
                 <button
                   onClick={() => {
                     setSearchQuery('');
                     setFilterSegment('All');
                     setFilterBranch('All');
+                    setFilterRm('All');
+                    setDateFrom('');
+                    setDateTo('');
+                    setComplianceStatusFilter('All');
                     setSubFilter('All');
                   }}
                   className="px-2.5 py-1.5 text-xs text-slate-600 hover:text-slate-900 border border-slate-300 rounded-lg hover:bg-slate-100 cursor-pointer"
@@ -1320,7 +1682,9 @@ export const ReportCatalog: React.FC<ReportCatalogProps> = ({
           <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
             <div className="p-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between text-xs text-slate-600">
               <span className="font-semibold">
-                Showing <strong className="text-[#00205B]">{currentReportResult.rows.length}</strong> records in scope
+                {loadingServerReport
+                  ? 'Refreshing authoritative backend report dataset...'
+                  : <>Showing <strong className="text-[#00205B]">{currentReportResult.rows.length}</strong> records in scope</>}
               </span>
               <span className="text-[11px] text-slate-500 font-medium">Live Portfolio Report — Dashen Bank CBAIMS</span>
             </div>

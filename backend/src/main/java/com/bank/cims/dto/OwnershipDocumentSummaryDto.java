@@ -7,6 +7,14 @@ public class OwnershipDocumentSummaryDto {
     private String collateralId;
     private String name;
     private String type;
+    private String fileName;
+    private long fileSize;
+    private String contentType;
+    private String uploadDate;
+    private String uploadedAt;
+    private String uploadedBy;
+    private String dmsRef;
+    private String remarks;
     private String verificationStatus;
     private String status;
     private String expiryDate;
@@ -18,12 +26,29 @@ public class OwnershipDocumentSummaryDto {
     public OwnershipDocumentSummaryDto(String id, String entityType, String entityId, String collateralId,
                                       String name, String type, String verificationStatus, String status,
                                       String expiryDate, int version, boolean isLatest) {
+        this(id, entityType, entityId, collateralId, name, type, null, 0L, null,
+                null, null, null, null, null, verificationStatus, status, expiryDate, version, isLatest);
+    }
+
+    public OwnershipDocumentSummaryDto(String id, String entityType, String entityId, String collateralId,
+                                      String name, String type, String fileName, long fileSize, String contentType,
+                                      String uploadDate, String uploadedAt, String uploadedBy, String dmsRef, String remarks,
+                                      String verificationStatus, String status,
+                                      String expiryDate, int version, boolean isLatest) {
         this.id = id;
         this.entityType = entityType;
         this.entityId = entityId;
         this.collateralId = collateralId;
         this.name = name;
         this.type = type;
+        this.fileName = fileName;
+        this.fileSize = fileSize;
+        this.contentType = contentType;
+        this.uploadDate = uploadDate;
+        this.uploadedAt = uploadedAt;
+        this.uploadedBy = uploadedBy;
+        this.dmsRef = dmsRef;
+        this.remarks = remarks;
         this.verificationStatus = verificationStatus;
         this.status = status;
         this.expiryDate = expiryDate;
@@ -48,6 +73,30 @@ public class OwnershipDocumentSummaryDto {
 
     public String getType() { return type; }
     public void setType(String type) { this.type = type; }
+
+    public String getFileName() { return fileName; }
+    public void setFileName(String fileName) { this.fileName = fileName; }
+
+    public long getFileSize() { return fileSize; }
+    public void setFileSize(long fileSize) { this.fileSize = fileSize; }
+
+    public String getContentType() { return contentType; }
+    public void setContentType(String contentType) { this.contentType = contentType; }
+
+    public String getUploadDate() { return uploadDate; }
+    public void setUploadDate(String uploadDate) { this.uploadDate = uploadDate; }
+
+    public String getUploadedAt() { return uploadedAt; }
+    public void setUploadedAt(String uploadedAt) { this.uploadedAt = uploadedAt; }
+
+    public String getUploadedBy() { return uploadedBy; }
+    public void setUploadedBy(String uploadedBy) { this.uploadedBy = uploadedBy; }
+
+    public String getDmsRef() { return dmsRef; }
+    public void setDmsRef(String dmsRef) { this.dmsRef = dmsRef; }
+
+    public String getRemarks() { return remarks; }
+    public void setRemarks(String remarks) { this.remarks = remarks; }
 
     public String getVerificationStatus() { return verificationStatus; }
     public void setVerificationStatus(String verificationStatus) { this.verificationStatus = verificationStatus; }

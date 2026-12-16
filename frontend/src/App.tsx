@@ -125,7 +125,9 @@ function AppContent() {
   const [targetFacilityId, setTargetFacilityId] = useState<string | null>(null);
   const [targetCollateralId, setTargetCollateralId] = useState<string | null>(null);
   const [targetPolicyId, setTargetPolicyId] = useState<string | null>(null);
+  const [targetRegisterForCollateralId, setTargetRegisterForCollateralId] = useState<string | null>(null);
   const [targetCustomerId, setTargetCustomerId] = useState<string | null>(null);
+  const [dashboardRefreshVersion, setDashboardRefreshVersion] = useState<number>(0);
   const [targetDocumentId, setTargetDocumentId] = useState<string | null>(null);
   const [targetExceptionId, setTargetExceptionId] = useState<string | null>(null);
   const [targetApprovalsTab, setTargetApprovalsTab] = useState<'pending' | 'my-submissions' | 'delegations' | 'drafts' | 'assigned' | 'approved' | 'returned' | 'rejected' | 'exceptions' | undefined>(() => {
@@ -155,6 +157,7 @@ function AppContent() {
     setTargetFacilityId(params?.facilityId || (targetPage === 'facilities' ? byPageId : null));
     setTargetCollateralId(params?.collateralId || (targetPage === 'collateral' ? byPageId : null));
     setTargetPolicyId(params?.policyId || (targetPage === 'insurance' ? byPageId : null));
+    setTargetRegisterForCollateralId(targetPage === 'insurance' ? (params?.registerForCollateralId || null) : null);
     setTargetCustomerId(params?.customerId || params?.cif || (targetPage === 'customers' ? (params?.selectedCif || byPageId) : null));
     setTargetDocumentId(params?.documentId || (targetPage === 'documents' ? byPageId : null));
     setTargetExceptionId(params?.exceptionId || (page === 'exceptions' || page === 'exception' ? byPageId : null));
@@ -181,6 +184,7 @@ function AppContent() {
     setTargetFacilityId(null);
     setTargetCollateralId(null);
     setTargetPolicyId(null);
+    setTargetRegisterForCollateralId(null);
     setTargetCustomerId(null);
     setTargetDocumentId(null);
     setTargetExceptionId(null);
@@ -560,6 +564,7 @@ function AppContent() {
     setTargetFacilityId(null);
     setTargetCollateralId(null);
     setTargetPolicyId(null);
+    setTargetRegisterForCollateralId(null);
     setTargetCustomerId(null);
     setTargetDocumentId(null);
     setTargetExceptionId(null);
@@ -739,6 +744,7 @@ function AppContent() {
         )
       );
       await loadData();
+      setDashboardRefreshVersion((v) => v + 1);
     } catch (e: any) {
       showError(e?.message || 'The approval could not be completed.', 'Approval Failed');
       throw e;
@@ -802,6 +808,7 @@ function AppContent() {
       )
     );
     await loadData();
+    setDashboardRefreshVersion((v) => v + 1);
   };
 
   const handleCreateDelegation = async (del: Partial<Delegation>) => {
@@ -1235,6 +1242,7 @@ function AppContent() {
                 onNavigate={handleNavigate}
                 onApproveTask={handleApproveTask}
                 onRejectTask={handleRejectTask}
+                refreshVersion={dashboardRefreshVersion}
               />
             )}
 
@@ -1312,6 +1320,8 @@ function AppContent() {
                 currentUser={effectiveUserSession}
                 initialPolicyId={targetPolicyId}
                 initialDraftPolicy={editingPolicyDraft}
+                initialRegisterCollateralId={targetRegisterForCollateralId}
+                onClearRegisterCollateral={() => setTargetRegisterForCollateralId(null)}
                 onClearDraftPolicy={() => setEditingPolicyDraft(null)}
                 onDraftSaved={async () => { await loadData(); }}
                 onNavigate={handleNavigate}

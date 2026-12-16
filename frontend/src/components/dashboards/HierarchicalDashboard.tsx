@@ -72,6 +72,7 @@ interface HierarchicalDashboardProps {
   branches?: Branch[];
   onNavigate?: (screen: string, params?: any) => void;
   onRefreshTelemetry?: () => void;
+  refreshVersion?: number;
 }
 
 export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
@@ -82,6 +83,7 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
   branches = [],
   onNavigate,
   onRefreshTelemetry,
+  refreshVersion = 0,
 }) => {
   // Determine initial drill level based on role and organizational metadata (no hardcoded fallbacks)
   const initialSetup = useMemo(() => {
@@ -226,6 +228,7 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
     selectedPolicyId,
     currentUser.userId,
     currentUser.username,
+    refreshVersion,
   ]);
 
   useEffect(() => {

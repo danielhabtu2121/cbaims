@@ -276,6 +276,14 @@ public class DocumentController {
             d.setCollateralId(s.getCollateralId());
             d.setName(s.getName());
             d.setType(s.getType());
+            d.setFileName(s.getFileName() != null && !s.getFileName().isBlank() ? s.getFileName() : s.getName());
+            d.setFileSize(s.getFileSize());
+            d.setContentType(s.getContentType());
+            d.setUploadDate(s.getUploadDate() != null ? s.getUploadDate() : s.getUploadedAt());
+            d.setUploadedAt(s.getUploadedAt() != null ? s.getUploadedAt() : s.getUploadDate());
+            d.setUploadedBy(s.getUploadedBy());
+            d.setDmsRef(s.getDmsRef());
+            d.setRemarks(s.getRemarks());
             d.setVerificationStatus(s.getVerificationStatus());
             d.setStatus(s.getStatus());
             d.setExpiryDate(s.getExpiryDate());
@@ -283,6 +291,28 @@ public class DocumentController {
             d.setLatest(s.isLatest());
             return d;
         }).toList();
+    }
+
+    private boolean isExpiredDocument(OwnershipDocument doc) {
+        if (doc == null) return false;
+        if ("Expired".equalsIgnoreCase(doc.getStatus())) {
+            return true;
+        }
+        String exp = doc.getExpiryDate();
+        if (exp == null || exp.isBlank()) {
+            return false;
+        }
+        String normalized = exp.trim();
+        if (normalized.length() >= 10) {
+            normalized = normalized.substring(0, 10);
+        }
+        try {
+            java.time.LocalDate parsedExpiry = java.time.LocalDate.parse(normalized);
+            return parsedExpiry.isBefore(java.time.LocalDate.now());
+        } catch (Exception e) {
+            String today = java.time.LocalDate.now().toString();
+            return normalized.compareTo(today) < 0;
+        }
     }
 
     private boolean isDocumentVisible(OwnershipDocument doc) {
@@ -305,7 +335,8 @@ public class DocumentController {
             @RequestParam(required = false) String documentType,
             @RequestParam(required = false) String documentStatus,
             @RequestParam(required = false) String expiryDate,
-            @RequestParam(required = false) String uploadDate) {
+            @RequestParam(required = false) String uploadDate,
+            @RequestParam(required = false) Boolean includeExpired) {
 
         java.util.function.Predicate<OwnershipDocument> visibilityFilter = buildDocumentVisibilityFilter();
         List<OwnershipDocument> allDocs = loadDocumentSummaries().stream()
@@ -408,7 +439,24 @@ public class DocumentController {
                     return false;
                 }
             }
-            if (documentStatus != null && !documentStatus.isBlank() && !"All".equalsIgnoreCase(documentStatus)) {
+            boolean wantExpired = "Expired".equalsIgnoreCase(documentStatus);
+            boolean wantAllHistory = "All History".equalsIgnoreCase(documentStatus) || Boolean.TRUE.equals(includeExpired);
+            if (wantExpired) {
+                if (!isExpiredDocument(doc)) {
+                    return false;
+                }
+            } else if (!wantAllHistory) {
+                if (isExpiredDocument(doc)) {
+                    return false;
+                }
+                if (documentStatus != null && !documentStatus.isBlank() && !"All".equalsIgnoreCase(documentStatus)) {
+                    if (doc.getStatus() == null || !doc.getStatus().equalsIgnoreCase(documentStatus)) {
+                        return false;
+                    }
+                }
+            } else if (documentStatus != null && !documentStatus.isBlank()
+                    && !"All".equalsIgnoreCase(documentStatus)
+                    && !"All History".equalsIgnoreCase(documentStatus)) {
                 if (doc.getStatus() == null || !doc.getStatus().equalsIgnoreCase(documentStatus)) {
                     return false;
                 }
@@ -464,7 +512,8 @@ public class DocumentController {
             @RequestParam(required = false) String entityType,
             @RequestParam(required = false) String entityId,
             @RequestParam(required = false) String status,
-            @RequestParam(required = false) Boolean latestOnly) {
+            @RequestParam(required = false) Boolean latestOnly,
+            @RequestParam(required = false) Boolean includeExpired) {
         List<OwnershipDocument> docs;
         if (entityType != null && entityId != null) {
             docs = ownershipDocumentRepository.findByEntityTypeAndEntityId(entityType, entityId);
@@ -473,10 +522,17 @@ public class DocumentController {
         }
         docs = docs.stream().filter(buildDocumentVisibilityFilter()).toList();
 
-        if (status != null && !status.isBlank() && !"All".equalsIgnoreCase(status)) {
+        boolean wantExpired = "Expired".equalsIgnoreCase(status);
+        boolean wantAllHistory = "All History".equalsIgnoreCase(status) || Boolean.TRUE.equals(includeExpired);
+        if (wantExpired) {
+            docs = docs.stream().filter(this::isExpiredDocument).toList();
+        } else if (status != null && !status.isBlank() && !"All".equalsIgnoreCase(status) && !"All History".equalsIgnoreCase(status)) {
             docs = docs.stream()
                     .filter(d -> status.equalsIgnoreCase(d.getStatus()) || status.equalsIgnoreCase(d.getVerificationStatus()))
+                    .filter(d -> wantAllHistory || !"Active".equalsIgnoreCase(status) || !isExpiredDocument(d))
                     .toList();
+        } else if (!wantAllHistory) {
+            docs = docs.stream().filter(d -> !isExpiredDocument(d)).toList();
         }
 
         if (Boolean.TRUE.equals(latestOnly)) {

@@ -42,6 +42,7 @@ import {
   Info,
   Database,
   CheckCircle2,
+  Download,
 } from 'lucide-react';
 import {
   Collateral,
@@ -343,6 +344,8 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
   const [uploadDocName, setUploadDocName] = useState('');
   const [uploadDocType, setUploadDocType] = useState('Title Deed / Property Ownership Certificate');
   const [uploadDocExpiry, setUploadDocExpiry] = useState('');
+  const [uploadDocFile, setUploadDocFile] = useState<File | null>(null);
+  const [uploadDocFileContent, setUploadDocFileContent] = useState<string>('');
   const [uploadingDoc, setUploadingDoc] = useState(false);
 
   // Link modal state (in 360 modal)
@@ -1595,6 +1598,38 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
               Link Facility
             </button>
           )}
+          {isMaker && (
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                const isEligibleForInsurance =
+                  c.authStat === 'A' &&
+                  !['Draft', 'Pending Approval', 'Pending Exception Approval', 'Rejected', 'Released', 'Closed', 'Cancelled'].includes(c.status || '');
+                if (!isEligibleForInsurance) {
+                  alert(
+                    `Collateral "${c.code || c.id}" is not currently eligible for insurance policy registration.\n\nCurrent Status: ${c.status || 'Unknown'} (Auth: ${c.authStat || 'U'}).\nOnly Active, fully authorized collaterals that have not been released or cancelled can be insured.`
+                  );
+                  return;
+                }
+                if (onNavigate) {
+                  onNavigate('insurance', {
+                    registerForCollateralId: c.id,
+                    registerForCollateralCode: c.code,
+                    customerId: c.customerId,
+                  });
+                }
+              }}
+              className={`py-1 px-2.5 text-xs flex items-center gap-1 rounded font-semibold ${
+                c.authStat === 'A' && !['Draft', 'Pending Approval', 'Pending Exception Approval', 'Rejected', 'Released', 'Closed', 'Cancelled'].includes(c.status || '')
+                  ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                  : 'bg-slate-200 hover:bg-slate-300 text-slate-600'
+              }`}
+              title="Register Insurance Policy for this collateral"
+            >
+              <Shield className="w-3.5 h-3.5" />
+              Register Insurance
+            </button>
+          )}
           {(c.status === 'Draft' || c.status === 'Rejected') && !isReadOnly && (
             <button
               onClick={async (e) => {
@@ -1632,9 +1667,27 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
   const colPolicies = selectedCol
     ? policies.filter((p) => p.collateralId === selectedCol.id || p.collateralId === selectedCol.code)
     : [];
-  const colDocs = selectedCol
-    ? documents.filter((d) => d.entityId === selectedCol.id || d.collateralId === selectedCol.id || d.entityId === selectedCol.code || d.collateralId === selectedCol.code)
-    : [];
+  const colDocs = useMemo(() => {
+    if (!selectedCol) return [];
+    const byId = new Map<string, OwnershipDocument>();
+    (col360Data?.documents || []).forEach((d) => {
+      if (d?.id) byId.set(d.id, d);
+    });
+    documents
+      .filter(
+        (d) =>
+          d.entityId === selectedCol.id ||
+          d.collateralId === selectedCol.id ||
+          (selectedCol.code && (d.entityId === selectedCol.code || d.collateralId === selectedCol.code))
+      )
+      .forEach((d) => {
+        if (d?.id) {
+          const prev = byId.get(d.id);
+          byId.set(d.id, prev ? { ...d, ...prev, fileName: prev.fileName || d.fileName, uploadDate: prev.uploadDate || d.uploadDate } : d);
+        }
+      });
+    return Array.from(byId.values());
+  }, [selectedCol, col360Data?.documents, documents]);
   const colExceptions = selectedCol
     ? exceptions.filter((e) => e.entityId === selectedCol.id || e.entityId === selectedCol.code)
     : [];
@@ -1967,11 +2020,30 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
     }
     setUploadingDoc(true);
     try {
-      await cimsApi.uploadDocument('Collateral', selectedCol.id, uploadDocName, uploadDocType, uploadDocExpiry || undefined);
+      const fileDetails = uploadDocFile
+        ? {
+            fileName: uploadDocFile.name,
+            fileSize: uploadDocFile.size,
+            contentType: uploadDocFile.type || 'application/pdf',
+            fileContent: uploadDocFileContent || undefined,
+          }
+        : undefined;
+      await cimsApi.uploadDocument(
+        'Collateral',
+        selectedCol.id,
+        uploadDocName.trim(),
+        uploadDocType,
+        uploadDocExpiry || undefined,
+        currentUser?.username || 'MAKER',
+        fileDetails
+      );
       alert('Document uploaded to DMS successfully (Status: Pending Verification).');
       setShowUploadDocModal(false);
       setUploadDocName('');
-      window.location.reload();
+      setUploadDocExpiry('');
+      setUploadDocFile(null);
+      setUploadDocFileContent('');
+      await Promise.all([loadCollateral360(selectedCol.id), onRefreshData?.()]);
     } catch (e: any) {
       alert(`Failed to upload document: ${e?.message || e}`);
     } finally {
@@ -2311,8 +2383,19 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
                         onClick={() => {
                           setMaintainFields({
                             valuationAmount: selectedCol.valuationAmount,
+                            insurableValue: selectedCol.insurableValue,
+                            estimatedValue: selectedCol.estimatedValue,
                             haircut: selectedCol.haircut,
+                            valuationDate: selectedCol.valuationDate,
                             reviewDate: selectedCol.reviewDate,
+                            collateralRank: selectedCol.collateralRank || '1st',
+                            firstDegreeHolderName: selectedCol.firstDegreeHolderName || '',
+                            firstDegreeFacilityRef: selectedCol.firstDegreeFacilityRef || '',
+                            firstDegreeOutstandingBalance: selectedCol.firstDegreeOutstandingBalance || 0,
+                            firstDegreeBalanceAsOfDate: selectedCol.firstDegreeBalanceAsOfDate || '',
+                            registeredMortgageAmount: selectedCol.registeredMortgageAmount || 0,
+                            mortgageRegistrationNumber: selectedCol.mortgageRegistrationNumber || '',
+                            bankNotedAsSecondMortgagee: Boolean(selectedCol.bankNotedAsSecondMortgagee),
                           });
                           setMaintainError(null);
                           setShowMaintainModal(true);
@@ -2352,6 +2435,26 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
                     >
                       <LinkIcon className="w-3.5 h-3.5" />
                       + Link Facility
+                    </button>
+                  )}
+                  {isMaker && selectedCol.authStat === 'A' && !['Released', 'Closed', 'Cancelled', 'Rejected'].includes(selectedCol.status || '') && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (onNavigate) {
+                          setShowDetailModal(false);
+                          onNavigate('insurance', {
+                            registerForCollateralId: selectedCol.id,
+                            registerForCollateralCode: selectedCol.code,
+                            customerId: selectedCol.customerId,
+                          });
+                        }
+                      }}
+                      className="py-1 px-3 text-xs bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg flex items-center gap-1 font-semibold shadow-xs transition-colors"
+                      title="Register Insurance Policy for this collateral"
+                    >
+                      <Shield className="w-3.5 h-3.5" />
+                      Register Insurance
                     </button>
                   )}
                 </div>
@@ -2847,6 +2950,85 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
                       </div>
                     </div>
                   </div>
+
+                  {/* Complete Registration, Location, Valuation & Asset Specifications */}
+                  {(() => {
+                    const c = col360Data?.collateral || selectedCol;
+                    const locationParts = [c.locationRegion, c.locationCity, c.locationSubcity || c.locationZone, c.locationWoreda, c.locationKebele, c.locationAddress].filter(Boolean);
+                    const hasSubtypeSpecs = Boolean(
+                      c.vehiclePlateNumber || c.vehicleChassisNumber || c.vehicleEngineNumber || c.vehicleMake || c.vehicleModel || c.vehicleYear ||
+                      c.machineryType || c.machineryManufacturer || c.machineryModel || c.machinerySerialNo ||
+                      c.livestockTagNumber || c.livestockBreed || c.livestockQuantity ||
+                      c.shareIssuer || c.shareCertRef || c.blockedAccountNumber || c.depositAmount ||
+                      c.warehouseReceiptNumber || c.warehouseName || c.ipRegistrationNumber || c.guarantorName || c.guaranteeAgreementRef
+                    );
+                    return (
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div className="cims-card p-4 space-y-2">
+                          <h4 className="font-bold text-[#101828] border-b border-[#E2E8F0] pb-1 flex items-center gap-1.5">
+                            <MapPin className="w-4 h-4 text-[#00205B]" />
+                            <span>Registration Identifiers, Location &amp; Valuation Breakdown</span>
+                          </h4>
+                          <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-xs">
+                            <div><span className="text-[#5B6472]">Title Deed No:</span> <strong className="font-mono">{c.titleDeedNumber || '—'}</strong></div>
+                            <div><span className="text-[#5B6472]">LHC Number:</span> <strong className="font-mono">{c.lhcNumber || '—'}</strong></div>
+                            <div><span className="text-[#5B6472]">Property Cert No:</span> <strong className="font-mono">{c.propertyCertNumber || '—'}</strong></div>
+                            <div><span className="text-[#5B6472]">Registration No:</span> <strong className="font-mono">{c.registrationNumber || '—'}</strong></div>
+                            <div><span className="text-[#5B6472]">Owner TIN:</span> <strong className="font-mono">{c.tinNumber || '—'}</strong></div>
+                            <div><span className="text-[#5B6472]">Zip / Postal Code:</span> <strong className="font-mono">{c.zipCode || '—'}</strong></div>
+                            <div><span className="text-[#5B6472]">Region:</span> <strong>{c.locationRegion || '—'}</strong></div>
+                            <div><span className="text-[#5B6472]">City / Town:</span> <strong>{c.locationCity || '—'}</strong></div>
+                            <div><span className="text-[#5B6472]">Sub-City / Zone:</span> <strong>{c.locationSubcity || c.locationZone || '—'}</strong></div>
+                            <div><span className="text-[#5B6472]">Woreda / Kebele:</span> <strong>{[c.locationWoreda, c.locationKebele].filter(Boolean).join(' / ') || '—'}</strong></div>
+                            <div className="col-span-2"><span className="text-[#5B6472]">Full Location Address:</span> <strong>{locationParts.length > 0 ? locationParts.join(', ') : '—'}</strong></div>
+                            <div><span className="text-[#5B6472]">Insurable Structure:</span> <strong className="tabular-nums">{c.currency || 'ETB'} {formatEtbNumber(c.insurableValue ?? c.valuationAmount ?? 0)}</strong></div>
+                            <div><span className="text-[#5B6472]">Land Value:</span> <strong className="tabular-nums">{c.landValue != null ? `${c.currency || 'ETB'} ${formatEtbNumber(c.landValue)}` : '—'}</strong></div>
+                            <div><span className="text-[#5B6472]">Estimated Market Value:</span> <strong className="tabular-nums">{c.estimatedValue != null ? `${c.currency || 'ETB'} ${formatEtbNumber(c.estimatedValue)}` : '—'}</strong></div>
+                            <div><span className="text-[#5B6472]">District / Branch:</span> <strong>{[c.district, c.branch].filter(Boolean).join(' / ') || '—'}</strong></div>
+                          </div>
+                        </div>
+
+                        <div className="cims-card p-4 space-y-2">
+                          <h4 className="font-bold text-[#101828] border-b border-[#E2E8F0] pb-1 flex items-center gap-1.5">
+                            <FileBadge className="w-4 h-4 text-[#00205B]" />
+                            <span>Construction &amp; Asset-Type Specifications</span>
+                          </h4>
+                          <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-xs">
+                            <div><span className="text-[#5B6472]">Under Construction:</span> <strong>{c.isUnderConstruction ? 'Yes' : 'No'}</strong></div>
+                            {c.isUnderConstruction && (
+                              <>
+                                <div><span className="text-[#5B6472]">Completion %:</span> <strong>{c.constructionCompletionPct ?? 0}%</strong></div>
+                                <div><span className="text-[#5B6472]">Expected Completion:</span> <strong>{c.expectedCompletionDate || '—'}</strong></div>
+                              </>
+                            )}
+                            {c.buildingType && <div><span className="text-[#5B6472]">Building Type / Use:</span> <strong>{[c.buildingType, c.buildingUse].filter(Boolean).join(' / ')}</strong></div>}
+                            {c.vehiclePlateNumber && <div><span className="text-[#5B6472]">Plate Number:</span> <strong className="font-mono">{c.vehiclePlateNumber}</strong></div>}
+                            {c.vehicleChassisNumber && <div><span className="text-[#5B6472]">Chassis Number:</span> <strong className="font-mono">{c.vehicleChassisNumber}</strong></div>}
+                            {c.vehicleEngineNumber && <div><span className="text-[#5B6472]">Engine Number:</span> <strong className="font-mono">{c.vehicleEngineNumber}</strong></div>}
+                            {(c.vehicleMake || c.vehicleModel || c.vehicleYear) && (
+                              <div><span className="text-[#5B6472]">Vehicle Make / Model / Year:</span> <strong>{[c.vehicleMake, c.vehicleModel, c.vehicleYear].filter(Boolean).join(' ')}</strong></div>
+                            )}
+                            {c.machineryType && <div><span className="text-[#5B6472]">Machinery Type:</span> <strong>{c.machineryType}</strong></div>}
+                            {(c.machineryManufacturer || c.machineryModel) && (
+                              <div><span className="text-[#5B6472]">Machinery Make / Model:</span> <strong>{[c.machineryManufacturer, c.machineryModel].filter(Boolean).join(' / ')}</strong></div>
+                            )}
+                            {c.machinerySerialNo && <div><span className="text-[#5B6472]">Serial Number:</span> <strong className="font-mono">{c.machinerySerialNo}</strong></div>}
+                            {c.livestockTagNumber && <div><span className="text-[#5B6472]">Livestock Ear Tag:</span> <strong className="font-mono">{c.livestockTagNumber}</strong></div>}
+                            {c.livestockBreed && <div><span className="text-[#5B6472]">Livestock Breed:</span> <strong>{c.livestockBreed}</strong></div>}
+                            {c.livestockQuantity != null && <div><span className="text-[#5B6472]">Headcount:</span> <strong>{c.livestockQuantity}</strong></div>}
+                            {c.shareIssuer && <div><span className="text-[#5B6472]">Share Issuer / Cert:</span> <strong>{[c.shareIssuer, c.shareCertRef].filter(Boolean).join(' / ')}</strong></div>}
+                            {c.blockedAccountNumber && <div><span className="text-[#5B6472]">Blocked Account / Deposit:</span> <strong>{c.blockedAccountNumber}</strong></div>}
+                            {c.warehouseReceiptNumber && <div><span className="text-[#5B6472]">Warehouse Receipt:</span> <strong className="font-mono">{c.warehouseReceiptNumber}</strong></div>}
+                            {c.ipRegistrationNumber && <div><span className="text-[#5B6472]">IP Registration:</span> <strong className="font-mono">{c.ipRegistrationNumber}</strong></div>}
+                            {c.guarantorName && <div><span className="text-[#5B6472]">Guarantor / Agreement:</span> <strong>{[c.guarantorName, c.guaranteeAgreementRef].filter(Boolean).join(' — ')}</strong></div>}
+                            {!hasSubtypeSpecs && !c.buildingType && !c.isUnderConstruction && (
+                              <div className="col-span-2 text-slate-500 italic">Standard property classification recorded.</div>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })()}
 
                   {/* Collateral Legal Owners Breakdown & History */}
                   <div className="cims-card p-4 space-y-3">
@@ -4643,31 +4825,46 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
                         ) : (
                           colDocs.map((d) => (
                             <tr key={d.id} className="hover:bg-[#EFF5FB]">
-                              <td className="p-2.5 font-semibold text-[#00205B] flex items-center gap-1.5">
-                                <FileText className="w-3.5 h-3.5 text-[#2C6295]" />
-                                {d.name}
+                              <td className="p-2.5">
+                                <div className="font-semibold text-[#00205B] flex items-center gap-1.5">
+                                  <FileText className="w-3.5 h-3.5 text-[#2C6295]" />
+                                  <span>{d.name}</span>
+                                </div>
+                                {d.fileName && (
+                                  <div className="text-[10px] text-slate-500 font-mono pl-5">{d.fileName}</div>
+                                )}
                               </td>
                               <td className="p-2.5">{d.type}</td>
                               <td className="p-2.5">v{d.version || 1}</td>
                               <td className="p-2.5">
                                 <StatusChip label={d.verificationStatus || 'Pending Verification'} variant="neutral" />
                               </td>
-                              <td className="p-2.5">{d.uploadDate?.substring(0, 10)}</td>
+                              <td className="p-2.5">{(d.uploadDate || d.uploadedAt)?.substring(0, 10) || '—'}</td>
                               <td className="p-2.5">{d.expiryDate?.substring(0, 10) || 'N/A'}</td>
                               <td className="p-2.5">
                                 <StatusChip label={d.status || 'Active'} />
                               </td>
                               <td className="p-2.5 text-right">
-                                <button
-                                  onClick={() => {
-                                    setDocPreviewTarget(d);
-                                    setShowDocPreviewModal(true);
-                                  }}
-                                  className="btn-ghost py-0.5 px-2 text-[11px] text-[#00205B] hover:text-[#D48806] border border-slate-200 hover:bg-slate-50 rounded inline-flex items-center gap-1 font-semibold"
-                                  title="Preview Document File"
-                                >
-                                  <Eye className="w-3 h-3" /> Preview
-                                </button>
+                                <div className="inline-flex items-center gap-1.5">
+                                  <button
+                                    onClick={() => {
+                                      setDocPreviewTarget(d);
+                                      setShowDocPreviewModal(true);
+                                    }}
+                                    className="btn-ghost py-0.5 px-2 text-[11px] text-[#00205B] hover:text-[#D48806] border border-slate-200 hover:bg-slate-50 rounded inline-flex items-center gap-1 font-semibold"
+                                    title="Preview Document File"
+                                  >
+                                    <Eye className="w-3 h-3" /> Preview
+                                  </button>
+                                  <a
+                                    href={`/api/documents/${encodeURIComponent(d.id)}/download?userId=${encodeURIComponent(currentUser?.username || 'USER')}`}
+                                    download={d.fileName || `${d.name}.pdf`}
+                                    className="btn-ghost py-0.5 px-2 text-[11px] text-emerald-700 hover:text-emerald-900 border border-emerald-200 hover:bg-emerald-50 rounded inline-flex items-center gap-1 font-semibold"
+                                    title="Download Document File"
+                                  >
+                                    <Download className="w-3 h-3" /> Download
+                                  </a>
+                                </div>
                               </td>
                             </tr>
                           ))
@@ -4719,6 +4916,39 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
 
               {activeTab === 'history' && (
                 <div className="space-y-4">
+                  {/* Workflow Authorization Tasks & Decisions */}
+                  {col360Data?.workflowTasks && col360Data.workflowTasks.length > 0 && (
+                    <div className="cims-card overflow-x-auto w-full max-w-full">
+                      <div className="p-3 bg-[#F8FAFC] border-b border-[#E2E8F0] font-bold text-[#00205B] text-xs">
+                        Workflow Approval &amp; Authorization Stages ({col360Data.workflowTasks.length})
+                      </div>
+                      <table className="w-full text-left text-xs min-w-[720px]">
+                        <thead className="bg-[#EFF5FB] border-b border-[#E2E8F0] text-[#5B6472] font-semibold">
+                          <tr>
+                            <th className="p-2.5">Action / Task</th>
+                            <th className="p-2.5">Maker</th>
+                            <th className="p-2.5">Approver Role</th>
+                            <th className="p-2.5">Checker</th>
+                            <th className="p-2.5">Status</th>
+                            <th className="p-2.5">Comments</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#E2E8F0]">
+                          {col360Data.workflowTasks.map((t: any, idx: number) => (
+                            <tr key={t.id || idx} className="hover:bg-[#EFF5FB]">
+                              <td className="p-2.5 font-semibold text-[#00205B]">{t.actionName || t.processCode || 'Workflow Task'}</td>
+                              <td className="p-2.5">{t.makerId || '—'}</td>
+                              <td className="p-2.5">{t.assignedToRole || t.assignedRole || '—'}</td>
+                              <td className="p-2.5">{t.checkerId || 'Pending'}</td>
+                              <td className="p-2.5"><StatusChip label={t.status || 'Pending'} /></td>
+                              <td className="p-2.5 text-slate-600">{t.checkerComments || t.comments || t.returnReason || t.description || '—'}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+
                   <div className="flex justify-between items-center">
                     <div>
                       <h4 className="font-bold text-[#101828]">Collateral Audit Trail &amp; Lifecycle History</h4>
@@ -5113,6 +5343,30 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
                 </select>
               </div>
               <div>
+                <label className="block font-semibold text-[#101828] mb-1">Attach File (PDF / Image)</label>
+                <input
+                  type="file"
+                  accept=".pdf,.png,.jpg,.jpeg,.tiff,.doc,.docx"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (!f) return;
+                    setUploadDocFile(f);
+                    if (!uploadDocName.trim()) {
+                      setUploadDocName(f.name.replace(/\.[^/.]+$/, ''));
+                    }
+                    const reader = new FileReader();
+                    reader.onload = () => setUploadDocFileContent(String(reader.result || ''));
+                    reader.readAsDataURL(f);
+                  }}
+                  className="w-full p-1.5 border border-[#E2E8F0] rounded text-xs"
+                />
+                {uploadDocFile && (
+                  <div className="text-[11px] text-emerald-700 mt-1 font-medium">
+                    Selected: {uploadDocFile.name} ({(uploadDocFile.size / 1024).toFixed(1)} KB)
+                  </div>
+                )}
+              </div>
+              <div>
                 <label className="block font-semibold text-[#101828] mb-1">Expiry Date (Optional)</label>
                 <input
                   type="date"
@@ -5201,20 +5455,79 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
                 <input
                   type="number"
                   min="0"
-                  max="90"
+                  max="100"
+                  step="0.01"
                   value={maintainFields.haircut ?? ''}
                   onChange={(e) => setMaintainFields({ ...maintainFields, haircut: e.target.value === '' ? undefined : Number(e.target.value) })}
                   className="w-full p-2 border border-[#E2E8F0] rounded font-bold tabular-nums"
                 />
               </div>
-              <div>
-                <label className="block font-semibold text-[#101828] mb-1">Review Date</label>
-                <input
-                  type="date"
-                  value={maintainFields.reviewDate || ''}
-                  onChange={(e) => setMaintainFields({ ...maintainFields, reviewDate: e.target.value })}
-                  className="w-full p-2 border border-[#E2E8F0] rounded"
-                />
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block font-semibold text-[#101828] mb-1">Valuation Date</label>
+                  <input
+                    type="date"
+                    max={(selectedCol.makerDtStamp && selectedCol.makerDtStamp.slice(0, 10)) || new Date().toISOString().slice(0, 10)}
+                    value={maintainFields.valuationDate || ''}
+                    onChange={(e) => setMaintainFields({ ...maintainFields, valuationDate: e.target.value })}
+                    className="w-full p-2 border border-[#E2E8F0] rounded"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-[#101828] mb-1">Review Date</label>
+                  <input
+                    type="date"
+                    value={maintainFields.reviewDate || ''}
+                    onChange={(e) => setMaintainFields({ ...maintainFields, reviewDate: e.target.value })}
+                    className="w-full p-2 border border-[#E2E8F0] rounded"
+                  />
+                </div>
+              </div>
+              <div className="pt-2 border-t border-slate-200 space-y-2">
+                <label className="block font-semibold text-[#101828]">Security Rank (First-Degree / Second-Degree)</label>
+                <select
+                  value={maintainFields.collateralRank || '1st'}
+                  onChange={(e) => setMaintainFields({ ...maintainFields, collateralRank: e.target.value })}
+                  className="w-full p-2 border border-[#E2E8F0] rounded font-semibold bg-white"
+                >
+                  <option value="1st">First-Degree Security (1st Degree Charge — Dashen Bank)</option>
+                  <option value="2nd">Second-Degree Security (2nd Degree Charge — External 1st Degree)</option>
+                </select>
+                {maintainFields.collateralRank === '2nd' && (
+                  <div className="p-2.5 bg-purple-50 border border-purple-200 rounded space-y-2">
+                    <div>
+                      <label className="block text-[10px] font-semibold text-purple-900 mb-0.5">1st-Degree Holding Bank / Institution *</label>
+                      <input
+                        type="text"
+                        value={maintainFields.firstDegreeHolderName || ''}
+                        onChange={(e) => setMaintainFields({ ...maintainFields, firstDegreeHolderName: e.target.value })}
+                        className="w-full p-1.5 border border-purple-300 rounded bg-white text-xs"
+                        placeholder="External Senior Charge Bank"
+                      />
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="block text-[10px] font-semibold text-purple-900 mb-0.5">1st-Degree Balance (ETB) *</label>
+                        <input
+                          type="number"
+                          min="0"
+                          value={maintainFields.firstDegreeOutstandingBalance ?? ''}
+                          onChange={(e) => setMaintainFields({ ...maintainFields, firstDegreeOutstandingBalance: e.target.value === '' ? 0 : Number(e.target.value) })}
+                          className="w-full p-1.5 border border-purple-300 rounded bg-white text-xs"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-semibold text-purple-900 mb-0.5">1st-Degree Facility Ref</label>
+                        <input
+                          type="text"
+                          value={maintainFields.firstDegreeFacilityRef || ''}
+                          onChange={(e) => setMaintainFields({ ...maintainFields, firstDegreeFacilityRef: e.target.value })}
+                          className="w-full p-1.5 border border-purple-300 rounded bg-white text-xs font-mono"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
               <div className="flex justify-end gap-2 pt-3 border-t border-[#E2E8F0]">
                 <button onClick={() => setShowMaintainModal(false)} className="btn-secondary">
@@ -5223,6 +5536,25 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
                 <button
                   disabled={maintainSubmitting}
                   onClick={async () => {
+                    if (maintainFields.haircut !== undefined && (maintainFields.haircut < 0 || maintainFields.haircut > 100)) {
+                      setMaintainError('Haircut percentage must be between 0% and 100%.');
+                      return;
+                    }
+                    const maxRegDt = (selectedCol.makerDtStamp && selectedCol.makerDtStamp.slice(0, 10)) || new Date().toISOString().slice(0, 10);
+                    if (maintainFields.valuationDate && maintainFields.valuationDate.slice(0, 10) > maxRegDt) {
+                      setMaintainError(`Valuation date cannot be later than collateral registration date (${maxRegDt}).`);
+                      return;
+                    }
+                    if (maintainFields.collateralRank === '2nd') {
+                      if (!maintainFields.firstDegreeHolderName?.trim()) {
+                        setMaintainError('1st-Degree Holding Bank / Institution is mandatory for second-degree security.');
+                        return;
+                      }
+                      if (!maintainFields.firstDegreeOutstandingBalance || maintainFields.firstDegreeOutstandingBalance <= 0) {
+                        setMaintainError('1st-Degree Outstanding Balance must be greater than zero for second-degree security.');
+                        return;
+                      }
+                    }
                     if (onMaintainCollateral) {
                       setMaintainSubmitting(true);
                       setMaintainError(null);

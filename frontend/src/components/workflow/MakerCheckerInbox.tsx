@@ -2612,6 +2612,14 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
                         </span>
                       </div>
                       <div>
+                        <span className="text-slate-500">Security Rank:</span>{' '}
+                        <span className={`font-bold ${selectedContext.collateral.collateralRank === '2nd' ? 'text-purple-700' : 'text-[#00205B]'}`}>
+                          {selectedContext.collateral.collateralRank === '2nd'
+                            ? '2nd-Degree (External 1st Degree)'
+                            : '1st-Degree (Dashen Bank)'}
+                        </span>
+                      </div>
+                      <div>
                         <span className="text-slate-500">Market Value / NSV:</span>{' '}
                         <span className="font-bold text-[#00205B]">
                           ETB {formatEtbNumber(Number(selectedContext.collateral.valuationAmount || (selectedContext.collateral as any).marketValue || 0))}
@@ -2619,6 +2627,11 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
                         <span className="text-slate-500 text-[11px] block">
                           Net Security Value: <strong className="text-emerald-700">ETB {formatEtbNumber(Number(selectedContext.collateral.nsv || (selectedContext.collateral.valuationAmount ? selectedContext.collateral.valuationAmount * (1 - (selectedContext.collateral.haircut || 0) / 100) : 0)))}</strong> (Haircut: {selectedContext.collateral.haircut || 0}%)
                         </span>
+                        {selectedContext.collateral.valuationDate && (
+                          <span className="text-slate-500 text-[11px] block">
+                            Valuation Date: <strong>{selectedContext.collateral.valuationDate}</strong>
+                          </span>
+                        )}
                       </div>
                       <div>
                         <span className="text-slate-500">Legal Owner:</span>{' '}
@@ -2946,34 +2959,188 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
                   selectedTask.actionType?.includes('COLLATERAL_AMENDMENT') ||
                   (selectedTask.entityType === 'Collateral' &&
                     !selectedTask.actionType?.includes('RELEASE') &&
-                    !selectedTask.actionType?.includes('LINK'))) && (
+                    !selectedTask.actionType?.includes('LINK'))) && (() => {
+                    const colRec: any = selectedContext.collateral || selectedContext.payload || {};
+                    const parsedDraftMeta: Record<string, any> = (() => {
+                      if (!colRec?.draftPayloadJson || typeof colRec.draftPayloadJson !== 'string') return {};
+                      try { return JSON.parse(colRec.draftPayloadJson) || {}; } catch { return {}; }
+                    })();
+                    const marketVal = Number(colRec.valuationAmount || colRec.marketValue || 0);
+                    const estVal = Number(colRec.estimatedValue || parsedDraftMeta.estimatedValue || 0);
+                    const insurableVal = Number(colRec.insurableValue || marketVal || 0);
+                    const landVal = Number(colRec.landValue || parsedDraftMeta.landValue || 0);
+                    const hcPct = Number(colRec.haircut ?? colRec.haircutPct ?? 0);
+                    const netVal = Number(colRec.nsv || (marketVal * (1 - hcPct / 100)));
+                    const valDate = colRec.valuationDate || colRec.estimatedValuationDate || parsedDraftMeta.valuationDate;
+                    const valMethod = colRec.valuationMethod || parsedDraftMeta.valuationMethod || (colRec.category ? 'Bank Approved Independent Valuation' : undefined);
+                    const valSource = colRec.estimatedValueSource || parsedDraftMeta.estimatedValueSource || colRec.bankAssessedValueSource;
+                    const valRef = colRec.valuationReportRef || parsedDraftMeta.valuationReportRef;
+                    const valuator = colRec.valuatorOfficer || parsedDraftMeta.valuatorOfficer;
+                    const revDate = colRec.reviewDate || parsedDraftMeta.valuationReviewDate;
+                    const rank = colRec.collateralRank || '1st';
+
+                    const assetSpecificRows: Array<{ label: string; value: any }> = [
+                      { label: 'Asset Description', value: colRec.description },
+                      { label: 'Owning Segment', value: colRec.owningSegment },
+                      { label: 'Branch / District', value: [colRec.branch, colRec.district].filter(Boolean).join(' • ') },
+                      { label: 'Region / Zone', value: [colRec.locationRegion, colRec.locationZone].filter(Boolean).join(' / ') },
+                      { label: 'City / Sub-City', value: [colRec.locationCity, colRec.locationSubcity].filter(Boolean).join(' / ') },
+                      { label: 'Woreda / Kebele', value: [colRec.locationWoreda, colRec.locationKebele].filter(Boolean).join(' / ') },
+                      { label: 'Specific Address', value: colRec.locationAddress || colRec.location },
+                      { label: 'GPS Coordinates', value: colRec.gpsCoordinates },
+                      { label: 'LHC Number', value: colRec.lhcNumber },
+                      { label: 'Title Deed Number', value: colRec.titleDeedNumber },
+                      { label: 'Property Cert Number', value: colRec.propertyCertNumber },
+                      { label: 'Registration Number', value: colRec.registrationNumber },
+                      { label: 'TIN Number', value: colRec.tinNumber },
+                      { label: 'Building Type / Use', value: [colRec.buildingType, colRec.buildingUse].filter(Boolean).join(' / ') },
+                      { label: 'Under Construction', value: colRec.isUnderConstruction !== undefined ? (colRec.isUnderConstruction ? `Yes (${colRec.constructionCompletionPct || 0}% complete, expected ${colRec.expectedCompletionDate || 'N/A'})` : 'No (Completed Building)') : undefined },
+                      { label: 'Vehicle Make / Model / Year', value: [colRec.vehicleMake, colRec.vehicleModel, colRec.vehicleYear ? String(colRec.vehicleYear) : ''].filter(Boolean).join(' ') },
+                      { label: 'Vehicle Type', value: colRec.vehicleType },
+                      { label: 'Plate Number', value: colRec.vehiclePlateNumber },
+                      { label: 'Chassis Number', value: colRec.vehicleChassisNumber },
+                      { label: 'Engine Number', value: colRec.vehicleEngineNumber },
+                      { label: 'Machinery Type / Manufacturer', value: [colRec.machineryType, colRec.machineryManufacturer].filter(Boolean).join(' — ') },
+                      { label: 'Machinery Model / Serial No', value: [colRec.machineryModel, colRec.machinerySerialNo].filter(Boolean).join(' / ') },
+                      { label: 'Machinery Purchase Date / Cert Ref', value: [colRec.machineryPurchaseDate, colRec.machineryOwnershipCertRef].filter(Boolean).join(' • ') },
+                      { label: 'Furniture Type / Qty', value: colRec.furnitureType ? `${colRec.furnitureType}${colRec.furnitureQuantity ? ` (Qty: ${colRec.furnitureQuantity})` : ''}` : undefined },
+                      { label: 'Livestock Breed / Qty / Tag', value: [colRec.livestockBreed, colRec.livestockQuantity ? `${colRec.livestockQuantity} head(s)` : '', colRec.livestockTagNumber].filter(Boolean).join(' • ') },
+                      { label: 'Vet Health Cert Date', value: colRec.veterinaryHealthCertDate },
+                      { label: 'Farm Crop / Holding Cert / Qty', value: [colRec.farmCropType, colRec.farmLandHoldingCert, colRec.farmQuantity ? String(colRec.farmQuantity) : ''].filter(Boolean).join(' • ') },
+                      { label: 'Warehouse Receipt / Operator', value: [colRec.warehouseReceiptNumber, colRec.warehouseName, colRec.warehouseCommodityType].filter(Boolean).join(' • ') },
+                      { label: 'Share Issuer / Type / Qty / Cert', value: [colRec.shareIssuer, colRec.shareType, colRec.shareQuantity ? `${colRec.shareQuantity} shares` : '', colRec.shareCertRef].filter(Boolean).join(' • ') },
+                      { label: 'Blocked Deposit Account / Amount', value: colRec.blockedAccountNumber ? `${colRec.blockedAccountNumber} (${colRec.depositCurrency || 'ETB'} ${formatEtbNumber(Number(colRec.depositAmount || 0))})` : undefined },
+                      { label: 'Treasury Bill Series / Face Value', value: colRec.treasuryBillSeries ? `${colRec.treasuryBillSeries} (ETB ${formatEtbNumber(Number(colRec.treasuryBillFaceValue || 0))})` : undefined },
+                      { label: 'Bill Reference / Drawer -> Drawee', value: [colRec.billReference, colRec.billDrawer, colRec.billDrawee].filter(Boolean).join(' • ') },
+                      { label: 'IP Title / Reg No / Authority', value: [colRec.ipTitle, colRec.ipRegistrationNumber, colRec.ipAuthority].filter(Boolean).join(' • ') },
+                      { label: 'Guarantor / Agreement / Amount', value: colRec.guarantorName ? `${colRec.guarantorName} (${colRec.guaranteeAgreementRef || 'No Ref'}) — ETB ${formatEtbNumber(Number(colRec.guaranteeAmount || 0))}` : undefined },
+                      { label: 'Coffee Site / Cert Ref', value: [colRec.coffeeSiteLocation, colRec.coffeeSiteCertRef].filter(Boolean).join(' • ') },
+                      { label: 'Land Use Right Cert Ref', value: colRec.landUseRightCertRef },
+                    ].filter((item) => item.value !== undefined && item.value !== null && String(item.value).trim() !== '' && String(item.value).trim() !== '0');
+
+                    return (
                     <div className="space-y-4">
-                      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
-                        <div className="p-3 bg-slate-50 rounded-lg border border-slate-200">
-                          <div className="text-slate-500">Asset Category & Type</div>
-                          <div className="font-bold text-slate-800 mt-1">
-                            {selectedContext.collateral?.category || 'Collateral'} - {selectedContext.collateral?.type || 'Asset'}
-                          </div>
+                      {/* Read-Only Valuation Information */}
+                      <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200 space-y-2.5 text-xs">
+                        <div className="flex items-center justify-between border-b border-slate-200 pb-1.5">
+                          <span className="font-bold text-[#00205B]">Complete Valuation Details (Read-Only)</span>
+                          <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-slate-200 text-slate-700">
+                            {colRec.category || 'Collateral'} — {colRec.type || 'Asset'}
+                          </span>
                         </div>
-                        <div className="p-3 bg-slate-50 rounded-lg border border-slate-200">
-                          <div className="text-slate-500">Market Valuation</div>
-                          <div className="font-bold text-[#00205B] mt-1 text-sm">
-                            ETB {formatEtbNumber(Number(selectedContext.collateral?.valuationAmount || 0))}
+                        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                          <div className="p-2.5 bg-white rounded-lg border border-slate-200">
+                            <div className="text-[10px] text-slate-500 uppercase font-semibold">Bank-Assessed / Market Value</div>
+                            <div className="font-bold text-[#00205B] mt-0.5 text-sm">ETB {formatEtbNumber(marketVal)}</div>
                           </div>
-                        </div>
-                        <div className="p-3 bg-slate-50 rounded-lg border border-slate-200">
-                          <div className="text-slate-500">Haircut %</div>
-                          <div className="font-bold text-slate-800 mt-1">
-                            {Number(selectedContext.collateral?.haircut || 0)}%
+                          <div className="p-2.5 bg-white rounded-lg border border-slate-200">
+                            <div className="text-[10px] text-slate-500 uppercase font-semibold">Estimated Market Value</div>
+                            <div className="font-bold text-slate-800 mt-0.5">{estVal > 0 ? `ETB ${formatEtbNumber(estVal)}` : '—'}</div>
                           </div>
-                        </div>
-                        <div className="p-3 bg-slate-50 rounded-lg border border-slate-200">
-                          <div className="text-slate-500">Net Security Value (NSV)</div>
-                          <div className="font-bold text-emerald-700 mt-1 text-sm">
-                            ETB {formatEtbNumber(Number(selectedContext.collateral?.nsv || (selectedContext.collateral?.valuationAmount ? selectedContext.collateral.valuationAmount * (1 - (selectedContext.collateral.haircut || 0) / 100) : 0)))}
+                          <div className="p-2.5 bg-white rounded-lg border border-slate-200">
+                            <div className="text-[10px] text-slate-500 uppercase font-semibold">Insurable Value</div>
+                            <div className="font-bold text-slate-800 mt-0.5">ETB {formatEtbNumber(insurableVal)}</div>
                           </div>
+                          <div className="p-2.5 bg-white rounded-lg border border-slate-200">
+                            <div className="text-[10px] text-slate-500 uppercase font-semibold">Haircut %</div>
+                            <div className="font-bold text-slate-800 mt-0.5">{hcPct}%</div>
+                          </div>
+                          <div className="p-2.5 bg-white rounded-lg border border-slate-200">
+                            <div className="text-[10px] text-slate-500 uppercase font-semibold">Net Security Value (NSV)</div>
+                            <div className="font-bold text-emerald-700 mt-0.5 text-sm">ETB {formatEtbNumber(netVal)}</div>
+                          </div>
+                          <div className="p-2.5 bg-white rounded-lg border border-slate-200">
+                            <div className="text-[10px] text-slate-500 uppercase font-semibold">Valuation Date</div>
+                            <div className="font-mono font-semibold text-slate-800 mt-0.5">{valDate || '—'}</div>
+                          </div>
+                          <div className="p-2.5 bg-white rounded-lg border border-slate-200">
+                            <div className="text-[10px] text-slate-500 uppercase font-semibold">Valuation Method / Basis</div>
+                            <div className="font-semibold text-slate-800 mt-0.5">{valMethod || '—'}</div>
+                          </div>
+                          <div className="p-2.5 bg-white rounded-lg border border-slate-200">
+                            <div className="text-[10px] text-slate-500 uppercase font-semibold">Review Date</div>
+                            <div className="font-mono font-semibold text-slate-800 mt-0.5">{revDate || '—'}</div>
+                          </div>
+                          {landVal > 0 && (
+                            <div className="p-2.5 bg-white rounded-lg border border-slate-200">
+                              <div className="text-[10px] text-slate-500 uppercase font-semibold">Land Value (Excluded from Insurable)</div>
+                              <div className="font-bold text-slate-800 mt-0.5">ETB {formatEtbNumber(landVal)}</div>
+                            </div>
+                          )}
+                          {valSource && (
+                            <div className="p-2.5 bg-white rounded-lg border border-slate-200">
+                              <div className="text-[10px] text-slate-500 uppercase font-semibold">Valuation Source</div>
+                              <div className="font-semibold text-slate-800 mt-0.5">{valSource}</div>
+                            </div>
+                          )}
+                          {valRef && (
+                            <div className="p-2.5 bg-white rounded-lg border border-slate-200">
+                              <div className="text-[10px] text-slate-500 uppercase font-semibold">Valuation Report Ref</div>
+                              <div className="font-mono font-semibold text-slate-800 mt-0.5">{valRef}</div>
+                            </div>
+                          )}
+                          {valuator && (
+                            <div className="p-2.5 bg-white rounded-lg border border-slate-200">
+                              <div className="text-[10px] text-slate-500 uppercase font-semibold">Valuator / Officer</div>
+                              <div className="font-semibold text-slate-800 mt-0.5">{valuator}</div>
+                            </div>
+                          )}
                         </div>
                       </div>
+
+                      {/* Security Rank Card (Read-Only) */}
+                      <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200 space-y-2 text-xs">
+                        <div className="flex items-center justify-between pb-1 border-b border-slate-200">
+                          <span className="font-bold text-[#00205B]">Security Rank &amp; Charge Priority</span>
+                          <span className={`px-2 py-0.5 rounded font-bold text-[10px] ${rank === '2nd' ? 'bg-purple-100 text-purple-800' : 'bg-blue-100 text-blue-800'}`}>
+                            {rank === '2nd' ? 'Second-Degree Security (2nd Degree Charge)' : 'First-Degree Security (1st Degree Charge)'}
+                          </span>
+                        </div>
+                        {rank === '2nd' ? (
+                          <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5">
+                            <div>
+                              <span className="text-[10px] text-slate-500 block">1st-Degree Holding Bank</span>
+                              <strong className="text-slate-800">{colRec.firstDegreeHolderName || '—'}</strong>
+                            </div>
+                            <div>
+                              <span className="text-[10px] text-slate-500 block">1st-Degree Facility Ref</span>
+                              <strong className="font-mono text-slate-800">{colRec.firstDegreeFacilityRef || '—'}</strong>
+                            </div>
+                            <div>
+                              <span className="text-[10px] text-slate-500 block">1st-Degree Outstanding Bal</span>
+                              <strong className="text-rose-700">ETB {formatEtbNumber(Number(colRec.firstDegreeOutstandingBalance || 0))}</strong>
+                            </div>
+                            <div>
+                              <span className="text-[10px] text-slate-500 block">Registered Mortgage</span>
+                              <strong className="text-slate-800">
+                                {colRec.registeredMortgageAmount ? `ETB ${formatEtbNumber(Number(colRec.registeredMortgageAmount))}` : '—'}
+                                {colRec.mortgageRegistrationNumber ? ` (#${colRec.mortgageRegistrationNumber})` : ''}
+                              </strong>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="text-slate-600">
+                            Dashen Bank S.C. holds senior <strong>First-Degree (1st Degree)</strong> security charge.
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Complete Asset-Specific Details Entered by RO (Read-Only) */}
+                      {assetSpecificRows.length > 0 && (
+                        <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200 space-y-2 text-xs">
+                          <div className="font-bold text-[#00205B] pb-1 border-b border-slate-200">
+                            Asset-Specific Details &amp; Location (Entered by RO — Read-Only)
+                          </div>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5">
+                            {assetSpecificRows.map((item) => (
+                              <div key={item.label} className="p-2 bg-white rounded-lg border border-slate-200/80">
+                                <div className="text-[10px] text-slate-500 uppercase font-semibold">{item.label}</div>
+                                <div className="font-medium text-slate-800 mt-0.5 break-words">{String(item.value)}</div>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
 
                       {/* Legal Ownership Structure */}
                       <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-2 text-xs">
@@ -2992,7 +3159,9 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
                                   <span className="text-slate-500 ml-2">({owner.relationshipToBorrower || 'Primary Owner'})</span>
                                 </div>
                                 <div className="flex items-center gap-3">
-                                  <span className="font-mono font-semibold text-slate-700">{owner.ownershipPercentage || 100}%</span>
+                                  <span className="font-mono font-semibold text-slate-700">
+                                    {(owner.percentage ?? owner.ownershipPercentage ?? 100)}%
+                                  </span>
                                   <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${owner.verificationStatus === 'Verified' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
                                     {owner.verificationStatus || 'Pending'}
                                   </span>
@@ -3007,7 +3176,8 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
                         )}
                       </div>
                     </div>
-                  )}
+                    );
+                })()}
 
                 {/* Case G: Policy Closure / Cancellation / Reopen */}
                 {(selectedTask.actionType?.includes('CLOSE') || selectedTask.actionType?.includes('CANCEL') || selectedTask.actionType?.includes('REOPEN')) && (

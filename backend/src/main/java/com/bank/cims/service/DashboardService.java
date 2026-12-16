@@ -84,6 +84,9 @@ public class DashboardService {
     @Autowired
     private EffectiveInsuranceService effectiveInsuranceService;
 
+    @Autowired(required = false)
+    private PolicyCollateralLinkRepository policyCollateralLinkRepository;
+
     @Autowired
     private DashboardSnapshotRepository dashboardSnapshotRepository;
 
@@ -319,7 +322,7 @@ public class DashboardService {
                 String upper = trimmed.toUpperCase(Locale.ROOT);
                 if ("IFB".equals(upper) || upper.contains("INTEREST-FREE") || upper.contains("INTEREST FREE")) {
                     hadIfbSegment = true;
-                } else {
+                } else if (!"ALL".equals(upper) && !"ALL SEGMENTS".equals(upper)) {
                     userAssignedSegments.add(trimmed);
                 }
             }
@@ -329,7 +332,7 @@ public class DashboardService {
             String segUpper = segTrimmed.toUpperCase(Locale.ROOT);
             if ("IFB".equals(segUpper) || segUpper.contains("INTEREST-FREE") || segUpper.contains("INTEREST FREE")) {
                 hadIfbSegment = true;
-            } else if (userAssignedSegments.isEmpty()) {
+            } else if (userAssignedSegments.isEmpty() && !"ALL".equals(segUpper) && !"ALL SEGMENTS".equals(segUpper)) {
                 userAssignedSegments.add(segTrimmed);
             }
         }
@@ -446,9 +449,8 @@ public class DashboardService {
                 } else {
                     scope.effectiveSegment = userAssignedSegments.size() == 1 ? userAssignedSegments.get(0) : null;
                 }
-                String resolvedDist = resolveDistrictForBranch(user.getBranch());
-                final String assignedDistrict = (user.getDistrict() != null && !user.getDistrict().isBlank())
-                        ? user.getDistrict() : resolvedDist;
+                String resolvedDist = resolveUserAssignedDistrict(user);
+                final String assignedDistrict = (resolvedDist != null && !resolvedDist.isBlank()) ? resolvedDist : user.getDistrict();
                 if (assignedDistrict == null || assignedDistrict.isBlank()) {
                     throw new org.springframework.security.access.AccessDeniedException("Access Denied: no district assignment is configured for user " + user.getUsername());
                 }
@@ -1047,7 +1049,10 @@ public class DashboardService {
 
             if (scope.effectiveDistrict != null && !scope.effectiveDistrict.equalsIgnoreCase("ALL")) {
                 String fBranch = f.getBranch();
-                if (fBranch != null && !isBranchInDistrict(fBranch, scope.effectiveDistrict)) return false;
+                String fDist = f.getDistrict();
+                boolean branchOk = fBranch != null && !fBranch.isBlank() && isBranchInDistrict(fBranch, scope.effectiveDistrict);
+                boolean distOk = fDist != null && !fDist.isBlank() && isSameDistrictName(fDist, scope.effectiveDistrict);
+                if (!branchOk && !distOk) return false;
             }
 
             if (scope.effectiveBranch != null && !scope.effectiveBranch.equalsIgnoreCase("ALL")) {
@@ -1115,6 +1120,23 @@ public class DashboardService {
                 if (c.getId() != null && existingColIds.contains(c.getId())) continue;
                 if (categoryFilter != null && !categoryFilter.equalsIgnoreCase("ALL")) {
                     if (c.getCategory() == null || !c.getCategory().equalsIgnoreCase(categoryFilter)) continue;
+                }
+                if (scope.effectiveBankingType != null && !scope.effectiveBankingType.equalsIgnoreCase("ALL")) {
+                    String cBt = (c.getBankingType() != null && !c.getBankingType().isBlank())
+                            ? c.getBankingType().trim()
+                            : com.bank.cims.service.cbs.CbsMapper.resolveBankingTypeFromCif(c.getCustomerId());
+                    if (!scope.effectiveBankingType.equalsIgnoreCase(cBt)) continue;
+                }
+                if (scope.effectiveSegment != null && !scope.effectiveSegment.equalsIgnoreCase("ALL")) {
+                    if (c.getOwningSegment() == null || !isSegmentMatch(c.getOwningSegment(), scope.effectiveSegment)) continue;
+                }
+                if (scope.effectiveDistrict != null && !scope.effectiveDistrict.equalsIgnoreCase("ALL")) {
+                    boolean branchOk = c.getBranch() != null && !c.getBranch().isBlank() && isBranchInDistrict(c.getBranch(), scope.effectiveDistrict);
+                    boolean distOk = c.getDistrict() != null && !c.getDistrict().isBlank() && isSameDistrictName(c.getDistrict(), scope.effectiveDistrict);
+                    if (!branchOk && !distOk) continue;
+                }
+                if (scope.effectiveBranch != null && !scope.effectiveBranch.equalsIgnoreCase("ALL")) {
+                    if (c.getBranch() == null || !c.getBranch().equalsIgnoreCase(scope.effectiveBranch)) continue;
                 }
                 boolean linkedToFac = (c.getId() != null && facilityLinkedColKeys.contains(c.getId().trim().toUpperCase(Locale.ROOT)))
                         || (c.getCode() != null && facilityLinkedColKeys.contains(c.getCode().trim().toUpperCase(Locale.ROOT)));
@@ -1220,13 +1242,57 @@ public class DashboardService {
         Set<String> allScopedCustomerIds = ds.customers.stream().map(Customer::getId).filter(Objects::nonNull).collect(Collectors.toSet());
         ds.customers.stream().map(Customer::getCif).filter(Objects::nonNull).forEach(allScopedCustomerIds::add);
 
-        for (InsurancePolicy p : allPolicies) {
-            String canonColId = colIdentifierToId.get(p.getCollateralId());
-            if (canonColId != null) {
-                ds.policiesByCollateralId.computeIfAbsent(canonColId, k -> new ArrayList<>()).add(p);
+        Map<String, String> colIdentifierToIdLower = new HashMap<>();
+        for (Map.Entry<String, String> e : colIdentifierToId.entrySet()) {
+            if (e.getKey() != null) {
+                colIdentifierToIdLower.put(e.getKey().trim().toLowerCase(Locale.ROOT), e.getValue());
             }
         }
-        ds.policies = allPolicies.stream().filter(p -> p.getCollateralId() != null && colIdentifierToId.containsKey(p.getCollateralId())).collect(Collectors.toList());
+        Set<String> seenPolicyIds = new HashSet<>();
+        List<InsurancePolicy> scopedPolicies = new ArrayList<>();
+        Map<String, Set<String>> policyMappedCollaterals = new HashMap<>();
+        for (InsurancePolicy p : allPolicies) {
+            if (p.getCollateralId() != null) {
+                String canonColId = colIdentifierToId.get(p.getCollateralId());
+                if (canonColId == null) {
+                    canonColId = colIdentifierToIdLower.get(p.getCollateralId().trim().toLowerCase(Locale.ROOT));
+                }
+                if (canonColId != null) {
+                    ds.policiesByCollateralId.computeIfAbsent(canonColId, k -> new ArrayList<>()).add(p);
+                    policyMappedCollaterals.computeIfAbsent(p.getId(), k -> new HashSet<>()).add(canonColId);
+                    if (p.getId() != null && seenPolicyIds.add(p.getId())) {
+                        scopedPolicies.add(p);
+                    }
+                }
+            }
+        }
+        if (policyCollateralLinkRepository != null) {
+            Map<String, InsurancePolicy> policyById = allPolicies.stream()
+                    .filter(p -> p.getId() != null)
+                    .collect(Collectors.toMap(InsurancePolicy::getId, p -> p, (a, b) -> a));
+            for (PolicyCollateralLink pl : policyCollateralLinkRepository.findAll()) {
+                if (pl.getStatus() != null && ("Cancelled".equalsIgnoreCase(pl.getStatus()) || "Inactive".equalsIgnoreCase(pl.getStatus()))) {
+                    continue;
+                }
+                String rawColId = pl.getCollateralId();
+                if (rawColId == null || pl.getPolicyId() == null) continue;
+                String canonColId = colIdentifierToId.get(rawColId);
+                if (canonColId == null) {
+                    canonColId = colIdentifierToIdLower.get(rawColId.trim().toLowerCase(Locale.ROOT));
+                }
+                InsurancePolicy p = policyById.get(pl.getPolicyId());
+                if (canonColId != null && p != null) {
+                    Set<String> colsForPol = policyMappedCollaterals.computeIfAbsent(p.getId(), k -> new HashSet<>());
+                    if (colsForPol.add(canonColId)) {
+                        ds.policiesByCollateralId.computeIfAbsent(canonColId, k -> new ArrayList<>()).add(p);
+                    }
+                    if (seenPolicyIds.add(p.getId())) {
+                        scopedPolicies.add(p);
+                    }
+                }
+            }
+        }
+        ds.policies = scopedPolicies;
 
         for (OwnershipDocument doc : allDocs) {
             String canonColId = colIdentifierToId.get(doc.getCollateralId());
@@ -1645,6 +1711,14 @@ public class DashboardService {
             double activeProt = 0.0;
 
             for (InsurancePolicy p : ds.policies) {
+                if ("C".equalsIgnoreCase(p.getRecordStat()) || "U".equalsIgnoreCase(p.getAuthStat())) continue;
+                String pStat = p.getStatus() != null ? p.getStatus().trim() : "";
+                if ("Cancelled".equalsIgnoreCase(pStat) || "Closed".equalsIgnoreCase(pStat)
+                        || "Draft".equalsIgnoreCase(pStat) || "Rejected".equalsIgnoreCase(pStat)
+                        || "Renewed".equalsIgnoreCase(pStat) || "Replaced".equalsIgnoreCase(pStat)
+                        || pStat.toLowerCase(Locale.ROOT).contains("pending")) {
+                    continue;
+                }
                 LocalDate eff = parseDate(p.getEffectiveDate());
                 LocalDate exp = parseDate(p.getExpiryDate());
                 double amt = p.getInsuredAmount();
@@ -1903,7 +1977,9 @@ public class DashboardService {
         Map<String, Integer> insurerPols = new HashMap<>();
         Map<String, Integer> insurerExpiring = new HashMap<>();
         for (InsurancePolicy p : chartPolCat.activeValidPolicies) {
-            if ("Active".equalsIgnoreCase(p.getStatus()) || "Approved".equalsIgnoreCase(p.getStatus())) {
+            String pStat = p.getStatus() != null ? p.getStatus().trim() : "";
+            if ("Active".equalsIgnoreCase(pStat) || "Approved".equalsIgnoreCase(pStat)
+                    || "Expiring".equalsIgnoreCase(pStat) || "Expiring Soon".equalsIgnoreCase(pStat)) {
                 String ins = p.getInsurerName() != null && !p.getInsurerName().isBlank() ? p.getInsurerName().trim() : "Other Insurer";
                 insurerAct.put(ins, insurerAct.getOrDefault(ins, 0.0) + p.getInsuredAmount());
                 insurerPols.put(ins, insurerPols.getOrDefault(ins, 0) + 1);
@@ -1945,7 +2021,10 @@ public class DashboardService {
         int policyCountForAge = 0;
 
         for (InsurancePolicy p : ds.policies) {
-            if (!"Active".equalsIgnoreCase(p.getStatus()) && !"Approved".equalsIgnoreCase(p.getStatus())) continue;
+            if ("C".equalsIgnoreCase(p.getRecordStat()) || "U".equalsIgnoreCase(p.getAuthStat())) continue;
+            String pStat = p.getStatus() != null ? p.getStatus().trim() : "";
+            if (!"Active".equalsIgnoreCase(pStat) && !"Approved".equalsIgnoreCase(pStat)
+                    && !"Expiring".equalsIgnoreCase(pStat) && !"Expiring Soon".equalsIgnoreCase(pStat)) continue;
             LocalDate eff = parseDate(p.getEffectiveDate());
             if (eff == null) continue;
             long ageDays = Math.max(0, ChronoUnit.DAYS.between(eff, ds.currentDate));
@@ -2376,37 +2455,49 @@ public class DashboardService {
     }
 
 
-    public PaginatedPortfolioResponseDto getPaginatedPortfolio(
+    public List<DashboardPortfolioRowDto> getFilteredSortedPortfolio(
             String userId, String segment, String district, String branch,
             String category, String status, String expiry, String search,
-            int page, int size, String sortField, String sortDir) {
+            String sortField, String sortDir) {
 
         List<DashboardPortfolioRowDto> allRows = getPortfolio(userId, segment, district, branch, category, status, expiry);
 
         if (search != null && !search.isBlank()) {
-            String s = search.toLowerCase();
+            String s = search.trim().toLowerCase(Locale.ROOT);
             allRows = allRows.stream().filter(r ->
-                    (r.getCustomerName() != null && r.getCustomerName().toLowerCase().contains(s)) ||
-                    (r.getCif() != null && r.getCif().toLowerCase().contains(s)) ||
-                    (r.getCollateralCode() != null && r.getCollateralCode().toLowerCase().contains(s)) ||
-                    (r.getPolicyNumber() != null && r.getPolicyNumber().toLowerCase().contains(s)) ||
-                    (r.getFacilityRef() != null && r.getFacilityRef().toLowerCase().contains(s))
+                    (r.getCustomerName() != null && r.getCustomerName().toLowerCase(Locale.ROOT).contains(s)) ||
+                    (r.getCif() != null && r.getCif().toLowerCase(Locale.ROOT).contains(s)) ||
+                    (r.getCollateralCode() != null && r.getCollateralCode().toLowerCase(Locale.ROOT).contains(s)) ||
+                    (r.getPolicyNumber() != null && r.getPolicyNumber().toLowerCase(Locale.ROOT).contains(s)) ||
+                    (r.getFacilityRef() != null && r.getFacilityRef().toLowerCase(Locale.ROOT).contains(s)) ||
+                    (r.getBranch() != null && r.getBranch().toLowerCase(Locale.ROOT).contains(s))
             ).toList();
         }
 
         if (sortField != null && !sortField.isBlank()) {
             boolean asc = !"desc".equalsIgnoreCase(sortDir);
-            Comparator<DashboardPortfolioRowDto> comp = switch (sortField.toLowerCase()) {
+            Comparator<DashboardPortfolioRowDto> comp = switch (sortField.toLowerCase(Locale.ROOT)) {
                 case "customername" -> Comparator.comparing(r -> r.getCustomerName() != null ? r.getCustomerName() : "", String.CASE_INSENSITIVE_ORDER);
+                case "collateralcode" -> Comparator.comparing(r -> r.getCollateralCode() != null ? r.getCollateralCode() : "", String.CASE_INSENSITIVE_ORDER);
                 case "exposure" -> Comparator.comparing(r -> r.getOutstandingExposure() != null ? r.getOutstandingExposure() : BigDecimal.ZERO);
                 case "marketvalue" -> Comparator.comparing(r -> r.getMarketValue() != null ? r.getMarketValue() : BigDecimal.ZERO);
-                case "gap" -> Comparator.comparing(r -> r.getInsuranceGap() != null ? r.getInsuranceGap() : BigDecimal.ZERO);
+                case "gap", "insurancegap" -> Comparator.comparing(r -> r.getInsuranceGap() != null ? r.getInsuranceGap() : BigDecimal.ZERO);
                 case "coveragepct" -> Comparator.comparingDouble(DashboardPortfolioRowDto::getCoveragePct);
                 default -> Comparator.comparing(r -> r.getCustomerName() != null ? r.getCustomerName() : "", String.CASE_INSENSITIVE_ORDER);
             };
             if (!asc) comp = comp.reversed();
             allRows = allRows.stream().sorted(comp).toList();
         }
+        return allRows;
+    }
+
+    public PaginatedPortfolioResponseDto getPaginatedPortfolio(
+            String userId, String segment, String district, String branch,
+            String category, String status, String expiry, String search,
+            int page, int size, String sortField, String sortDir) {
+
+        List<DashboardPortfolioRowDto> allRows = getFilteredSortedPortfolio(
+                userId, segment, district, branch, category, status, expiry, search, sortField, sortDir);
 
         int totalElements = allRows.size();
         int pageSize = Math.max(1, size);
@@ -2540,7 +2631,11 @@ public class DashboardService {
     }
 
     public String exportPortfolioCsv(String userId, String segment, String district, String branch, String category, String status, String expiry) {
-        List<DashboardPortfolioRowDto> rows = getPortfolio(userId, segment, district, branch, category, status, expiry);
+        return exportPortfolioCsv(userId, segment, district, branch, category, status, expiry, null, null, null);
+    }
+
+    public String exportPortfolioCsv(String userId, String segment, String district, String branch, String category, String status, String expiry, String search, String sortField, String sortDir) {
+        List<DashboardPortfolioRowDto> rows = getFilteredSortedPortfolio(userId, segment, district, branch, category, status, expiry, search, sortField, sortDir);
         StringBuilder sb = new StringBuilder();
         sb.append("Customer Name,CIF,Segment,District,Branch,RM,RO,Facility Ref,Facility Outstanding Exposure,Allocated Secured Exposure,Allocated Security,Collateral Code,Collateral Category,Collateral Market Value,Haircut %,Net Security Value,Insurance Requirement,Active Valid Insurance,Insurance Gap,Coverage %,Policy Number,Insurer,Policy Status,Expiry Date,Document Status,Workflow Status\n");
 
@@ -4917,7 +5012,7 @@ public class DashboardService {
         } catch (Exception ex) {
             return false;
         }
-        if (scope.allowedBranches != null && !scope.allowedBranches.isEmpty() && !scope.lockedDistrict) {
+        if (scope.allowedBranches != null && !scope.allowedBranches.isEmpty()) {
             if (branch == null || branch.isBlank()) return false;
             String bTrim = branch.trim();
             return scope.allowedBranches.stream().anyMatch(b -> b != null && b.trim().equalsIgnoreCase(bTrim));

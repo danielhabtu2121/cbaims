@@ -23,6 +23,7 @@ public class EntryTimeExceptionRequest {
     private String collateralId;
     private String customerId;
     private String severity;
+    private List<Map<String, Object>> exceptions;
 
     public EntryTimeExceptionRequest() {}
 
@@ -57,4 +58,6 @@ public class EntryTimeExceptionRequest {
     public void setCustomerId(String customerId) { this.customerId = customerId; }
     public String getSeverity() { return severity; }
     public void setSeverity(String severity) { this.severity = severity; }
+    public List<Map<String, Object>> getExceptions() { return exceptions; }
+    public void setExceptions(List<Map<String, Object>> exceptions) { this.exceptions = exceptions; }
 }
