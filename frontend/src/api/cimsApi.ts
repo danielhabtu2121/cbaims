@@ -1167,7 +1167,7 @@ export const cimsApi = {
     return requestJson<any>(`${API_BASE}/policies/${encodeURIComponent(policyId)}/lifecycle`);
   },
 
-  async renewPolicy(policyId: string, newAmount: number, newPremium: number, newExpiryDate: string, userId = 'CRO_USER', documents?: any[], policyNumber?: string): Promise<any> {
+  async renewPolicy(policyId: string, newAmount: number, newPremium: number, newExpiryDate: string, userId = 'CRO_USER', documents?: any[], policyNumber?: string, newEffectiveDate?: string): Promise<any> {
     const bodyPayload: Record<string, any> = {
       newAmount,
       newPremium,
@@ -1180,6 +1180,9 @@ export const cimsApi = {
     if (policyNumber && policyNumber.trim()) {
       bodyPayload.policyNumber = policyNumber.trim();
     }
+    if (newEffectiveDate && newEffectiveDate.trim()) {
+      bodyPayload.effectiveDate = newEffectiveDate.trim();
+    }
     return requestActionJson<any>(
       `${API_BASE}/policies/${encodeURIComponent(policyId)}/renew?newAmount=${newAmount}&newPremium=${newPremium}&newExpiryDate=${encodeURIComponent(newExpiryDate)}&userId=${encodeURIComponent(userId)}`,
       {
@@ -1191,10 +1194,10 @@ export const cimsApi = {
   },
 
   async resolveOverduePolicyCase(policyId: string, resolutionType: string, resolutionNotes: string, documents?: any[]): Promise<any> {
-    const res = await requestJson<any>(`${API_BASE}/policies/${encodeURIComponent(policyId)}/resolve-case`, {
+    const res = await requestActionJson<any>(`${API_BASE}/policies/${encodeURIComponent(policyId)}/resolve-case`, {
       method: 'POST',
       body: JSON.stringify({ resolutionType, resolutionNotes, documents }),
-    });
+    }, 'Unable to resolve overdue policy case.');
     invalidateStateCache();
     return res;
   },
@@ -1710,53 +1713,52 @@ export const cimsApi = {
   },
 
   async endorsePolicy(policyId: string, endorsementNo: string, description: string, effectiveDate?: string, documentId?: string, userId = 'CRO_USER', documents?: any[]): Promise<any> {
-    const params = new URLSearchParams({
-      endorsementNo,
-      description,
-      userId,
-    });
-    if (effectiveDate) params.set('effectiveDate', effectiveDate);
-    if (documentId) params.set('documentId', documentId);
-    const res = await requestJson<any>(`${API_BASE}/policies/${encodeURIComponent(policyId)}/endorse?${params.toString()}`, {
+    const res = await requestActionJson<any>(`${API_BASE}/policies/${encodeURIComponent(policyId)}/endorse?userId=${encodeURIComponent(userId)}`, {
       method: 'POST',
-      body: JSON.stringify({ documents }),
-    });
+      body: JSON.stringify({
+        endorsementNo,
+        description,
+        effectiveDate,
+        documentId,
+        documents,
+      }),
+    }, 'Unable to issue policy endorsement.');
     invalidateStateCache();
     return res;
   },
 
   async replacePolicy(policyId: string, replacement: any, reason = 'Policy replacement', userId = 'CRO_USER', documents?: any[]): Promise<any> {
-    const res = await requestJson<any>(`${API_BASE}/policies/${encodeURIComponent(policyId)}/replace?reason=${encodeURIComponent(reason)}&userId=${encodeURIComponent(userId)}`, {
+    const res = await requestActionJson<any>(`${API_BASE}/policies/${encodeURIComponent(policyId)}/replace?reason=${encodeURIComponent(reason)}&userId=${encodeURIComponent(userId)}`, {
       method: 'POST',
-      body: JSON.stringify({ replacement, policy: replacement, documents }),
-    });
+      body: JSON.stringify({ replacement, policy: replacement, reason, documents }),
+    }, 'Unable to submit replacement policy.');
     invalidateStateCache();
     return res;
   },
 
   async cancelPolicy(policyId: string, reason = 'Borrower requested cancellation', userId = 'CRO_USER', documents?: any[]): Promise<any> {
-    const res = await requestJson<any>(`${API_BASE}/policies/${encodeURIComponent(policyId)}/cancel?reason=${encodeURIComponent(reason)}&userId=${encodeURIComponent(userId)}`, {
+    const res = await requestActionJson<any>(`${API_BASE}/policies/${encodeURIComponent(policyId)}/cancel?reason=${encodeURIComponent(reason)}&userId=${encodeURIComponent(userId)}`, {
       method: 'POST',
-      body: JSON.stringify({ documents }),
-    });
+      body: JSON.stringify({ reason, documents }),
+    }, 'Unable to submit policy cancellation.');
     invalidateStateCache();
     return res;
   },
 
   async closePolicy(policyId: string, reason = 'Matured without claim', userId = 'CRO_USER', documents?: any[]): Promise<any> {
-    const res = await requestJson<any>(`${API_BASE}/policies/${encodeURIComponent(policyId)}/close?reason=${encodeURIComponent(reason)}&userId=${encodeURIComponent(userId)}`, {
+    const res = await requestActionJson<any>(`${API_BASE}/policies/${encodeURIComponent(policyId)}/close?reason=${encodeURIComponent(reason)}&userId=${encodeURIComponent(userId)}`, {
       method: 'POST',
-      body: JSON.stringify({ documents }),
-    });
+      body: JSON.stringify({ reason, documents }),
+    }, 'Unable to submit policy closure.');
     invalidateStateCache();
     return res;
   },
 
   async reopenPolicy(policyId: string, reason = 'Reopened for active facility coverage', userId = 'CRO_USER', documents?: any[]): Promise<any> {
-    const res = await requestJson<any>(`${API_BASE}/policies/${encodeURIComponent(policyId)}/reopen?reason=${encodeURIComponent(reason)}&userId=${encodeURIComponent(userId)}`, {
+    const res = await requestActionJson<any>(`${API_BASE}/policies/${encodeURIComponent(policyId)}/reopen?reason=${encodeURIComponent(reason)}&userId=${encodeURIComponent(userId)}`, {
       method: 'POST',
-      body: JSON.stringify({ documents }),
-    });
+      body: JSON.stringify({ reason, documents }),
+    }, 'Unable to reopen policy.');
     invalidateStateCache();
     return res;
   },
@@ -1765,10 +1767,10 @@ export const cimsApi = {
     policyId: string,
     collateralAllocations: { collateralId: string; allocatedInsuredAmount: number }[]
   ): Promise<any> {
-    const res = await requestJson<any>(`${API_BASE}/policies/${encodeURIComponent(policyId)}/allocations`, {
+    const res = await requestActionJson<any>(`${API_BASE}/policies/${encodeURIComponent(policyId)}/allocations`, {
       method: 'POST',
       body: JSON.stringify({ collateralAllocations }),
-    });
+    }, 'Unable to update policy collateral allocations.');
     invalidateStateCache();
     return res;
   },

@@ -665,6 +665,7 @@ public class WorkflowExecutionService {
                             recordStructuredPolicyHistory(old.getId(), "RENEWED", oldPrev, "Renewed", old.getVersion(), checkerId, "Renewed into " + pol.getPolicyNumber(), task.getId(), null);
                         }
                     }
+                    recalculatePolicyCollateralExposures(pol);
                 } else if ("POLICY_REPLACEMENT".equalsIgnoreCase(task.getActionType())) {
                     validationService.validatePolicyForActivation(pol);
                     pol.setAuthStat("A"); pol.setRecordStat("O"); pol.setCheckerId(checkerId); pol.setCheckerDtStamp(now); pol.setStatus("Active");
@@ -689,6 +690,7 @@ public class WorkflowExecutionService {
                             recordStructuredPolicyHistory(old.getId(), "REPLACED", oldPrev, "Replaced", old.getVersion(), checkerId, "Replaced by " + pol.getPolicyNumber(), task.getId(), null);
                         }
                     }
+                    recalculatePolicyCollateralExposures(pol);
                 } else if ("POLICY_CANCELLATION".equalsIgnoreCase(task.getActionType())) {
                     pol.setAuthStat("A"); pol.setRecordStat("O"); pol.setCheckerId(checkerId); pol.setCheckerDtStamp(now); pol.setStatus("Cancelled");
                     pol.setCancelledAt(now); pol.setCancelledBy(checkerId);
@@ -707,6 +709,7 @@ public class WorkflowExecutionService {
                     }
                     if (cimsService != null) cimsService.stopPolicyReminderState(pol.getId(), "CANCELLED");
                     recordStructuredPolicyHistory(pol.getId(), "CANCELLATION_APPROVED", "Cancellation Pending", "Cancelled", pol.getVersion(), checkerId, pol.getCancellationReason(), task.getId(), null);
+                    recalculatePolicyCollateralExposures(pol);
                     finalEntityStatus = "Cancelled";
                 } else if ("POLICY_CLOSURE".equalsIgnoreCase(task.getActionType())) {
                     pol.setAuthStat("A"); pol.setRecordStat("O"); pol.setCheckerId(checkerId); pol.setCheckerDtStamp(now); pol.setStatus("Closed");
@@ -715,6 +718,7 @@ public class WorkflowExecutionService {
                     insurancePolicyRepository.save(pol);
                     if (cimsService != null) cimsService.stopPolicyReminderState(pol.getId(), "CLOSED");
                     recordStructuredPolicyHistory(pol.getId(), "CLOSURE_APPROVED", "Closure Pending", "Closed", pol.getVersion(), checkerId, pol.getClosureReason(), task.getId(), null);
+                    recalculatePolicyCollateralExposures(pol);
                     finalEntityStatus = "Closed";
                 } else if ("POLICY_CASE_RESOLUTION".equalsIgnoreCase(task.getActionType())) {
                     String prevStatus = pol.getStatus();
@@ -736,17 +740,30 @@ public class WorkflowExecutionService {
                     appendPolicyHistory(pol, String.format(Locale.ROOT, "{\"event\":\"REOPEN_APPROVED\",\"reason\":\"%s\",\"checkerId\":\"%s\",\"comments\":\"%s\",\"timestamp\":\"%s\"}", safe(pol.getReopeningReason()), safe(checkerId), safe(comments), now));
                     insurancePolicyRepository.save(pol);
                     recordStructuredPolicyHistory(pol.getId(), "REOPEN_APPROVED", "Reopen Pending", "Active", pol.getVersion(), checkerId, pol.getReopeningReason(), task.getId(), null);
+                    recalculatePolicyCollateralExposures(pol);
                 } else if ("POLICY_ENDORSEMENT".equalsIgnoreCase(task.getActionType())) {
-                    pol.setAuthStat("A"); pol.setRecordStat("O"); pol.setCheckerId(checkerId); pol.setCheckerDtStamp(now); pol.setStatus("Active");
+                    String prevStatus = extractPreviousPolicyStatus(pol, task, pol.getStatus());
+                    String resolvedStatus = (prevStatus != null && !"Pending Approval".equalsIgnoreCase(prevStatus)) ? prevStatus : "Active";
+                    pol.setAuthStat("A"); pol.setRecordStat("O"); pol.setCheckerId(checkerId); pol.setCheckerDtStamp(now);
+                    pol.setStatus(resolvedStatus);
+                    if ("ENDORSEMENT_PENDING".equalsIgnoreCase(pol.getRenewalCaseStatus())) {
+                        pol.setRenewalCaseStatus("NONE");
+                    }
+                    int approvedCount = 0;
                     for (PolicyEndorsement end : policyEndorsementRepository.findByPolicyId(pol.getId())) {
                         if ("Pending".equalsIgnoreCase(end.getRecordStat()) || "U".equalsIgnoreCase(end.getRecordStat())) {
                             end.setRecordStat("O"); end.setAuthStat("A"); end.setCheckerId(checkerId); end.setCheckerDtStamp(now);
                             policyEndorsementRepository.save(end);
                         }
+                        if (!"R".equalsIgnoreCase(end.getRecordStat()) && !"Returned".equalsIgnoreCase(end.getRecordStat())) {
+                            approvedCount++;
+                        }
                     }
+                    pol.setEndorsementCount(approvedCount);
                     appendPolicyHistory(pol, String.format(Locale.ROOT, "{\"event\":\"ENDORSEMENT_APPROVED\",\"checkerId\":\"%s\",\"comments\":\"%s\",\"timestamp\":\"%s\"}", safe(checkerId), safe(comments), now));
                     insurancePolicyRepository.save(pol);
-                    recordStructuredPolicyHistory(pol.getId(), "ENDORSEMENT_APPROVED", pol.getStatus(), "Active", pol.getVersion(), checkerId, comments, task.getId(), null);
+                    recordStructuredPolicyHistory(pol.getId(), "ENDORSEMENT_APPROVED", resolvedStatus, resolvedStatus, pol.getVersion(), checkerId, comments, task.getId(), null);
+                    finalEntityStatus = resolvedStatus;
                 } else if ("POLICY_AMENDMENT".equalsIgnoreCase(task.getActionType())) {
                     applyProposedAmendmentFields(pol, task);
                     validationService.validatePolicyForActivation(pol);
@@ -757,12 +774,14 @@ public class WorkflowExecutionService {
                     appendPolicyHistory(pol, String.format(Locale.ROOT, "{\"event\":\"AMENDMENT_APPROVED\",\"version\":%d,\"status\":\"Active\",\"checkerId\":\"%s\",\"comments\":\"%s\",\"timestamp\":\"%s\"}", pol.getVersion(), safe(checkerId), safe(comments), now));
                     insurancePolicyRepository.save(pol);
                     recordStructuredPolicyHistory(pol.getId(), "AMENDMENT_APPROVED", "Pending Approval", "Active", pol.getVersion(), checkerId, pol.getAmendmentReason() != null ? pol.getAmendmentReason() : comments, task.getId(), null);
+                    recalculatePolicyCollateralExposures(pol);
                 } else {
                     validationService.validatePolicyForActivation(pol);
                     pol.setAuthStat("A"); pol.setRecordStat("O"); pol.setCheckerId(checkerId); pol.setCheckerDtStamp(now); pol.setStatus("Active");
                     pol.setDraftPayloadJson(null);
                     appendPolicyHistory(pol, String.format(Locale.ROOT, "{\"event\":\"REGISTRATION_APPROVED\",\"status\":\"Active\",\"checkerId\":\"%s\",\"comments\":\"%s\",\"timestamp\":\"%s\"}", safe(checkerId), safe(comments), now));
                     insurancePolicyRepository.save(pol);
+                    recalculatePolicyCollateralExposures(pol);
                     recordStructuredPolicyHistory(pol.getId(), "REGISTRATION_APPROVED", "Pending Approval", "Active", pol.getVersion(), checkerId, comments, task.getId(), null);
                 }
                 Set<String> affectedCollateralIds = new LinkedHashSet<>();
@@ -1007,9 +1026,39 @@ public class WorkflowExecutionService {
             InsurancePolicy pol = findInsurancePolicy(entityId);
             if (pol != null) {
                 String prevStatus = pol.getStatus();
-                pol.setAuthStat("U"); pol.setRecordStat("U"); pol.setStatus("Draft");
+                String action = task.getActionType();
+                if ("POLICY_CANCELLATION".equalsIgnoreCase(action) || "POLICY_CLOSURE".equalsIgnoreCase(action)
+                        || "POLICY_AMENDMENT".equalsIgnoreCase(action) || "POLICY_REOPEN".equalsIgnoreCase(action)
+                        || "POLICY_ENDORSEMENT".equalsIgnoreCase(action)) {
+                    String fallback = "POLICY_REOPEN".equalsIgnoreCase(action) ? "Closed" : "Active";
+                    String restored = extractPreviousPolicyStatus(pol, task, fallback);
+                    pol.setStatus(restored);
+                    pol.setAuthStat("A");
+                    pol.setRecordStat("O");
+                    if ("POLICY_AMENDMENT".equalsIgnoreCase(action)) {
+                        pol.setDraftPayloadJson(null);
+                    }
+                    pol.setRenewalCaseStatus("NONE");
+                    pol.setRenewalActionType(null);
+                    if ("POLICY_ENDORSEMENT".equalsIgnoreCase(action)) {
+                        for (PolicyEndorsement end : policyEndorsementRepository.findByPolicyId(pol.getId())) {
+                            if ("Pending".equalsIgnoreCase(end.getRecordStat()) || "U".equalsIgnoreCase(end.getRecordStat())) {
+                                end.setRecordStat("Returned");
+                                end.setAuthStat("U");
+                                policyEndorsementRepository.save(end);
+                            }
+                        }
+                    }
+                } else if ("POLICY_CASE_RESOLUTION".equalsIgnoreCase(action)) {
+                    pol.setRenewalCaseStatus("NONE");
+                    pol.setRenewalActionType(null);
+                    pol.setAuthStat("A");
+                    pol.setRecordStat("O");
+                } else {
+                    pol.setAuthStat("U"); pol.setRecordStat("U"); pol.setStatus("Draft");
+                }
                 insurancePolicyRepository.save(pol);
-                recordStructuredPolicyHistory(pol.getId(), "POLICY_RETURNED", prevStatus, "Draft", pol.getVersion(), checkerId, comments, task.getId(), null);
+                recordStructuredPolicyHistory(pol.getId(), "POLICY_RETURNED", prevStatus, pol.getStatus(), pol.getVersion(), checkerId, comments, task.getId(), null);
             }
         } else if ("Exception".equalsIgnoreCase(entityType) || "Exception Request".equalsIgnoreCase(entityType) || "CimsException".equalsIgnoreCase(entityType)) {
             CimsException exc = cimsExceptionRepository.findById(entityId).orElse(null);
@@ -1131,14 +1180,46 @@ public class WorkflowExecutionService {
                 if ("POLICY_CANCELLATION".equalsIgnoreCase(task.getActionType()) || "POLICY_CLOSURE".equalsIgnoreCase(task.getActionType())) {
                     String restoredStatus = extractPreviousPolicyStatus(pol, task, "Active");
                     pol.setStatus(restoredStatus); pol.setAuthStat("A"); pol.setRecordStat("O"); pol.setRenewalCaseStatus("NONE");
+                } else if ("POLICY_REOPEN".equalsIgnoreCase(task.getActionType())) {
+                    String restoredStatus = extractPreviousPolicyStatus(pol, task, "Closed");
+                    pol.setStatus(restoredStatus); pol.setAuthStat("A"); pol.setRecordStat("O"); pol.setRenewalCaseStatus("NONE");
                 } else if ("POLICY_AMENDMENT".equalsIgnoreCase(task.getActionType())) {
                     String restoredStatus = extractPreviousPolicyStatus(pol, task, "Active");
                     pol.setStatus(restoredStatus); pol.setAuthStat("A"); pol.setRecordStat("O");
                     pol.setDraftPayloadJson(null); pol.setRenewalCaseStatus("NONE"); pol.setRenewalActionType(null);
+                } else if ("POLICY_ENDORSEMENT".equalsIgnoreCase(task.getActionType())) {
+                    String restoredStatus = extractPreviousPolicyStatus(pol, task, prevStatus != null && !"Pending Approval".equalsIgnoreCase(prevStatus) ? prevStatus : "Active");
+                    pol.setStatus(restoredStatus); pol.setAuthStat("A"); pol.setRecordStat("O");
+                    if ("ENDORSEMENT_PENDING".equalsIgnoreCase(pol.getRenewalCaseStatus())) {
+                        pol.setRenewalCaseStatus("NONE");
+                    }
+                    int approvedCount = 0;
+                    for (PolicyEndorsement end : policyEndorsementRepository.findByPolicyId(pol.getId())) {
+                        if ("Pending".equalsIgnoreCase(end.getRecordStat()) || "U".equalsIgnoreCase(end.getRecordStat())) {
+                            end.setRecordStat("R"); end.setAuthStat("R"); end.setCheckerId(checkerId); end.setCheckerDtStamp(now);
+                            policyEndorsementRepository.save(end);
+                        }
+                        if (!"R".equalsIgnoreCase(end.getRecordStat()) && !"Returned".equalsIgnoreCase(end.getRecordStat()) && !"U".equalsIgnoreCase(end.getRecordStat())) {
+                            approvedCount++;
+                        }
+                    }
+                    pol.setEndorsementCount(approvedCount);
                 } else if ("POLICY_CASE_RESOLUTION".equalsIgnoreCase(task.getActionType())) {
                     pol.setRenewalCaseStatus("OVERDUE_REJECTED"); pol.setAuthStat("A"); pol.setRecordStat("O");
                 } else {
                     pol.setAuthStat("R"); pol.setRecordStat("R"); pol.setStatus("Rejected");
+                    if ("POLICY_RENEWAL".equalsIgnoreCase(task.getActionType()) || "POLICY_REPLACEMENT".equalsIgnoreCase(task.getActionType())) {
+                        String prevId = pol.getRenewedFromPolicyId() != null ? pol.getRenewedFromPolicyId()
+                                : (pol.getReplacesPolicyId() != null ? pol.getReplacesPolicyId() : pol.getPreviousPolicyId());
+                        if (prevId != null && !prevId.isBlank()) {
+                            InsurancePolicy old = findInsurancePolicy(prevId);
+                            if (old != null && ("PENDING_RENEWAL".equalsIgnoreCase(old.getRenewalCaseStatus()) || "PENDING_REPLACEMENT".equalsIgnoreCase(old.getRenewalCaseStatus()))) {
+                                old.setRenewalCaseStatus("NONE");
+                                old.setRenewalActionType(null);
+                                insurancePolicyRepository.save(old);
+                            }
+                        }
+                    }
                 }
                 appendPolicyHistory(pol, String.format(Locale.ROOT, "{\"event\":\"REJECTED\",\"previousStatus\":\"%s\",\"newStatus\":\"%s\",\"checkerId\":\"%s\",\"comments\":\"%s\",\"timestamp\":\"%s\"}", safe(prevStatus), safe(pol.getStatus()), safe(checkerId), safe(comments), now));
                 insurancePolicyRepository.save(pol);
@@ -1831,12 +1912,12 @@ public class WorkflowExecutionService {
             InsurancePolicy pol = findInsurancePolicy(entityId);
             if (pol != null) {
                 pol.setMakerId(makerId); pol.setMakerDtStamp(now);
-                pol.setAuthStat("U"); pol.setRecordStat("U");
-                if ("POLICY_CANCELLATION".equalsIgnoreCase(actionType)) pol.setStatus("Cancellation Pending");
-                else if ("POLICY_CLOSURE".equalsIgnoreCase(actionType)) pol.setStatus("Closure Pending");
-                else if ("POLICY_REOPEN".equalsIgnoreCase(actionType)) pol.setStatus("Reopen Pending");
-                else if ("POLICY_CASE_RESOLUTION".equalsIgnoreCase(actionType)) pol.setRenewalCaseStatus("RESOLUTION_PENDING");
-                else pol.setStatus("Pending Approval");
+                if ("POLICY_CANCELLATION".equalsIgnoreCase(actionType)) { pol.setAuthStat("U"); pol.setRecordStat("U"); pol.setStatus("Cancellation Pending"); }
+                else if ("POLICY_CLOSURE".equalsIgnoreCase(actionType)) { pol.setAuthStat("U"); pol.setRecordStat("U"); pol.setStatus("Closure Pending"); }
+                else if ("POLICY_REOPEN".equalsIgnoreCase(actionType)) { pol.setAuthStat("U"); pol.setRecordStat("U"); pol.setStatus("Reopen Pending"); }
+                else if ("POLICY_CASE_RESOLUTION".equalsIgnoreCase(actionType)) { pol.setRenewalCaseStatus("RESOLUTION_PENDING"); }
+                else if ("POLICY_ENDORSEMENT".equalsIgnoreCase(actionType)) { pol.setRenewalCaseStatus("ENDORSEMENT_PENDING"); }
+                else { pol.setAuthStat("U"); pol.setRecordStat("U"); pol.setStatus("Pending Approval"); }
                 insurancePolicyRepository.save(pol);
             }
         } else if ("Customer".equalsIgnoreCase(entityType)) {
@@ -1909,6 +1990,26 @@ public class WorkflowExecutionService {
         }
     }
 
+    private void recalculatePolicyCollateralExposures(InsurancePolicy pol) {
+        if (pol == null || exposureCalculationService == null) return;
+        Set<String> collateralIds = new LinkedHashSet<>();
+        if (pol.getCollateralId() != null && !pol.getCollateralId().isBlank()) {
+            collateralIds.add(pol.getCollateralId());
+        }
+        if (policyCollateralLinkRepository != null && pol.getId() != null) {
+            for (PolicyCollateralLink link : policyCollateralLinkRepository.findByPolicyId(pol.getId())) {
+                if (link.getCollateralId() != null && !link.getCollateralId().isBlank()) {
+                    collateralIds.add(link.getCollateralId());
+                }
+            }
+        }
+        for (String colId : collateralIds) {
+            try {
+                exposureCalculationService.calculateExposureAndAdequacy(colId);
+            } catch (Exception ignored) {}
+        }
+    }
+
     private void applyProposedAmendmentFields(InsurancePolicy pol, WorkflowTask task) {
         String rawJson = (task != null && task.getPayloadDiffJson() != null && !task.getPayloadDiffJson().isBlank())
                 ? task.getPayloadDiffJson()
@@ -1918,6 +2019,7 @@ public class WorkflowExecutionService {
             com.fasterxml.jackson.databind.JsonNode root = new com.fasterxml.jackson.databind.ObjectMapper().readTree(rawJson);
             com.fasterxml.jackson.databind.JsonNode proposed = root.path("proposedAmendment");
             if (proposed.isMissingNode() || !proposed.isObject()) return;
+            if (proposed.hasNonNull("insurerId")) pol.setInsurerId(proposed.get("insurerId").asText());
             if (proposed.hasNonNull("insurerName")) pol.setInsurerName(proposed.get("insurerName").asText());
             if (proposed.hasNonNull("coverageType")) pol.setCoverageType(proposed.get("coverageType").asText());
             if (proposed.hasNonNull("insuredAmount") && proposed.get("insuredAmount").asDouble() > 0) {

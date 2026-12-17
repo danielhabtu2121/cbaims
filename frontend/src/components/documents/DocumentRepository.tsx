@@ -66,15 +66,31 @@ export const CONTROLLED_DOCUMENT_TYPES: string[] = [
   'Other Supporting Document',
 ];
 
+export const parseFlexibleDate = (raw?: string | null): Date | null => {
+  if (!raw || !raw.trim()) return null;
+  const trimmed = raw.trim();
+  const datePart = (trimmed.includes('T') ? trimmed.split('T')[0] : trimmed.split(' ')[0]).trim();
+  // Match yyyy-MM-dd or yyyy/MM/dd (with optional 1-digit month/day)
+  let m = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/.exec(datePart);
+  if (m) {
+    const dt = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+    return Number.isNaN(dt.getTime()) ? null : dt;
+  }
+  // Match dd/MM/yyyy or dd-MM-yyyy
+  m = /^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/.exec(datePart);
+  if (m) {
+    const dt = new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1]));
+    return Number.isNaN(dt.getTime()) ? null : dt;
+  }
+  return null;
+};
+
 export const isDocumentExpired = (expiryDate?: string | null): boolean => {
-  if (!expiryDate || !expiryDate.trim()) return false;
-  const expStr = expiryDate.trim().substring(0, 10);
+  const parsed = parseFlexibleDate(expiryDate);
+  if (!parsed) return false;
   const now = new Date();
-  const year = now.getFullYear();
-  const month = String(now.getMonth() + 1).padStart(2, '0');
-  const day = String(now.getDate()).padStart(2, '0');
-  const todayStr = `${year}-${month}-${day}`;
-  return expStr < todayStr;
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  return parsed.getTime() < today.getTime();
 };
 
 interface DocumentRepositoryProps {
@@ -319,47 +335,69 @@ export const DocumentRepository: React.FC<DocumentRepositoryProps> = ({
 
   // Filtered documents
   const baseDocuments = advSearchResults !== null ? advSearchResults : documents;
-  const filteredDocuments = baseDocuments.filter((doc) => {
-    if (currentVersionsOnly && doc.isLatest === false) return false;
-    if (entityFilter !== 'All' && doc.entityType !== entityFilter) return false;
-    const expired = doc.status === 'Expired' || isDocumentExpired(doc.expiryDate);
-    if (statusFilter !== 'All History') {
-      if (statusFilter === 'Active' && (doc.status !== 'Active' || expired)) return false;
-      if (statusFilter === 'Expired' && !expired) return false;
-      if (statusFilter === 'Archived' && doc.status !== 'Archived') return false;
-      if (statusFilter === 'All' && expired) return false;
-    }
-    if (searchQuery.trim()) {
-      const terms = searchQuery.toLowerCase().split(/\s+/).filter(Boolean);
-      const combinedDocText = [
-        doc.name,
-        doc.fileName,
-        doc.type,
-        doc.entityType,
-        doc.entityId,
-        doc.id,
-        doc.dmsRef,
-        doc.remarks,
-        doc.uploadedBy,
-        doc.status,
-      ]
-        .filter(Boolean)
-        .join(' ')
-        .toLowerCase();
+  const filteredDocuments = baseDocuments
+    .map((doc) => {
+      const rawStatus = (doc.status || 'Active').trim();
+      const expired = rawStatus.toLowerCase() === 'expired' || isDocumentExpired(doc.expiryDate);
+      return expired && rawStatus.toLowerCase() !== 'archived'
+        ? { ...doc, status: 'Expired' as OwnershipDocument['status'] }
+        : doc;
+    })
+    .filter((doc) => {
+      if (currentVersionsOnly && doc.isLatest === false) return false;
+      if (entityFilter !== 'All' && doc.entityType !== entityFilter) return false;
+      const statusNorm = (doc.status || 'Active').trim().toLowerCase();
+      const expired = statusNorm === 'expired' || isDocumentExpired(doc.expiryDate);
+      if (statusFilter !== 'All History') {
+        if (statusFilter === 'Active' && (statusNorm !== 'active' || expired)) return false;
+        if (statusFilter === 'Expired' && !expired) return false;
+        if (statusFilter === 'Archived' && statusNorm !== 'archived') return false;
+        if (statusFilter === 'All' && expired) return false;
+      }
+      if (searchQuery.trim()) {
+        const terms = searchQuery.toLowerCase().split(/\s+/).filter(Boolean);
+        const effectiveStatus = expired ? 'Expired' : (doc.status || 'Active');
+        const combinedDocText = [
+          doc.name,
+          doc.fileName,
+          doc.type,
+          doc.entityType,
+          doc.entityId,
+          doc.id,
+          doc.dmsRef,
+          doc.remarks,
+          doc.uploadedBy,
+          effectiveStatus,
+        ]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase();
 
-      if (!terms.every((t) => combinedDocText.includes(t))) return false;
-    }
-    return true;
-  });
+        if (!terms.every((t) => combinedDocText.includes(t))) return false;
+      }
+      return true;
+    });
 
   // KPI Calculations
   const totalDocsCount = documents.length;
   const collateralDocsCount = documents.filter(d => d.entityType === 'Collateral').length;
   const policyDocsCount = documents.filter(d => d.entityType === 'Insurance Policy' || d.entityType === 'Policy').length;
-  const activeCurrentDocsCount = documents.filter(d => d.isLatest !== false && d.status === 'Active' && !isDocumentExpired(d.expiryDate)).length;
+  const activeCurrentDocsCount = documents.filter(d => {
+    const st = (d.status || 'Active').trim().toLowerCase();
+    return d.isLatest !== false && st === 'active' && !isDocumentExpired(d.expiryDate);
+  }).length;
 
   const handleExecuteAdvancedSearch = async () => {
     setSearchingAdv(true);
+    const trimmedStatus = advDocStatus.trim();
+    const wantExpired = trimmedStatus.toLowerCase() === 'expired';
+    const wantAllHistory = trimmedStatus.toLowerCase() === 'all history';
+    // Keep toolbar status filter aligned with the selected advanced search status
+    if (wantExpired) setStatusFilter('Expired');
+    else if (wantAllHistory) setStatusFilter('All History');
+    else if (trimmedStatus.toLowerCase() === 'archived') setStatusFilter('Archived');
+    else setStatusFilter('Active');
+
     try {
       const results = await cimsApi.searchDocuments({
         customerName: advCustomerName.trim() || undefined,
@@ -374,21 +412,22 @@ export const DocumentRepository: React.FC<DocumentRepositoryProps> = ({
         district: advDistrict.trim() || undefined,
         branch: advBranch.trim() || undefined,
         documentType: advDocType.trim() || undefined,
-        documentStatus: advDocStatus.trim() || undefined,
+        documentStatus: trimmedStatus || 'Active',
+        includeExpired: wantAllHistory || wantExpired ? 'true' : 'false',
         expiryDate: advExpiryDate.trim() || undefined,
         uploadDate: advUploadDate.trim() || undefined,
       });
       setAdvSearchResults(Array.isArray(results) ? results : []);
     } catch (err: any) {
       // Fallback local match on error
-      const wantExpired = advDocStatus === 'Expired';
-      const wantAllHistory = advDocStatus === 'All History';
       const localMatched = documents.filter((doc) => {
-        const expired = doc.status === 'Expired' || isDocumentExpired(doc.expiryDate);
+        const statusNorm = (doc.status || 'Active').trim().toLowerCase();
+        const expired = statusNorm === 'expired' || isDocumentExpired(doc.expiryDate);
         if (wantExpired && !expired) return false;
         if (!wantExpired && !wantAllHistory && expired) return false;
         if (advDocType && !doc.type?.toLowerCase().includes(advDocType.toLowerCase())) return false;
-        if (advDocStatus && advDocStatus !== 'All History' && advDocStatus !== 'Expired' && doc.status !== advDocStatus) return false;
+        if (trimmedStatus && !wantAllHistory && !wantExpired && statusNorm !== trimmedStatus.toLowerCase()) return false;
+        if (!trimmedStatus && statusNorm !== 'active') return false;
         if (advCollateralId && !doc.entityId?.toLowerCase().includes(advCollateralId.toLowerCase())) return false;
         if (advTitleDeedNo && !doc.dmsRef?.toLowerCase().includes(advTitleDeedNo.toLowerCase())) return false;
         if (advRegNo && !doc.dmsRef?.toLowerCase().includes(advRegNo.toLowerCase())) return false;
@@ -416,6 +455,7 @@ export const DocumentRepository: React.FC<DocumentRepositoryProps> = ({
     setAdvDocStatus('');
     setAdvExpiryDate('');
     setAdvUploadDate('');
+    setStatusFilter('Active');
     setAdvSearchResults(null);
   };
 

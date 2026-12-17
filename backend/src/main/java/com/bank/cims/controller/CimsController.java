@@ -1082,7 +1082,12 @@ public class CimsController {
             for (Map.Entry<?, ?> entry : rawMap.entrySet()) {
                 String k = entry.getKey() != null ? entry.getKey().toString() : null;
                 if (k == null || "documents".equals(k)) continue;
-                sanitized.put(k, entry.getValue());
+                Object val = entry.getValue();
+                if (("insuredAmount".equals(k) || "premium".equals(k) || "version".equals(k) || "endorsementCount".equals(k))
+                        && val instanceof String s && s.trim().isEmpty()) {
+                    continue;
+                }
+                sanitized.put(k, val);
             }
             return mapper.convertValue(sanitized, InsurancePolicy.class);
         }

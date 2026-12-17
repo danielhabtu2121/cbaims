@@ -299,26 +299,68 @@ public class DocumentController {
         }).toList();
     }
 
+    private java.time.LocalDate tryParseFlexibleDate(String raw) {
+        if (raw == null || raw.isBlank()) return null;
+        String trimmed = raw.trim();
+        if (trimmed.length() >= 10 && Character.isDigit(trimmed.charAt(0)) && trimmed.charAt(4) == '-' && trimmed.charAt(7) == '-') {
+            try {
+                return java.time.LocalDate.parse(trimmed.substring(0, 10));
+            } catch (Exception ignored) {}
+        }
+        String datePart = trimmed.contains("T") ? trimmed.substring(0, trimmed.indexOf('T')).trim() : trimmed;
+        if (datePart.contains(" ")) {
+            datePart = datePart.substring(0, datePart.indexOf(' ')).trim();
+        }
+        for (String pattern : List.of("yyyy-MM-dd", "yyyy/MM/dd", "yyyy-M-d", "yyyy/M/d", "dd/MM/yyyy", "dd-MM-yyyy", "d/M/yyyy", "d-M-yyyy")) {
+            try {
+                return java.time.LocalDate.parse(datePart, java.time.format.DateTimeFormatter.ofPattern(pattern));
+            } catch (Exception ignored) {}
+        }
+        return null;
+    }
+
     private boolean isExpiredDocument(OwnershipDocument doc) {
+        return isExpiredDocument(doc, java.util.Collections.emptySet());
+    }
+
+    private boolean isExpiredDocument(OwnershipDocument doc, Set<String> expiredPolicyKeys) {
         if (doc == null) return false;
         if ("Expired".equalsIgnoreCase(doc.getStatus())) {
             return true;
         }
         String exp = doc.getExpiryDate();
-        if (exp == null || exp.isBlank()) {
-            return false;
+        if (exp != null && !exp.isBlank()) {
+            java.time.LocalDate parsedExpiry = tryParseFlexibleDate(exp);
+            if (parsedExpiry != null) {
+                return parsedExpiry.isBefore(java.time.LocalDate.now());
+            }
         }
-        String normalized = exp.trim();
-        if (normalized.length() >= 10) {
-            normalized = normalized.substring(0, 10);
+        if (expiredPolicyKeys != null && !expiredPolicyKeys.isEmpty()
+                && doc.getEntityId() != null
+                && ("Insurance Policy".equalsIgnoreCase(doc.getEntityType()) || "Policy".equalsIgnoreCase(doc.getEntityType()))) {
+            return expiredPolicyKeys.contains(doc.getEntityId().trim().toLowerCase(Locale.ROOT));
         }
-        try {
-            java.time.LocalDate parsedExpiry = java.time.LocalDate.parse(normalized);
-            return parsedExpiry.isBefore(java.time.LocalDate.now());
-        } catch (Exception e) {
-            String today = java.time.LocalDate.now().toString();
-            return normalized.compareTo(today) < 0;
+        return false;
+    }
+
+    private Set<String> loadExpiredPolicyKeys() {
+        Set<String> keys = new HashSet<>();
+        java.time.LocalDate today = java.time.LocalDate.now();
+        for (InsurancePolicy p : insurancePolicyRepository.findAll()) {
+            if (p == null) continue;
+            boolean polExpired = "Expired".equalsIgnoreCase(p.getStatus());
+            if (!polExpired && p.getExpiryDate() != null && !p.getExpiryDate().isBlank()) {
+                java.time.LocalDate exp = tryParseFlexibleDate(p.getExpiryDate());
+                if (exp != null && exp.isBefore(today)) {
+                    polExpired = true;
+                }
+            }
+            if (polExpired) {
+                if (p.getId() != null && !p.getId().isBlank()) keys.add(p.getId().trim().toLowerCase(Locale.ROOT));
+                if (p.getPolicyNumber() != null && !p.getPolicyNumber().isBlank()) keys.add(p.getPolicyNumber().trim().toLowerCase(Locale.ROOT));
+            }
         }
+        return keys;
     }
 
     private boolean isDocumentVisible(OwnershipDocument doc) {
@@ -445,18 +487,24 @@ public class DocumentController {
                     return false;
                 }
             }
+            return true;
+        }).toList();
+        Set<String> expiredPolicyKeys = loadExpiredPolicyKeys();
+        filtered = filtered.stream().filter(doc -> {
+            boolean docExpired = isExpiredDocument(doc, expiredPolicyKeys);
             boolean wantExpired = "Expired".equalsIgnoreCase(documentStatus);
             boolean wantAllHistory = "All History".equalsIgnoreCase(documentStatus) || Boolean.TRUE.equals(includeExpired);
             if (wantExpired) {
-                if (!isExpiredDocument(doc)) {
+                if (!docExpired) {
                     return false;
                 }
             } else if (!wantAllHistory) {
-                if (isExpiredDocument(doc)) {
+                if (docExpired) {
                     return false;
                 }
                 if (documentStatus != null && !documentStatus.isBlank() && !"All".equalsIgnoreCase(documentStatus)) {
-                    if (doc.getStatus() == null || !doc.getStatus().equalsIgnoreCase(documentStatus)) {
+                    String effectiveStatus = (doc.getStatus() != null && !doc.getStatus().isBlank()) ? doc.getStatus() : "Active";
+                    if (!effectiveStatus.equalsIgnoreCase(documentStatus)) {
                         return false;
                     }
                 }
@@ -528,17 +576,21 @@ public class DocumentController {
         }
         docs = docs.stream().filter(buildDocumentVisibilityFilter()).toList();
 
+        Set<String> expiredPolicyKeys = loadExpiredPolicyKeys();
         boolean wantExpired = "Expired".equalsIgnoreCase(status);
         boolean wantAllHistory = "All History".equalsIgnoreCase(status) || Boolean.TRUE.equals(includeExpired);
         if (wantExpired) {
-            docs = docs.stream().filter(this::isExpiredDocument).toList();
+            docs = docs.stream().filter(d -> isExpiredDocument(d, expiredPolicyKeys)).toList();
         } else if (status != null && !status.isBlank() && !"All".equalsIgnoreCase(status) && !"All History".equalsIgnoreCase(status)) {
             docs = docs.stream()
-                    .filter(d -> status.equalsIgnoreCase(d.getStatus()) || status.equalsIgnoreCase(d.getVerificationStatus()))
-                    .filter(d -> wantAllHistory || !"Active".equalsIgnoreCase(status) || !isExpiredDocument(d))
+                    .filter(d -> {
+                        String eff = (d.getStatus() != null && !d.getStatus().isBlank()) ? d.getStatus() : "Active";
+                        return status.equalsIgnoreCase(eff) || status.equalsIgnoreCase(d.getVerificationStatus());
+                    })
+                    .filter(d -> wantAllHistory || !isExpiredDocument(d, expiredPolicyKeys))
                     .toList();
         } else if (!wantAllHistory) {
-            docs = docs.stream().filter(d -> !isExpiredDocument(d)).toList();
+            docs = docs.stream().filter(d -> !isExpiredDocument(d, expiredPolicyKeys)).toList();
         }
 
         if (Boolean.TRUE.equals(latestOnly)) {

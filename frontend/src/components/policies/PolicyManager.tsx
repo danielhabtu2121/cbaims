@@ -105,33 +105,39 @@ const DocumentAttachmentZone: React.FC<DocumentAttachmentZoneProps> = ({
   maxFiles = 3,
 }) => {
   const [isDragging, setIsDragging] = useState(false);
-  const inputId = `file-input-${defaultDocType.replace(/\s+/g, '-').toLowerCase()}-${Math.random().toString(36).slice(2, 7)}`;
+  const reactId = React.useId();
+  const inputId = `file-input-${defaultDocType.replace(/\s+/g, '-').toLowerCase()}-${reactId}`;
 
-  const handleFiles = (fileList: FileList | null) => {
+  const handleFiles = async (fileList: FileList | null) => {
     if (!fileList || fileList.length === 0) return;
-    const newDocs: WizardDocItem[] = [...documents];
-
-    Array.from(fileList).forEach((file) => {
-      if (newDocs.length >= maxFiles) return;
-      const reader = new FileReader();
-      reader.onload = () => {
-        newDocs.push({
-          id: `DOC-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
-          name: file.name.replace(/\.[^/.]+$/, ''),
-          type: defaultDocType,
-          expiryDate: '',
-          remarks: '',
-          fileName: file.name,
-          fileSize: (file.size / (1024 * 1024)).toFixed(2) + ' MB',
-          fileSizeNum: file.size,
-          contentType: file.type || 'application/pdf',
-          fileContent: reader.result as string,
-          isMandatory: required,
-        });
-        onChange([...newDocs]);
-      };
-      reader.readAsDataURL(file);
-    });
+    const availableSlots = Math.max(0, maxFiles - documents.length);
+    if (availableSlots === 0) return;
+    const filesToRead = Array.from(fileList).slice(0, availableSlots);
+    const added = await Promise.all(
+      filesToRead.map(
+        (file) =>
+          new Promise<WizardDocItem>((resolve) => {
+            const reader = new FileReader();
+            reader.onload = () => {
+              resolve({
+                id: `DOC-${Date.now()}-${Math.floor(Math.random() * 10000)}`,
+                name: file.name.replace(/\.[^/.]+$/, ''),
+                type: defaultDocType,
+                expiryDate: '',
+                remarks: '',
+                fileName: file.name,
+                fileSize: (file.size / (1024 * 1024)).toFixed(2) + ' MB',
+                fileSizeNum: file.size,
+                contentType: file.type || 'application/pdf',
+                fileContent: reader.result as string,
+                isMandatory: required,
+              });
+            };
+            reader.readAsDataURL(file);
+          })
+      )
+    );
+    onChange([...documents, ...added]);
   };
 
   const removeDoc = (id: string) => {
@@ -277,7 +283,7 @@ interface PolicyManagerProps {
   onCreatePolicyDraft: (policy: Partial<InsurancePolicy>, documents?: any[], isDraft?: boolean) => Promise<void>;
   onSubmitPolicy: (policyId: string) => Promise<void>;
   onAmendPolicy: (policyId: string, policy: Partial<InsurancePolicy>, reason: string, documents?: any[]) => Promise<void>;
-  onRenewPolicy: (policyId: string, newAmount: number, newPremium: number, newExpiryDate: string, documents?: any[], policyNumber?: string) => Promise<void>;
+  onRenewPolicy: (policyId: string, newAmount: number, newPremium: number, newExpiryDate: string, documents?: any[], policyNumber?: string, newEffectiveDate?: string) => Promise<void>;
   onEndorsePolicy?: (policyId: string, endorsementNo: string, description: string, effectiveDate?: string, documentId?: string, documents?: any[]) => Promise<void>;
   onReplacePolicy?: (policyId: string, replacement: any, reason: string, documents?: any[]) => Promise<void>;
   onCancelPolicy?: (policyId: string, reason: string, documents?: any[]) => Promise<void>;
@@ -325,6 +331,15 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
   const [showDetailModal, setShowDetailModal] = useState(false);
   const [activeDetailTab, setActiveDetailTab] = useState<'financials' | 'endorsements' | 'documents' | 'history'>('financials');
   const handledInitialPolicyIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (selectedPolicy) {
+      const updated = policies.find((p) => p.id === selectedPolicy.id);
+      if (updated && updated !== selectedPolicy) {
+        setSelectedPolicy(updated);
+      }
+    }
+  }, [policies, selectedPolicy?.id]);
 
   useEffect(() => {
     if (initialPolicyId && policies.length > 0 && handledInitialPolicyIdRef.current !== initialPolicyId) {
@@ -490,6 +505,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
   const [renewPolicyNumber, setRenewPolicyNumber] = useState('');
   const [renewAmount, setRenewAmount] = useState(0);
   const [renewPremium, setRenewPremium] = useState(0);
+  const [renewEffectiveDate, setRenewEffectiveDate] = useState(defaultEffectiveDate);
   const [renewExpiryDate, setRenewExpiryDate] = useState(defaultExpiryDate);
   const [renewSubmitting, setRenewSubmitting] = useState(false);
   const [renewDocuments, setRenewDocuments] = useState<WizardDocItem[]>([]);
@@ -808,6 +824,155 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
     }
     return Array.from(list);
   }, [taxonomies, wizardCol, wizardCompliance, wizardPolicy.coverageType]);
+
+  const getCoverageOptionsForPolicy = (pol?: InsurancePolicy | null): string[] => {
+    const list = new Set<string>();
+    if (pol?.coverageType && pol.coverageType.trim()) {
+      list.add(pol.coverageType.trim());
+    }
+    const col = pol?.collateralId
+      ? (collaterals.find((c) => c.id === pol.collateralId || c.code === pol.collateralId) ||
+          approvedEligibleCollaterals.find((c) => c.id === pol.collateralId || c.code === pol.collateralId))
+      : undefined;
+    if (taxonomies && col) {
+      taxonomies
+        .filter((t) => t.active !== false && t.category?.toLowerCase() === col.category?.toLowerCase())
+        .forEach((t) => {
+          if (t.mandatoryCoverageType && t.mandatoryCoverageType.trim() && t.mandatoryCoverageType.trim().toLowerCase() !== 'none') {
+            list.add(t.mandatoryCoverageType.trim());
+          }
+        });
+    }
+    if (col) {
+      const std = getStandardCoverageForCollateral(col.category, col.type);
+      if (std && std.toLowerCase() !== 'none') list.add(std);
+    }
+    if (list.size === 0) {
+      list.add('Fire & Allied Perils');
+      list.add('Fire & Lightning');
+      list.add('Comprehensive Motor');
+    }
+    return Array.from(list);
+  };
+
+  const openAmendModal = (pol: InsurancePolicy) => {
+    setSelectedPolicy(pol);
+    const matchedInsurer = activeApprovedInsurers.find(
+      (i) => (pol.insurerId && i.id === pol.insurerId) || (pol.insurerName && i.name.toLowerCase() === pol.insurerName.trim().toLowerCase())
+    );
+    setAmendData({
+      insurerId: matchedInsurer?.id || pol.insurerId || '',
+      insurerName: matchedInsurer?.name || pol.insurerName,
+      coverageType: pol.coverageType,
+      insuredAmount: pol.insuredAmount,
+      premium: pol.premium,
+      effectiveDate: pol.effectiveDate || defaultEffectiveDate,
+      expiryDate: pol.expiryDate || defaultExpiryDate,
+    });
+    setAmendReason('Policy coverage adjustment');
+    setAmendDocuments([]);
+    setShowAmendModal(true);
+  };
+
+  const openRenewModal = (pol: InsurancePolicy) => {
+    setSelectedPolicy(pol);
+    setRenewPolicyNumber('');
+    setRenewAmount(pol.insuredAmount);
+    setRenewPremium(pol.premium);
+    const parsedOldExp = pol.expiryDate ? new Date(`${String(pol.expiryDate).slice(0, 10)}T00:00:00`) : null;
+    const isValidOldExp = parsedOldExp && !Number.isNaN(parsedOldExp.getTime());
+    const todayStart = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+    const suggestedEff = isValidOldExp && parsedOldExp.getTime() >= todayStart.getTime()
+      ? String(pol.expiryDate).slice(0, 10)
+      : defaultEffectiveDate;
+    const effParsed = new Date(`${suggestedEff}T00:00:00`);
+    const nextYearFromEff = !Number.isNaN(effParsed.getTime())
+      ? isoDate(new Date(effParsed.getFullYear() + 1, effParsed.getMonth(), effParsed.getDate()))
+      : defaultExpiryDate;
+    const nextYearFromOld = isValidOldExp
+      ? isoDate(new Date(parsedOldExp.getFullYear() + 1, parsedOldExp.getMonth(), parsedOldExp.getDate()))
+      : defaultExpiryDate;
+    setRenewEffectiveDate(isValidOldExp ? String(pol.expiryDate).slice(0, 10) : defaultEffectiveDate);
+    setRenewExpiryDate(nextYearFromOld >= defaultEffectiveDate ? nextYearFromOld : nextYearFromEff);
+    setRenewDocuments([]);
+    setShowRenewModal(true);
+  };
+
+  const openEndorseModal = (pol: InsurancePolicy) => {
+    setSelectedPolicy(pol);
+    setEndorsementNo(`END-${Date.now()}`);
+    setEndorsementDesc('Additional bank interest endorsement');
+    setEndorsementEffDate(defaultEffectiveDate);
+    setEndorsementDocId('');
+    setEndorseDocuments([]);
+    setShowEndorseModal(true);
+  };
+
+  const openReplaceModal = (pol: InsurancePolicy) => {
+    setSelectedPolicy(pol);
+    const matchedInsurer = activeApprovedInsurers.find(
+      (i) => (pol.insurerId && i.id === pol.insurerId) || (pol.insurerName && i.name.toLowerCase() === pol.insurerName.trim().toLowerCase())
+    );
+    setReplacementPolicy({
+      policyNumber: '',
+      insurerId: matchedInsurer?.id || pol.insurerId || '',
+      insurerName: matchedInsurer?.name || pol.insurerName,
+      coverageType: pol.coverageType,
+      insuredAmount: pol.insuredAmount,
+      premium: pol.premium,
+      effectiveDate: defaultEffectiveDate,
+      expiryDate: defaultExpiryDate,
+    });
+    setReplacementReason('Change of Insurer');
+    setReplaceDocuments([]);
+    setShowReplaceModal(true);
+  };
+
+  const openCancelModal = (pol: InsurancePolicy) => {
+    setSelectedPolicy(pol);
+    setCancelReason('Borrower requested cancellation');
+    setCancelDocuments([]);
+    setShowCancelModal(true);
+  };
+
+  const openCloseModal = (pol: InsurancePolicy) => {
+    setSelectedPolicy(pol);
+    setCloseReason('Loan facility fully settled');
+    setCloseDocuments([]);
+    setShowCloseModal(true);
+  };
+
+  const openReopenModal = (pol: InsurancePolicy) => {
+    setSelectedPolicy(pol);
+    setReopenReason('Reopened for active facility coverage');
+    setReopenDocuments([]);
+    setShowReopenModal(true);
+  };
+
+  const openResolveCaseModal = (pol: InsurancePolicy) => {
+    setSelectedPolicy(pol);
+    setResolutionType('MANUAL_RESOLUTION');
+    setResolutionNotes('');
+    setResolveDocuments([]);
+    setShowResolveCaseModal(true);
+  };
+
+  const openAllocationsModal = (pol: InsurancePolicy) => {
+    setSelectedPolicy(pol);
+    const existing = (pol.collateralAllocations && pol.collateralAllocations.length > 0)
+      ? pol.collateralAllocations.map((a) => ({
+          collateralId: a.collateralId,
+          allocatedInsuredAmount: Number(a.allocatedInsuredAmount) || 0,
+        }))
+      : pol.collateralId
+        ? [{ collateralId: pol.collateralId, allocatedInsuredAmount: Number(pol.insuredAmount) || 0 }]
+        : [];
+    setAllocModalItems(existing);
+    setAllocAddCollateralId('');
+    setAllocAddAmount(0);
+    setAllocError(null);
+    setShowAllocationsModal(true);
+  };
 
   // Required Insurance derived from Authoritative Insurance Adequacy Assessment
   const collateralMarketVal = wizardCol?.valuationAmount || 0;
@@ -1941,46 +2106,96 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
     },
     {
       header: 'Actions',
-      cell: (p) => (
-        <div className="flex items-center gap-1.5">
-          <button
-            onClick={(e) => {
-              e.stopPropagation();
-              setSelectedPolicy(p);
-              loadPolicyHistory(p.id);
-              loadDetailCompliance(p);
-              setShowDetailModal(true);
-            }}
-            className="btn-secondary py-1 px-2.5 text-xs flex items-center gap-1"
-          >
-            <Eye className="w-3.5 h-3.5" />
-            Policy 360
-          </button>
-          {(p.status === 'Draft' || p.status === 'Rejected') && !isReadOnlyUser(currentUser) && (
+      cell: (p) => {
+        const stLower = (p.status || '').trim().toLowerCase();
+        const canAmendRow = isMaker && ['active', 'expiring', 'approved'].includes(stLower);
+        const canRenewRow = isMaker && ['active', 'expiring', 'expired', 'lapsed', 'pending renewal', 'approved'].includes(stLower);
+        const canSubmitRow = isMaker && (p.status === 'Draft' || p.status === 'Returned');
+        return (
+          <div className="flex items-center gap-1.5 flex-wrap">
             <button
-              onClick={async (e) => {
+              onClick={(e) => {
                 e.stopPropagation();
-                const isDraft = p.status === 'Draft';
-                if (!window.confirm(`Delete ${isDraft ? 'draft' : 'rejected'} policy "${p.policyNumber}"? Audit history will remain preserved.`)) return;
-                try {
-                  if (isDraft) {
-                    await cimsApi.deletePolicyDraft(p.id);
-                  } else {
-                    await cimsApi.deleteRejectedPolicy(p.id);
-                  }
-                  if (onReload) await onReload();
-                } catch (err: any) {
-                  alert(err?.message || 'Unable to delete policy.');
-                }
+                setSelectedPolicy(p);
+                loadPolicyHistory(p.id);
+                loadDetailCompliance(p);
+                setShowDetailModal(true);
               }}
-              className="py-1 px-2 text-xs flex items-center gap-1 bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 rounded font-semibold"
-              title={`Delete ${p.status === 'Draft' ? 'draft' : 'rejected'} policy`}
+              className="btn-secondary py-1 px-2.5 text-xs flex items-center gap-1"
             >
-              <Trash2 className="w-3.5 h-3.5" />
+              <Eye className="w-3.5 h-3.5" />
+              Policy 360
             </button>
-          )}
-        </div>
-      ),
+            {canSubmitRow && (
+              <button
+                onClick={async (e) => {
+                  e.stopPropagation();
+                  try {
+                    await onSubmitPolicy(p.id);
+                    alert(`Policy ${p.policyNumber} submitted for Checker authorization.`);
+                  } catch (err: any) {
+                    alert(`Submit failed: ${err?.message || err}`);
+                  }
+                }}
+                className="py-1 px-2 text-xs font-semibold bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded flex items-center gap-1 cursor-pointer"
+                title="Submit policy for approval"
+              >
+                <Send className="w-3 h-3" />
+                Submit
+              </button>
+            )}
+            {canAmendRow && (
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  openAmendModal(p);
+                }}
+                className="py-1 px-2 text-xs font-semibold bg-[#EFF5FB] hover:bg-[#DCE9F5] text-[#00205B] border border-[#B9D3EB] rounded flex items-center gap-1 cursor-pointer"
+                title="Amend insurance policy terms"
+              >
+                <Edit className="w-3 h-3" />
+                Amend
+              </button>
+            )}
+            {canRenewRow && (
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  openRenewModal(p);
+                }}
+                className="py-1 px-2 text-xs font-semibold bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded flex items-center gap-1 cursor-pointer"
+                title="Renew insurance policy"
+              >
+                <RotateCw className="w-3 h-3" />
+                Renew
+              </button>
+            )}
+            {(p.status === 'Draft' || p.status === 'Rejected') && !isReadOnlyUser(currentUser) && (
+              <button
+                onClick={async (e) => {
+                  e.stopPropagation();
+                  const isDraft = p.status === 'Draft';
+                  if (!window.confirm(`Delete ${isDraft ? 'draft' : 'rejected'} policy "${p.policyNumber}"? Audit history will remain preserved.`)) return;
+                  try {
+                    if (isDraft) {
+                      await cimsApi.deletePolicyDraft(p.id);
+                    } else {
+                      await cimsApi.deleteRejectedPolicy(p.id);
+                    }
+                    if (onReload) await onReload();
+                  } catch (err: any) {
+                    alert(err?.message || 'Unable to delete policy.');
+                  }
+                }}
+                className="py-1 px-2 text-xs flex items-center gap-1 bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 rounded font-semibold"
+                title={`Delete ${p.status === 'Draft' ? 'draft' : 'rejected'} policy`}
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+        );
+      },
     },
   ];
 
@@ -2117,42 +2332,19 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                       </button>
                     )}
 
-                    {['active', 'expiring', 'expired', 'lapsed', 'pending renewal', 'approved'].includes((selectedPolicy.status || '').trim().toLowerCase()) && (
+                    {['active', 'expiring', 'expired', 'lapsed', 'pending renewal', 'approved', 'cancelled'].includes((selectedPolicy.status || '').trim().toLowerCase()) && (
                       <>
-                        {(selectedPolicy.status === 'Active' || selectedPolicy.status === 'Pending Renewal') && (
+                        {['active', 'expiring', 'approved'].includes((selectedPolicy.status || '').trim().toLowerCase()) && (
                         <>
                         <button
-                          onClick={() => {
-                            setAmendData({
-                              insurerName: selectedPolicy.insurerName,
-                              coverageType: selectedPolicy.coverageType,
-                              insuredAmount: selectedPolicy.insuredAmount,
-                              premium: selectedPolicy.premium,
-                            });
-                            setAmendDocuments([]);
-                            setShowAmendModal(true);
-                          }}
+                          onClick={() => openAmendModal(selectedPolicy)}
                           className="py-1 px-2.5 text-xs text-white font-semibold bg-white/10 hover:bg-white/20 border border-white/30 rounded flex items-center gap-1.5 transition-colors cursor-pointer"
                         >
                           <Edit className="w-3.5 h-3.5" />
                           Amend
                         </button>
                         <button
-                          onClick={() => {
-                            const existing = (selectedPolicy.collateralAllocations && selectedPolicy.collateralAllocations.length > 0)
-                              ? selectedPolicy.collateralAllocations.map((a) => ({
-                                collateralId: a.collateralId,
-                                allocatedInsuredAmount: Number(a.allocatedInsuredAmount) || 0,
-                              }))
-                              : selectedPolicy.collateralId
-                                ? [{ collateralId: selectedPolicy.collateralId, allocatedInsuredAmount: Number(selectedPolicy.insuredAmount) || 0 }]
-                                : [];
-                            setAllocModalItems(existing);
-                            setAllocAddCollateralId('');
-                            setAllocAddAmount(0);
-                            setAllocError(null);
-                            setShowAllocationsModal(true);
-                          }}
+                          onClick={() => openAllocationsModal(selectedPolicy)}
                           className="py-1 px-2.5 text-xs text-cyan-100 hover:text-white font-semibold bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/40 rounded flex items-center gap-1.5 transition-colors cursor-pointer"
                         >
                           <Plus className="w-3.5 h-3.5" />
@@ -2160,28 +2352,18 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                         </button>
                         </>
                         )}
+                        {['active', 'expiring', 'expired', 'lapsed', 'pending renewal', 'approved'].includes((selectedPolicy.status || '').trim().toLowerCase()) && (
+                        <>
                         <button
-                          onClick={() => {
-                            setRenewPolicyNumber('');
-                            setRenewAmount(selectedPolicy.insuredAmount);
-                            setRenewPremium(selectedPolicy.premium);
-                            setRenewExpiryDate(isoDate(new Date(new Date(selectedPolicy.expiryDate).getTime() + 365 * 24 * 3600 * 1000)));
-                            setRenewDocuments([]);
-                            setShowRenewModal(true);
-                          }}
+                          onClick={() => openRenewModal(selectedPolicy)}
                           className="py-1 px-2.5 text-xs text-emerald-200 hover:text-white font-semibold bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/40 rounded flex items-center gap-1.5 transition-colors cursor-pointer"
                         >
                           <RotateCw className="w-3.5 h-3.5" />
                           Renew
                         </button>
-                        {(selectedPolicy.status === 'Active' || selectedPolicy.status === 'Expiring' || selectedPolicy.status === 'Expired') && selectedPolicy.renewalCaseStatus !== 'RESOLVED' && selectedPolicy.renewalCaseStatus !== 'RESOLUTION_PENDING' && (
+                        {['active', 'expiring', 'expired', 'lapsed', 'pending renewal'].includes((selectedPolicy.status || '').trim().toLowerCase()) && selectedPolicy.renewalCaseStatus !== 'RESOLVED' && selectedPolicy.renewalCaseStatus !== 'RESOLUTION_PENDING' && (
                           <button
-                            onClick={() => {
-                              setResolutionType('MANUAL_RESOLUTION');
-                              setResolutionNotes('');
-                              setResolveDocuments([]);
-                              setShowResolveCaseModal(true);
-                            }}
+                            onClick={() => openResolveCaseModal(selectedPolicy)}
                             className="py-1 px-2.5 text-xs text-teal-100 hover:text-white font-semibold bg-teal-500/20 hover:bg-teal-500/30 border border-teal-400/40 rounded flex items-center gap-1.5 transition-colors cursor-pointer"
                           >
                             <CheckCircle className="w-3.5 h-3.5" />
@@ -2189,52 +2371,30 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                           </button>
                         )}
                         <button
-                          onClick={() => {
-                            setEndorsementNo(`END-${Date.now()}`);
-                            setEndorsementDesc('Additional bank interest endorsement');
-                            setEndorsementEffDate(defaultEffectiveDate);
-                            setEndorseDocuments([]);
-                            setShowEndorseModal(true);
-                          }}
+                          onClick={() => openEndorseModal(selectedPolicy)}
                           className="py-1 px-2.5 text-xs text-amber-200 hover:text-white font-semibold bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 rounded flex items-center gap-1.5 transition-colors cursor-pointer"
                         >
                           <FilePlus className="w-3.5 h-3.5" />
                           Endorse
                         </button>
                         <button
-                          onClick={() => {
-                            setReplacementPolicy({
-                              policyNumber: '',
-                              insurerName: selectedPolicy.insurerName,
-                              coverageType: selectedPolicy.coverageType,
-                              insuredAmount: selectedPolicy.insuredAmount,
-                              premium: selectedPolicy.premium,
-                              effectiveDate: defaultEffectiveDate,
-                              expiryDate: defaultExpiryDate,
-                            });
-                            setReplaceDocuments([]);
-                            setShowReplaceModal(true);
-                          }}
+                          onClick={() => openReplaceModal(selectedPolicy)}
                           className="py-1 px-2.5 text-xs text-blue-200 hover:text-white font-semibold bg-blue-500/20 hover:bg-blue-500/30 border border-blue-400/40 rounded flex items-center gap-1.5 transition-colors cursor-pointer"
                         >
                           <RefreshCw className="w-3.5 h-3.5" />
                           Replace
                         </button>
                         <button
-                          onClick={() => {
-                            setCancelDocuments([]);
-                            setShowCancelModal(true);
-                          }}
+                          onClick={() => openCancelModal(selectedPolicy)}
                           className="py-1 px-2.5 text-xs text-rose-200 hover:text-white font-semibold bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/40 rounded flex items-center gap-1.5 transition-colors cursor-pointer"
                         >
                           <Ban className="w-3.5 h-3.5" />
                           Cancel
                         </button>
+                        </>
+                        )}
                         <button
-                          onClick={() => {
-                            setCloseDocuments([]);
-                            setShowCloseModal(true);
-                          }}
+                          onClick={() => openCloseModal(selectedPolicy)}
                           className="py-1 px-2.5 text-xs text-slate-200 hover:text-white font-semibold bg-slate-500/20 hover:bg-slate-500/30 border border-slate-400/40 rounded flex items-center gap-1.5 transition-colors cursor-pointer"
                         >
                           <Archive className="w-3.5 h-3.5" />
@@ -2245,11 +2405,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
 
                     {selectedPolicy.status === 'Closed' && (
                       <button
-                        onClick={() => {
-                          setReopenReason('Reopened for active facility coverage');
-                          setReopenDocuments([]);
-                          setShowReopenModal(true);
-                        }}
+                        onClick={() => openReopenModal(selectedPolicy)}
                         className="py-1 px-2.5 text-xs text-emerald-200 hover:text-white font-semibold bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/40 rounded flex items-center gap-1.5 transition-colors cursor-pointer"
                       >
                         <Play className="w-3.5 h-3.5" />
@@ -2613,12 +2769,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                     <h4 className="font-bold text-[#101828]">Policy Endorsements & Schedule Adjustments</h4>
                     {isMaker && ['active', 'expiring', 'expired', 'lapsed', 'pending renewal', 'approved'].includes((selectedPolicy.status || '').trim().toLowerCase()) && (
                       <button
-                        onClick={() => {
-                          setEndorsementNo(`END-${Date.now()}`);
-                          setEndorsementDesc('Additional bank interest endorsement');
-                          setEndorsementEffDate(defaultEffectiveDate);
-                          setShowEndorseModal(true);
-                        }}
+                        onClick={() => openEndorseModal(selectedPolicy)}
                         className="btn-primary py-1 px-2.5 text-xs flex items-center gap-1"
                       >
                         <Plus className="w-3.5 h-3.5" />
@@ -2634,24 +2785,41 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                           <th className="p-2">Description</th>
                           <th className="p-2">Effective Date</th>
                           <th className="p-2">Maker</th>
+                          <th className="p-2">Status</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-[#E2E8F0]">
                         {policyEndorsements.length === 0 ? (
                           <tr>
-                            <td colSpan={4} className="p-3 text-center text-[#5B6472]">
+                            <td colSpan={5} className="p-3 text-center text-[#5B6472]">
                               No endorsements issued for this policy.
                             </td>
                           </tr>
                         ) : (
-                          policyEndorsements.map((e) => (
-                            <tr key={e.id} className="hover:bg-[#EFF5FB]">
-                              <td className="p-2 font-semibold text-[#00205B]">{e.endorsementNo}</td>
-                              <td className="p-2">{e.description}</td>
-                              <td className="p-2">{e.effectiveDate}</td>
-                              <td className="p-2">{e.makerId}</td>
-                            </tr>
-                          ))
+                          policyEndorsements.map((e: any) => {
+                            const endStatus = e.authStat === 'A' || e.recordStat === 'O'
+                              ? 'Approved'
+                              : e.authStat === 'R' || e.recordStat === 'R'
+                                ? 'Rejected'
+                                : e.recordStat === 'Returned'
+                                  ? 'Returned'
+                                  : 'Pending Approval';
+                            return (
+                              <tr key={e.id} className="hover:bg-[#EFF5FB]">
+                                <td className="p-2 font-semibold text-[#00205B]">{e.endorsementNo}</td>
+                                <td className="p-2">{e.description}</td>
+                                <td className="p-2">{e.effectiveDate}</td>
+                                <td className="p-2">{e.makerId}</td>
+                                <td className="p-2">
+                                  <StatusChip
+                                    label={endStatus}
+                                    variant={endStatus === 'Approved' ? 'success' : endStatus === 'Rejected' ? 'danger' : 'warning'}
+                                    size="sm"
+                                  />
+                                </td>
+                              </tr>
+                            );
+                          })
                         )}
                       </tbody>
                     </table>
@@ -4417,8 +4585,20 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                       alert('Please enter a document title.');
                       return;
                     }
+                    if (!uploadFile) {
+                      alert('Please attach a digital file before uploading.');
+                      return;
+                    }
                     setUploadingDoc(true);
                     try {
+                      let resolvedContent = uploadFileContent;
+                      if (!resolvedContent && uploadFile) {
+                        resolvedContent = await new Promise<string>((resolve) => {
+                          const r = new FileReader();
+                          r.onload = () => resolve((r.result as string) || '');
+                          r.readAsDataURL(uploadFile);
+                        });
+                      }
                       await cimsApi.uploadDocument(
                         'Insurance Policy',
                         selectedPolicy.id,
@@ -4426,14 +4606,15 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                         uploadDocType,
                         uploadDocExpiry || undefined,
                         currentUser.username || 'COLLDOCOFF_USER',
-                        uploadFile ? {
+                        {
                           fileName: uploadFile.name,
                           fileSize: uploadFile.size,
                           contentType: uploadFile.type || 'application/pdf',
-                          fileContent: uploadFileContent,
+                          fileContent: resolvedContent,
                           remarks: uploadDocRemarks,
-                        } : undefined
+                        }
                       );
+                      if (onReload) await onReload();
                       alert('Policy document uploaded to DMS successfully (Status: Pending Verification).');
                       setShowUploadDocModal(false);
                       setUploadDocName('');
@@ -4514,7 +4695,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                       onChange={(e) => setAmendData({ ...amendData, coverageType: e.target.value })}
                       className="w-full p-1.5 border border-[#E2E8F0] rounded text-xs bg-white"
                     >
-                      {availableCoverageTypes.map((cov, idx) => (
+                      {getCoverageOptionsForPolicy(selectedPolicy).map((cov, idx) => (
                         <option key={idx} value={cov}>
                           {cov}
                         </option>
@@ -4535,7 +4716,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                       type="number"
                       min="1"
                       value={amendData.insuredAmount !== undefined ? amendData.insuredAmount : (selectedPolicy.insuredAmount ?? '')}
-                      onChange={(e) => setAmendData({ ...amendData, insuredAmount: e.target.value === '' ? ('' as any) : Number(e.target.value) })}
+                      onChange={(e) => setAmendData({ ...amendData, insuredAmount: e.target.value === '' ? undefined : Number(e.target.value) })}
                       className="w-full p-1.5 border border-[#E2E8F0] rounded font-bold tabular-nums text-xs"
                     />
                   </div>
@@ -4551,10 +4732,25 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                   <div>
                     <input
                       type="number"
-                      min="0"
+                      min="1"
                       value={amendData.premium !== undefined ? amendData.premium : (selectedPolicy.premium ?? '')}
-                      onChange={(e) => setAmendData({ ...amendData, premium: e.target.value === '' ? ('' as any) : Number(e.target.value) })}
+                      onChange={(e) => setAmendData({ ...amendData, premium: e.target.value === '' ? undefined : Number(e.target.value) })}
                       className="w-full p-1.5 border border-[#E2E8F0] rounded font-bold tabular-nums text-xs"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3 items-center py-1.5 border-b border-[#E2E8F0]/60">
+                  <div>
+                    <div className="text-[10px] text-[#5B6472]">Effective Date</div>
+                    <div className="font-semibold text-[#101828]">{selectedPolicy.effectiveDate}</div>
+                  </div>
+                  <div>
+                    <input
+                      type="date"
+                      value={amendData.effectiveDate || selectedPolicy.effectiveDate}
+                      onChange={(e) => setAmendData({ ...amendData, effectiveDate: e.target.value })}
+                      className="w-full p-1.5 border border-[#E2E8F0] rounded text-xs"
                     />
                   </div>
                 </div>
@@ -4609,9 +4805,36 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                       alert('Amendment reason is mandatory.');
                       return;
                     }
+                    const nextAmt = Number(amendData.insuredAmount ?? selectedPolicy.insuredAmount);
+                    const nextPrem = Number(amendData.premium ?? selectedPolicy.premium);
+                    const nextEff = (amendData.effectiveDate || selectedPolicy.effectiveDate || '').trim();
+                    const nextExp = (amendData.expiryDate || selectedPolicy.expiryDate || '').trim();
+                    if (!nextAmt || nextAmt <= 0) {
+                      alert('Amended insured amount must be greater than zero.');
+                      return;
+                    }
+                    if (!nextPrem || nextPrem <= 0) {
+                      alert('Amended annual premium must be greater than zero.');
+                      return;
+                    }
+                    if (!nextEff || !nextExp || nextExp <= nextEff) {
+                      alert('Amended expiry date must be strictly after the effective date.');
+                      return;
+                    }
                     setAmendSubmitting(true);
                     try {
-                      await onAmendPolicy(selectedPolicy.id, amendData, amendReason, serializePolicyDocuments(amendDocuments));
+                      await onAmendPolicy(
+                        selectedPolicy.id,
+                        {
+                          ...amendData,
+                          insuredAmount: nextAmt,
+                          premium: nextPrem,
+                          effectiveDate: nextEff,
+                          expiryDate: nextExp,
+                        },
+                        amendReason.trim(),
+                        serializePolicyDocuments(amendDocuments)
+                      );
                       alert('Policy amendment submitted for checker authorization.');
                       setShowAmendModal(false);
                       setShowDetailModal(false);
@@ -4692,14 +4915,25 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                   required
                 />
               </div>
-              <div>
-                <label className="block font-semibold text-[#101828] mb-1">New Expiry Date <span className="text-red-600">*</span></label>
-                <input
-                  type="date"
-                  value={renewExpiryDate}
-                  onChange={(e) => setRenewExpiryDate(e.target.value)}
-                  className="w-full p-2 border border-[#E2E8F0] rounded font-semibold"
-                />
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-[#101828] mb-1">New Effective Date <span className="text-red-600">*</span></label>
+                  <input
+                    type="date"
+                    value={renewEffectiveDate}
+                    onChange={(e) => setRenewEffectiveDate(e.target.value)}
+                    className="w-full p-2 border border-[#E2E8F0] rounded font-semibold"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-[#101828] mb-1">New Expiry Date <span className="text-red-600">*</span></label>
+                  <input
+                    type="date"
+                    value={renewExpiryDate}
+                    onChange={(e) => setRenewExpiryDate(e.target.value)}
+                    className="w-full p-2 border border-[#E2E8F0] rounded font-semibold"
+                  />
+                </div>
               </div>
 
               {/* Digital File Attachment Zone */}
@@ -4711,12 +4945,21 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                 onChange={setRenewDocuments}
               />
 
+              {renewDocuments.length === 0 && !policyDocs.some((d) => {
+                const dt = `${d.type || ''} ${d.name || ''}`.toLowerCase();
+                return dt.includes('schedule') || dt.includes('certificate') || dt.includes('policy doc');
+              }) && (
+                <div className="p-2.5 bg-amber-50 border border-amber-200 rounded text-[11px] text-amber-900">
+                  <strong>Heads up:</strong> Neither this policy nor its pledged collateral currently has an active Policy Schedule / Certificate on file in DMS. Attach the renewed Policy Schedule here so Checker activation succeeds cleanly.
+                </div>
+              )}
+
               <div className="flex justify-end gap-2 pt-3 border-t border-[#E2E8F0]">
                 <button onClick={() => setShowRenewModal(false)} className="btn-secondary">
                   Cancel
                 </button>
                 <button
-                  disabled={renewSubmitting || !renewPolicyNumber.trim() || !renewExpiryDate || (renewAmount || selectedPolicy.insuredAmount) <= 0}
+                  disabled={renewSubmitting || !renewPolicyNumber.trim() || !renewExpiryDate || (renewAmount || selectedPolicy.insuredAmount) <= 0 || (renewPremium || selectedPolicy.premium) <= 0}
                   onClick={async () => {
                     const finalAmount = renewAmount || selectedPolicy.insuredAmount;
                     const finalPremium = renewPremium || selectedPolicy.premium;
@@ -4728,13 +4971,25 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                       alert('Renewed insured amount must be greater than 0.');
                       return;
                     }
-                    if (!renewExpiryDate) {
-                      alert('New expiry date is required.');
+                    if (finalPremium <= 0) {
+                      alert('Renewed annual premium must be greater than 0.');
+                      return;
+                    }
+                    if (!renewEffectiveDate || !renewExpiryDate) {
+                      alert('New effective date and expiry date are required.');
+                      return;
+                    }
+                    if (renewExpiryDate <= renewEffectiveDate) {
+                      alert('New expiry date must be strictly after the effective date.');
+                      return;
+                    }
+                    if (renewExpiryDate < defaultEffectiveDate) {
+                      alert('Renewed policy expiry date cannot be in the past.');
                       return;
                     }
                     setRenewSubmitting(true);
                     try {
-                      await onRenewPolicy(selectedPolicy.id, finalAmount, finalPremium, renewExpiryDate, serializePolicyDocuments(renewDocuments), renewPolicyNumber.trim());
+                      await onRenewPolicy(selectedPolicy.id, finalAmount, finalPremium, renewExpiryDate, serializePolicyDocuments(renewDocuments), renewPolicyNumber.trim(), renewEffectiveDate);
                       alert('Policy renewal submitted for checker authorization.');
                       setShowRenewModal(false);
                       setShowDetailModal(false);
@@ -4834,8 +5089,9 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                     if (onEndorsePolicy) {
                       setEndorseSubmitting(true);
                       try {
-                        await onEndorsePolicy(selectedPolicy.id, endorsementNo, endorsementDesc, endorsementEffDate, endorsementDocId || undefined, serializePolicyDocuments(endorseDocuments));
-                        alert('Endorsement registered successfully.');
+                        await onEndorsePolicy(selectedPolicy.id, endorsementNo.trim(), endorsementDesc.trim(), endorsementEffDate, endorsementDocId || undefined, serializePolicyDocuments(endorseDocuments));
+                        await loadPolicyHistory(selectedPolicy.id);
+                        alert('Endorsement submitted for checker authorization.');
                         setShowEndorseModal(false);
                       } catch (e: any) {
                         alert(`Endorsement failed: ${e?.message || e}`);
@@ -4921,7 +5177,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                     onChange={(e) => setReplacementPolicy({ ...replacementPolicy, coverageType: e.target.value })}
                     className="w-full p-2 border border-[#E2E8F0] rounded bg-white text-xs"
                   >
-                    {availableCoverageTypes.map((cov, idx) => (
+                    {getCoverageOptionsForPolicy(selectedPolicy).map((cov, idx) => (
                       <option key={idx} value={cov}>
                         {cov}
                       </option>
@@ -5008,24 +5264,38 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                       return;
                     }
                     if (onReplacePolicy) {
+                      const nextAmt = Number(replacementPolicy.insuredAmount ?? selectedPolicy.insuredAmount);
+                      const nextPrem = Number(replacementPolicy.premium ?? selectedPolicy.premium);
+                      const nextEff = (replacementPolicy.effectiveDate || defaultEffectiveDate).trim();
+                      const nextExp = (replacementPolicy.expiryDate || defaultExpiryDate).trim();
+                      if (!nextAmt || nextAmt <= 0 || !nextPrem || nextPrem <= 0) {
+                        alert('Replacement insured amount and annual premium must be greater than zero.');
+                        return;
+                      }
+                      if (!nextEff || !nextExp || nextExp <= nextEff || nextExp < defaultEffectiveDate) {
+                        alert('Replacement expiry date must be strictly after effective date and cannot be in the past.');
+                        return;
+                      }
                       setReplaceSubmitting(true);
                       try {
-                        const ins = activeApprovedInsurers.find(i => i.id === replacementPolicy.insurerId) || activeApprovedInsurers[0];
+                        const targetInsName = (replacementPolicy.insurerName || selectedPolicy.insurerName || '').trim().toLowerCase();
+                        const ins = activeApprovedInsurers.find(i => i.id === replacementPolicy.insurerId)
+                          || activeApprovedInsurers.find(i => i.name.trim().toLowerCase() === targetInsName);
                         const fullReplacement = {
                           policyNumber: replacementPolicy.policyNumber.trim(),
                           insurerId: ins?.id,
-                          insurerName: ins?.name || selectedPolicy.insurerName,
+                          insurerName: ins?.name || replacementPolicy.insurerName || selectedPolicy.insurerName,
                           coverageType: replacementPolicy.coverageType || selectedPolicy.coverageType,
-                          insuredAmount: replacementPolicy.insuredAmount || selectedPolicy.insuredAmount,
-                          premium: replacementPolicy.premium ?? selectedPolicy.premium,
-                          effectiveDate: replacementPolicy.effectiveDate || defaultEffectiveDate,
-                          expiryDate: replacementPolicy.expiryDate || defaultExpiryDate,
+                          insuredAmount: nextAmt,
+                          premium: nextPrem,
+                          effectiveDate: nextEff,
+                          expiryDate: nextExp,
                           replacesPolicyId: selectedPolicy.id,
                           collateralId: selectedPolicy.collateralId,
                           customerId: selectedPolicy.customerId,
                           status: 'Pending Approval',
                         };
-                        await onReplacePolicy(selectedPolicy.id, fullReplacement, replacementReason, serializePolicyDocuments(replaceDocuments));
+                        await onReplacePolicy(selectedPolicy.id, fullReplacement, replacementReason.trim(), serializePolicyDocuments(replaceDocuments));
                         alert('Replacement policy submitted for approval.');
                         setShowReplaceModal(false);
                         setShowDetailModal(false);

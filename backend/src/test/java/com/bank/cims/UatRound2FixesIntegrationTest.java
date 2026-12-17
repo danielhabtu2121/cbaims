@@ -618,6 +618,192 @@ public class UatRound2FixesIntegrationTest {
         assertTrue(ex.getMessage().toLowerCase().contains("inactive business segment"));
     }
 
+    @Test
+    @DisplayName("#12: DMS active document search strictly excludes expired documents across ISO, slash, and expired-policy links")
+    void testDmsActiveSearchStrictlyExcludesExpiredIncludingSlashAndPolicyExpiry() {
+        // Seed active vs expired documents with DB status="Active"
+        OwnershipDocument validDoc = saveDoc("DOC-VAL-" + tag, "Collateral", colEast.getId(), colEast.getId(),
+                "Current Valuation Report", "Valuation Report", "val-current.pdf", LocalDate.now().plusYears(1).toString());
+        OwnershipDocument isoExpired = saveDoc("DOC-EXP-ISO-" + tag, "Collateral", colEast.getId(), colEast.getId(),
+                "Old ISO Expired Doc", "Valuation Report", "old-iso.pdf", LocalDate.now().minusDays(10).toString());
+        OwnershipDocument slashYmdExpired = saveDoc("DOC-EXP-SYMD-" + tag, "Collateral", colEast.getId(), colEast.getId(),
+                "Old Slash YMD Expired Doc", "Valuation Report", "old-symd.pdf", "2025/06/15");
+        OwnershipDocument slashDmyExpired = saveDoc("DOC-EXP-SDMY-" + tag, "Collateral", colEast.getId(), colEast.getId(),
+                "Old Slash DMY Expired Doc", "Valuation Report", "old-sdmy.pdf", "15/06/2025");
+
+        InsurancePolicy expiredPol = new InsurancePolicy();
+        expiredPol.setId("POL-EXP-DOC-" + tag);
+        expiredPol.setPolicyNumber("PN-EXP-DOC-" + tag);
+        expiredPol.setCollateralId(colEast.getId());
+        expiredPol.setCustomerId(custEast.getId());
+        expiredPol.setInsurerName("Ethiopian Insurance Corporation");
+        expiredPol.setCoverageType("Fire & Allied Perils");
+        expiredPol.setInsuredAmount(6_000_000.0);
+        expiredPol.setPremium(20_000.0);
+        expiredPol.setEffectiveDate(LocalDate.now().minusYears(2).toString());
+        expiredPol.setExpiryDate(LocalDate.now().minusMonths(2).toString());
+        expiredPol.setStatus("Expired");
+        policyRepository.save(expiredPol);
+
+        OwnershipDocument expiredPolDocNoDate = saveDoc("DOC-EXP-POL-" + tag, "Insurance Policy", expiredPol.getId(), colEast.getId(),
+                "Expired Policy Cover Note", "Insurance Policy Schedule", "exp-pol.pdf", null);
+
+        actAs(makerEast);
+        ResponseEntity<List<OwnershipDocument>> searchActive = documentController.searchDocuments(
+                null, null, null, colEast.getId(), null, null, null,
+                null, null, null, null, null, "Active", null, null, false);
+        assertEquals(200, searchActive.getStatusCode().value());
+        Set<String> activeSearchIds = new HashSet<>();
+        searchActive.getBody().forEach(d -> activeSearchIds.add(d.getId()));
+        assertTrue(activeSearchIds.contains(validDoc.getId()), "Active unexpired doc must appear");
+        assertFalse(activeSearchIds.contains(isoExpired.getId()), "ISO expired doc must not appear in Active search");
+        assertFalse(activeSearchIds.contains(slashYmdExpired.getId()), "YYYY/MM/DD expired doc must not appear in Active search");
+        assertFalse(activeSearchIds.contains(slashDmyExpired.getId()), "DD/MM/YYYY expired doc must not appear in Active search");
+        assertFalse(activeSearchIds.contains(expiredPolDocNoDate.getId()), "Doc of expired policy must not appear in Active search");
+
+        ResponseEntity<List<OwnershipDocument>> getActive = documentController.getDocuments(
+                null, null, "Verified", true, false);
+        Set<String> verifiedGetIds = new HashSet<>();
+        getActive.getBody().forEach(d -> verifiedGetIds.add(d.getId()));
+        assertTrue(verifiedGetIds.contains(validDoc.getId()));
+        assertFalse(verifiedGetIds.contains(isoExpired.getId()));
+        assertFalse(verifiedGetIds.contains(slashYmdExpired.getId()));
+        assertFalse(verifiedGetIds.contains(slashDmyExpired.getId()));
+
+        ResponseEntity<List<OwnershipDocument>> searchExpired = documentController.searchDocuments(
+                null, null, null, colEast.getId(), null, null, null,
+                null, null, null, null, null, "Expired", null, null, null);
+        Set<String> expiredIds = new HashSet<>();
+        searchExpired.getBody().forEach(d -> expiredIds.add(d.getId()));
+        assertTrue(expiredIds.contains(isoExpired.getId()));
+        assertTrue(expiredIds.contains(slashYmdExpired.getId()));
+        assertTrue(expiredIds.contains(slashDmyExpired.getId()));
+        assertTrue(expiredIds.contains(expiredPolDocNoDate.getId()));
+    }
+
+    @Test
+    @DisplayName("#13: Policy endorsement, reopen, return/reject restoration, and multi-collateral renewal preserve integrity")
+    void testPolicyEndorsementReopenReturnRejectAndMultiCollateralRenewal() {
+        Collateral colEast2 = new Collateral();
+        colEast2.setId("COL-E2-" + tag);
+        colEast2.setCode("CIMS-E2-" + tag);
+        colEast2.setCustomerId(custEast.getId());
+        colEast2.setCategory("Immovable Properties");
+        colEast2.setType("Commercial Building");
+        colEast2.setOwningSegment("Corporate Banking");
+        colEast2.setBankingType("CONVENTIONAL");
+        colEast2.setBranch("Bole Branch " + tag);
+        colEast2.setDistrict("Addis Ababa East");
+        colEast2.setStatus("Active");
+        colEast2.setAuthStat("A");
+        colEast2.setRecordStat("O");
+        colEast2.setValuationAmount(5_000_000.0);
+        colEast2.setInsurableValue(4_000_000.0);
+        colEast2.setHaircut(20.0);
+        colEast2.setNsv(4_000_000.0);
+        collateralRepository.save(colEast2);
+
+        InsurancePolicy multiPol = new InsurancePolicy();
+        multiPol.setId("POL-MULTI-" + tag);
+        multiPol.setPolicyNumber("PN-MULTI-" + tag);
+        multiPol.setCollateralId(colEast.getId());
+        multiPol.setCustomerId(custEast.getId());
+        multiPol.setInsurerName("Ethiopian Insurance Corporation");
+        multiPol.setCoverageType("Fire & Allied Perils");
+        multiPol.setInsuredAmount(10_000_000.0);
+        multiPol.setPremium(35_000.0);
+        multiPol.setEffectiveDate(LocalDate.now().toString());
+        multiPol.setExpiryDate(LocalDate.now().plusYears(1).toString());
+        PolicyCollateralLink alloc1 = new PolicyCollateralLink();
+        alloc1.setCollateralId(colEast.getId());
+        alloc1.setAllocatedInsuredAmount(6_000_000.0);
+        PolicyCollateralLink alloc2 = new PolicyCollateralLink();
+        alloc2.setCollateralId(colEast2.getId());
+        alloc2.setAllocatedInsuredAmount(4_000_000.0);
+        multiPol.setCollateralAllocations(List.of(alloc1, alloc2));
+
+        saveDoc("DOC-POL-SCHED-M-" + tag, "Insurance Policy", multiPol.getId(), colEast.getId(),
+                "Master Policy Schedule", "Insurance Policy Schedule", "master-sched.pdf", LocalDate.now().plusYears(1).toString());
+
+        actAs(makerEast);
+        Map<String, Object> regRes = cimsService.registerInsurancePolicy(multiPol, null, false, makerEast.getUsername());
+        approveAllPendingStages((String) regRes.get("workflowTaskId"), "Approve multi-collateral policy");
+
+        // 1. Endorsement keeps live policy Active while pending, and rejecting endorsement restores Active without incrementing count
+        actAs(makerEast);
+        Map<String, Object> endRes = cimsService.endorsePolicy(multiPol.getId(), "END-REJ-" + tag,
+                "Test endorsement rejection", LocalDate.now().toString(), null, null, makerEast.getUsername());
+        InsurancePolicy whileEndPending = policyRepository.findById(multiPol.getId()).orElseThrow();
+        assertEquals("Active", whileEndPending.getStatus(), "Active policy must stay Active while endorsement is under review");
+        assertEquals(0, whileEndPending.getEndorsementCount(), "Endorsement count must remain 0 until approved");
+
+        actAs(checkerEast);
+        workflowExecutionService.rejectWorkflowTask((String) endRes.get("workflowTaskId"), checkerEast.getUsername(), "RM", "Rejected endorsement");
+        InsurancePolicy afterEndRej = policyRepository.findById(multiPol.getId()).orElseThrow();
+        assertEquals("Active", afterEndRej.getStatus(), "Rejected endorsement must leave policy Active");
+        assertEquals("A", afterEndRej.getAuthStat());
+        assertEquals(0, afterEndRej.getEndorsementCount());
+
+        // 2. Returning an amendment preserves Active status instead of turning policy into Draft
+        actAs(makerEast);
+        InsurancePolicy amdReq = new InsurancePolicy();
+        amdReq.setInsuredAmount(10_500_000.0);
+        amdReq.setPremium(36_000.0);
+        Map<String, Object> amdRes = cimsService.amendPolicy(multiPol.getId(), amdReq, "Minor adjustment", makerEast.getUsername());
+        actAs(checkerEast);
+        workflowExecutionService.returnWorkflowTask((String) amdRes.get("workflowTaskId"), checkerEast.getUsername(), "RM", "Please clarify clause");
+        InsurancePolicy afterAmdReturn = policyRepository.findById(multiPol.getId()).orElseThrow();
+        assertEquals("Active", afterAmdReturn.getStatus(), "Returned amendment must restore Active status, not Draft");
+        assertEquals("A", afterAmdReturn.getAuthStat());
+
+        // 3. Rejecting Reopen restores Closed status instead of Rejected
+        actAs(makerEast);
+        Map<String, Object> closeRes = cimsService.closePolicy(multiPol.getId(), "Temporary close", makerEast.getUsername());
+        approveAllPendingStages((String) closeRes.get("workflowTaskId"), "Approve closure");
+        assertEquals("Closed", policyRepository.findById(multiPol.getId()).orElseThrow().getStatus());
+
+        actAs(makerEast);
+        Map<String, Object> reopenReq = cimsService.reopenPolicy(multiPol.getId(), "Reopen attempt", makerEast.getUsername());
+        actAs(checkerEast);
+        workflowExecutionService.rejectWorkflowTask((String) reopenReq.get("workflowTaskId"), checkerEast.getUsername(), "RM", "Not authorized yet");
+        InsurancePolicy afterReopenReject = policyRepository.findById(multiPol.getId()).orElseThrow();
+        assertEquals("Closed", afterReopenReject.getStatus(), "Rejected reopen must restore Closed status");
+        assertEquals("A", afterReopenReject.getAuthStat());
+
+        // Approve reopen back to Active so we can test multi-collateral renewal
+        actAs(makerEast);
+        Map<String, Object> reopenOk = cimsService.reopenPolicy(multiPol.getId(), "Authorized reopen", makerEast.getUsername());
+        approveAllPendingStages((String) reopenOk.get("workflowTaskId"), "Approve reopen");
+        assertEquals("Active", policyRepository.findById(multiPol.getId()).orElseThrow().getStatus());
+
+        // 4. Rejecting a renewal clears PENDING_RENEWAL on predecessor; approving renewal preserves both collateral allocations!
+        actAs(makerEast);
+        InsurancePolicy renBad = new InsurancePolicy();
+        renBad.setPolicyNumber("PN-MULTI-REN-BAD-" + tag);
+        renBad.setInsuredAmount(10_000_000.0);
+        renBad.setPremium(35_000.0);
+        renBad.setExpiryDate(LocalDate.now().plusYears(2).toString());
+        Map<String, Object> renBadRes = cimsService.renewPolicy(multiPol.getId(), renBad, makerEast.getUsername());
+        actAs(checkerEast);
+        workflowExecutionService.rejectWorkflowTask((String) renBadRes.get("workflowTaskId"), checkerEast.getUsername(), "RM", "Wrong policy number");
+        assertEquals("NONE", policyRepository.findById(multiPol.getId()).orElseThrow().getRenewalCaseStatus());
+
+        actAs(makerEast);
+        InsurancePolicy renGood = new InsurancePolicy();
+        renGood.setPolicyNumber("PN-MULTI-REN-OK-" + tag);
+        renGood.setInsuredAmount(12_000_000.0);
+        renGood.setPremium(40_000.0);
+        renGood.setExpiryDate(LocalDate.now().plusYears(2).toString());
+        Map<String, Object> renGoodRes = cimsService.renewPolicy(multiPol.getId(), renGood, makerEast.getUsername());
+        String newPolId = (String) renGoodRes.get("newPolicyId");
+        approveAllPendingStages((String) renGoodRes.get("workflowTaskId"), "Approve multi-collateral renewal");
+
+        List<PolicyCollateralLink> newAllocs = policyCollateralLinkRepository.findByPolicyId(newPolId);
+        assertEquals(2, newAllocs.size(), "Renewed policy must preserve all covered collateral allocations");
+        double totalNewAlloc = newAllocs.stream().mapToDouble(PolicyCollateralLink::getAllocatedInsuredAmount).sum();
+        assertEquals(12_000_000.0, totalNewAlloc, 0.01, "Scaled multi-collateral allocations must match new insured amount");
+    }
+
     private void approveAllPendingStages(String taskId, String comments) {
         for (int i = 0; i < 5; i++) {
             WorkflowTask task = workflowTaskRepository.findById(taskId).orElseThrow();

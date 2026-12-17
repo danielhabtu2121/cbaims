@@ -7156,13 +7156,19 @@ public class CimsService {
                 .or(() -> insurancePolicyRepository.findByPolicyNumber(policyId))
                 .orElseThrow(() -> new IllegalArgumentException("Policy not found: " + policyId));
 
-        if (!"Active".equalsIgnoreCase(existing.getStatus()) && !"Expiring".equalsIgnoreCase(existing.getStatus())) {
-            throw new IllegalStateException("Policy amendment is only permitted for Active or Expiring policies. Current status: " + existing.getStatus());
+        if (!"Active".equalsIgnoreCase(existing.getStatus())
+                && !"Expiring".equalsIgnoreCase(existing.getStatus())
+                && !"Approved".equalsIgnoreCase(existing.getStatus())) {
+            throw new IllegalStateException("Policy amendment is only permitted for Active, Expiring, or Approved policies. Current status: " + existing.getStatus());
         }
 
         String previousStatus = existing.getStatus();
         int prevVersion = existing.getVersion();
         int newVersion = prevVersion + 1;
+
+        if (policyCollateralAllocationService != null) {
+            policyCollateralAllocationService.populateAllocations(List.of(existing));
+        }
 
         // Validate candidate terms without mutating live policy fields until Checker authorizes
         InsurancePolicy candidate = new InsurancePolicy();
@@ -7170,6 +7176,7 @@ public class CimsService {
         candidate.setPolicyNumber(existing.getPolicyNumber());
         candidate.setCollateralId(existing.getCollateralId());
         candidate.setCustomerId(existing.getCustomerId());
+        candidate.setInsurerId(updated != null && updated.getInsurerId() != null && !updated.getInsurerId().isBlank() ? updated.getInsurerId() : existing.getInsurerId());
         candidate.setInsurerName(updated != null && updated.getInsurerName() != null && !updated.getInsurerName().isBlank() ? updated.getInsurerName() : existing.getInsurerName());
         candidate.setCoverageType(updated != null && updated.getCoverageType() != null && !updated.getCoverageType().isBlank() ? updated.getCoverageType() : existing.getCoverageType());
         candidate.setInsuredAmount(updated != null && updated.getInsuredAmount() > 0 ? updated.getInsuredAmount() : existing.getInsuredAmount());
@@ -7220,6 +7227,7 @@ public class CimsService {
 
             Map<String, Object> propMap = new LinkedHashMap<>();
             propMap.put("version", newVersion);
+            if (candidate.getInsurerId() != null) propMap.put("insurerId", candidate.getInsurerId());
             propMap.put("insurerName", candidate.getInsurerName());
             propMap.put("coverageType", candidate.getCoverageType());
             propMap.put("insuredAmount", candidate.getInsuredAmount());
@@ -7279,6 +7287,7 @@ public class CimsService {
 
     @Transactional
     public Map<String, Object> endorsePolicy(String policyId, String endorsementNo, String description, String effectiveDate, String documentId, List<Map<String, Object>> documents, String userId) {
+        assertUserPermission(userId, "Insurance", "EDIT");
         InsurancePolicy existing = insurancePolicyRepository.findById(policyId)
                 .or(() -> insurancePolicyRepository.findByPolicyNumber(policyId))
                 .orElseThrow(() -> new IllegalArgumentException("Policy not found: " + policyId));
@@ -7296,6 +7305,7 @@ public class CimsService {
             finalDocId = savedDocs.get(0).getId();
         }
 
+        String previousStatus = existing.getStatus();
         PolicyEndorsement endorsement = new PolicyEndorsement();
         endorsement.setId("end-" + UUID.randomUUID().toString().substring(0, 8));
         endorsement.setPolicyId(existing.getId());
@@ -7306,10 +7316,10 @@ public class CimsService {
         endorsement.setMakerId(userId);
         endorsement.setMakerDtStamp(LocalDateTime.now().toString());
         endorsement.setRecordStat("U");
+        endorsement.setAuthStat("U");
         policyEndorsementRepository.save(endorsement);
 
         int prevEndorsementCount = existing.getEndorsementCount();
-        existing.setEndorsementCount(prevEndorsementCount + 1);
 
         String endSnapshot = String.format(Locale.ROOT,
                 "{\"event\":\"ENDORSEMENT_PROPOSED\",\"endorsementNo\":\"%s\",\"description\":\"%s\",\"effectiveDate\":\"%s\",\"makerId\":\"%s\",\"timestamp\":\"%s\"}",
@@ -7323,15 +7333,26 @@ public class CimsService {
         insurancePolicyRepository.save(existing);
 
         logAudit(userId, "CRO", "POLICY_ENDORSEMENT", "Insurance Policy", existing.getId(), "EndorsementCount",
-                String.valueOf(prevEndorsementCount), String.valueOf(existing.getEndorsementCount()),
+                String.valueOf(prevEndorsementCount), String.valueOf(prevEndorsementCount + 1),
                 "Policy endorsement created: " + endorsement.getEndorsementNo() + " - " + description);
+
+        String endPayloadJson = null;
+        try {
+            Map<String, Object> endMap = new LinkedHashMap<>();
+            endMap.put("policyId", existing.getId());
+            endMap.put("policyNumber", existing.getPolicyNumber());
+            endMap.put("previousStatus", previousStatus);
+            endMap.put("endorsementId", endorsement.getId());
+            endMap.put("endorsementNo", endorsement.getEndorsementNo());
+            endPayloadJson = objectMapper.writeValueAsString(endMap);
+        } catch (Exception ignored) {}
 
         WorkflowActionResultDto wfResult = workflowExecutionService.submitToWorkflow(
                 "Insurance Policy", existing.getId(), "POLICY_ENDORSEMENT", userId,
-                "Endorsement proposed: " + endorsement.getEndorsementNo() + " - " + description, null);
+                "Endorsement proposed: " + endorsement.getEndorsementNo() + " - " + description, endPayloadJson);
 
         PolicyHistory ph = new PolicyHistory("ph-" + UUID.randomUUID().toString().substring(0, 8), existing.getId(),
-                "ENDORSEMENT_PROPOSED", existing.getStatus(), existing.getStatus(), existing.getVersion(), userId, "MAKER",
+                "ENDORSEMENT_PROPOSED", previousStatus, previousStatus, existing.getVersion(), userId, "MAKER",
                 LocalDateTime.now().toString(), description, wfResult.getWorkflowTaskId(), endSnapshot);
         policyHistoryRepository.save(ph);
 
@@ -7378,12 +7399,14 @@ public class CimsService {
         String renewalPolicyNumber = renewed.getPolicyNumber().trim();
         String renewalExpiryDate = renewed.getExpiryDate().trim();
         double renewalPremium = renewed.getPremium();
+        String previousStatus = existing.getStatus();
 
         InsurancePolicy newPolicy = new InsurancePolicy();
         newPolicy.setId("pol-" + UUID.randomUUID().toString().substring(0, 8));
         newPolicy.setPolicyNumber(renewalPolicyNumber);
         newPolicy.setCollateralId(existing.getCollateralId());
         newPolicy.setCustomerId(existing.getCustomerId());
+        newPolicy.setInsurerId(renewed.getInsurerId() != null && !renewed.getInsurerId().isBlank() ? renewed.getInsurerId() : existing.getInsurerId());
         newPolicy.setInsurerName(renewed.getInsurerName() != null && !renewed.getInsurerName().isBlank() ? renewed.getInsurerName() : existing.getInsurerName());
         newPolicy.setCoverageType(renewed.getCoverageType() != null && !renewed.getCoverageType().isBlank() ? renewed.getCoverageType() : existing.getCoverageType());
         newPolicy.setInsuredAmount(renewed.getInsuredAmount());
@@ -7400,6 +7423,7 @@ public class CimsService {
         newPolicy.setRecordStat("U");
         newPolicy.setMakerId(userId);
         newPolicy.setMakerDtStamp(LocalDateTime.now().toString());
+        prepareCopiedCollateralAllocations(existing, newPolicy);
 
         // Save attached renewal schedule documents in DMS before policy validation
         saveAttachedDocuments(documents, "Insurance Policy", newPolicy.getId(), newPolicy.getCollateralId(),
@@ -7422,6 +7446,7 @@ public class CimsService {
         );
         newPolicy.setHistoryJson(renewalHistory);
         insurancePolicyRepository.save(newPolicy);
+        persistCopiedCollateralAllocations(newPolicy);
 
         // Record renewal initiation in existing policy history
         String existingNote = String.format(Locale.ROOT,
@@ -7439,9 +7464,18 @@ public class CimsService {
         logAudit(userId, "CRO", "POLICY_RENEWAL", "Insurance Policy", newPolicy.getId(), "Status", "None", "Pending Approval",
                 "Renewal policy submitted for approval. Renewed from: " + existing.getPolicyNumber());
 
+        String renPayloadJson = null;
+        try {
+            Map<String, Object> renMap = new LinkedHashMap<>();
+            renMap.put("policyId", newPolicy.getId());
+            renMap.put("previousPolicyId", existing.getId());
+            renMap.put("previousStatus", previousStatus);
+            renPayloadJson = objectMapper.writeValueAsString(renMap);
+        } catch (Exception ignored) {}
+
         WorkflowActionResultDto wfResult = workflowExecutionService.submitToWorkflow(
                 "Insurance Policy", newPolicy.getId(), "POLICY_RENEWAL", userId,
-                "Renewal policy submitted for approval (renewed from " + existing.getPolicyNumber() + ").", null);
+                "Renewal policy submitted for approval (renewed from " + existing.getPolicyNumber() + ").", renPayloadJson);
 
         PolicyHistory phNew = new PolicyHistory("ph-" + UUID.randomUUID().toString().substring(0, 8), newPolicy.getId(),
                 "RENEWAL_SUBMITTED", "Draft", "Pending Approval", 1, userId, "MAKER",
@@ -7502,6 +7536,7 @@ public class CimsService {
             throw new IllegalArgumentException("Replacement effective date and expiry date are mandatory.");
         }
 
+        String previousStatus = existing.getStatus();
         replacement.setId("pol-" + UUID.randomUUID().toString().substring(0, 8));
         replacement.setCollateralId(existing.getCollateralId());
         replacement.setCustomerId(existing.getCustomerId());
@@ -7515,6 +7550,7 @@ public class CimsService {
         replacement.setRecordStat("U");
         replacement.setMakerId(userId);
         replacement.setMakerDtStamp(LocalDateTime.now().toString());
+        prepareCopiedCollateralAllocations(existing, replacement);
 
         // Save attached replacement schedule documents in DMS before policy validation
         saveAttachedDocuments(documents, "Insurance Policy", replacement.getId(), replacement.getCollateralId(),
@@ -7535,6 +7571,7 @@ public class CimsService {
         );
         replacement.setHistoryJson(repHistory);
         insurancePolicyRepository.save(replacement);
+        persistCopiedCollateralAllocations(replacement);
 
         // Record replacement initiation in existing policy history
         String existingNote = String.format(Locale.ROOT,
@@ -7553,9 +7590,19 @@ public class CimsService {
         logAudit(userId, "CRO", "POLICY_REPLACEMENT", "Insurance Policy", replacement.getId(), "Status", "None", "Pending Approval",
                 "Replacement policy submitted: " + reason + " | Replaces: " + existing.getPolicyNumber());
 
+        String repPayloadJson = null;
+        try {
+            Map<String, Object> repMap = new LinkedHashMap<>();
+            repMap.put("policyId", replacement.getId());
+            repMap.put("previousPolicyId", existing.getId());
+            repMap.put("previousStatus", previousStatus);
+            repMap.put("reason", reason);
+            repPayloadJson = objectMapper.writeValueAsString(repMap);
+        } catch (Exception ignored) {}
+
         WorkflowActionResultDto wfResult = workflowExecutionService.submitToWorkflow(
                 "Insurance Policy", replacement.getId(), "POLICY_REPLACEMENT", userId,
-                "Replacement policy submitted: " + reason, null);
+                "Replacement policy submitted: " + reason, repPayloadJson);
 
         PolicyHistory phNew = new PolicyHistory("ph-" + UUID.randomUUID().toString().substring(0, 8), replacement.getId(),
                 "REPLACEMENT_SUBMITTED", "Draft", "Pending Approval", 1, userId, "MAKER",
@@ -7655,6 +7702,7 @@ public class CimsService {
 
     @Transactional
     public Map<String, Object> closePolicy(String policyId, List<Map<String, Object>> documents, String reason, String userId) {
+        assertUserPermission(userId, "Insurance", "EDIT");
         if (reason == null || reason.trim().isEmpty()) {
             throw new IllegalArgumentException("Closure reason is mandatory.");
         }
@@ -7662,8 +7710,8 @@ public class CimsService {
                 .or(() -> insurancePolicyRepository.findByPolicyNumber(policyId))
                 .orElseThrow(() -> new IllegalArgumentException("Policy not found: " + policyId));
 
-        if (!"Active".equalsIgnoreCase(existing.getStatus()) && !"Expiring".equalsIgnoreCase(existing.getStatus()) && !"Expired".equalsIgnoreCase(existing.getStatus()) && !"Cancelled".equalsIgnoreCase(existing.getStatus())) {
-            throw new IllegalStateException("Policy closure is only permitted for Active, Expiring, Expired, or Cancelled policies. Current status: " + existing.getStatus());
+        if (!isLifecycleActionablePolicyStatus(existing.getStatus()) && !"Cancelled".equalsIgnoreCase(existing.getStatus())) {
+            throw new IllegalStateException("Policy closure is only permitted for Active, Expiring, Expired, Lapsed, Approved, Pending Renewal, or Cancelled policies. Current status: " + existing.getStatus());
         }
 
         if ("Closed".equalsIgnoreCase(existing.getStatus()) || "Closure Pending".equalsIgnoreCase(existing.getStatus())) {
@@ -7674,6 +7722,7 @@ public class CimsService {
         saveAttachedDocuments(documents, "Insurance Policy", existing.getId(), existing.getCollateralId(),
                 "Policy Closure Proof", userId, existing.getExpiryDate(), "Attached during policy closure: " + reason);
 
+        String previousStatus = existing.getStatus();
         existing.setClosureReason(reason);
         existing.setStatus("Closure Pending");
 
@@ -7686,15 +7735,25 @@ public class CimsService {
         appendHistory(existing, closeNote);
         insurancePolicyRepository.save(existing);
 
-        logAudit(userId, "CRO", "POLICY_CLOSURE", "Insurance Policy", existing.getId(), "Status", "Active", "Closure Pending",
+        logAudit(userId, "CRO", "POLICY_CLOSURE", "Insurance Policy", existing.getId(), "Status", previousStatus, "Closure Pending",
                 "Policy closure requested: " + reason);
+
+        String closePayloadJson = null;
+        try {
+            Map<String, Object> closeMap = new LinkedHashMap<>();
+            closeMap.put("policyId", existing.getId());
+            closeMap.put("policyNumber", existing.getPolicyNumber());
+            closeMap.put("previousStatus", previousStatus);
+            closeMap.put("reason", reason);
+            closePayloadJson = objectMapper.writeValueAsString(closeMap);
+        } catch (Exception ignored) {}
 
         WorkflowActionResultDto wfResult = workflowExecutionService.submitToWorkflow(
                 "Insurance Policy", existing.getId(), "POLICY_CLOSURE", userId,
-                "Policy closure requested: " + reason, null);
+                "Policy closure requested: " + reason, closePayloadJson);
 
         PolicyHistory ph = new PolicyHistory("ph-" + UUID.randomUUID().toString().substring(0, 8), existing.getId(),
-                "CLOSURE_REQUESTED", existing.getStatus(), "Closure Pending", existing.getVersion(), userId, "MAKER",
+                "CLOSURE_REQUESTED", previousStatus, "Closure Pending", existing.getVersion(), userId, "MAKER",
                 LocalDateTime.now().toString(), reason, wfResult.getWorkflowTaskId(), closeNote);
         policyHistoryRepository.save(ph);
 
@@ -7712,6 +7771,7 @@ public class CimsService {
 
     @Transactional
     public Map<String, Object> reopenPolicy(String policyId, List<Map<String, Object>> documents, String reason, String userId) {
+        assertUserPermission(userId, "Insurance", "EDIT");
         if (reason == null || reason.trim().isEmpty()) {
             throw new IllegalArgumentException("Reopening reason is mandatory.");
         }
@@ -7730,6 +7790,7 @@ public class CimsService {
         saveAttachedDocuments(documents, "Insurance Policy", existing.getId(), existing.getCollateralId(),
                 "Policy Reopening Authorization", userId, existing.getExpiryDate(), "Attached during policy reopening: " + reason);
 
+        String previousStatus = existing.getStatus();
         existing.setReopeningReason(reason);
         existing.setStatus("Reopen Pending");
 
@@ -7742,15 +7803,25 @@ public class CimsService {
         appendHistory(existing, reopenNote);
         insurancePolicyRepository.save(existing);
 
-        logAudit(userId, "CRO", "POLICY_REOPEN", "Insurance Policy", existing.getId(), "Status", "Closed", "Reopen Pending",
+        logAudit(userId, "CRO", "POLICY_REOPEN", "Insurance Policy", existing.getId(), "Status", previousStatus, "Reopen Pending",
                 "Policy reopening requested: " + reason);
+
+        String reopenPayloadJson = null;
+        try {
+            Map<String, Object> reopenMap = new LinkedHashMap<>();
+            reopenMap.put("policyId", existing.getId());
+            reopenMap.put("policyNumber", existing.getPolicyNumber());
+            reopenMap.put("previousStatus", previousStatus);
+            reopenMap.put("reason", reason);
+            reopenPayloadJson = objectMapper.writeValueAsString(reopenMap);
+        } catch (Exception ignored) {}
 
         WorkflowActionResultDto wfResult = workflowExecutionService.submitToWorkflow(
                 "Insurance Policy", existing.getId(), "POLICY_REOPEN", userId,
-                "Policy reopening requested: " + reason, null);
+                "Policy reopening requested: " + reason, reopenPayloadJson);
 
         PolicyHistory ph = new PolicyHistory("ph-" + UUID.randomUUID().toString().substring(0, 8), existing.getId(),
-                "REOPEN_REQUESTED", "Closed", "Reopen Pending", existing.getVersion(), userId, "MAKER",
+                "REOPEN_REQUESTED", previousStatus, "Reopen Pending", existing.getVersion(), userId, "MAKER",
                 LocalDateTime.now().toString(), reason, wfResult.getWorkflowTaskId(), reopenNote);
         policyHistoryRepository.save(ph);
 
@@ -7759,6 +7830,48 @@ public class CimsService {
         result.put("workflowTaskId", wfResult.getWorkflowTaskId());
         result.put("message", "Policy reopening request submitted for checker authorization.");
         return result;
+    }
+
+    private void prepareCopiedCollateralAllocations(InsurancePolicy source, InsurancePolicy target) {
+        if (source == null || target == null || policyCollateralLinkRepository == null) return;
+        List<PolicyCollateralLink> existingLinks = policyCollateralLinkRepository.findByPolicyId(source.getId()).stream()
+                .filter(l -> !"Released".equalsIgnoreCase(l.getStatus()) && !"Cancelled".equalsIgnoreCase(l.getStatus()))
+                .toList();
+        if (existingLinks.isEmpty()) return;
+
+        double oldTotal = existingLinks.stream().mapToDouble(PolicyCollateralLink::getAllocatedInsuredAmount).sum();
+        double targetAmount = target.getInsuredAmount() > 0 ? target.getInsuredAmount() : source.getInsuredAmount();
+        double sourceBase = oldTotal > 0 ? oldTotal : (source.getInsuredAmount() > 0 ? source.getInsuredAmount() : targetAmount);
+
+        List<PolicyCollateralLink> copied = new ArrayList<>();
+        double runningTotal = 0.0;
+        for (int i = 0; i < existingLinks.size(); i++) {
+            PolicyCollateralLink src = existingLinks.get(i);
+            PolicyCollateralLink copy = new PolicyCollateralLink();
+            copy.setCollateralId(src.getCollateralId());
+            double allocAmt;
+            if (i == existingLinks.size() - 1) {
+                allocAmt = Math.max(0.01, Math.round((targetAmount - runningTotal) * 100.0) / 100.0);
+                if (existingLinks.size() == 1 || Math.abs(targetAmount - sourceBase) < 0.01) {
+                    allocAmt = existingLinks.size() == 1 ? targetAmount : src.getAllocatedInsuredAmount();
+                }
+            } else if (Math.abs(targetAmount - sourceBase) < 0.01) {
+                allocAmt = src.getAllocatedInsuredAmount();
+            } else {
+                allocAmt = Math.max(0.01, Math.round(((src.getAllocatedInsuredAmount() / sourceBase) * targetAmount) * 100.0) / 100.0);
+            }
+            runningTotal += allocAmt;
+            copy.setAllocatedInsuredAmount(allocAmt);
+            copied.add(copy);
+        }
+        target.setCollateralAllocations(copied);
+    }
+
+    private void persistCopiedCollateralAllocations(InsurancePolicy target) {
+        if (target == null || policyCollateralAllocationService == null) return;
+        if (target.getCollateralAllocations() != null && !target.getCollateralAllocations().isEmpty()) {
+            policyCollateralAllocationService.validateAndSaveAllocations(target);
+        }
     }
 
     @Transactional(readOnly = true)
