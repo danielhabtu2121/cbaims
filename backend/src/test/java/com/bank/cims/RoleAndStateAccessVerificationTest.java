@@ -53,6 +53,8 @@ public class RoleAndStateAccessVerificationTest {
     @Autowired private DashboardService dashboardService;
     @Autowired private ValidationService validationService;
     @Autowired private MandatoryDocumentRuleRepository mandatoryDocumentRuleRepository;
+    @Autowired private OwnershipDocumentRepository ownershipDocumentRepository;
+    @Autowired private org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
 
     private String tag;
     private Branch adamaBranch;
@@ -462,5 +464,45 @@ public class RoleAndStateAccessVerificationTest {
         List<MandatoryDocumentRule> resolvedFin = validationService.resolveApplicableDocumentRules(financialCol, rules);
         assertTrue(resolvedFin.stream().anyMatch(r -> r.getId().equals(financialRule.getId())),
                 "Financial Assets rule with 'All Sub-Types' and 'Standard' must resolve cleanly");
+    }
+
+    @Test
+    @DisplayName("Null file_size, version, or is_latest on cims_ownership_documents never breaks /api/state or findAllSummaries")
+    void nullDocumentColumnsDoNotBreakStateLoading() throws Exception {
+        String colId = "col-null-doc-" + tag;
+        Collateral col = new Collateral();
+        col.setId(colId);
+        col.setCode("COL-NULL-" + tag);
+        col.setDescription("Null Doc Safe Collateral");
+        col.setCategory("Immovable Properties");
+        col.setType("Buildings - Commercial");
+        col.setCurrency("ETB");
+        col.setOwningSegment("Corporate Banking");
+        col.setBankingType("CONVENTIONAL");
+        col.setBranch(adamaBranch.getName());
+        col.setCustomerId(convCust.getId());
+        col.setStatus("Approved");
+        collateralRepository.saveAndFlush(col);
+
+        String docId = "doc-null-" + tag;
+        jdbcTemplate.update(
+                "INSERT INTO cims_ownership_documents (id, name, type, verification_status, collateral_id, upload_date, file_size, version, is_latest) " +
+                        "VALUES (?, ?, ?, ?, ?, ?, NULL, 1, NULL)",
+                docId, "Legacy Null Doc", "Title Deed", "Verified", colId, LocalDate.now().toString()
+        );
+
+        var summaries = ownershipDocumentRepository.findAllSummaries();
+        assertTrue(summaries.stream().anyMatch(s -> docId.equals(s.getId())),
+                "findAllSummaries should load rows even when file_size/version/is_latest are NULL");
+        assertEquals(1, ownershipDocumentRepository.findByCollateralId(colId).size(),
+                "Entity hydration should handle NULL file_size/is_latest safely");
+
+        Map<String, Object> fullState = cimsService.getFullState();
+        assertNotNull(fullState.get("documents"));
+
+        User hoUser = seedUser("state_ho_" + tag, "SYSADMIN", "Head Office", null, null, "Corporate Banking", "ALL");
+        loginAndValidateAllEndpoints(hoUser, "10.88.1.98");
+        User roUser = seedUser("state_ro_" + tag, "RO", adamaBranch.getName(), "dist-adama-" + tag, "Adama District " + tag, "Corporate Banking", "CONVENTIONAL");
+        loginAndValidateAllEndpoints(roUser, "10.88.1.99");
     }
 }

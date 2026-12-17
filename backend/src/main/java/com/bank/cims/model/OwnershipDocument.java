@@ -47,7 +47,7 @@ public class OwnershipDocument {
 
     private String status = "Active";
 
-    private int version = 1;
+    private Integer version = 1;
 
     @Column(name = "parent_document_id")
     private String parentDocumentId;
@@ -56,10 +56,10 @@ public class OwnershipDocument {
     private String versionNotes;
 
     @Column(name = "is_latest")
-    private boolean isLatest = true;
+    private Boolean isLatest = true;
 
     @Column(name = "file_size")
-    private long fileSize = 102400;
+    private Long fileSize = 102400L;
 
     @Column(name = "content_type")
     private String contentType = "application/pdf";
@@ -138,15 +138,15 @@ public class OwnershipDocument {
     public void setDmsRef(String dmsRef) { this.dmsRef = dmsRef; }
     public String getStatus() { return status; }
     public void setStatus(String status) { this.status = status; }
-    public int getVersion() { return version; }
+    public int getVersion() { return version != null ? version : 1; }
     public void setVersion(int version) { this.version = version; }
     public String getParentDocumentId() { return parentDocumentId; }
     public void setParentDocumentId(String parentDocumentId) { this.parentDocumentId = parentDocumentId; }
     public String getVersionNotes() { return versionNotes; }
     public void setVersionNotes(String versionNotes) { this.versionNotes = versionNotes; }
-    public boolean isLatest() { return isLatest; }
+    public boolean isLatest() { return isLatest == null || isLatest; }
     public void setLatest(boolean latest) { isLatest = latest; }
-    public long getFileSize() { return fileSize; }
+    public long getFileSize() { return fileSize != null ? fileSize : 0L; }
     public void setFileSize(long fileSize) { this.fileSize = fileSize; }
     public String getContentType() { return contentType; }
     public void setContentType(String contentType) { this.contentType = contentType; }

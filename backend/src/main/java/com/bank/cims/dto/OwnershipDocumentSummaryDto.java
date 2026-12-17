@@ -26,16 +26,16 @@ public class OwnershipDocumentSummaryDto {
 
     public OwnershipDocumentSummaryDto(String id, String entityType, String entityId, String collateralId,
                                       String name, String type, String verificationStatus, String status,
-                                      String expiryDate, int version, boolean isLatest) {
+                                      String expiryDate, Integer version, Boolean isLatest) {
         this(id, entityType, entityId, collateralId, name, type, null, 0L, null,
                 null, null, null, null, null, verificationStatus, status, expiryDate, version, isLatest);
     }
 
     public OwnershipDocumentSummaryDto(String id, String entityType, String entityId, String collateralId,
-                                      String name, String type, String fileName, long fileSize, String contentType,
+                                      String name, String type, String fileName, Long fileSize, String contentType,
                                       String uploadDate, String uploadedAt, String uploadedBy, String dmsRef, String remarks,
                                       String verificationStatus, String status,
-                                      String expiryDate, int version, boolean isLatest) {
+                                      String expiryDate, Integer version, Boolean isLatest) {
         this.id = id;
         this.entityType = entityType;
         this.entityId = entityId;
@@ -43,7 +43,7 @@ public class OwnershipDocumentSummaryDto {
         this.name = name;
         this.type = type;
         this.fileName = fileName;
-        this.fileSize = fileSize;
+        this.fileSize = fileSize != null ? fileSize : 0L;
         this.contentType = contentType;
         this.uploadDate = uploadDate;
         this.uploadedAt = uploadedAt;
@@ -53,18 +53,18 @@ public class OwnershipDocumentSummaryDto {
         this.verificationStatus = verificationStatus;
         this.status = status;
         this.expiryDate = expiryDate;
-        this.version = version;
-        this.isLatest = isLatest;
+        this.version = version != null ? version : 1;
+        this.isLatest = isLatest != null ? isLatest : true;
     }
 
     public OwnershipDocumentSummaryDto(String id, String entityType, String entityId, String collateralId,
                                       String name, String type, String verificationStatus, String status,
-                                      String expiryDate, int version, boolean isLatest,
-                                      String dmsRef, String fileName, boolean hasFileContent) {
+                                      String expiryDate, Integer version, Boolean isLatest,
+                                      String dmsRef, String fileName, Boolean hasFileContent) {
         this(id, entityType, entityId, collateralId, name, type, verificationStatus, status, expiryDate, version, isLatest);
         this.dmsRef = dmsRef;
         this.fileName = fileName;
-        this.hasFileContent = hasFileContent;
+        this.hasFileContent = hasFileContent != null && hasFileContent;
     }
 
     public static OwnershipDocumentSummaryDto fromEntity(com.bank.cims.model.OwnershipDocument d) {
