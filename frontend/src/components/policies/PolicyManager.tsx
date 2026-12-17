@@ -2162,7 +2162,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                         )}
                         <button
                           onClick={() => {
-                            setRenewPolicyNumber(`${selectedPolicy.policyNumber}-REN-${new Date().getFullYear()}`);
+                            setRenewPolicyNumber('');
                             setRenewAmount(selectedPolicy.insuredAmount);
                             setRenewPremium(selectedPolicy.premium);
                             setRenewExpiryDate(isoDate(new Date(new Date(selectedPolicy.expiryDate).getTime() + 365 * 24 * 3600 * 1000)));
@@ -2204,6 +2204,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                         <button
                           onClick={() => {
                             setReplacementPolicy({
+                              policyNumber: '',
                               insurerName: selectedPolicy.insurerName,
                               coverageType: selectedPolicy.coverageType,
                               insuredAmount: selectedPolicy.insuredAmount,
@@ -3338,25 +3339,13 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
 
                   <div className="grid grid-cols-2 gap-3">
                     <div>
-                      <div className="flex justify-between items-center mb-1">
-                        <label className="font-semibold text-[#101828]">
-                          Policy Number <span className="text-red-500">*</span>
-                        </label>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const genNo = `POL-${new Date().getFullYear()}-${Math.floor(100000 + Math.random() * 900000)}`;
-                            setWizardPolicy((prev) => ({ ...prev, policyNumber: genNo }));
-                          }}
-                          className="text-[10px] text-blue-700 hover:text-blue-900 font-semibold underline flex items-center gap-1 cursor-pointer"
-                          title="Generate unique policy reference"
-                        >
-                          <RotateCw className="w-3 h-3" /> Auto-Generate
-                        </button>
-                      </div>
+                      <label className="block font-semibold text-[#101828] mb-1">
+                        Policy Number <span className="text-red-500">*</span>
+                      </label>
                       <input
                         type="text"
-                        placeholder="e.g. POL-2026-9901"
+                        required
+                        placeholder="Enter official insurer policy number"
                         value={wizardPolicy.policyNumber || ''}
                         onChange={(e) => setWizardPolicy({ ...wizardPolicy, policyNumber: e.target.value })}
                         className="w-full p-2 border border-[#E2E8F0] rounded font-mono font-bold text-[#00205B]"
@@ -4892,10 +4881,12 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
               </div>
 
               <div>
-                <label className="block font-semibold text-[#101828] mb-1">New Policy Number (System Generated / Editable)</label>
+                <label className="block font-semibold text-[#101828] mb-1">New Policy Number <span className="text-red-600">*</span></label>
                 <input
                   type="text"
-                  value={replacementPolicy.policyNumber || `POL-REP-${Math.floor(100000 + Math.random() * 900000)}`}
+                  required
+                  placeholder="Enter official replacement policy number"
+                  value={replacementPolicy.policyNumber || ''}
                   onChange={(e) => setReplacementPolicy({ ...replacementPolicy, policyNumber: e.target.value })}
                   className="w-full p-2 border border-[#E2E8F0] rounded font-mono font-bold"
                 />
@@ -5006,8 +4997,12 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                   Cancel
                 </button>
                 <button
-                  disabled={replaceSubmitting || !replacementReason.trim()}
+                  disabled={replaceSubmitting || !replacementPolicy.policyNumber?.trim() || !replacementReason.trim()}
                   onClick={async () => {
+                    if (!replacementPolicy.policyNumber?.trim()) {
+                      alert('New policy number is mandatory.');
+                      return;
+                    }
                     if (!replacementReason.trim()) {
                       alert('Replacement reason is mandatory.');
                       return;
@@ -5017,7 +5012,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                       try {
                         const ins = activeApprovedInsurers.find(i => i.id === replacementPolicy.insurerId) || activeApprovedInsurers[0];
                         const fullReplacement = {
-                          policyNumber: replacementPolicy.policyNumber || `POL-REP-${Math.floor(100000 + Math.random() * 900000)}`,
+                          policyNumber: replacementPolicy.policyNumber.trim(),
                           insurerId: ins?.id,
                           insurerName: ins?.name || selectedPolicy.insurerName,
                           coverageType: replacementPolicy.coverageType || selectedPolicy.coverageType,
