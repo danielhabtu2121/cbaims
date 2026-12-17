@@ -124,7 +124,7 @@ export const DocumentRepository: React.FC<DocumentRepositoryProps> = ({
 
   // Filters & Advanced Search
   const [entityFilter, setEntityFilter] = useState<string>('All');
-  const [statusFilter, setStatusFilter] = useState<string>('All');
+  const [statusFilter, setStatusFilter] = useState<string>('Active');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [currentVersionsOnly, setCurrentVersionsOnly] = useState<boolean>(true);
 
@@ -322,10 +322,12 @@ export const DocumentRepository: React.FC<DocumentRepositoryProps> = ({
   const filteredDocuments = baseDocuments.filter((doc) => {
     if (currentVersionsOnly && doc.isLatest === false) return false;
     if (entityFilter !== 'All' && doc.entityType !== entityFilter) return false;
-    if (statusFilter !== 'All') {
-      if (statusFilter === 'Active' && doc.status !== 'Active') return false;
-      if (statusFilter === 'Expired' && doc.status !== 'Expired' && !isDocumentExpired(doc.expiryDate)) return false;
+    const expired = doc.status === 'Expired' || isDocumentExpired(doc.expiryDate);
+    if (statusFilter !== 'All History') {
+      if (statusFilter === 'Active' && (doc.status !== 'Active' || expired)) return false;
+      if (statusFilter === 'Expired' && !expired) return false;
       if (statusFilter === 'Archived' && doc.status !== 'Archived') return false;
+      if (statusFilter === 'All' && expired) return false;
     }
     if (searchQuery.trim()) {
       const terms = searchQuery.toLowerCase().split(/\s+/).filter(Boolean);
@@ -354,7 +356,7 @@ export const DocumentRepository: React.FC<DocumentRepositoryProps> = ({
   const totalDocsCount = documents.length;
   const collateralDocsCount = documents.filter(d => d.entityType === 'Collateral').length;
   const policyDocsCount = documents.filter(d => d.entityType === 'Insurance Policy' || d.entityType === 'Policy').length;
-  const activeCurrentDocsCount = documents.filter(d => d.isLatest !== false && d.status !== 'Archived').length;
+  const activeCurrentDocsCount = documents.filter(d => d.isLatest !== false && d.status === 'Active' && !isDocumentExpired(d.expiryDate)).length;
 
   const handleExecuteAdvancedSearch = async () => {
     setSearchingAdv(true);
@@ -376,27 +378,17 @@ export const DocumentRepository: React.FC<DocumentRepositoryProps> = ({
         expiryDate: advExpiryDate.trim() || undefined,
         uploadDate: advUploadDate.trim() || undefined,
       });
-      if (results && results.length > 0) {
-        setAdvSearchResults(results);
-      } else {
-        // Fallback local match
-        const localMatched = documents.filter((doc) => {
-          if (advDocType && !doc.type?.toLowerCase().includes(advDocType.toLowerCase())) return false;
-          if (advDocStatus && doc.status !== advDocStatus) return false;
-          if (advCollateralId && !doc.entityId?.toLowerCase().includes(advCollateralId.toLowerCase())) return false;
-          if (advTitleDeedNo && !doc.dmsRef?.toLowerCase().includes(advTitleDeedNo.toLowerCase())) return false;
-          if (advRegNo && !doc.dmsRef?.toLowerCase().includes(advRegNo.toLowerCase())) return false;
-          if (advExpiryDate && doc.expiryDate && !doc.expiryDate.includes(advExpiryDate)) return false;
-          if (advCustomerName && !doc.name?.toLowerCase().includes(advCustomerName.toLowerCase())) return false;
-          return true;
-        });
-        setAdvSearchResults(localMatched);
-      }
+      setAdvSearchResults(Array.isArray(results) ? results : []);
     } catch (err: any) {
       // Fallback local match on error
+      const wantExpired = advDocStatus === 'Expired';
+      const wantAllHistory = advDocStatus === 'All History';
       const localMatched = documents.filter((doc) => {
+        const expired = doc.status === 'Expired' || isDocumentExpired(doc.expiryDate);
+        if (wantExpired && !expired) return false;
+        if (!wantExpired && !wantAllHistory && expired) return false;
         if (advDocType && !doc.type?.toLowerCase().includes(advDocType.toLowerCase())) return false;
-        if (advDocStatus && doc.status !== advDocStatus) return false;
+        if (advDocStatus && advDocStatus !== 'All History' && advDocStatus !== 'Expired' && doc.status !== advDocStatus) return false;
         if (advCollateralId && !doc.entityId?.toLowerCase().includes(advCollateralId.toLowerCase())) return false;
         if (advTitleDeedNo && !doc.dmsRef?.toLowerCase().includes(advTitleDeedNo.toLowerCase())) return false;
         if (advRegNo && !doc.dmsRef?.toLowerCase().includes(advRegNo.toLowerCase())) return false;
@@ -754,10 +746,11 @@ export const DocumentRepository: React.FC<DocumentRepositoryProps> = ({
             onChange={(e) => setStatusFilter(e.target.value)}
             className="p-1.5 border border-[#E2E8F0] rounded text-xs font-semibold"
           >
-            <option value="All">All Statuses</option>
             <option value="Active">Active Only</option>
-            <option value="Expired">Expired</option>
+            <option value="All">Active &amp; Non-Expired</option>
+            <option value="Expired">Expired Only</option>
             <option value="Archived">Archived</option>
+            <option value="All History">All History (Incl. Expired)</option>
           </select>
 
           {currentUser.canCreate !== false && (
@@ -943,10 +936,11 @@ export const DocumentRepository: React.FC<DocumentRepositoryProps> = ({
                 onChange={(e) => setAdvDocStatus(e.target.value)}
                 className="w-full p-1.5 border border-[#E2E8F0] rounded bg-white text-xs"
               >
-                <option value="">-- All Statuses --</option>
+                <option value="">-- Active (Excl. Expired) --</option>
                 <option value="Active">Active</option>
                 <option value="Expired">Expired</option>
                 <option value="Archived">Archived</option>
+                <option value="All History">All History (Incl. Expired)</option>
               </select>
             </div>
             <div>

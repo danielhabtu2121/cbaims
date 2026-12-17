@@ -55,6 +55,9 @@ public class InsuranceAdequacyService {
     @Autowired
     private InsuranceExceptionRepository insuranceExceptionRepository;
 
+    @Autowired(required = false)
+    private CimsExceptionRepository cimsExceptionRepository;
+
     @Autowired
     private EffectiveInsuranceService effectiveInsuranceService;
 
@@ -336,6 +339,26 @@ public class InsuranceAdequacyService {
                     "Active exception %s approved amount (ETB %,.2f) is insufficient to cover total insurance deficit (ETB %,.2f).",
                     activeException.getId(), activeException.getApprovedExceptionAmount(), deficit));
             }
+        } else if (cimsExceptionRepository != null) {
+            List<CimsException> cimsExcs = cimsExceptionRepository.findByCollateralIdAndStatusIn(
+                    collateral.getId(), List.of("Approved", "Resolved"));
+            CimsException resolvedUnderinsured = cimsExcs.stream()
+                    .filter(e -> {
+                        String et = e.getExceptionType() != null ? e.getExceptionType().toLowerCase(Locale.ROOT) : "";
+                        String fr = e.getFailedRequirement() != null ? e.getFailedRequirement().toLowerCase(Locale.ROOT) : "";
+                        return et.contains("underinsur") || fr.contains("underinsur");
+                    })
+                    .findFirst()
+                    .orElse(null);
+            if (resolvedUnderinsured != null) {
+                dto.setHasActiveException(true);
+                Map<String, Object> excMap = new HashMap<>();
+                excMap.put("id", resolvedUnderinsured.getId());
+                excMap.put("type", resolvedUnderinsured.getExceptionType());
+                excMap.put("reason", resolvedUnderinsured.getDescription());
+                excMap.put("approverId", resolvedUnderinsured.getResolvedBy());
+                dto.setActiveExceptionDetails(excMap);
+            }
         }
 
         // 7. Overall Adequacy Status Reconciled
@@ -384,8 +407,14 @@ public class InsuranceAdequacyService {
         exp.append(String.format(Locale.ROOT, "Secondary Test: Aggregate secured exposure across %d distinct facilities = ETB %,.2f -> %s. ",
                 distinctFacilityIds.size(), aggregateExposure, dto.getSecondaryTestStatus()));
         if (dto.isHasActiveException()) {
-            exp.append(String.format(Locale.ROOT, "Covered under Approved Exception %s (Amount: ETB %,.2f until %s). ",
-                    activeException.getId(), activeException.getApprovedExceptionAmount(), activeException.getValidityEndDate()));
+            if (activeException != null) {
+                exp.append(String.format(Locale.ROOT, "Covered under Approved Exception %s (Amount: ETB %,.2f until %s). ",
+                        activeException.getId(), activeException.getApprovedExceptionAmount(), activeException.getValidityEndDate()));
+            } else if (dto.getActiveExceptionDetails() != null) {
+                exp.append(String.format(Locale.ROOT, "Covered under Approved Exception %s (%s). ",
+                        dto.getActiveExceptionDetails().getOrDefault("id", "CIMS-EXC"),
+                        dto.getActiveExceptionDetails().getOrDefault("type", "Underinsured Collateral")));
+            }
         }
         if (overInsured) {
             exp.append("⚠️ Over-insurance tolerance exceeded (informational only). ");

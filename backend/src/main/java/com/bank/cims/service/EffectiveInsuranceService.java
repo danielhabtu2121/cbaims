@@ -138,8 +138,11 @@ public class EffectiveInsuranceService {
                 continue;
             }
 
-            // Check if status is Active or Approved
-            if ("Active".equalsIgnoreCase(stat) || "Approved".equalsIgnoreCase(stat)) {
+            // Check if status is Active / Approved / Expiring Soon (unexpired, authorized policies)
+            if ("Active".equalsIgnoreCase(stat)
+                    || "Approved".equalsIgnoreCase(stat)
+                    || "Expiring".equalsIgnoreCase(stat)
+                    || "Expiring Soon".equalsIgnoreCase(stat)) {
                 if (effDate != null && effDate.isAfter(effectiveAsOf)) {
                     // Future inception policy, not yet effective
                     continue;

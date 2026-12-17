@@ -980,9 +980,8 @@ public class CollateralFacilityRelationshipService {
             if (!branchSet.isEmpty()) {
                 return new CandidateQueryFilter(segFilter, btFilter, true, new ArrayList<>(branchSet));
             }
-            // District-locked scope without populated allowedBranches still enforces district via checkLeafEntityAccess per row
             if (effScope.lockedDistrict && effScope.effectiveDistrict != null && !effScope.effectiveDistrict.isBlank()) {
-                return new CandidateQueryFilter(segFilter, btFilter, false, List.of("__NONE__"));
+                return new CandidateQueryFilter(segFilter, btFilter, true, List.of("__NONE__"));
             }
             return new CandidateQueryFilter(segFilter, btFilter, true, List.of("__NONE__"));
         }
@@ -1832,7 +1831,7 @@ public class CollateralFacilityRelationshipService {
         link.setCustomerId(loan.getCustomerId());
         link.setAllocatedAmount(req.getAllocatedAmount());
         link.setLinkedAmount(req.getAllocatedAmount());
-        link.setLinkageType(req.getLinkageType() != null ? req.getLinkageType() : "Primary");
+        link.setLinkageType(resolveAutomaticLinkageType(lockedCol, loan.getId(), linkId));
         link.setUtilOrder(req.getUtilOrder() > 0 ? req.getUtilOrder() : 1);
         link.setReinstateOrder(req.getReinstateOrder() > 0 ? req.getReinstateOrder() : 1);
         link.setEffectiveDate(req.getEffectiveDate() != null ? req.getEffectiveDate() : LocalDate.now().toString());
@@ -2073,7 +2072,7 @@ public class CollateralFacilityRelationshipService {
         // Update fields
         link.setAllocatedAmount(req.getAllocatedAmount());
         link.setLinkedAmount(req.getAllocatedAmount());
-        if (req.getLinkageType() != null) link.setLinkageType(req.getLinkageType());
+        link.setLinkageType(resolveAutomaticLinkageType(lockedCol, loan.getId(), link.getId()));
         if (req.getUtilOrder() > 0) link.setUtilOrder(req.getUtilOrder());
         if (req.getReinstateOrder() > 0) link.setReinstateOrder(req.getReinstateOrder());
         if (req.getEffectiveDate() != null) link.setEffectiveDate(req.getEffectiveDate());
@@ -2369,6 +2368,21 @@ public class CollateralFacilityRelationshipService {
         List<LoanAccount> allFacilities = loanAccountRepository.findAll();
         List<Collateral> allCollaterals = collateralRepository.findAll();
         List<LoanCollateralLink> activeLinks = loanCollateralLinkRepository.findByStatus("Active");
+        if (authorizationScopeService != null && authorizationScopeService.currentUser() != null) {
+            AuthorizationScopeService.Scope scope = authorizationScopeService.currentScope();
+            if (!scope.isBankWide()) {
+                allFacilities = allFacilities.stream().filter(f -> scope.allowsFacility(f, Set.of())).toList();
+                allCollaterals = allCollaterals.stream().filter(c -> scope.allowsCollateral(c, Set.of())).toList();
+                Set<String> visibleColKeys = allCollaterals.stream()
+                        .flatMap(c -> java.util.stream.Stream.of(c.getId(), c.getCode()))
+                        .filter(Objects::nonNull)
+                        .map(s -> s.trim().toLowerCase(Locale.ROOT))
+                        .collect(Collectors.toSet());
+                activeLinks = activeLinks.stream()
+                        .filter(l -> l.getCollateralId() != null && visibleColKeys.contains(l.getCollateralId().trim().toLowerCase(Locale.ROOT)))
+                        .toList();
+            }
+        }
 
         // 1. Collateral-level aggregate secured exposure (sum of linked facilities per collateral)
         double totalCollateralAggregateExposure = 0;
@@ -3033,15 +3047,36 @@ public class CollateralFacilityRelationshipService {
         }
 
         // Upsert links for targets: preserve unchanged links, update modified ones, insert new ones
+        boolean primaryAlreadyAssigned = existingLinks.stream()
+                .filter(this::isLiveLinkForPrimaryDetermination)
+                .anyMatch(l -> "Primary".equalsIgnoreCase(l.getLinkageType())
+                        && !(fullReplacement && !targetLoanIds.contains(l.getLoanAccountId())));
         double totalAlloc = 0;
         if (allocations != null) {
             for (int i = 0; i < allocations.size(); i++) {
                 Map<String, Object> a = allocations.get(i);
                 LoanAccount loan = matchedLoans.get(i);
                 double amt = allocAmounts.get(i);
-                String lType = (String) a.getOrDefault("linkageType", "Primary");
 
                 LoanCollateralLink link = activeLinksByLoanId.get(loan.getId());
+                String lType;
+                if (link != null && isLiveLinkForPrimaryDetermination(link)) {
+                    if ("Primary".equalsIgnoreCase(link.getLinkageType())) {
+                        lType = "Primary";
+                    } else if (!primaryAlreadyAssigned) {
+                        lType = "Primary";
+                        primaryAlreadyAssigned = true;
+                    } else {
+                        lType = "Secondary";
+                    }
+                } else {
+                    if (!primaryAlreadyAssigned) {
+                        lType = "Primary";
+                        primaryAlreadyAssigned = true;
+                    } else {
+                        lType = "Secondary";
+                    }
+                }
                 if (link != null) {
                     double priorAlloc = link.getAllocatedAmount();
                     boolean changed = Math.abs(priorAlloc - amt) > 1e-4 || !lType.equalsIgnoreCase(link.getLinkageType());
@@ -3279,5 +3314,43 @@ public class CollateralFacilityRelationshipService {
         audit.setIpAddress("127.0.0.1");
         audit.setTimestamp(LocalDateTime.now().toString());
         auditLogRepository.save(audit);
+    }
+
+    /**
+     * Automatically resolves 'Primary' when the collateral has no other live linkages
+     * (excluding Draft, Rejected, Released, Historical, Ended, Cancelled), or 'Secondary' otherwise.
+     */
+    public String resolveAutomaticLinkageType(Collateral collateral, String targetLoanAccountId, String excludedLinkId) {
+        if (collateral == null) return "Primary";
+        List<LoanCollateralLink> existingLinks = new ArrayList<>();
+        if (collateral.getId() != null) {
+            existingLinks.addAll(loanCollateralLinkRepository.findByCollateralId(collateral.getId()));
+        }
+        if (collateral.getCode() != null && !collateral.getCode().isBlank() && !collateral.getCode().equalsIgnoreCase(collateral.getId())) {
+            existingLinks.addAll(loanCollateralLinkRepository.findByCollateralId(collateral.getCode()));
+        }
+        boolean hasPriorLiveLink = existingLinks.stream()
+                .filter(Objects::nonNull)
+                .filter(l -> excludedLinkId == null || !excludedLinkId.equalsIgnoreCase(l.getId()))
+                .filter(l -> targetLoanAccountId == null || !targetLoanAccountId.equalsIgnoreCase(l.getLoanAccountId()))
+                .anyMatch(this::isLiveLinkForPrimaryDetermination);
+        return hasPriorLiveLink ? "Secondary" : "Primary";
+    }
+
+    private boolean isLiveLinkForPrimaryDetermination(LoanCollateralLink link) {
+        String stat = link.getStatus() != null ? link.getStatus().trim()
+                : (link.getRelationshipStatus() != null ? link.getRelationshipStatus().trim() : "");
+        if (stat.isEmpty()) return false;
+        String upper = stat.toUpperCase(Locale.ROOT);
+        if ("DRAFT".equals(upper) || "REJECTED".equals(upper) || "RELEASED".equals(upper)
+                || "HISTORICAL".equals(upper) || "ENDED".equals(upper) || "CANCELLED".equals(upper)) {
+            return false;
+        }
+        return "ACTIVE".equals(upper)
+                || "APPROVED".equals(upper)
+                || "PENDING APPROVAL".equals(upper)
+                || "PENDING EXCEPTION APPROVAL".equals(upper)
+                || "PENDING RELEASE".equals(upper)
+                || "RETURNED".equals(upper);
     }
 }

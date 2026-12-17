@@ -2916,18 +2916,38 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
 
                         <div>
                           <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">
-                            Linkage Type *
+                            Security Rank (Charge Priority)
                           </label>
                           <select
-                            value={linkageType}
-                            onChange={(e) => setLinkageType(e.target.value)}
-                            className="w-full px-3 py-2 text-xs rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 focus:ring-2 focus:ring-blue-500 text-slate-900 dark:text-white font-medium"
+                            value={collateralRank}
+                            onChange={(e) => {
+                              const nextRank = e.target.value as '1st' | '2nd';
+                              setCollateralRank(nextRank);
+                              if (nextRank === '2nd') {
+                                setIsFirstDegreeInternal(false);
+                              }
+                            }}
+                            className="w-full px-3 py-2 text-xs rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 focus:ring-2 focus:ring-blue-500 text-slate-900 dark:text-white font-semibold"
                           >
-                            <option value="Primary">Primary</option>
-                            <option value="Secondary">Secondary</option>
-                            <option value="Cross-Collateral">Cross-Collateral</option>
-                            <option value="Tertiary">Tertiary</option>
+                            <option value="1st">First-Degree Security (1st Degree — Senior Charge)</option>
+                            <option value="2nd">Second-Degree Security (2nd Degree — External 1st Degree)</option>
                           </select>
+                        </div>
+
+                        <div>
+                          <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">
+                            Linkage Relationship (Auto-Determined)
+                          </label>
+                          <div className="w-full px-3 py-2 text-xs rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 font-semibold flex items-center justify-between">
+                            <span>
+                              {mode === 'edit' && existingLink?.linkageType
+                                ? existingLink.linkageType
+                                : 'Auto-Assigned (Primary for 1st facility, Secondary thereafter)'}
+                            </span>
+                            <span className="text-[10px] px-2 py-0.5 rounded bg-blue-100 text-blue-800 font-bold">
+                              System Enforced
+                            </span>
+                          </div>
                         </div>
 
                         <div>

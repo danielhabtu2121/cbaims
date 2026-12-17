@@ -70,6 +70,14 @@ public class Customer360Service {
             }
         }
         List<LoanAccount> facilities = new ArrayList<>(facilityMap.values());
+        if (authorizationScopeService != null && authorizationScopeService.currentUser() != null) {
+            AuthorizationScopeService.Scope scope = authorizationScopeService.currentScope();
+            if (scope.isRestricted() && !scope.isBankWide()) {
+                facilities = facilities.stream()
+                        .filter(f -> scope.allowsFacility(f, Set.of()))
+                        .collect(Collectors.toList());
+            }
+        }
         dto.setFacilities(facilities);
 
         // 2. Full Relationship Traversal for Collaterals (Shared & Third-Party)
@@ -129,14 +137,7 @@ public class Customer360Service {
             AuthorizationScopeService.Scope scope = authorizationScopeService.currentScope();
             if (scope.isRestricted() && !scope.isBankWide()) {
                 collateralsList = collateralsList.stream()
-                        .filter(c -> {
-                            if (!scope.getAllowedBranches().isEmpty()
-                                    && c.getBranch() != null && !c.getBranch().isBlank()
-                                    && !scope.branchAllowed(c.getBranch())) {
-                                return false;
-                            }
-                            return scope.allowsCollateral(c, Set.of());
-                        })
+                        .filter(c -> scope.allowsCollateral(c, Set.of()))
                         .collect(Collectors.toList());
                 Set<String> visibleColKeys = collateralsList.stream()
                         .flatMap(c -> java.util.stream.Stream.of(c.getId(), c.getCode()))
@@ -169,6 +170,14 @@ public class Customer360Service {
             }
         }
         List<InsurancePolicy> policies = new ArrayList<>(policyMap.values());
+        if (authorizationScopeService != null && authorizationScopeService.currentUser() != null) {
+            AuthorizationScopeService.Scope scope = authorizationScopeService.currentScope();
+            if (scope.isRestricted() && !scope.isBankWide()) {
+                policies = policies.stream()
+                        .filter(p -> p.getCollateralId() != null && collateralIds.contains(p.getCollateralId().trim().toLowerCase()))
+                        .collect(Collectors.toList());
+            }
+        }
         dto.setInsurancePolicies(policies);
 
         // 4. Resolve Documents

@@ -36,6 +36,7 @@ import {
   History,
   GitCommit,
   ArrowUpRight,
+  Download,
 } from 'lucide-react';
 import {
   InsurancePolicy,
@@ -268,7 +269,9 @@ interface PolicyManagerProps {
   currentUser: UserSession;
   initialPolicyId?: string | null;
   initialDraftPolicy?: InsurancePolicy | null;
+  initialRegisterCollateralId?: string | null;
   onClearDraftPolicy?: () => void;
+  onClearRegisterCollateral?: () => void;
   onDraftSaved?: () => Promise<void> | void;
   onNavigate?: (page: string, params?: Record<string, any>) => void;
   onCreatePolicyDraft: (policy: Partial<InsurancePolicy>, documents?: any[], isDraft?: boolean) => Promise<void>;
@@ -296,7 +299,9 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
   currentUser,
   initialPolicyId,
   initialDraftPolicy = null,
+  initialRegisterCollateralId = null,
   onClearDraftPolicy,
+  onClearRegisterCollateral,
   onDraftSaved,
   onNavigate,
   onCreatePolicyDraft,
@@ -910,6 +915,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
   const [isValidating, setIsValidating] = useState<boolean>(false);
   const [showExceptionModal, setShowExceptionModal] = useState<boolean>(false);
   const [exceptionSubmitting, setExceptionSubmitting] = useState<boolean>(false);
+  const [selectedExceptionChecks, setSelectedExceptionChecks] = useState<string[]>([]);
   const [exceptionForm, setExceptionForm] = useState<{
     exceptionType: string;
     failedRequirement: string;
@@ -930,7 +936,20 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
     if (!wizardColId) return;
     setIsValidating(true);
     try {
-      const selectedCol = findCollateralById(wizardColId);
+      const candidateColId = wizardColId || Object.keys(wizardCollateralAllocations)[0] || wizardPolicy.collateralId || '';
+      let selectedCol = findCollateralById(candidateColId);
+      if (!selectedCol && candidateColId) {
+        try {
+          const fetched = await cimsApi.getCollateralById(candidateColId);
+          if (fetched?.id) {
+            selectedCol = fetched;
+            setSelectedCollateralsCache((prev) => ({ ...prev, [fetched.id]: fetched }));
+          }
+        } catch {
+          // keep fallback below
+        }
+      }
+      const effectiveColId = selectedCol?.id || candidateColId;
       const custId = wizardCustomerId || selectedCol?.customerId;
 
       const selectedIds = Object.keys(wizardCollateralAllocations);
@@ -939,7 +958,9 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
             collateralId: cid,
             allocatedInsuredAmount: Number(wizardCollateralAllocations[cid] || 0),
           }))
-        : undefined;
+        : effectiveColId
+          ? [{ collateralId: effectiveColId, allocatedInsuredAmount: Number(wizardPolicy.insuredAmount) || 0 }]
+          : undefined;
 
       const draftPol: Partial<InsurancePolicy> = {
         policyNumber: wizardPolicy.policyNumber,
@@ -949,7 +970,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
         premium: Number(wizardPolicy.premium) || 0,
         effectiveDate: wizardPolicy.effectiveDate || defaultEffectiveDate,
         expiryDate: wizardPolicy.expiryDate || defaultExpiryDate,
-        collateralId: wizardColId,
+        collateralId: effectiveColId,
         collateralAllocations: allocPayload as any,
         customerId: custId,
       };
@@ -995,11 +1016,24 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
     wizardDocuments,
   ]);
 
+  const getValidationCheckKey = (check: ValidationCheckItemDto): string =>
+    String(check.ruleName || check.failedRequirement || check.exceptionType || '');
+
   const handleOpenExceptionModal = (overrideCheck?: ValidationCheckItemDto) => {
-    const targetCheck = overrideCheck || preValidationResult?.checks?.find((c) => !c.passed && c.overrideable);
+    const failedOverrideable = (preValidationResult?.checks || []).filter((c) => !c.passed && c.overrideable);
+    const selectedItems = overrideCheck
+      ? [overrideCheck]
+      : failedOverrideable.length > 0
+        ? failedOverrideable
+        : [];
+    const targetCheck = selectedItems[0] || overrideCheck || failedOverrideable[0];
+    setSelectedExceptionChecks(selectedItems.map(getValidationCheckKey).filter(Boolean));
     setExceptionForm({
       exceptionType: targetCheck?.exceptionType || 'Missing Mandatory Document',
-      failedRequirement: targetCheck?.failedRequirement || targetCheck?.ruleName || 'Validation Rule Exception',
+      failedRequirement:
+        selectedItems.length > 1
+          ? selectedItems.map((c) => c.failedRequirement || c.ruleName).filter(Boolean).join('; ')
+          : targetCheck?.failedRequirement || targetCheck?.ruleName || 'Validation Rule Exception',
       reason: '',
       comments: '',
       evidenceDocument: '',
@@ -1017,7 +1051,19 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
       alert('Validation Error: Exception comments / operational remarks are mandatory.');
       return;
     }
-    const selectedCol = collaterals.find((c) => c.id === wizardColId || c.code === wizardColId);
+    const candidateColId = wizardColId || Object.keys(wizardCollateralAllocations)[0] || wizardPolicy.collateralId || '';
+    let selectedCol = findCollateralById(candidateColId);
+    if (!selectedCol && candidateColId) {
+      try {
+        const fetched = await cimsApi.getCollateralById(candidateColId);
+        if (fetched?.id) {
+          selectedCol = fetched;
+          setSelectedCollateralsCache((prev) => ({ ...prev, [fetched.id]: fetched }));
+        }
+      } catch {
+        // handled below
+      }
+    }
     if (!selectedCol) {
       alert('Validation Error: A valid collateral must be selected.');
       return;
@@ -1025,11 +1071,20 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
 
     setExceptionSubmitting(true);
     try {
-      const coverage = wizardPolicy.coverageType || getStandardCoverageForCategory(selectedCol.category) || 'Fire & Allied Perils';
+      const coverage = wizardPolicy.coverageType || getStandardCoverageForCategory(selectedCol.category, selectedCol.type) || 'Fire & Allied Perils';
+      const selectedAllocIds = Object.keys(wizardCollateralAllocations);
+      const allocPayload = selectedAllocIds.length > 0
+        ? selectedAllocIds.map((cid) => ({
+            collateralId: cid,
+            allocatedInsuredAmount: Number(wizardCollateralAllocations[cid] || 0),
+          }))
+        : [{ collateralId: selectedCol.id, allocatedInsuredAmount: Number(wizardPolicy.insuredAmount) || 0 }];
+
       const draftPol: Partial<InsurancePolicy> = {
         ...wizardPolicy,
         coverageType: coverage,
         collateralId: selectedCol.id,
+        collateralAllocations: allocPayload as any,
         customerId: selectedCol.customerId || wizardCustomerId,
         status: 'Pending Exception Approval',
       };
@@ -1060,14 +1115,29 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
         });
       }
 
+      const failedOverrideable = (preValidationResult?.checks || []).filter((c) => !c.passed && c.overrideable);
+      const selectedChecksList = failedOverrideable.filter((c) =>
+        selectedExceptionChecks.includes(getValidationCheckKey(c))
+      );
+      const exceptionsPayload = (selectedChecksList.length > 0 ? selectedChecksList : [null]).map((chk) => ({
+        exceptionType: chk?.exceptionType || exceptionForm.exceptionType,
+        failedRequirement: chk?.failedRequirement || chk?.ruleName || exceptionForm.failedRequirement,
+        collateralId: selectedCol.id,
+      }));
+
       const reqPayload: EntryTimeExceptionRequest = {
         policy: draftPol,
-        exceptionType: exceptionForm.exceptionType,
-        failedRequirement: exceptionForm.failedRequirement,
+        collateralId: selectedCol.id,
+        exceptionType: exceptionsPayload[0]?.exceptionType || exceptionForm.exceptionType,
+        failedRequirement:
+          exceptionsPayload.length > 1
+            ? exceptionsPayload.map((e) => e.failedRequirement).filter(Boolean).join('; ')
+            : exceptionsPayload[0]?.failedRequirement || exceptionForm.failedRequirement,
         reason: exceptionForm.reason.trim(),
         comments: exceptionForm.comments.trim(),
         evidenceDocument: exceptionForm.evidenceDocument,
         documents: docsToSave,
+        exceptions: exceptionsPayload,
       };
 
       const res = await cimsApi.submitPolicyExceptionRequest(reqPayload, currentUser?.username || 'CRO_USER');
@@ -1275,6 +1345,65 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
     setShowWizardModal(true);
   };
 
+  useEffect(() => {
+    if (!initialRegisterCollateralId) return;
+    let active = true;
+    (async () => {
+      let col = findCollateralById(initialRegisterCollateralId);
+      if (!col) {
+        try {
+          col = (await cimsApi.getCollateralById(initialRegisterCollateralId)) ?? undefined;
+        } catch {
+          col = undefined;
+        }
+      }
+      if (!active) return;
+
+      if (!col) {
+        alert('Collateral not found or outside your authorized visibility scope. Insurance registration cannot proceed.');
+        onClearRegisterCollateral?.();
+        return;
+      }
+      if (!isApprovedRecord(col)) {
+        alert(
+          `Collateral ${col.code || col.id} is not eligible for insurance registration yet because its status is "${col.status || 'Pending'}" (not Authorized/Active).`
+        );
+        onClearRegisterCollateral?.();
+        return;
+      }
+      if (col.status === 'Released') {
+        alert(`Collateral ${col.code || col.id} is already Released and cannot be linked to a new insurance policy.`);
+        onClearRegisterCollateral?.();
+        return;
+      }
+      if (!isCollateralInCurrentUserBranch(col)) {
+        alert(
+          `Branch Access Notice: Collateral ${col.code || col.id} belongs to branch "${col.branch || 'N/A'}", whereas you are logged into "${currentUser?.branch || 'your branch'}". Select an eligible collateral from your authorized branch.`
+        );
+        onClearRegisterCollateral?.();
+        return;
+      }
+
+      handleStartWizard();
+      setSelectedCollateralsCache((prev) => ({ ...prev, [col!.id]: col! }));
+      setWizardColId(col.id);
+      setWizardCustomerId(col.customerId || '');
+      const baseAmount = Number(col.insurableValue || col.estimatedValue || col.valuationAmount || 0);
+      setWizardCollateralAllocations({ [col.id]: baseAmount });
+      const stdCoverage = getStandardCoverageForCollateral(col.category, col.type);
+      setWizardPolicy((prev) => ({
+        ...prev,
+        coverageType: stdCoverage && stdCoverage !== 'None' ? stdCoverage : prev.coverageType || 'Fire & Allied Perils',
+        insuredAmount: baseAmount,
+      }));
+      loadWizardExposure(col.id);
+      onClearRegisterCollateral?.();
+    })();
+    return () => {
+      active = false;
+    };
+  }, [initialRegisterCollateralId, collaterals]);
+
   const validateAndReadSlotFile = (file: File, targetSlotIndex: number, addNewSlot = false) => {
     setPolicyDocUploadError('');
 
@@ -1467,16 +1596,43 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
     return errors;
   };
 
+  const serializePolicyDocuments = (docs: WizardDocItem[]) =>
+    (docs || [])
+      .filter((d) => (d.fileContent || d.persistedDocId || d.fileName))
+      .map((d) => ({
+        id: d.persistedDocId || undefined,
+        name: d.name || d.fileName || d.type,
+        type: d.type,
+        expiryDate: d.expiryDate,
+        remarks: d.remarks,
+        fileName: d.fileName || d.name || d.type,
+        fileSize: typeof d.fileSizeNum === 'number' && d.fileSizeNum > 0
+          ? d.fileSizeNum
+          : (typeof d.fileSize === 'number' && d.fileSize > 0 ? d.fileSize : 102400),
+        contentType: d.contentType || 'application/pdf',
+        fileContent: d.fileContent,
+        isMandatory: d.isMandatory,
+      }));
+
   const getStep5Errors = (): string[] => {
     const errors: string[] = [];
-    const totalActive = existingActiveInsurance + wizardInsAmount;
-    if (requiredInsuranceAmount > 0 && totalActive < requiredInsuranceAmount) {
+    const totalActive = existingActiveInsurance + wizardAllocatedInsuredAmount;
+    const configuredTol = wizardAdequacy?.overInsuranceTolerancePct;
+    const maxAllowedCoverage =
+      requiredInsuranceAmount > 0 && configuredTol !== undefined && configuredTol !== null && configuredTol >= 0
+        ? requiredInsuranceAmount * (1 + configuredTol / 100)
+        : 0;
+    if (requiredInsuranceAmount > 0 && totalActive + 1e-6 < requiredInsuranceAmount) {
       const hasActiveException = wizardAdequacy?.hasActiveException;
       if (!hasActiveException) {
         errors.push(
           `Under-insurance is prohibited. Combined active insurance (${defaultCurrency}${formatEtbNumber(totalActive)}) does not meet required coverage (${defaultCurrency}${formatEtbNumber(requiredInsuranceAmount)}). Remaining deficit: ${defaultCurrency}${formatEtbNumber((requiredInsuranceAmount - totalActive))}. Please adjust policy sum insured or request an authorized insurance exception.`
         );
       }
+    } else if (maxAllowedCoverage > 0 && totalActive > maxAllowedCoverage + 1e-6) {
+      errors.push(
+        `Over-insurance tolerance exceeded. Total insured value (${defaultCurrency}${formatEtbNumber(totalActive)}) exceeds permitted maximum (${defaultCurrency}${formatEtbNumber(maxAllowedCoverage)} = required ${defaultCurrency}${formatEtbNumber(requiredInsuranceAmount)} + ${configuredTol}% configured tolerance).`
+      );
     }
     if (missingPolicyDocs.length > 0) {
       errors.push(
@@ -1487,21 +1643,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
     return errors;
   };
 
-  const buildPolicyWizardDocsPayload = () =>
-    (wizardDocuments || [])
-      .filter((d) => (d.fileContent || d.persistedDocId) && d.fileName)
-      .map((d) => ({
-        id: d.persistedDocId || undefined,
-        name: d.name || d.fileName || d.type,
-        type: d.type,
-        expiryDate: d.expiryDate,
-        remarks: d.remarks,
-        fileName: d.fileName,
-        fileSize: d.fileSizeNum && d.fileSizeNum > 0 ? d.fileSizeNum : 102400,
-        contentType: d.contentType || 'application/pdf',
-        fileContent: d.fileContent,
-        isMandatory: d.isMandatory,
-      }));
+  const buildPolicyWizardDocsPayload = () => serializePolicyDocuments(wizardDocuments || []);
 
   const handleSavePolicyDraft = async () => {
     if (wizardPolicy.status === 'Pending Exception Approval' || wizardPolicy.status === 'Pending Approval') {
@@ -1843,13 +1985,36 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
   ];
 
   const policyEndorsements = selectedPolicy ? endorsements.filter((e) => e.policyId === selectedPolicy.id) : [];
-  const policyDocs = selectedPolicy
-    ? documents.filter(
-      (d) =>
-        d.entityId === selectedPolicy.id ||
-        (selectedPolicy.collateralId && d.collateralId === selectedPolicy.collateralId)
-    )
-    : [];
+  const policyDocs = useMemo(() => {
+    if (!selectedPolicy) return [];
+    const byId = new Map<string, OwnershipDocument>();
+    const allocatedCollateralIds = new Set<string>(
+      [
+        selectedPolicy.collateralId,
+        ...(selectedPolicy.collateralAllocations || []).map((a) => a.collateralId),
+      ].filter((id): id is string => Boolean(id))
+    );
+    (selectedPolicy.documents || []).forEach((d) => {
+      if (d?.id) byId.set(d.id, d);
+    });
+    (policyHistoryData?.preservedDocuments || []).forEach((d: OwnershipDocument) => {
+      if (d?.id) byId.set(d.id, d);
+    });
+    documents
+      .filter(
+        (d) =>
+          d.entityId === selectedPolicy.id ||
+          d.entityId === selectedPolicy.policyNumber ||
+          (d.collateralId && allocatedCollateralIds.has(d.collateralId))
+      )
+      .forEach((d) => {
+        if (d?.id) {
+          const prev = byId.get(d.id);
+          byId.set(d.id, prev ? { ...d, ...prev, fileName: prev.fileName || d.fileName, uploadDate: prev.uploadDate || d.uploadDate } : d);
+        }
+      });
+    return Array.from(byId.values());
+  }, [selectedPolicy, documents, policyHistoryData?.preservedDocuments]);
 
   return (
     <div className="p-6 space-y-6">
@@ -2356,6 +2521,88 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                       )}
                     </div>
                   </div>
+
+                  {/* Full Policy Registration Fields, Period & Linked Collaterals */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div className="cims-card p-4 space-y-1.5">
+                      <h4 className="font-bold text-[#101828] border-b border-[#E2E8F0] pb-1">Complete Policy Registration Details</h4>
+                      <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
+                        <div><span className="text-[#5B6472]">Policy ID:</span> <strong className="font-mono">{selectedPolicy.id}</strong></div>
+                        <div><span className="text-[#5B6472]">Policy Number:</span> <strong className="font-mono">{selectedPolicy.policyNumber}</strong></div>
+                        <div><span className="text-[#5B6472]">Insurer Name:</span> <strong>{selectedPolicy.insurerName}</strong></div>
+                        <div><span className="text-[#5B6472]">Insurer ID:</span> <strong className="font-mono">{selectedPolicy.insurerId || '—'}</strong></div>
+                        <div><span className="text-[#5B6472]">Coverage Type:</span> <strong>{selectedPolicy.coverageType}</strong></div>
+                        <div><span className="text-[#5B6472]">Version / Mod No:</span> <strong>v{selectedPolicy.version || 1} (Mod {selectedPolicy.modNo ?? 1})</strong></div>
+                        <div><span className="text-[#5B6472]">Start / Effective Date:</span> <strong>{selectedPolicy.effectiveDate || '—'}</strong></div>
+                        <div><span className="text-[#5B6472]">Expiry Date:</span> <strong>{selectedPolicy.expiryDate || '—'}</strong></div>
+                        <div><span className="text-[#5B6472]">Linked Facility / Loan:</span> <strong className="font-mono">{selectedPolicy.loanAccountId || '—'}</strong></div>
+                        <div><span className="text-[#5B6472]">Endorsements:</span> <strong>{selectedPolicy.endorsementCount ?? 0}</strong></div>
+                        <div><span className="text-[#5B6472]">Renewed From:</span> <strong className="font-mono">{selectedPolicy.renewedFromPolicyId || selectedPolicy.previousPolicyId || '—'}</strong></div>
+                        <div><span className="text-[#5B6472]">Replaces / Replaced By:</span> <strong className="font-mono">{selectedPolicy.replacesPolicyId || selectedPolicy.replacedByPolicyId || '—'}</strong></div>
+                        {selectedPolicy.amendmentReason && (
+                          <div className="col-span-2"><span className="text-[#5B6472]">Amendment Reason:</span> <strong>{selectedPolicy.amendmentReason}</strong></div>
+                        )}
+                        {selectedPolicy.closureReason && (
+                          <div className="col-span-2"><span className="text-[#5B6472]">Closure Reason:</span> <strong>{selectedPolicy.closureReason}</strong></div>
+                        )}
+                        {selectedPolicy.reopeningReason && (
+                          <div className="col-span-2"><span className="text-[#5B6472]">Reopening Reason:</span> <strong>{selectedPolicy.reopeningReason}</strong></div>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="cims-card p-4 space-y-2">
+                      <h4 className="font-bold text-[#101828] border-b border-[#E2E8F0] pb-1">
+                        Linked Collateral Assets &amp; Insured Allocations
+                      </h4>
+                      {(() => {
+                        const allocs =
+                          selectedPolicy.collateralAllocations && selectedPolicy.collateralAllocations.length > 0
+                            ? selectedPolicy.collateralAllocations
+                            : selectedPolicy.collateralId
+                              ? [{ collateralId: selectedPolicy.collateralId, allocatedInsuredAmount: selectedPolicy.insuredAmount, status: selectedPolicy.status }]
+                              : [];
+                        if (allocs.length === 0) {
+                          return <div className="text-slate-500 text-xs italic">No collateral linked directly to this policy.</div>;
+                        }
+                        return (
+                          <div className="space-y-1.5 max-h-40 overflow-y-auto">
+                            {allocs.map((alloc: any, i: number) => {
+                              const colObj = collaterals.find((c) => c.id === alloc.collateralId || c.code === alloc.collateralId);
+                              return (
+                                <div key={i} className="p-2 rounded border border-slate-200 bg-slate-50 flex items-center justify-between gap-2 text-xs">
+                                  <div>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        if (onNavigate) {
+                                          setShowDetailModal(false);
+                                          onNavigate('collateral', { collateralId: alloc.collateralId, id: alloc.collateralId });
+                                        }
+                                      }}
+                                      className="font-mono font-bold text-blue-700 hover:underline flex items-center gap-1"
+                                    >
+                                      <span>{colObj?.code || alloc.collateralCode || alloc.collateralId}</span>
+                                      <ArrowUpRight className="w-3 h-3" />
+                                    </button>
+                                    <div className="text-[11px] text-slate-600">
+                                      {colObj ? `${colObj.category} — ${colObj.type}` : (alloc.collateralType || 'Pledged Collateral')}
+                                    </div>
+                                  </div>
+                                  <div className="text-right">
+                                    <div className="font-bold text-emerald-700 tabular-nums">
+                                      {defaultCurrency} {formatEtbNumber(alloc.allocatedInsuredAmount ?? selectedPolicy.insuredAmount)}
+                                    </div>
+                                    <div className="text-[10px] text-slate-500">{alloc.status || 'Active'}</div>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        );
+                      })()}
+                    </div>
+                  </div>
                 </div>
               )}
 
@@ -2434,6 +2681,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                           <th className="p-2.5">Version</th>
                           <th className="p-2.5">Verification Status</th>
                           <th className="p-2.5">Upload Date</th>
+                          <th className="p-2.5">Expiry Date</th>
                           <th className="p-2.5">Status</th>
                           <th className="p-2.5 text-right">Actions</th>
                         </tr>
@@ -2441,37 +2689,53 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                       <tbody className="divide-y divide-[#E2E8F0]">
                         {policyDocs.length === 0 ? (
                           <tr>
-                            <td colSpan={7} className="p-4 text-center text-[#5B6472]">
+                            <td colSpan={8} className="p-4 text-center text-[#5B6472]">
                               No documents uploaded for this policy.
                             </td>
                           </tr>
                         ) : (
                           policyDocs.map((d) => (
                             <tr key={d.id} className="hover:bg-[#EFF5FB]">
-                              <td className="p-2.5 font-semibold text-[#00205B] flex items-center gap-1.5">
-                                <FileText className="w-3.5 h-3.5 text-[#2C6295]" />
-                                {d.name}
+                              <td className="p-2.5">
+                                <div className="font-semibold text-[#00205B] flex items-center gap-1.5">
+                                  <FileText className="w-3.5 h-3.5 text-[#2C6295]" />
+                                  <span>{d.name}</span>
+                                </div>
+                                {d.fileName && (
+                                  <div className="text-[10px] text-slate-500 font-mono pl-5">{d.fileName}</div>
+                                )}
                               </td>
                               <td className="p-2.5">{d.type}</td>
                               <td className="p-2.5">v{d.version || 1}</td>
                               <td className="p-2.5">
                                 <StatusChip label={d.verificationStatus || 'Pending Verification'} variant="neutral" />
                               </td>
-                              <td className="p-2.5">{d.uploadDate?.substring(0, 10)}</td>
+                              <td className="p-2.5">{(d.uploadDate || d.uploadedAt)?.substring(0, 10) || '—'}</td>
+                              <td className="p-2.5">{d.expiryDate?.substring(0, 10) || 'N/A'}</td>
                               <td className="p-2.5">
                                 <StatusChip label={d.status || 'Active'} />
                               </td>
                               <td className="p-2.5 text-right">
-                                <button
-                                  onClick={() => {
-                                    setDocPreviewTarget(d);
-                                    setShowDocPreviewModal(true);
-                                  }}
-                                  className="btn-ghost py-0.5 px-2 text-[11px] text-[#00205B] hover:text-[#00205B] border border-[#B9D3EB] hover:bg-[#EFF5FB] rounded inline-flex items-center gap-1 font-semibold"
-                                  title="Preview Document File"
-                                >
-                                  <Eye className="w-3 h-3" /> Preview
-                                </button>
+                                <div className="inline-flex items-center gap-1.5">
+                                  <button
+                                    onClick={() => {
+                                      setDocPreviewTarget(d);
+                                      setShowDocPreviewModal(true);
+                                    }}
+                                    className="btn-ghost py-0.5 px-2 text-[11px] text-[#00205B] hover:text-[#00205B] border border-[#B9D3EB] hover:bg-[#EFF5FB] rounded inline-flex items-center gap-1 font-semibold"
+                                    title="Preview Document File"
+                                  >
+                                    <Eye className="w-3 h-3" /> Preview
+                                  </button>
+                                  <a
+                                    href={`/api/documents/${encodeURIComponent(d.id)}/download?userId=${encodeURIComponent(currentUser?.username || 'USER')}`}
+                                    download={d.fileName || `${d.name}.pdf`}
+                                    className="btn-ghost py-0.5 px-2 text-[11px] text-emerald-700 hover:text-emerald-900 border border-emerald-200 hover:bg-emerald-50 rounded inline-flex items-center gap-1 font-semibold"
+                                    title="Download Document File"
+                                  >
+                                    <Download className="w-3 h-3" /> Download
+                                  </a>
+                                </div>
                               </td>
                             </tr>
                           ))
@@ -2703,6 +2967,52 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                       </div>
                     )}
                   </div>
+
+                  {/* Workflow Approvals & Audit History */}
+                  {((policyHistoryData?.workflowTasks && policyHistoryData.workflowTasks.length > 0) ||
+                    (policyHistoryData?.auditLogs && policyHistoryData.auditLogs.length > 0)) && (
+                    <div className="cims-card p-4 space-y-3">
+                      <h4 className="font-bold text-[#101828] text-xs border-b border-[#E2E8F0] pb-2">
+                        Workflow Approval Decisions &amp; System Audit Trail
+                      </h4>
+                      {policyHistoryData?.workflowTasks && policyHistoryData.workflowTasks.length > 0 && (
+                        <div className="space-y-1.5">
+                          <div className="text-[11px] font-semibold text-[#5B6472]">Workflow Tasks</div>
+                          {policyHistoryData.workflowTasks.map((wt: any, idx: number) => (
+                            <div key={wt.id || idx} className="p-2 rounded border border-slate-200 bg-slate-50 text-xs flex justify-between gap-2">
+                              <div>
+                                <span className="font-bold text-[#00205B]">{wt.actionName || wt.processCode}</span>
+                                {' '}({wt.makerId || 'Maker'} → {wt.checkerId || wt.assignedToRole || 'Checker'})
+                                {(wt.checkerComments || wt.comments || wt.returnReason) && (
+                                  <div className="text-[11px] text-slate-600 mt-0.5">
+                                    Comments: {wt.checkerComments || wt.comments || wt.returnReason}
+                                  </div>
+                                )}
+                              </div>
+                              <StatusChip label={wt.status || 'Pending'} />
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                      {policyHistoryData?.auditLogs && policyHistoryData.auditLogs.length > 0 && (
+                        <div className="space-y-1">
+                          <div className="text-[11px] font-semibold text-[#5B6472]">Audit Logs ({policyHistoryData.auditLogs.length})</div>
+                          <div className="max-h-40 overflow-y-auto divide-y divide-slate-100 border border-slate-200 rounded">
+                            {policyHistoryData.auditLogs.map((al: any, idx: number) => (
+                              <div key={al.id || idx} className="p-2 text-[11px] flex justify-between gap-2">
+                                <span>
+                                  <strong className="text-[#00205B]">{al.actionType || al.action}</strong>{' '}
+                                  by <strong>{al.userId || al.username || 'System'}</strong>
+                                  {al.comments ? ` — ${al.comments}` : ''}
+                                </span>
+                                <span className="font-mono text-slate-500 whitespace-nowrap">{(al.timestamp || '').replace('T', ' ').substring(0, 19)}</span>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -3794,11 +4104,72 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
             <div className="p-5 space-y-4 max-h-[80vh] overflow-y-auto">
               <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg text-amber-900 text-xs">
                 <strong>Controlled Validation Override:</strong> Bank policy allows temporary waiver of specific requirements subject to authorized management review and full audit logging.
+                {wizardColId && (
+                  <div className="mt-1 text-[11px] font-semibold text-amber-800">
+                    Selected Collateral: {(findCollateralById(wizardColId)?.code || wizardColId)}
+                  </div>
+                )}
               </div>
+
+              {(() => {
+                const failedChecks = (preValidationResult?.checks || []).filter((c) => !c.passed && c.overrideable);
+                if (failedChecks.length === 0) return null;
+                return (
+                  <div>
+                    <label className="block font-semibold text-[#101828] mb-1.5">
+                      Failed Validation Checks to Exception-Route ({selectedExceptionChecks.length} selected)
+                    </label>
+                    <div className="space-y-1.5 max-h-40 overflow-y-auto border border-slate-200 rounded-lg p-2 bg-slate-50">
+                      {failedChecks.map((chk) => {
+                        const key = getValidationCheckKey(chk);
+                        const checked = selectedExceptionChecks.includes(key);
+                        return (
+                          <label
+                            key={key}
+                            className={`flex items-start gap-2 p-2 rounded border cursor-pointer text-[11px] ${
+                              checked ? 'bg-amber-50 border-amber-300 text-slate-900' : 'bg-white border-slate-200 text-slate-600'
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => {
+                                const nextKeys = checked
+                                  ? selectedExceptionChecks.filter((k) => k !== key)
+                                  : [...selectedExceptionChecks, key];
+                                setSelectedExceptionChecks(nextKeys);
+                                const nextChecks = failedChecks.filter((c) => nextKeys.includes(getValidationCheckKey(c)));
+                                if (nextChecks.length > 0) {
+                                  setExceptionForm((prev) => ({
+                                    ...prev,
+                                    exceptionType: nextChecks[0].exceptionType || prev.exceptionType,
+                                    failedRequirement: nextChecks
+                                      .map((c) => c.failedRequirement || c.ruleName)
+                                      .filter(Boolean)
+                                      .join('; '),
+                                  }));
+                                }
+                              }}
+                              className="mt-0.5"
+                            />
+                            <div className="flex-1">
+                              <div className="font-bold text-slate-900">
+                                {chk.ruleName || chk.failedRequirement}
+                                {chk.exceptionType ? ` (${chk.exceptionType})` : ''}
+                              </div>
+                              {chk.message && <div className="text-[10px] text-slate-600">{chk.message}</div>}
+                            </div>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })()}
 
               <div>
                 <label className="block font-semibold text-[#101828] mb-1">
-                  Exception Type <span className="text-red-600">*</span>
+                  Primary Exception Type <span className="text-red-600">*</span>
                 </label>
                 <select
                   value={exceptionForm.exceptionType}
@@ -4251,7 +4622,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                     }
                     setAmendSubmitting(true);
                     try {
-                      await onAmendPolicy(selectedPolicy.id, amendData, amendReason, amendDocuments);
+                      await onAmendPolicy(selectedPolicy.id, amendData, amendReason, serializePolicyDocuments(amendDocuments));
                       alert('Policy amendment submitted for checker authorization.');
                       setShowAmendModal(false);
                       setShowDetailModal(false);
@@ -4374,7 +4745,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                     }
                     setRenewSubmitting(true);
                     try {
-                      await onRenewPolicy(selectedPolicy.id, finalAmount, finalPremium, renewExpiryDate, renewDocuments, renewPolicyNumber.trim());
+                      await onRenewPolicy(selectedPolicy.id, finalAmount, finalPremium, renewExpiryDate, serializePolicyDocuments(renewDocuments), renewPolicyNumber.trim());
                       alert('Policy renewal submitted for checker authorization.');
                       setShowRenewModal(false);
                       setShowDetailModal(false);
@@ -4474,7 +4845,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                     if (onEndorsePolicy) {
                       setEndorseSubmitting(true);
                       try {
-                        await onEndorsePolicy(selectedPolicy.id, endorsementNo, endorsementDesc, endorsementEffDate, endorsementDocId || undefined, endorseDocuments);
+                        await onEndorsePolicy(selectedPolicy.id, endorsementNo, endorsementDesc, endorsementEffDate, endorsementDocId || undefined, serializePolicyDocuments(endorseDocuments));
                         alert('Endorsement registered successfully.');
                         setShowEndorseModal(false);
                       } catch (e: any) {
@@ -4659,7 +5030,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                           customerId: selectedPolicy.customerId,
                           status: 'Pending Approval',
                         };
-                        await onReplacePolicy(selectedPolicy.id, fullReplacement, replacementReason, replaceDocuments);
+                        await onReplacePolicy(selectedPolicy.id, fullReplacement, replacementReason, serializePolicyDocuments(replaceDocuments));
                         alert('Replacement policy submitted for approval.');
                         setShowReplaceModal(false);
                         setShowDetailModal(false);
@@ -4731,7 +5102,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                     if (onCancelPolicy) {
                       setCancelSubmitting(true);
                       try {
-                        await onCancelPolicy(selectedPolicy.id, cancelReason, cancelDocuments);
+                        await onCancelPolicy(selectedPolicy.id, cancelReason, serializePolicyDocuments(cancelDocuments));
                         alert('Policy cancellation request submitted for checker authorization.');
                         setShowCancelModal(false);
                         setShowDetailModal(false);
@@ -4803,7 +5174,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                     if (onClosePolicy) {
                       setCloseSubmitting(true);
                       try {
-                        await onClosePolicy(selectedPolicy.id, closeReason, closeDocuments);
+                        await onClosePolicy(selectedPolicy.id, closeReason, serializePolicyDocuments(closeDocuments));
                         alert('Policy closure request submitted for checker authorization.');
                         setShowCloseModal(false);
                         setShowDetailModal(false);
@@ -4885,9 +5256,9 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                     setResolveSubmitting(true);
                     try {
                       if (onResolveOverdueCase) {
-                        await onResolveOverdueCase(selectedPolicy.id, resolutionType, resolutionNotes.trim(), resolveDocuments);
+                        await onResolveOverdueCase(selectedPolicy.id, resolutionType, resolutionNotes.trim(), serializePolicyDocuments(resolveDocuments));
                       } else {
-                        await cimsApi.resolveOverduePolicyCase(selectedPolicy.id, resolutionType, resolutionNotes.trim(), resolveDocuments);
+                        await cimsApi.resolveOverduePolicyCase(selectedPolicy.id, resolutionType, resolutionNotes.trim(), serializePolicyDocuments(resolveDocuments));
                       }
                       alert('Overdue renewal case resolution submitted for checker authorization.');
                       setShowResolveCaseModal(false);
@@ -4962,9 +5333,9 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                     setReopenSubmitting(true);
                     try {
                       if (onReopenPolicy) {
-                        await onReopenPolicy(selectedPolicy.id, reopenReason, reopenDocuments);
+                        await onReopenPolicy(selectedPolicy.id, reopenReason, serializePolicyDocuments(reopenDocuments));
                       } else {
-                        await cimsApi.reopenPolicy(selectedPolicy.id, reopenReason, currentUser.username, reopenDocuments);
+                        await cimsApi.reopenPolicy(selectedPolicy.id, reopenReason, currentUser.username, serializePolicyDocuments(reopenDocuments));
                       }
                       alert('Policy reopening request submitted for checker authorization.');
                       setShowReopenModal(false);

@@ -314,15 +314,26 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
 
   const authorizedSegments = useMemo(() => {
     if (currentUser.bankWide === true) return activeSegments;
+    const canonicalGroup = (val?: string) => {
+      const n = String(val || '').trim().toLowerCase().replace(/\s+/g, ' ');
+      if (n.includes('ifb') || n.includes('interest-free') || n.includes('interest free')) return 'IFB';
+      if (n === 'corporate' || n === 'corporate banking' || n === 'conventional corporate' || n === 'conventional corporate banking') return 'CORPORATE';
+      if (n === 'msme' || n === 'sme' || n === 'msme banking' || n === 'conventional msme' || n === 'conventional msme banking') return 'MSME';
+      if (n === 'retail' || n === 'retail banking' || n === 'conventional retail' || n === 'conventional retail banking') return 'RETAIL';
+      return n;
+    };
     const allowed = currentUser.allowedSegments?.length
       ? currentUser.allowedSegments
       : (currentUser.segment ? [currentUser.segment] : []);
     const normalized = allowed.map((v) => String(v).trim().toLowerCase());
+    const allowedGroups = allowed.map((v) => canonicalGroup(v)).filter(Boolean);
     const scoped = activeSegments.filter((s) =>
-      normalized.includes(String(s.name || '').toLowerCase()) || normalized.includes(String(s.id || '').toLowerCase())
+      normalized.includes(String(s.name || '').toLowerCase())
+      || normalized.includes(String(s.id || '').toLowerCase())
+      || allowedGroups.includes(canonicalGroup(s.name))
     );
     if (scoped.length > 0) return scoped;
-    const exactPrimary = activeSegments.filter((s) => String(s.name) === currentUser.segment);
+    const exactPrimary = activeSegments.filter((s) => canonicalGroup(s.name) === canonicalGroup(currentUser.segment));
     return exactPrimary.length > 0 ? exactPrimary : activeSegments;
   }, [activeSegments, currentUser.allowedSegments, currentUser.bankWide, currentUser.segment]);
 
@@ -409,7 +420,7 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
     tin: '',
     phone: '',
     relationshipToBorrower: 'Shareholder',
-    percentage: 50,
+    percentage: undefined,
   });
 
   // Asset Details (Page 4) — only identifiers/flags are set here; all descriptive
@@ -533,6 +544,13 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
   const [insuranceValue, setInsuranceValue] = useState<number>(() => Number(draftState.insuranceValue ?? initialDraft?.insuredAmount ?? 0));
   const [haircutPct, setHaircutPct] = useState<number>(() => Number(draftState.haircutPct ?? initialDraft?.haircut ?? 0));
   const [valuationDate, setValuationDate] = useState<string>(() => draftState.valuationDate || initialDraft?.valuationDate || '');
+  const registrationDateIso = useMemo(() => {
+    const raw = initialDraft?.makerDtStamp;
+    if (raw && raw.trim().length >= 10 && /^\d{4}-\d{2}-\d{2}/.test(raw.trim())) {
+      return raw.trim().slice(0, 10);
+    }
+    return new Date().toISOString().slice(0, 10);
+  }, [initialDraft?.makerDtStamp]);
   const [valuationReportRef, setValuationReportRef] = useState<string>(() => draftState.valuationReportRef || '');
   const [valuatorOfficer, setValuatorOfficer] = useState<string>(() => draftState.valuatorOfficer || '');
   const [valuationReviewDate, setValuationReviewDate] = useState<string>(() => draftState.valuationReviewDate || '');
@@ -545,7 +563,8 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
   // Net Collateral Value Calculation: Valuation Amount * (1 - Haircut / 100)
   const netCollateralValue = useMemo(() => {
     const val = Number(bankAssessedValue) || 0;
-    const hc = Number(haircutPct) || 0;
+    const rawHc = Number(haircutPct) || 0;
+    const hc = Math.max(0, Math.min(100, rawHc));
     return Math.round(val * (1.0 - hc / 100.0) * 100.0) / 100.0;
   }, [bankAssessedValue, haircutPct]);
 
@@ -580,11 +599,11 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
       persistedDocId: d.id,
       name: d.name || d.type,
       type: d.type,
-      fileName: d.fileName,
+      fileName: d.fileName || d.name,
       fileSize: d.fileSize,
       mimeType: d.contentType,
       referenceNumber: d.dmsRef,
-      documentDate: d.uploadDate,
+      documentDate: d.uploadDate || d.uploadedAt,
       expiryDate: d.expiryDate,
       issuingAuthority: '',
       remarks: d.remarks,
@@ -600,11 +619,11 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
       persistedDocId: d.id,
       name: d.name || d.type,
       type: d.type,
-      fileName: d.fileName,
+      fileName: d.fileName || d.name,
       fileSize: d.fileSize,
       mimeType: d.contentType,
       referenceNumber: d.dmsRef,
-      documentDate: d.uploadDate,
+      documentDate: d.uploadDate || d.uploadedAt,
       expiryDate: d.expiryDate,
       issuingAuthority: '',
       remarks: d.remarks,
@@ -1158,14 +1177,14 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
   // Convert wizard documents for backend DMS payload
   const buildDocumentsPayload = () => {
     const mandatoryPayload = documentsList
-      .filter((d) => (!!d.fileContent || !!d.persistedDocId) && !!d.fileName)
+      .filter((d) => !!d.fileContent || !!d.persistedDocId || !!d.fileName)
       .map((d) => ({
         id: d.persistedDocId || undefined,
         name: d.name,
         type: d.type,
         docName: d.name,
         docType: d.type,
-        fileName: d.fileName,
+        fileName: d.fileName || d.name || d.type,
         fileContent: d.fileContent,
         fileSize: d.fileSize || 0,
         referenceNumber: d.referenceNumber,
@@ -1175,14 +1194,14 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
       }));
 
     const supportingPayload = supportingDocumentsList
-      .filter((d) => (!!d.fileContent || !!d.persistedDocId) && !!d.fileName)
+      .filter((d) => !!d.fileContent || !!d.persistedDocId || !!d.fileName)
       .map((d) => ({
         id: d.persistedDocId || undefined,
         name: d.name,
         type: d.type,
         docName: d.name,
         docType: d.type,
-        fileName: d.fileName,
+        fileName: d.fileName || d.name || d.type,
         fileContent: d.fileContent,
         fileSize: d.fileSize || 0,
         referenceNumber: d.referenceNumber,
@@ -1196,11 +1215,14 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
 
   // Convert allocations for backend payload
   const buildAllocationsPayload = () => {
-    return selectedFacilityIds.map((facId) => ({
+    const hasExistingPrimary = (initialLinks || []).some(
+      (l) => l.status && !['Draft', 'Rejected', 'Released', 'Historical', 'Ended', 'Cancelled'].includes(l.status)
+    );
+    return selectedFacilityIds.map((facId, idx) => ({
       facilityId: facId,
       loanAccountId: facId,
       allocatedAmount: facilityAllocations[facId] || 0,
-      linkageType: facilityLinkageTypes[facId] || 'Primary',
+      linkageType: !hasExistingPrimary && idx === 0 ? 'Primary' : 'Secondary',
     }));
   };
 
@@ -1208,6 +1230,14 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
   const runPreValidation = async () => {
     setIsValidating(true);
     setErrorMessage('');
+    if (haircutPct < 0 || haircutPct > 100 || Number.isNaN(Number(haircutPct))) {
+      dispatchInAppToast('Haircut percentage must be between 0% and 100%.', 'warning', 'Invalid Haircut');
+      return;
+    }
+    if (valuationDate && valuationDate.slice(0, 10) > registrationDateIso) {
+      dispatchInAppToast(`Valuation date (${valuationDate.slice(0, 10)}) cannot be later than collateral registration date (${registrationDateIso}).`, 'warning', 'Invalid Valuation Date');
+      return;
+    }
     try {
       const colPayload = buildCollateralPayload(regStatus);
       const docsPayload = buildDocumentsPayload();
@@ -1275,6 +1305,14 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
     setIsSubmittingException(true);
     setExceptionMessage('');
     setExceptionError('');
+    if (haircutPct < 0 || haircutPct > 100 || Number.isNaN(Number(haircutPct))) {
+      dispatchInAppToast('Haircut percentage must be between 0% and 100%.', 'warning', 'Invalid Haircut');
+      return;
+    }
+    if (valuationDate && valuationDate.slice(0, 10) > registrationDateIso) {
+      dispatchInAppToast(`Valuation date (${valuationDate.slice(0, 10)}) cannot be later than collateral registration date (${registrationDateIso}).`, 'warning', 'Invalid Valuation Date');
+      return;
+    }
     try {
       const colPayload = buildCollateralPayload('Pending Exception Approval');
       const docsPayload = buildDocumentsPayload();
@@ -1331,6 +1369,14 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
       dispatchInAppToast('Records already submitted for approval or exception cannot be saved as drafts.', 'warning', 'Draft Save Not Allowed');
       return;
     }
+    if (haircutPct < 0 || haircutPct > 100 || Number.isNaN(Number(haircutPct))) {
+      dispatchInAppToast('Haircut percentage must be between 0% and 100%.', 'warning', 'Invalid Haircut');
+      return;
+    }
+    if (valuationDate && valuationDate.slice(0, 10) > registrationDateIso) {
+      dispatchInAppToast(`Valuation date (${valuationDate.slice(0, 10)}) cannot be later than collateral registration date (${registrationDateIso}).`, 'warning', 'Invalid Valuation Date');
+      return;
+    }
     try {
       const colPayload = buildCollateralPayload('Draft');
       const docsPayload = buildDocumentsPayload();
@@ -1370,6 +1416,7 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
 
       dispatchInAppToast(`Collateral Draft saved successfully with reference: ${colPayload.code}`, 'success', 'Draft Saved');
       setRegStatus('Draft');
+      cimsApi.invalidateState();
       if (onDraftSaved && data.collateral) {
         await onDraftSaved(data.collateral);
       }
@@ -1388,6 +1435,14 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
     finalSubmitLockRef.current = true;
     setIsSubmittingFinal(true);
     setErrorMessage('');
+    if (haircutPct < 0 || haircutPct > 100 || Number.isNaN(Number(haircutPct))) {
+      dispatchInAppToast('Haircut percentage must be between 0% and 100%.', 'warning', 'Invalid Haircut');
+      return;
+    }
+    if (valuationDate && valuationDate.slice(0, 10) > registrationDateIso) {
+      dispatchInAppToast(`Valuation date (${valuationDate.slice(0, 10)}) cannot be later than collateral registration date (${registrationDateIso}).`, 'warning', 'Invalid Valuation Date');
+      return;
+    }
     try {
       const targetStatus = collateralExceptions.length > 0 ? 'Pending Exception Approval' : 'Pending Approval';
       const colPayload = buildCollateralPayload(targetStatus);
@@ -1411,6 +1466,7 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
       setRegStatus(targetStatus);
       setSubmissionResult(data);
       setShowConfirmModal(false);
+      cimsApi.invalidateState();
       if (data.collateral) {
         // The wizard already persisted the record; notify once and close the
         // entire registration flow, then land on the refreshed collateral list.
@@ -2188,7 +2244,21 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                           <td className="p-2">{o.ownerType}</td>
                           <td className="p-2 font-mono">{o.idNumber || o.tin || 'N/A'}</td>
                           <td className="p-2">{o.relationshipToBorrower || o.relationship || 'Co-Owner'}</td>
-                          <td className="p-2 font-bold">{o.percentage}%</td>
+                          <td className="p-2">
+                            <input
+                              type="number"
+                              min="0.01"
+                              max="100"
+                              step="0.01"
+                              value={o.percentage ?? ''}
+                              onChange={(e) => {
+                                const raw = e.target.value;
+                                const nextVal = raw === '' ? 0 : Number(raw);
+                                setJointOwners(jointOwners.map((item, i) => (i === idx ? { ...item, percentage: nextVal } : item)));
+                              }}
+                              className="w-20 p-1 border border-slate-300 rounded text-xs font-bold tabular-nums bg-white"
+                            />
+                          </td>
                           <td className="p-2 text-right">
                             <button
                               type="button"
@@ -2248,10 +2318,15 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                       <label className="block text-[10px] font-semibold text-slate-600">Share %</label>
                       <input
                         type="number"
-                        min="1"
+                        min="0.01"
                         max="100"
-                        value={newJointOwner.percentage || 50}
-                        onChange={(e) => setNewJointOwner({ ...newJointOwner, percentage: Number(e.target.value) })}
+                        step="0.01"
+                        placeholder="e.g. 50"
+                        value={newJointOwner.percentage ?? ''}
+                        onChange={(e) => setNewJointOwner({
+                          ...newJointOwner,
+                          percentage: e.target.value === '' ? undefined : Number(e.target.value),
+                        })}
                         className="w-full p-1.5 border border-slate-300 rounded text-xs"
                       />
                     </div>
@@ -2259,12 +2334,29 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                       <button
                         type="button"
                         onClick={() => {
-                          if (!newJointOwner.name) return dispatchInAppToast('Owner name is required', 'warning', 'Validation');
+                          if (!newJointOwner.name?.trim()) {
+                            return dispatchInAppToast('Owner name is required.', 'warning', 'Validation');
+                          }
+                          const existingTotal = jointOwners.reduce((s, o) => s + (Number(o.percentage) || 0), 0);
+                          const remaining = Math.round(Math.max(0, 100 - existingTotal) * 100) / 100;
+                          const pct = newJointOwner.percentage !== undefined && newJointOwner.percentage !== null
+                            ? Number(newJointOwner.percentage)
+                            : remaining;
+                          if (!Number.isFinite(pct) || pct <= 0 || pct > 100) {
+                            return dispatchInAppToast('Ownership share must be greater than 0% and not exceed 100%.', 'warning', 'Validation');
+                          }
+                          if (existingTotal + pct > 100.01) {
+                            return dispatchInAppToast(
+                              `Combined ownership share (${(existingTotal + pct).toFixed(2)}%) cannot exceed 100%. Remaining allocatable share: ${remaining.toFixed(2)}%.`,
+                              'warning',
+                              'Ownership Share Exceeded'
+                            );
+                          }
                           setJointOwners([
                             ...jointOwners,
                             {
                               id: `own-joint-${Math.floor(10000 + Math.random() * 90000)}`,
-                              name: newJointOwner.name || '',
+                              name: newJointOwner.name.trim(),
                               ownershipType: 'Jointly-owned',
                               ownerType: newJointOwner.ownerType || 'Individual',
                               idNumber: newJointOwner.idNumber || '',
@@ -2272,11 +2364,12 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                               phone: newJointOwner.phone || '+251911000000',
                               relationship: newJointOwner.relationshipToBorrower || 'Co-Owner',
                               relationshipToBorrower: newJointOwner.relationshipToBorrower || 'Co-Owner',
-                              percentage: Number(newJointOwner.percentage) || 50,
+                              percentage: pct,
                               verificationStatus: 'Recorded',
                             },
                           ]);
-                          setNewJointOwner({ name: '', idNumber: '', percentage: 50 });
+                          const nextRemaining = Math.round(Math.max(0, 100 - (existingTotal + pct)) * 100) / 100;
+                          setNewJointOwner({ name: '', idNumber: '', percentage: nextRemaining > 0 ? nextRemaining : undefined });
                         }}
                         className="w-full py-1.5 px-3 bg-[#00205B] text-white rounded font-bold hover:bg-[#00205B]"
                       >
@@ -2995,11 +3088,15 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                       type="number"
                       min="0"
                       max="100"
-                      value={haircutPct || ''}
-                      onChange={(e) => setHaircutPct(Number(e.target.value))}
+                      step="0.01"
+                      value={haircutPct === 0 ? '' : haircutPct}
+                      onChange={(e) => setHaircutPct(e.target.value === '' ? 0 : Number(e.target.value))}
                       placeholder="0"
-                      className="w-full p-2 border border-blue-300 rounded font-bold text-xs"
+                      className={`w-full p-2 border rounded font-bold text-xs ${(haircutPct < 0 || haircutPct > 100) ? 'border-red-500 bg-red-50 text-red-700' : 'border-blue-300'}`}
                     />
+                    {(haircutPct < 0 || haircutPct > 100) && (
+                      <p className="text-[10px] text-red-600 font-semibold mt-1">Haircut must be between 0% and 100%.</p>
+                    )}
                   </div>
                   <div className="col-span-2 p-3 bg-white rounded border border-blue-200 flex justify-between items-center">
                     <div>
@@ -3024,10 +3121,20 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                   <label className="block text-[10px] font-semibold text-slate-600 mb-1">Valuation Date</label>
                   <input
                     type="date"
+                    max={registrationDateIso}
                     value={valuationDate}
-                    onChange={(e) => setValuationDate(e.target.value)}
-                    className="w-full p-2 border border-slate-300 rounded text-xs"
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (val && val > registrationDateIso) {
+                        dispatchInAppToast(`Valuation date cannot be later than registration date (${registrationDateIso}).`, 'warning', 'Invalid Valuation Date');
+                      }
+                      setValuationDate(val);
+                    }}
+                    className={`w-full p-2 border rounded text-xs ${valuationDate && valuationDate > registrationDateIso ? 'border-red-500 bg-red-50 text-red-700' : 'border-slate-300'}`}
                   />
+                  {valuationDate && valuationDate > registrationDateIso && (
+                    <p className="text-[10px] text-red-600 font-semibold mt-1">Must be on or before {registrationDateIso}.</p>
+                  )}
                 </div>
                 <div>
                   <label className="block text-[10px] font-semibold text-slate-600 mb-1">Valuation Report Reference</label>
@@ -3725,17 +3832,21 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                           <td className="p-2.5 font-mono">ETB {formatEtbNumber(loan.sanctionedLimit)}</td>
                           <td className="p-2.5 font-mono font-semibold">ETB {formatEtbNumber(loan.outstandingBalance)}</td>
                           <td className="p-2.5">
-                            {isLinked ? (
-                              <select
-                                value={facilityLinkageTypes[loan.id] || 'Primary'}
-                                onChange={(e) => setFacilityLinkageTypes({ ...facilityLinkageTypes, [loan.id]: e.target.value })}
-                                className="p-1 border border-slate-300 rounded text-xs bg-white"
-                              >
-                                <option value="Primary">Primary</option>
-                                <option value="Secondary">Secondary</option>
-                                <option value="Pari-Passu">Pari-Passu</option>
-                              </select>
-                            ) : (
+                            {isLinked ? (() => {
+                              const hasExistingPrimary = (initialLinks || []).some(
+                                (l) => l.status && !['Draft', 'Rejected', 'Released', 'Historical', 'Ended', 'Cancelled'].includes(l.status)
+                              );
+                              const autoRank = !hasExistingPrimary && selectedFacilityIds.indexOf(loan.id) === 0 ? 'Primary' : 'Secondary';
+                              return (
+                                <span className={`px-2 py-0.5 rounded text-[11px] font-bold border ${
+                                  autoRank === 'Primary'
+                                    ? 'bg-blue-50 text-blue-800 border-blue-200'
+                                    : 'bg-slate-100 text-slate-700 border-slate-300'
+                                }`}>
+                                  {autoRank} (Auto)
+                                </span>
+                              );
+                            })() : (
                               <span className="text-slate-400">—</span>
                             )}
                           </td>
@@ -4348,6 +4459,38 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                 onClick={() => {
                   if (currentStep === 1 && !selectedBorrowerId) {
                     dispatchInAppToast('Please select a borrower before continuing.', 'warning', 'Selection Required');
+                    return;
+                  }
+                  if (currentStep === 1 && ownershipType === 'Jointly-owned') {
+                    if (jointOwners.length < 2) {
+                      dispatchInAppToast('Joint ownership requires at least two legal owners (the borrower plus at least one co-owner).', 'warning', 'Joint Ownership Incomplete');
+                      return;
+                    }
+                    const invalidShare = jointOwners.find((o) => !Number.isFinite(Number(o.percentage)) || Number(o.percentage) <= 0 || Number(o.percentage) > 100);
+                    if (invalidShare) {
+                      dispatchInAppToast(`Ownership percentage for "${invalidShare.name}" must be greater than 0% and not exceed 100%.`, 'warning', 'Invalid Ownership Share');
+                      return;
+                    }
+                    const combinedShare = jointOwners.reduce((sum, o) => sum + (Number(o.percentage) || 0), 0);
+                    if (combinedShare > 100.01) {
+                      dispatchInAppToast(`Combined ownership percentages (${combinedShare.toFixed(2)}%) cannot exceed 100%.`, 'warning', 'Ownership Share Exceeded');
+                      return;
+                    }
+                    if (Math.abs(combinedShare - 100) > 0.01) {
+                      dispatchInAppToast(`Combined ownership percentages sum to ${combinedShare.toFixed(2)}%, but must equal 100%.`, 'warning', 'Ownership Share Incomplete');
+                      return;
+                    }
+                  }
+                  if (currentStep === 1 && (haircutPct < 0 || haircutPct > 100 || Number.isNaN(Number(haircutPct)))) {
+                    dispatchInAppToast('Haircut percentage must be between 0% and 100%.', 'warning', 'Invalid Haircut');
+                    return;
+                  }
+                  if (currentStep === 1 && valuationDate && valuationDate.slice(0, 10) > registrationDateIso) {
+                    dispatchInAppToast(`Valuation date (${valuationDate.slice(0, 10)}) cannot be later than collateral registration date (${registrationDateIso}).`, 'warning', 'Invalid Valuation Date');
+                    return;
+                  }
+                  if (currentStep === 1 && !securityRank) {
+                    dispatchInAppToast('Please select the Security Rank (First-Degree or Second-Degree) before continuing.', 'warning', 'Security Rank Required');
                     return;
                   }
                   if (currentStep === 1 && selectedCategory === 'Immovable Properties' && !(assetDetails as any).lhcNumber?.trim()) {

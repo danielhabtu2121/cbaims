@@ -17,6 +17,7 @@ public class Collateral360Dto {
     private double utilizationPercentage;
     private boolean crossCollateralized;
     private List<DocumentChecklistItemDto> documentChecklist = new ArrayList<>();
+    private List<OwnershipDocument> documents = new ArrayList<>();
     private List<AuditLog> auditHistory = new ArrayList<>();
     private List<InsurancePolicy> insurancePolicies = new ArrayList<>();
     private List<WorkflowTask> workflowTasks = new ArrayList<>();
@@ -70,6 +71,9 @@ public class Collateral360Dto {
 
     public List<WorkflowTask> getWorkflowTasks() { return workflowTasks; }
     public void setWorkflowTasks(List<WorkflowTask> workflowTasks) { this.workflowTasks = workflowTasks; }
+
+    public List<OwnershipDocument> getDocuments() { return documents; }
+    public void setDocuments(List<OwnershipDocument> documents) { this.documents = documents; }
 
     // --- Inner DTOs ---
 
@@ -180,5 +184,21 @@ public class Collateral360Dto {
         public void setVerificationStatus(String verificationStatus) { this.verificationStatus = verificationStatus; }
         public String getStatus() { return status; }
         public void setStatus(String status) { this.status = status; }
+
+        public boolean isSatisfied() { return attached; }
+        public String getDocumentName() { return documentType; }
+        public String getNotes() {
+            if (attached) {
+                return verificationStatus != null && !verificationStatus.isBlank()
+                        ? "Status: " + verificationStatus
+                        : "Attached in DMS";
+            }
+            return mandatory ? "Mandatory document not yet attached" : "Optional supporting document";
+        }
+        public List<String> getMatchingDocumentNames() {
+            return (attached && attachedDocName != null && !attachedDocName.isBlank())
+                    ? List.of(attachedDocName)
+                    : List.of();
+        }
     }
 }

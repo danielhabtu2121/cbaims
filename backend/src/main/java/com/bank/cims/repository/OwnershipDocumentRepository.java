@@ -46,10 +46,10 @@ public interface OwnershipDocumentRepository extends JpaRepository<OwnershipDocu
         return findByAssociatedKeysUpper(keys);
     }
 
-    @Query("SELECT new com.bank.cims.dto.OwnershipDocumentSummaryDto(d.id, d.entityType, d.entityId, d.collateralId, d.name, d.type, d.verificationStatus, d.status, d.expiryDate, d.version, d.isLatest) FROM OwnershipDocument d")
+    @Query("SELECT new com.bank.cims.dto.OwnershipDocumentSummaryDto(d.id, d.entityType, d.entityId, d.collateralId, d.name, d.type, d.fileName, d.fileSize, d.contentType, d.uploadDate, d.uploadedAt, d.uploadedBy, d.dmsRef, d.remarks, d.verificationStatus, d.status, d.expiryDate, d.version, d.isLatest) FROM OwnershipDocument d")
     List<OwnershipDocumentSummaryDto> findAllSummaries();
 
-    @Query("SELECT new com.bank.cims.dto.OwnershipDocumentSummaryDto(d.id, d.entityType, d.entityId, d.collateralId, d.name, d.type, d.verificationStatus, d.status, d.expiryDate, d.version, d.isLatest) FROM OwnershipDocument d WHERE d.collateralId IN :collateralIds")
+    @Query("SELECT new com.bank.cims.dto.OwnershipDocumentSummaryDto(d.id, d.entityType, d.entityId, d.collateralId, d.name, d.type, d.fileName, d.fileSize, d.contentType, d.uploadDate, d.uploadedAt, d.uploadedBy, d.dmsRef, d.remarks, d.verificationStatus, d.status, d.expiryDate, d.version, d.isLatest) FROM OwnershipDocument d WHERE d.collateralId IN :collateralIds")
     List<OwnershipDocumentSummaryDto> findSummariesByCollateralIdIn(@Param("collateralIds") Collection<String> collateralIds);
 
     @Query("SELECT new com.bank.cims.dto.OwnershipDocumentSummaryDto(d.id, d.entityType, d.entityId, d.collateralId, d.name, d.type, d.verificationStatus, d.status, d.expiryDate, d.version, d.isLatest, d.dmsRef, d.fileName, CASE WHEN (d.fileContent IS NOT NULL AND d.fileContent <> '') THEN true ELSE false END) FROM OwnershipDocument d")

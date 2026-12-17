@@ -23,6 +23,7 @@ public class ValidationService {
     @Autowired private OwnershipDocumentRepository ownershipDocumentRepository;
     @Autowired private MandatoryDocumentRuleRepository mandatoryDocumentRuleRepository;
     @Autowired private CimsExceptionRepository cimsExceptionRepository;
+    @Autowired(required = false) private InsuranceExceptionRepository insuranceExceptionRepository;
     @Autowired private CollateralTaxonomyRepository collateralTaxonomyRepository;
     @Autowired private CustomerRepository customerRepository;
     @Autowired private ConfigurationService configurationService;
@@ -38,6 +39,7 @@ public class ValidationService {
     public void validatePolicy(InsurancePolicy policy) {
         validateBasicPolicy(policy);
         validateDuplicatePolicy(policy);
+        validateOverInsuranceToleranceForPolicy(policy);
     }
 
     public void validatePolicyForActivation(InsurancePolicy policy) {
@@ -128,7 +130,7 @@ public class ValidationService {
                 });
         }
         
-        // Ensure owning business segment is active (normalize retired V69 flat IFB label to canonical segment)
+        // Ensure owning business segment is active (normalize retired V69 flat IFB label and canonicalize aliases)
         if (collateral.getOwningSegment() != null && !collateral.getOwningSegment().isBlank() && businessSegmentRepository != null) {
             String rawSeg = collateral.getOwningSegment().trim();
             String segUpper = rawSeg.toUpperCase(Locale.ROOT);
@@ -151,23 +153,50 @@ public class ValidationService {
             } else {
                 String canonical = com.bank.cims.service.cbs.CbsMapper.resolveBusinessSegment(rawSeg);
                 if (canonical != null && !canonical.isBlank()) {
-                    rawSeg = canonical;
+                    collateral.setOwningSegment(canonical);
                 }
             }
-            final String lookupSeg = rawSeg;
-            businessSegmentRepository.findAll().stream()
-                .filter(s -> s.getName().equalsIgnoreCase(lookupSeg) || s.getId().equalsIgnoreCase(lookupSeg))
-                .findFirst()
-                .ifPresent(s -> {
-                    if (!s.isActive()) throw new IllegalArgumentException("Cannot activate collateral under inactive business segment: " + s.getName());
-                });
+            resolveAndValidateActiveBusinessSegment(collateral);
         }
 
         validateTaxonomy(collateral);
         validateDuplicateCollateral(collateral);
+        validateHaircutRange(collateral);
+        validateValuationDateNotAfterRegistration(collateral);
         validateOwnership(collateral);
         validateCollateralDegree(collateral);
         validateCollateralRequiredInformation(collateral);
+    }
+
+    public void validateHaircutRange(Collateral collateral) {
+        if (collateral == null) return;
+        double hc = collateral.getHaircut();
+        if (Double.isNaN(hc) || Double.isInfinite(hc) || hc < 0.0 || hc > 100.0) {
+            throw new IllegalArgumentException(String.format(Locale.ROOT,
+                    "Haircut percentage must be between 0%% and 100%% (provided: %.2f%%).", hc));
+        }
+    }
+
+    public LocalDate resolveCollateralRegistrationDate(Collateral collateral) {
+        if (collateral != null && collateral.getMakerDtStamp() != null && collateral.getMakerDtStamp().trim().length() >= 10) {
+            try {
+                return LocalDate.parse(collateral.getMakerDtStamp().trim().substring(0, 10));
+            } catch (Exception ignored) {}
+        }
+        return LocalDate.now();
+    }
+
+    public void validateValuationDateNotAfterRegistration(Collateral collateral) {
+        if (collateral == null || collateral.getValuationDate() == null || collateral.getValuationDate().isBlank()) {
+            return;
+        }
+        LocalDate valDate = parseDate(collateral.getValuationDate(), "valuation date");
+        LocalDate regDate = resolveCollateralRegistrationDate(collateral);
+        if (valDate.isAfter(regDate)) {
+            throw new IllegalArgumentException(String.format(Locale.ROOT,
+                    "Valuation date (%s) cannot be later than the collateral registration date (%s).",
+                    valDate, regDate));
+        }
     }
 
     public void validateCollateralForActivation(Collateral collateral) {
@@ -211,11 +240,15 @@ public class ValidationService {
                 double total = 0;
                 for (CollateralOwner o : owners) {
                     if (o.getStatus() == null || "Active".equalsIgnoreCase(o.getStatus())) {
-                        if (o.getPercentage() <= 0) {
-                            throw new IllegalArgumentException("Ownership percentage for owner '" + o.getName() + "' must be greater than zero.");
+                        if (o.getPercentage() <= 0 || o.getPercentage() > 100.0) {
+                            throw new IllegalArgumentException("Ownership percentage for owner '" + o.getName() + "' must be greater than 0% and not exceed 100%.");
                         }
                         total += o.getPercentage();
                     }
+                }
+                if (total > 100.01) {
+                    throw new IllegalArgumentException(String.format(Locale.ROOT,
+                            "Borrower-owned collateral ownership validation failed: Combined ownership percentages sum to %.2f%%, which exceeds 100.00%%.", total));
                 }
                 if (Math.abs(total - 100.0) > 0.01) {
                     throw new IllegalArgumentException(String.format(Locale.ROOT,
@@ -325,13 +358,17 @@ public class ValidationService {
                 }
             }
 
-            if (o.getPercentage() <= 0) {
+            if (o.getPercentage() <= 0 || o.getPercentage() > 100.0) {
                 throw new IllegalArgumentException(String.format(
-                        "Third-party collateral validation failed: Legal owner '%s' ownership percentage must be greater than zero.", ownerName));
+                        "Third-party collateral validation failed: Legal owner '%s' ownership percentage must be greater than 0%% and not exceed 100%%.", ownerName));
             }
             totalPct += o.getPercentage();
         }
 
+        if (totalPct > 100.01) {
+            throw new IllegalArgumentException(String.format(Locale.ROOT,
+                    "Third-party collateral validation failed: Combined ownership percentages sum to %.2f%%, which exceeds 100.00%%.", totalPct));
+        }
         if (Math.abs(totalPct - 100.0) > 0.01) {
             throw new IllegalArgumentException(String.format(Locale.ROOT,
                     "Third-party collateral validation failed: Active ownership percentages sum to %.2f%%, but must equal exactly 100.00%%.", totalPct));
@@ -511,8 +548,8 @@ public class ValidationService {
         int activeCount = 0;
         for (CollateralOwner o : owners) {
             if (o.getStatus() == null || "Active".equalsIgnoreCase(o.getStatus())) {
-                if (o.getPercentage() <= 0) {
-                    throw new IllegalArgumentException("Ownership percentage for owner '" + o.getName() + "' must be greater than zero.");
+                if (o.getPercentage() <= 0 || o.getPercentage() > 100.0) {
+                    throw new IllegalArgumentException("Ownership percentage for owner '" + o.getName() + "' must be greater than 0% and not exceed 100%.");
                 }
                 activeSum += o.getPercentage();
                 activeCount++;
@@ -520,6 +557,11 @@ public class ValidationService {
         }
         if (activeCount < 2) {
             throw new IllegalArgumentException("Joint ownership validation failed: At least two active owners are required.");
+        }
+        if (activeSum > 100.01) {
+            throw new IllegalArgumentException(String.format(Locale.ROOT,
+                    "Joint ownership validation failed: Combined ownership percentages sum to %.2f%%, which exceeds 100.00%%.",
+                    activeSum));
         }
         if (Math.abs(activeSum - 100.0) > 0.01) {
             throw new IllegalArgumentException(String.format(Locale.ROOT,
@@ -832,50 +874,55 @@ public class ValidationService {
 
     private void validateDuplicatePolicy(InsurancePolicy policy) {
         List<InsurancePolicy> existing = insurancePolicyRepository.findAll();
+        String incomingNumber = policy.getPolicyNumber() != null ? policy.getPolicyNumber().trim() : "";
         for (InsurancePolicy p : existing) {
-            if (policy.getId() != null && policy.getId().equals(p.getId())) continue;
-            if (policy.getPolicyNumber() != null && policy.getPolicyNumber().equalsIgnoreCase(p.getPolicyNumber())) {
+            if (policy.getId() != null && policy.getId().equalsIgnoreCase(p.getId())) continue;
+            if (!incomingNumber.isBlank() && p.getPolicyNumber() != null
+                    && incomingNumber.equalsIgnoreCase(p.getPolicyNumber().trim())) {
                 throw new IllegalArgumentException("Duplicate insurance policy number: " + policy.getPolicyNumber());
             }
             // If this is a renewal or replacement of policy 'p' (or vice versa), skip duplicate check with p
-            if (policy.getRenewedFromPolicyId() != null && (policy.getRenewedFromPolicyId().equals(p.getId()) || policy.getRenewedFromPolicyId().equalsIgnoreCase(p.getPolicyNumber()))) {
+            if (policy.getRenewedFromPolicyId() != null && (policy.getRenewedFromPolicyId().equalsIgnoreCase(p.getId()) || policy.getRenewedFromPolicyId().equalsIgnoreCase(p.getPolicyNumber()))) {
                 continue;
             }
-            if (policy.getReplacesPolicyId() != null && (policy.getReplacesPolicyId().equals(p.getId()) || policy.getReplacesPolicyId().equalsIgnoreCase(p.getPolicyNumber()))) {
+            if (policy.getReplacesPolicyId() != null && (policy.getReplacesPolicyId().equalsIgnoreCase(p.getId()) || policy.getReplacesPolicyId().equalsIgnoreCase(p.getPolicyNumber()))) {
                 continue;
             }
-            if (p.getRenewedFromPolicyId() != null && (p.getRenewedFromPolicyId().equals(policy.getId()) || p.getRenewedFromPolicyId().equalsIgnoreCase(policy.getPolicyNumber()))) {
+            if (p.getRenewedFromPolicyId() != null && (p.getRenewedFromPolicyId().equalsIgnoreCase(policy.getId()) || p.getRenewedFromPolicyId().equalsIgnoreCase(policy.getPolicyNumber()))) {
                 continue;
             }
-            if (p.getReplacesPolicyId() != null && (p.getReplacesPolicyId().equals(policy.getId()) || p.getReplacesPolicyId().equalsIgnoreCase(policy.getPolicyNumber()))) {
+            if (p.getReplacesPolicyId() != null && (p.getReplacesPolicyId().equalsIgnoreCase(policy.getId()) || p.getReplacesPolicyId().equalsIgnoreCase(policy.getPolicyNumber()))) {
                 continue;
             }
-            // Ignore policies that are cancelled, closed, rejected, renewed, or replaced
+            // Ignore historical or inactive policy states
             if ("Cancelled".equalsIgnoreCase(p.getStatus()) || "Closed".equalsIgnoreCase(p.getStatus()) ||
                 "Rejected".equalsIgnoreCase(p.getStatus()) || "Renewed".equalsIgnoreCase(p.getStatus()) ||
                 "Replaced".equalsIgnoreCase(p.getStatus())) {
                 continue;
             }
-            // Module 3 Rule 16: Duplicate Policy Prevention Across Collateral and Insurer
-            String pColId = p.getCollateralId();
-            String polColId = policy.getCollateralId();
-            String pInsurer = p.getInsurerName();
-            String polInsurer = policy.getInsurerName();
-            String pCustId = p.getCustomerId();
-            String polCustId = policy.getCustomerId();
-            String pCoverage = p.getCoverageType();
-            String polCoverage = policy.getCoverageType();
+            // Allow multiple distinct policies for the same CIF across different collaterals,
+            // assets, insurers, or layered insurance arrangements; only block exact identical
+            // accidental submissions when collateral, insurer, coverage, term, and insured sum all match.
+            String pColId = p.getCollateralId() != null ? p.getCollateralId().trim() : "";
+            String polColId = policy.getCollateralId() != null ? policy.getCollateralId().trim() : "";
+            String pInsurer = p.getInsurerName() != null ? p.getInsurerName().trim() : "";
+            String polInsurer = policy.getInsurerName() != null ? policy.getInsurerName().trim() : "";
+            String pCoverage = p.getCoverageType() != null ? p.getCoverageType().trim() : "";
+            String polCoverage = policy.getCoverageType() != null ? policy.getCoverageType().trim() : "";
+            String pEff = p.getEffectiveDate() != null ? p.getEffectiveDate().trim() : "";
+            String polEff = policy.getEffectiveDate() != null ? policy.getEffectiveDate().trim() : "";
+            String pExp = p.getExpiryDate() != null ? p.getExpiryDate().trim() : "";
+            String polExp = policy.getExpiryDate() != null ? policy.getExpiryDate().trim() : "";
 
-            boolean coverageConflict = pCoverage == null || polCoverage == null 
-                    || pCoverage.trim().equalsIgnoreCase(polCoverage.trim())
-                    || isCoverageTypeCompatible(pCoverage, polCoverage);
-
-            if (pColId != null && polColId != null && pColId.trim().equalsIgnoreCase(polColId.trim())
-                    && pInsurer != null && polInsurer != null && pInsurer.trim().equalsIgnoreCase(polInsurer.trim())
-                    && (pCustId == null || polCustId == null || pCustId.trim().equalsIgnoreCase(polCustId.trim()))
-                    && coverageConflict) {
-                throw new IllegalArgumentException("An active or pending insurance policy already exists for this customer, collateral and insurer ("
-                        + p.getPolicyNumber() + ", Insurer: " + p.getInsurerName() + "). Duplicate policies under the same insurer are prohibited.");
+            boolean exactTermAndAmountMatch = !pColId.isBlank() && pColId.equalsIgnoreCase(polColId)
+                    && !pInsurer.isBlank() && pInsurer.equalsIgnoreCase(polInsurer)
+                    && pCoverage.equalsIgnoreCase(polCoverage)
+                    && !pEff.isBlank() && pEff.equals(polEff)
+                    && !pExp.isBlank() && pExp.equals(polExp)
+                    && Math.abs(p.getInsuredAmount() - policy.getInsuredAmount()) < 0.01;
+            if (exactTermAndAmountMatch) {
+                throw new IllegalArgumentException("An identical active or pending insurance policy already exists for this collateral, insurer, coverage period, and insured amount ("
+                        + p.getPolicyNumber() + "). Use a distinct policy arrangement or update the existing policy.");
             }
         }
     }
@@ -908,10 +955,12 @@ public class ValidationService {
 
         // Resolve Credit Policy coverage rule (Primary Test: Bank-assessed insurable value)
         double reqPct = 100.0;
+        Double tolerancePct = null;
         if (insuranceCoverageRuleService != null) {
             Optional<InsuranceCoverageRule> ruleOpt = insuranceCoverageRuleService.resolveApplicableRule(collateral.getType(), collateral.getOwningSegment());
             if (ruleOpt.isPresent()) {
                 reqPct = ruleOpt.get().getRequiredCoveragePercentage();
+                tolerancePct = ruleOpt.get().getOverInsuranceTolerancePct();
             } else if (configurationService != null) {
                 reqPct = configurationService.getMinimumCoverageAdequacyPct();
             }
@@ -919,17 +968,201 @@ public class ValidationService {
             reqPct = configurationService.getMinimumCoverageAdequacyPct();
         }
 
-        Double insurableVal = collateral.getInsurableValue();
-        if (insurableVal == null || insurableVal <= 0) {
-            insurableVal = collateral.getValuationAmount();
-        }
+        double insurableVal = resolveInsurableBaseValue(collateral);
         double requiredCoverageAmt = insurableVal * (reqPct / 100.0);
         double effectiveInsuredAmt = resolvePolicyCoverageForCollateral(policy, collateral);
 
-        if (effectiveInsuredAmt + 1e-6 < requiredCoverageAmt) {
+        if (effectiveInsuredAmt + 1e-6 < requiredCoverageAmt && !hasApprovedUnderinsuredException(policy, collateral)) {
             throw new IllegalArgumentException(String.format(Locale.ROOT,
                 "Underinsured: Insured amount ETB %,.2f is below the configured coverage requirement of ETB %,.2f (Insurable structure value ETB %,.2f, required coverage %.1f%%, aggregate facility exposure ETB %,.2f).",
                 effectiveInsuredAmt, requiredCoverageAmt, insurableVal, reqPct, aggregateExposure));
+        }
+
+        enforceOverInsuranceTolerance(effectiveInsuredAmt, requiredCoverageAmt, insurableVal, tolerancePct);
+    }
+
+    private double resolveInsurableBaseValue(Collateral collateral) {
+        if (collateral == null) return 0.0;
+        if (collateral.getInsurableValue() != null && collateral.getInsurableValue() > 0) {
+            return collateral.getInsurableValue();
+        }
+        if (collateral.getValuationAmount() > 0) {
+            return collateral.getValuationAmount();
+        }
+        return collateral.getEstimatedValue() != null && collateral.getEstimatedValue() > 0
+                ? collateral.getEstimatedValue()
+                : 0.0;
+    }
+
+    private Double resolveConfiguredOverInsuranceTolerancePct(Collateral collateral) {
+        if (insuranceCoverageRuleService != null && collateral != null) {
+            Optional<InsuranceCoverageRule> ruleOpt = insuranceCoverageRuleService.resolveApplicableRule(collateral.getType(), collateral.getOwningSegment());
+            if (ruleOpt.isPresent()) {
+                return ruleOpt.get().getOverInsuranceTolerancePct();
+            }
+        }
+        return null;
+    }
+
+    private double resolveRequiredCoveragePct(Collateral collateral) {
+        if (insuranceCoverageRuleService != null && collateral != null) {
+            Optional<InsuranceCoverageRule> ruleOpt = insuranceCoverageRuleService.resolveApplicableRule(collateral.getType(), collateral.getOwningSegment());
+            if (ruleOpt.isPresent()) {
+                return ruleOpt.get().getRequiredCoveragePercentage();
+            }
+        }
+        return configurationService != null ? configurationService.getMinimumCoverageAdequacyPct() : 100.0;
+    }
+
+    private void enforceOverInsuranceTolerance(double effectiveInsuredAmt, double requiredCoverageAmt, double insurableVal, Double tolerancePct) {
+        if (requiredCoverageAmt <= 0 || tolerancePct == null || tolerancePct < 0) return;
+        double maxAllowedAmt = requiredCoverageAmt * (1.0 + tolerancePct / 100.0);
+        if (effectiveInsuredAmt > maxAllowedAmt + 1e-6) {
+            throw new IllegalArgumentException(String.format(Locale.ROOT,
+                    "Over-insurance tolerance exceeded: Policy insured value ETB %,.2f exceeds the permitted maximum of ETB %,.2f (Insurable base ETB %,.2f, required coverage ETB %,.2f + %.1f%% configured over-insurance tolerance).",
+                    effectiveInsuredAmt, maxAllowedAmt, insurableVal, requiredCoverageAmt, tolerancePct));
+        }
+    }
+
+    public void validateOverInsuranceToleranceForPolicy(InsurancePolicy policy) {
+        if (policy == null || policy.getCollateralId() == null || policy.getCollateralId().isBlank()) return;
+        Collateral primaryCol = collateralRepository.findById(policy.getCollateralId())
+                .or(() -> collateralRepository.findByCode(policy.getCollateralId()))
+                .orElse(null);
+        if (primaryCol != null && (effectiveInsuranceService == null || effectiveInsuranceService.isInsuranceMandatory(primaryCol.getCategory(), primaryCol.getType()))) {
+            double reqPct = resolveRequiredCoveragePct(primaryCol);
+            Double tolerancePct = resolveConfiguredOverInsuranceTolerancePct(primaryCol);
+            double insurableVal = resolveInsurableBaseValue(primaryCol);
+            double requiredCoverageAmt = insurableVal * (reqPct / 100.0);
+            double effectiveInsuredAmt = resolvePolicyCoverageForCollateral(policy, primaryCol);
+            enforceOverInsuranceTolerance(effectiveInsuredAmt, requiredCoverageAmt, insurableVal, tolerancePct);
+        }
+        if (policy.getCollateralAllocations() != null) {
+            for (PolicyCollateralLink alloc : policy.getCollateralAllocations()) {
+                if (alloc.getCollateralId() == null || alloc.getCollateralId().isBlank()) continue;
+                if (primaryCol != null && (alloc.getCollateralId().equalsIgnoreCase(primaryCol.getId())
+                        || (primaryCol.getCode() != null && alloc.getCollateralId().equalsIgnoreCase(primaryCol.getCode())))) {
+                    continue;
+                }
+                Collateral linkedCol = collateralRepository.findById(alloc.getCollateralId())
+                        .or(() -> collateralRepository.findByCode(alloc.getCollateralId()))
+                        .orElse(null);
+                if (linkedCol != null && (effectiveInsuranceService == null || effectiveInsuranceService.isInsuranceMandatory(linkedCol.getCategory(), linkedCol.getType()))) {
+                    double reqPct = resolveRequiredCoveragePct(linkedCol);
+                    Double tolerancePct = resolveConfiguredOverInsuranceTolerancePct(linkedCol);
+                    double insurableVal = resolveInsurableBaseValue(linkedCol);
+                    double requiredCoverageAmt = insurableVal * (reqPct / 100.0);
+                    double effectiveInsuredAmt = resolvePolicyCoverageForCollateral(policy, linkedCol);
+                    enforceOverInsuranceTolerance(effectiveInsuredAmt, requiredCoverageAmt, insurableVal, tolerancePct);
+                }
+            }
+        }
+    }
+
+    public boolean hasApprovedUnderinsuredException(InsurancePolicy policy, Collateral collateral) {
+        if (policy == null && collateral == null) return false;
+        List<String> okStatuses = List.of("Approved", "Resolved");
+        if (cimsExceptionRepository != null) {
+            List<CimsException> candidates = new ArrayList<>();
+            if (policy != null && policy.getId() != null && !policy.getId().isBlank()) {
+                candidates.addAll(cimsExceptionRepository.findByEntityTypeAndEntityId("Insurance Policy", policy.getId()));
+                candidates.addAll(cimsExceptionRepository.findByEntityTypeAndEntityId("Policy", policy.getId()));
+            }
+            if (collateral != null && collateral.getId() != null && !collateral.getId().isBlank()) {
+                candidates.addAll(cimsExceptionRepository.findByCollateralIdAndStatusIn(collateral.getId(), okStatuses));
+                candidates.addAll(cimsExceptionRepository.findByEntityTypeAndEntityId("Collateral", collateral.getId()));
+            }
+            if (collateral != null && collateral.getCode() != null && !collateral.getCode().isBlank()) {
+                candidates.addAll(cimsExceptionRepository.findByCollateralIdAndStatusIn(collateral.getCode(), okStatuses));
+            }
+            boolean cimsMatch = candidates.stream().anyMatch(e -> {
+                if (e == null || e.getStatus() == null) return false;
+                boolean statusOk = okStatuses.stream().anyMatch(st -> st.equalsIgnoreCase(e.getStatus().trim()));
+                if (!statusOk) return false;
+                String et = (e.getExceptionType() != null ? e.getExceptionType() : "").toLowerCase(Locale.ROOT);
+                String fr = (e.getFailedRequirement() != null ? e.getFailedRequirement() : "").toLowerCase(Locale.ROOT);
+                String desc = (e.getDescription() != null ? e.getDescription() : "").toLowerCase(Locale.ROOT);
+                boolean isUnderinsuredType = et.contains("underinsur") || fr.contains("underinsur") || desc.contains("underinsur")
+                        || et.contains("coverage") || fr.contains("coverage");
+                if (!isUnderinsuredType) return false;
+                if (("Insurance Policy".equalsIgnoreCase(e.getEntityType()) || "Policy".equalsIgnoreCase(e.getEntityType()))
+                        && policy != null && policy.getId() != null && e.getEntityId() != null
+                        && !e.getEntityId().equalsIgnoreCase(policy.getId())
+                        && (policy.getPolicyNumber() == null || !e.getEntityId().equalsIgnoreCase(policy.getPolicyNumber()))) {
+                    return false;
+                }
+                return true;
+            });
+            if (cimsMatch) return true;
+        }
+        if (insuranceExceptionRepository != null && collateral != null && collateral.getId() != null) {
+            List<InsuranceException> insExcs = new ArrayList<>();
+            insExcs.addAll(insuranceExceptionRepository.findByCollateralIdAndApprovalStatus(collateral.getId(), "Approved"));
+            insExcs.addAll(insuranceExceptionRepository.findByCollateralIdAndApprovalStatus(collateral.getId(), "APPROVED"));
+            String todayStr = LocalDate.now().toString();
+            boolean insMatch = insExcs.stream().anyMatch(e ->
+                    (e.getValidityStartDate() == null || e.getValidityStartDate().compareTo(todayStr) <= 0)
+                    && (e.getValidityEndDate() == null || e.getValidityEndDate().compareTo(todayStr) >= 0));
+            if (insMatch) return true;
+        }
+        return false;
+    }
+
+    public static String canonicalBusinessSegmentGroup(String segment) {
+        if (segment == null || segment.isBlank()) return "";
+        String norm = segment.trim().toLowerCase(Locale.ROOT).replaceAll("\\s+", " ");
+        if (norm.contains("ifb") || norm.contains("interest-free") || norm.contains("interest free")) {
+            return "IFB";
+        }
+        if (norm.equals("corporate") || norm.equals("corporate banking")
+                || norm.equals("corporate banking customers") || norm.equals("conventional corporate")
+                || norm.equals("conventional corporate banking") || norm.equals("0")) {
+            return "CORPORATE";
+        }
+        if (norm.equals("msme") || norm.equals("sme") || norm.equals("msme banking")
+                || norm.equals("msme banking customers") || norm.equals("conventional msme")
+                || norm.equals("conventional msme banking") || norm.equals("1")) {
+            return "MSME";
+        }
+        if (norm.equals("retail") || norm.equals("mretail") || norm.equals("retail banking")
+                || norm.equals("retail banking customers") || norm.equals("2retail banking customers")
+                || norm.equals("conventional retail") || norm.equals("conventional retail banking") || norm.equals("2")) {
+            return "RETAIL";
+        }
+        return norm.toUpperCase(Locale.ROOT);
+    }
+
+    public void resolveAndValidateActiveBusinessSegment(Collateral collateral) {
+        if (collateral == null || collateral.getOwningSegment() == null || collateral.getOwningSegment().isBlank()
+                || businessSegmentRepository == null) {
+            return;
+        }
+        String requested = collateral.getOwningSegment().trim();
+        List<BusinessSegment> allSegments = businessSegmentRepository.findAll();
+        Optional<BusinessSegment> exactMatch = allSegments.stream()
+                .filter(s -> (s.getName() != null && s.getName().equalsIgnoreCase(requested))
+                        || (s.getId() != null && s.getId().equalsIgnoreCase(requested)))
+                .findFirst();
+
+        if (exactMatch.isPresent() && exactMatch.get().isActive()) {
+            collateral.setOwningSegment(exactMatch.get().getName());
+            return;
+        }
+
+        String requestedGroup = canonicalBusinessSegmentGroup(requested);
+        if (!requestedGroup.isEmpty() && !"IFB".equals(requestedGroup)) {
+            Optional<BusinessSegment> activeEquivalent = allSegments.stream()
+                    .filter(BusinessSegment::isActive)
+                    .filter(s -> requestedGroup.equals(canonicalBusinessSegmentGroup(s.getName())))
+                    .findFirst();
+            if (activeEquivalent.isPresent()) {
+                collateral.setOwningSegment(activeEquivalent.get().getName());
+                return;
+            }
+        }
+
+        if (exactMatch.isPresent()) {
+            throw new IllegalArgumentException("Cannot activate collateral under inactive business segment: " + exactMatch.get().getName());
         }
     }
 
@@ -2003,10 +2236,8 @@ public class ValidationService {
                     } else if (configurationService != null) {
                         reqPct = configurationService.getMinimumCoverageAdequacyPct();
                     }
-                    Double insurableVal = collateral.getInsurableValue();
-                    if (insurableVal == null || insurableVal <= 0) {
-                        insurableVal = collateral.getValuationAmount();
-                    }
+                    double insurableVal = resolveInsurableBaseValue(collateral);
+                    Double tolerancePct = resolveConfiguredOverInsuranceTolerancePct(collateral);
                     double requiredWithThreshold = insurableVal * (reqPct / 100.0);
                     double effectiveInsuredAmt = resolvePolicyCoverageForCollateral(policy, collateral);
 
@@ -2017,10 +2248,19 @@ public class ValidationService {
                                 " is below required ETB " + String.format(Locale.ROOT, "%,.2f", requiredWithThreshold) +
                                 " (Insurable structure value ETB " + String.format(Locale.ROOT, "%,.2f", insurableVal) + ", required " + reqPct + "%, deficit: ETB " + String.format(Locale.ROOT, "%,.2f", deficit) + ").",
                                 true, "Underinsured Collateral", "Coverage Adequacy Deficit", "COVERAGE_ADEQUACY"));
+                    } else if (requiredWithThreshold > 0 && tolerancePct != null && tolerancePct >= 0
+                            && effectiveInsuredAmt > requiredWithThreshold * (1.0 + tolerancePct / 100.0) + 1e-6) {
+                        double maxAllowedWithTolerance = requiredWithThreshold * (1.0 + tolerancePct / 100.0);
+                        result.addCheck(new ValidationCheckItemDto("Coverage", "Over-Insurance Tolerance Check", false,
+                                "Policy insured value ETB " + String.format(Locale.ROOT, "%,.2f", effectiveInsuredAmt) +
+                                " exceeds permitted maximum ETB " + String.format(Locale.ROOT, "%,.2f", maxAllowedWithTolerance) +
+                                " (Required coverage ETB " + String.format(Locale.ROOT, "%,.2f", requiredWithThreshold) + " + " + tolerancePct + "% tolerance).",
+                                false, null, null, "OVER_INSURANCE_TOLERANCE_EXCEEDED"));
                     } else {
+                        String tolNote = tolerancePct != null ? (" with " + tolerancePct + "% over-insurance tolerance") : "";
                         result.addCheck(new ValidationCheckItemDto("Coverage", "Coverage Adequacy Threshold", true,
                                 "Insured amount ETB " + String.format(Locale.ROOT, "%,.2f", effectiveInsuredAmt) +
-                                " satisfies adequacy requirement (ETB " + String.format(Locale.ROOT, "%,.2f", requiredWithThreshold) + " at " + reqPct + "%).",
+                                " satisfies adequacy requirement (ETB " + String.format(Locale.ROOT, "%,.2f", requiredWithThreshold) + " at " + reqPct + "%" + tolNote + ").",
                                 false, null, null, "COVERAGE_ADEQUATE"));
                     }
                 }
@@ -2216,14 +2456,33 @@ public class ValidationService {
             }
         }
 
-        // 4. Valuation & NSV
-        if (collateral.getValuationAmount() <= 0) {
+        // 4. Valuation, Haircut, Valuation Date & NSV
+        if (collateral.getHaircut() < 0.0 || collateral.getHaircut() > 100.0 || Double.isNaN(collateral.getHaircut())) {
+            result.addCheck(new ValidationCheckItemDto("Valuation", "Haircut Percentage", false,
+                    String.format(Locale.ROOT, "Haircut percentage must be between 0%% and 100%% (provided: %.2f%%).", collateral.getHaircut()),
+                    false, null, null, "HAIRCUT_OUT_OF_RANGE"));
+        } else if (collateral.getValuationAmount() <= 0) {
             result.addCheck(new ValidationCheckItemDto("Valuation", "Market Valuation", false,
                     "Collateral valuation amount must be greater than zero.", false, null, null, "VALUATION_ZERO"));
         } else {
             double nsv = Math.round(collateral.getValuationAmount() * (1.0 - (collateral.getHaircut() / 100.0)) * 100.0) / 100.0;
             result.addCheck(new ValidationCheckItemDto("Valuation", "Market Valuation & Net Security Value", true,
                     "Valuation of ETB " + String.format(Locale.ROOT, "%,.2f", collateral.getValuationAmount()) + " (Haircut " + collateral.getHaircut() + "%) yields Net Security Value ETB " + String.format(Locale.ROOT, "%,.2f", nsv) + ".", false, null, null, "VALUATION_VALID"));
+        }
+
+        if (collateral.getValuationDate() != null && !collateral.getValuationDate().isBlank()) {
+            try {
+                LocalDate valDate = parseDate(collateral.getValuationDate(), "valuation date");
+                LocalDate regDate = resolveCollateralRegistrationDate(collateral);
+                if (valDate.isAfter(regDate)) {
+                    result.addCheck(new ValidationCheckItemDto("Valuation", "Valuation Date", false,
+                            "Valuation date (" + valDate + ") cannot be later than the collateral registration date (" + regDate + ").",
+                            false, null, null, "VALUATION_DATE_FUTURE"));
+                }
+            } catch (IllegalArgumentException ex) {
+                result.addCheck(new ValidationCheckItemDto("Valuation", "Valuation Date", false,
+                        ex.getMessage(), false, null, null, "VALUATION_DATE_INVALID"));
+            }
         }
 
         // 5. Ownership Share Completeness & Legal Owner Validation
@@ -2320,18 +2579,32 @@ public class ValidationService {
                         "Joint ownership requires at least two registered legal owners.", false, null, null, "JOINT_OWNERS_MIN_COUNT"));
             } else {
                 double totalPct = 0;
+                boolean invalidOwnerPct = false;
                 for (Map<String, Object> o : ownersToCheck) {
                     String status = (String) o.getOrDefault("status", "Active");
                     if ("Historical".equalsIgnoreCase(status) || "Inactive".equalsIgnoreCase(status) || "Removed".equalsIgnoreCase(status)) {
                         continue;
                     }
+                    double pct = 0;
                     Object p = o.get("percentage");
-                    if (p instanceof Number) totalPct += ((Number) p).doubleValue();
+                    if (p instanceof Number) pct = ((Number) p).doubleValue();
                     else if (p instanceof String) {
-                        try { totalPct += Double.parseDouble((String) p); } catch (Exception ignored) {}
+                        try { pct = Double.parseDouble((String) p); } catch (Exception ignored) {}
                     }
+                    if (pct <= 0.0 || pct > 100.0) {
+                        invalidOwnerPct = true;
+                    }
+                    totalPct += pct;
                 }
-                if (Math.abs(totalPct - 100.0) > 0.05) {
+                if (invalidOwnerPct) {
+                    result.addCheck(new ValidationCheckItemDto("Ownership", "Ownership Share Range", false,
+                            "Each legal owner's share must be greater than 0% and not exceed 100%.",
+                            false, null, null, "OWNERSHIP_PCT_RANGE"));
+                } else if (totalPct > 100.05) {
+                    result.addCheck(new ValidationCheckItemDto("Ownership", "Ownership Share Completeness", false,
+                            "Combined active legal ownership percentages sum to " + String.format(Locale.ROOT, "%.1f", totalPct) + "%, which exceeds 100.0%.",
+                            false, null, null, "OWNERSHIP_PCT_EXCEEDED"));
+                } else if (Math.abs(totalPct - 100.0) > 0.05) {
                     result.addCheck(new ValidationCheckItemDto("Ownership", "Ownership Share Completeness", false,
                             "Total active legal ownership percentages sum to " + String.format(Locale.ROOT, "%.1f", totalPct) + "%, but must equal exactly 100.0%.",
                             false, null, null, "OWNERSHIP_PCT_MISMATCH"));

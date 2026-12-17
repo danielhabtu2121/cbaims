@@ -68,6 +68,10 @@ public class ReportController {
             @RequestParam String reportType,
             @RequestParam(required = false, defaultValue = "All") String segment,
             @RequestParam(required = false, defaultValue = "All") String branch,
+            @RequestParam(required = false, defaultValue = "All") String rm,
+            @RequestParam(required = false) String dateFrom,
+            @RequestParam(required = false) String dateTo,
+            @RequestParam(required = false, defaultValue = "All") String complianceStatus,
             @RequestHeader(value = "Authorization", required = false) String authHeader,
             @RequestHeader(value = "X-User-Id", required = false) String headerUserId) {
 
@@ -91,12 +95,14 @@ public class ReportController {
                 effectiveSegment = scope.getSegment();
             }
             if (("All".equalsIgnoreCase(branch) || branch == null || branch.isBlank())
-                    && scope.getBranch() != null && !scope.getBranch().isBlank()) {
+                    && scope.getBranch() != null && !scope.getBranch().isBlank()
+                    && scope.getAllowedBranches().size() == 1 && !scope.isDistrictScoped()) {
                 effectiveBranch = scope.getBranch();
             }
         }
 
-        List<Map<String, Object>> data = reportExecutionService.generateReportData(reportType, effectiveSegment, effectiveBranch);
+        List<Map<String, Object>> data = reportExecutionService.generateReportData(
+                reportType, effectiveSegment, effectiveBranch, rm, dateFrom, dateTo, complianceStatus);
         return ResponseEntity.ok(data);
     }
 
