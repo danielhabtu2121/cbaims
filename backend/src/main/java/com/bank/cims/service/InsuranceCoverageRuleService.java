@@ -252,18 +252,27 @@ public class InsuranceCoverageRuleService {
         if (type == null || type.isBlank()) return "All";
         String t = type.trim().toLowerCase(Locale.ROOT);
         if (t.equals("all")) return "All";
+        if (t.contains("business mortgage")) {
+            return "Business Mortgage";
+        }
+        if (t.contains("precious metal") || t.contains("bullion")) {
+            return "Precious Metals";
+        }
+        if (t.contains("clean") || t.contains("unsecured")) {
+            return "Clean";
+        }
         if (t.contains("vehicle") || t.contains("motor") || t.contains("automobile") || t.contains("car")
                 || t.contains("truck") || t.contains("trailer") || t.contains("bus") || t.contains("pickup") || t.contains("van") || t.contains("forklift")) {
             return "Vehicles";
         }
-        if (t.contains("machin") || t.contains("equipment") || t.contains("plant") || t.contains("crane") || t.contains("loader") || t.contains("excavator") || t.contains("generator")) {
+        if (t.contains("machin") || t.contains("equipment") || t.contains("plant") || t.contains("mpe") || t.contains("crane") || t.contains("loader") || t.contains("excavator") || t.contains("generator")) {
             return "Construction Machineries";
         }
         if (t.contains("building") || t.contains("property") || t.contains("real estate") || t.contains("immovable")
-                || t.contains("warehouse") || t.contains("factory") || t.contains("villa") || t.contains("apartment") || t.contains("condominium") || t.contains("premises") || t.contains("mortgage")) {
+                || t.contains("warehouse") || t.contains("factory") || t.contains("villa") || t.contains("apartment") || t.contains("condominium") || t.contains("premises")) {
             return "Buildings";
         }
-        if (t.contains("merchandise") || t.contains("inventory") || t.contains("stock") || t.contains("goods")) {
+        if (t.contains("merchant") || t.contains("merchandise") || t.contains("inventory") || t.contains("stock") || t.contains("goods")) {
             return "Merchandise";
         }
         return type.trim();

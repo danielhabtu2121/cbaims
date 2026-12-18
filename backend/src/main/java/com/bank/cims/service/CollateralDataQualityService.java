@@ -51,16 +51,18 @@ public class CollateralDataQualityService {
             return findings;
         }
 
-        // 1. Taxonomy & Classification Mapping (Section 9.3)
-        boolean taxonomyValid = false;
+        // 1. Taxonomy & Classification Mapping (Section 9.3 - supports matrix & swapped CBS category/type)
+        List<CollateralTaxonomy> activeTaxonomies = taxonomyRepository.findAll().stream()
+                .filter(CollateralTaxonomy::isActive)
+                .toList();
         if (collateral.getCategory() == null || collateral.getCategory().isBlank()) {
             findings.add(new CollateralQualityFindingDto("category", "MISSING", "Collateral Category is missing from CBS feed", "ERROR", true));
         } else {
-            List<CollateralTaxonomy> matchingCats = taxonomyRepository.findByCategoryIgnoreCase(collateral.getCategory().trim());
-            if (matchingCats.isEmpty()) {
+            Optional<CollateralTaxonomy> matchedTax = CollateralTaxonomyResolver.findMatchingTaxonomy(
+                    activeTaxonomies, collateral.getCategory(), collateral.getType());
+            if (matchedTax.isEmpty()) {
                 findings.add(new CollateralQualityFindingDto("category", "INVALID", "Collateral Category '" + collateral.getCategory() + "' does not match CBAIMS approved taxonomy", "ERROR", true));
             } else {
-                taxonomyValid = true;
                 if (collateral.getType() == null || collateral.getType().isBlank()) {
                     findings.add(new CollateralQualityFindingDto("type", "MISSING", "Collateral Type is missing from classification", "WARNING", false));
                 }
@@ -140,32 +142,53 @@ public class CollateralDataQualityService {
             }
         }
 
-        // 4. Asset Specific Identification & Coordinates (Section 10.3 & 10.4)
-        String cat = collateral.getCategory() != null ? collateral.getCategory().toLowerCase() : "";
-        String type = collateral.getType() != null ? collateral.getType().toLowerCase() : "";
-
-        if (cat.contains("immovable") || cat.contains("building") || type.contains("building") || type.contains("property")) {
-            if (collateral.getGpsCoordinates() == null || collateral.getGpsCoordinates().isBlank()) {
-                findings.add(new CollateralQualityFindingDto("gpsCoordinates", "MISSING", "Building X/Y GPS Coordinates are required for immovable property", "ERROR", true));
-            }
-            if ((collateral.getTitleDeedNumber() == null || collateral.getTitleDeedNumber().isBlank()) &&
-                (collateral.getPropertyCertNumber() == null || collateral.getPropertyCertNumber().isBlank())) {
-                findings.add(new CollateralQualityFindingDto("titleDeedNumber", "MISSING", "Title Deed Number or Property Ownership Certificate is required", "ERROR", true));
-            }
-            if (collateral.isUnderConstruction()) {
-                if (collateral.getConstructionCompletionPct() == null) {
-                    findings.add(new CollateralQualityFindingDto("constructionCompletionPct", "MISSING", "Construction Completion Percentage is required for property under construction", "ERROR", true));
+        // 4. Asset Specific Identification & Coordinates (Profile-Isolated via Admin Taxonomy)
+        CollateralTaxonomyResolver.CollateralFieldProfile profile = CollateralTaxonomyResolver.resolveFieldProfile(collateral, activeTaxonomies);
+        switch (profile) {
+            case BUILDING:
+            case LAND:
+                if (collateral.getGpsCoordinates() == null || collateral.getGpsCoordinates().isBlank()) {
+                    findings.add(new CollateralQualityFindingDto("gpsCoordinates", "MISSING", "Property X/Y GPS Coordinates are required for immovable property", "ERROR", true));
                 }
-            }
-        } else if (cat.contains("movable") || type.contains("vehicle")) {
-            if ((collateral.getVehiclePlateNumber() == null || collateral.getVehiclePlateNumber().isBlank()) &&
-                (collateral.getVehicleChassisNumber() == null || collateral.getVehicleChassisNumber().isBlank())) {
-                findings.add(new CollateralQualityFindingDto("vehiclePlateNumber", "MISSING", "Vehicle Plate Number or Chassis Number is required", "ERROR", true));
-            }
-        } else if (cat.contains("machinery") || type.contains("machinery")) {
-            if (collateral.getMachinerySerialNo() == null || collateral.getMachinerySerialNo().isBlank()) {
-                findings.add(new CollateralQualityFindingDto("machinerySerialNo", "MISSING", "Machinery Serial Number is required", "WARNING", false));
-            }
+                if ((collateral.getTitleDeedNumber() == null || collateral.getTitleDeedNumber().isBlank()) &&
+                    (collateral.getPropertyCertNumber() == null || collateral.getPropertyCertNumber().isBlank()) &&
+                    (collateral.getLhcNumber() == null || collateral.getLhcNumber().isBlank())) {
+                    findings.add(new CollateralQualityFindingDto("titleDeedNumber", "MISSING", "LHC Number, Title Deed Number, or Property Ownership Certificate is required", "ERROR", true));
+                }
+                if (profile == CollateralTaxonomyResolver.CollateralFieldProfile.BUILDING && collateral.isUnderConstruction()) {
+                    if (collateral.getConstructionCompletionPct() == null) {
+                        findings.add(new CollateralQualityFindingDto("constructionCompletionPct", "MISSING", "Construction Completion Percentage is required for property under construction", "ERROR", true));
+                    }
+                }
+                break;
+            case VEHICLE:
+                if ((collateral.getVehiclePlateNumber() == null || collateral.getVehiclePlateNumber().isBlank()) &&
+                    (collateral.getVehicleChassisNumber() == null || collateral.getVehicleChassisNumber().isBlank()) &&
+                    (collateral.getRegistrationNumber() == null || collateral.getRegistrationNumber().isBlank())) {
+                    findings.add(new CollateralQualityFindingDto("vehiclePlateNumber", "MISSING", "Vehicle Plate Number or Chassis Number is required", "ERROR", true));
+                }
+                break;
+            case MACHINERY:
+            case BUSINESS_MORTGAGE:
+                if (collateral.getMachinerySerialNo() == null || collateral.getMachinerySerialNo().isBlank()) {
+                    findings.add(new CollateralQualityFindingDto("machinerySerialNo", "MISSING", "Machinery / Equipment Serial Number or Asset Tag is recommended", "WARNING", false));
+                }
+                break;
+            case PRECIOUS_METAL:
+                if (collateral.getApprovedValuatorName() == null || collateral.getApprovedValuatorName().isBlank()) {
+                    findings.add(new CollateralQualityFindingDto("approvedValuatorName", "MISSING", "Approved Valuator Name is recommended for Precious Metal / Bullion collateral", "WARNING", false));
+                }
+                if (collateral.getCustodyVaultRef() == null || collateral.getCustodyVaultRef().isBlank()) {
+                    findings.add(new CollateralQualityFindingDto("custodyVaultRef", "MISSING", "Bank Custody / Vault Receipt Reference is recommended", "WARNING", false));
+                }
+                break;
+            case GUARANTEE:
+                if (collateral.getGuarantorName() == null || collateral.getGuarantorName().isBlank()) {
+                    findings.add(new CollateralQualityFindingDto("guarantorName", "MISSING", "Guarantor Legal Name is required", "ERROR", true));
+                }
+                break;
+            default:
+                break;
         }
 
         // 5. Valuation Information (Section 10.5)

@@ -45,6 +45,16 @@ public class CbsEnrichmentRequestDto {
     private String machineryManufacturer;
     private String machineryModel;
     private String machineryPurchaseDate;
+    private String preciousMetalType;
+    private String metalPurity;
+    private Double metalWeightGrams;
+    private String custodyVaultRef;
+    private String approvedValuatorName;
+    private String shareIssuer;
+    private String shareCertRef;
+    private String blockedAccountNumber;
+    private String guarantorName;
+    private String guaranteeAgreementRef;
     private String branch;
     private String owningSegment;
     private String district;
@@ -206,5 +216,35 @@ public class CbsEnrichmentRequestDto {
 
     public boolean isSubmitForChecker() { return submitForChecker; }
     public void setSubmitForChecker(boolean submitForChecker) { this.submitForChecker = submitForChecker; }
+
+    public String getPreciousMetalType() { return preciousMetalType; }
+    public void setPreciousMetalType(String preciousMetalType) { this.preciousMetalType = preciousMetalType; }
+
+    public String getMetalPurity() { return metalPurity; }
+    public void setMetalPurity(String metalPurity) { this.metalPurity = metalPurity; }
+
+    public Double getMetalWeightGrams() { return metalWeightGrams; }
+    public void setMetalWeightGrams(Double metalWeightGrams) { this.metalWeightGrams = metalWeightGrams; }
+
+    public String getCustodyVaultRef() { return custodyVaultRef; }
+    public void setCustodyVaultRef(String custodyVaultRef) { this.custodyVaultRef = custodyVaultRef; }
+
+    public String getApprovedValuatorName() { return approvedValuatorName; }
+    public void setApprovedValuatorName(String approvedValuatorName) { this.approvedValuatorName = approvedValuatorName; }
+
+    public String getShareIssuer() { return shareIssuer; }
+    public void setShareIssuer(String shareIssuer) { this.shareIssuer = shareIssuer; }
+
+    public String getShareCertRef() { return shareCertRef; }
+    public void setShareCertRef(String shareCertRef) { this.shareCertRef = shareCertRef; }
+
+    public String getBlockedAccountNumber() { return blockedAccountNumber; }
+    public void setBlockedAccountNumber(String blockedAccountNumber) { this.blockedAccountNumber = blockedAccountNumber; }
+
+    public String getGuarantorName() { return guarantorName; }
+    public void setGuarantorName(String guarantorName) { this.guarantorName = guarantorName; }
+
+    public String getGuaranteeAgreementRef() { return guaranteeAgreementRef; }
+    public void setGuaranteeAgreementRef(String guaranteeAgreementRef) { this.guaranteeAgreementRef = guaranteeAgreementRef; }
 }
 

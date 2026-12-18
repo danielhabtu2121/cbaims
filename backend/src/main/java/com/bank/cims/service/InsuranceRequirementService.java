@@ -291,29 +291,13 @@ public class InsuranceRequirementService {
                     .toList();
             if (all.isEmpty()) return true;
 
-            String normCat = category.trim().toLowerCase(Locale.ROOT);
-            String normType = type != null ? type.trim().toLowerCase(Locale.ROOT) : "";
-
-            if (!normType.isBlank()) {
-                // Tier 1: Exact category + exact subCategory
-                for (CollateralTaxonomy t : all) {
-                    if (t.getCategory() != null && t.getCategory().trim().equalsIgnoreCase(normCat)
-                            && t.getSubCategory() != null && t.getSubCategory().trim().equalsIgnoreCase(normType)) {
-                        return t.isInsuranceMandatory();
-                    }
-                }
-                // Tier 2: Canonical subCategory alias match
-                for (CollateralTaxonomy t : all) {
-                    if (t.getCategory() != null && isCategoryMatch(t.getCategory(), normCat)
-                            && t.getSubCategory() != null && isSubCategoryMatch(t.getSubCategory(), normType)) {
-                        return t.isInsuranceMandatory();
-                    }
-                }
+            Optional<CollateralTaxonomy> matched = CollateralTaxonomyResolver.findMatchingTaxonomy(all, category, type);
+            if (matched.isPresent()) {
+                return matched.get().isInsuranceMandatory();
             }
 
-            // Tier 3: Category level fallback
             List<CollateralTaxonomy> catTax = all.stream()
-                    .filter(t -> t.getCategory() != null && isCategoryMatch(t.getCategory(), normCat))
+                    .filter(t -> t.getCategory() != null && isCategoryMatch(t.getCategory(), category))
                     .toList();
             if (!catTax.isEmpty()) {
                 return catTax.stream().anyMatch(CollateralTaxonomy::isInsuranceMandatory);
@@ -331,34 +315,21 @@ public class InsuranceRequirementService {
             List<CollateralTaxonomy> all = collateralTaxonomyRepository.findAll().stream()
                     .filter(CollateralTaxonomy::isActive)
                     .toList();
-            String normCat = category.trim().toLowerCase(Locale.ROOT);
-            String normType = type != null ? type.trim().toLowerCase(Locale.ROOT) : "";
-
-            if (!normType.isBlank()) {
-                // Tier 1: Exact category + exact subCategory
-                for (CollateralTaxonomy t : all) {
-                    if (t.getCategory() != null && t.getCategory().trim().equalsIgnoreCase(normCat)
-                            && t.getSubCategory() != null && t.getSubCategory().trim().equalsIgnoreCase(normType)) {
-                        if (t.getMandatoryCoverageType() != null && !t.getMandatoryCoverageType().isBlank()) {
-                            return t.getMandatoryCoverageType();
-                        }
-                    }
+            Optional<CollateralTaxonomy> matched = CollateralTaxonomyResolver.findMatchingTaxonomy(all, category, type);
+            if (matched.isPresent()) {
+                String cov = matched.get().getMandatoryCoverageType();
+                if (cov != null && !cov.isBlank() && !"N/A".equalsIgnoreCase(cov.trim()) && !"None".equalsIgnoreCase(cov.trim())) {
+                    return cov;
                 }
-                // Tier 2: Canonical subCategory alias match
-                for (CollateralTaxonomy t : all) {
-                    if (t.getCategory() != null && isCategoryMatch(t.getCategory(), normCat)
-                            && t.getSubCategory() != null && isSubCategoryMatch(t.getSubCategory(), normType)) {
-                        if (t.getMandatoryCoverageType() != null && !t.getMandatoryCoverageType().isBlank()) {
-                            return t.getMandatoryCoverageType();
-                        }
-                    }
+                if (!matched.get().isInsuranceMandatory()) {
+                    return null;
                 }
             }
-            // Tier 3: Category level fallback
             for (CollateralTaxonomy t : all) {
-                if (t.getCategory() != null && isCategoryMatch(t.getCategory(), normCat)) {
-                    if (t.getMandatoryCoverageType() != null && !t.getMandatoryCoverageType().isBlank()) {
-                        return t.getMandatoryCoverageType();
+                if (t.getCategory() != null && isCategoryMatch(t.getCategory(), category)) {
+                    String cov = t.getMandatoryCoverageType();
+                    if (cov != null && !cov.isBlank() && !"N/A".equalsIgnoreCase(cov.trim()) && !"None".equalsIgnoreCase(cov.trim())) {
+                        return cov;
                     }
                 }
             }
@@ -605,7 +576,9 @@ public class InsuranceRequirementService {
      * each is covered by policyCoverage wording or approved broad policy extensions.
      */
     public boolean isCoverageTypeCompatible(String policyCoverage, String mandatoryCoverage) {
-        if (mandatoryCoverage == null || mandatoryCoverage.isBlank() || "None".equalsIgnoreCase(mandatoryCoverage.trim())) {
+        if (mandatoryCoverage == null || mandatoryCoverage.isBlank()
+                || "None".equalsIgnoreCase(mandatoryCoverage.trim())
+                || "N/A".equalsIgnoreCase(mandatoryCoverage.trim())) {
             return true;
         }
         if (policyCoverage == null || policyCoverage.isBlank()) {
@@ -620,7 +593,8 @@ public class InsuranceRequirementService {
         }
 
         boolean actualIsComprehensiveAllRisk = (actual.contains("all-risk") || actual.contains("all risk") || actual.contains("property all risk") || actual.contains("commercial all risk"))
-                && !actual.contains("contractor") && !actual.contains("machinery");
+                && !actual.contains("contractor");
+        boolean mandatoryIsGeneralAllRisk = mandatory.contains("all-risk") || mandatory.contains("all risk");
 
         Set<String> requiredPerils = new LinkedHashSet<>();
         if (mandatory.contains("fire")) requiredPerils.add("FIRE");
@@ -628,7 +602,9 @@ public class InsuranceRequirementService {
         if (mandatory.contains("burglary")) requiredPerils.add("BURGLARY");
         if (mandatory.contains("theft")) requiredPerils.add("THEFT");
         if (mandatory.contains("combustion")) requiredPerils.add("COMBUSTION");
-        if (mandatory.contains("machin") || mandatory.contains("breakdown")) requiredPerils.add("MACHINERY_BREAKDOWN");
+        if ((mandatory.contains("machin") || mandatory.contains("breakdown")) && !mandatoryIsGeneralAllRisk) {
+            requiredPerils.add("MACHINERY_BREAKDOWN");
+        }
         if (mandatory.contains("motor") || mandatory.contains("vehicle")) requiredPerils.add("COMPREHENSIVE_MOTOR");
         if (mandatory.contains("livestock") || mandatory.contains("mortality")) requiredPerils.add("LIVESTOCK_MORTALITY");
         if (mandatory.contains("crop")) requiredPerils.add("CROP_PROTECTION");
@@ -636,6 +612,7 @@ public class InsuranceRequirementService {
         if (mandatory.contains("contractor") || mandatory.contains("car")) requiredPerils.add("CONTRACTOR_ALL_RISK");
 
         if (requiredPerils.isEmpty()) {
+            if (mandatoryIsGeneralAllRisk && actualIsComprehensiveAllRisk) return true;
             return actual.equals(mandatory);
         }
 
@@ -686,22 +663,11 @@ public class InsuranceRequirementService {
     }
 
     private boolean isCategoryMatch(String catA, String catB) {
-        if (catA == null || catB == null) return false;
-        String a = catA.toLowerCase(Locale.ROOT);
-        String b = catB.toLowerCase(Locale.ROOT);
-        if (a.equals(b)) return true;
-        if ((a.contains("immovable") || a.contains("real")) && (b.contains("immovable") || b.contains("real"))) return true;
-        if ((a.contains("movable") || a.contains("vehicle")) && (b.contains("movable") || b.contains("vehicle"))) return true;
-        if (a.contains("machin") && b.contains("machin")) return true;
-        if (a.contains("financial") && b.contains("financial")) return true;
-        return a.contains(b) || b.contains(a);
+        return CollateralTaxonomyResolver.isCategoryMatch(catA, catB);
     }
 
     private boolean isSubCategoryMatch(String subA, String subB) {
-        if (subA == null || subB == null) return false;
-        String a = subA.toLowerCase(Locale.ROOT);
-        String b = subB.toLowerCase(Locale.ROOT);
-        return a.equals(b) || a.contains(b) || b.contains(a);
+        return CollateralTaxonomyResolver.isSubCategoryMatch(subA, subB);
     }
 
     private LocalDate parseDate(String s) {

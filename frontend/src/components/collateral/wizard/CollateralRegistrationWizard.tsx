@@ -54,6 +54,14 @@ import { authenticatedFetch, cimsApi } from '../../../api/cimsApi';
 import { canMutate, findScreenPermission, isReadOnlyUser } from '../../../auth/session';
 import { formatEtbNumber, parseEtb } from '../../../utils/format';
 import { canonicalDocKey, resolveApplicableMandatoryDocumentRules } from '../../../utils/mandatoryDocRules';
+import {
+  findMatchingTaxonomy,
+  getDynamicSubtypesForCategory,
+  getDynamicTaxonomyCategories,
+  resolveCollateralFieldProfile,
+  supportsLandValuationProfile,
+  supportsUnderConstructionProfile,
+} from '../../../utils/collateralFieldProfiles';
 import { AmountInput } from '../../common/AmountInput';
 import { dispatchInAppToast } from '../../../context/NotificationContext';
 import {
@@ -357,14 +365,30 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
   // 11 Wizard Steps
   const [currentStep, setCurrentStep] = useState<number>(() => Number(draftState.currentStep) || 1);
 
+  const availableCategories = useMemo(
+    () => getDynamicTaxonomyCategories(taxonomies),
+    [taxonomies]
+  );
+
   // Reference Code & Initiation
   const [draftCollateralId, setDraftCollateralId] = useState<string>(() => initialDraft?.id || '');
   const [regCode] = useState<string>(() => initialDraft?.code || draftState.regCode || `COL-${Math.floor(100000 + Math.random() * 900000)}`);
   const [regDate] = useState<string>(() => draftState.regDate || new Date().toISOString().substring(0, 10));
   const [selectedBranch, setSelectedBranch] = useState<string>(initialBranch);
   const [selectedSegment, setSelectedSegment] = useState<string>(initialSegment);
-  const [selectedCategory, setSelectedCategory] = useState<string>(() => initialDraft?.category || draftState.selectedCategory || 'Immovable Properties');
-  const [selectedSubtype, setSelectedSubtype] = useState<string>(() => initialDraft?.type || draftState.selectedSubtype || 'Buildings - Commercial');
+  const [selectedCategory, setSelectedCategory] = useState<string>(
+    () => initialDraft?.category || draftState.selectedCategory || availableCategories[0] || 'Property'
+  );
+  const [selectedSubtype, setSelectedSubtype] = useState<string>(
+    () =>
+      initialDraft?.type ||
+      draftState.selectedSubtype ||
+      getDynamicSubtypesForCategory(
+        taxonomies,
+        initialDraft?.category || draftState.selectedCategory || availableCategories[0] || 'Property'
+      )[0] ||
+      'Building'
+  );
   const [regStatus, setRegStatus] = useState<string>(() => initialDraft?.status || 'Draft');
 
   // Borrower Selection (Page 2)
@@ -518,6 +542,12 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
     guarantorCif: initialDraft?.guarantorCif || '',
     guarantorIdNumber: initialDraft?.guarantorIdNumber || '',
     guarantorTin: initialDraft?.guarantorTin || '',
+    // Precious Metals
+    preciousMetalType: initialDraft?.preciousMetalType || '',
+    metalPurity: initialDraft?.metalPurity || '',
+    metalWeightGrams: initialDraft?.metalWeightGrams || 0,
+    custodyVaultRef: initialDraft?.custodyVaultRef || '',
+    approvedValuatorName: initialDraft?.approvedValuatorName || '',
     guarantorContact: initialDraft?.guarantorContact || '',
     guarantorAddress: initialDraft?.guarantorAddress || '',
     guaranteeAgreementRef: initialDraft?.guaranteeAgreementRef || '',
@@ -555,9 +585,30 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
   const [valuatorOfficer, setValuatorOfficer] = useState<string>(() => draftState.valuatorOfficer || '');
   const [valuationReviewDate, setValuationReviewDate] = useState<string>(() => draftState.valuationReviewDate || '');
 
+  const matchedTaxonomy = useMemo(
+    () => findMatchingTaxonomy(taxonomies, selectedCategory, selectedSubtype),
+    [taxonomies, selectedCategory, selectedSubtype]
+  );
+
+  const resolvedFieldProfile = useMemo(
+    () => resolveCollateralFieldProfile(selectedCategory, selectedSubtype, taxonomies),
+    [selectedCategory, selectedSubtype, taxonomies]
+  );
+
+  const showLandValuation = supportsLandValuationProfile(resolvedFieldProfile);
+  const showUnderConstruction = supportsUnderConstructionProfile(resolvedFieldProfile);
+  const isInsuranceRequiredByTaxonomy = matchedTaxonomy ? matchedTaxonomy.insuranceMandatory !== false : (
+    resolvedFieldProfile !== 'CASH_EQUIVALENT' &&
+    resolvedFieldProfile !== 'MARKETABLE_SHARE' &&
+    resolvedFieldProfile !== 'GUARANTEE' &&
+    resolvedFieldProfile !== 'CLEAN' &&
+    resolvedFieldProfile !== 'LAND' &&
+    resolvedFieldProfile !== 'INTELLECTUAL_PROPERTY'
+  );
+
   const landValue = useMemo(
-    () => (selectedCategory === 'Immovable Properties' ? parseEtb(landValueInput) : 0),
-    [landValueInput, selectedCategory]
+    () => (showLandValuation ? parseEtb(landValueInput) : 0),
+    [landValueInput, showLandValuation]
   );
 
   // Net Collateral Value Calculation: Valuation Amount * (1 - Haircut / 100)
@@ -796,20 +847,11 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
     return mergedCustomers.find((c: Customer) => c.id === tpSelectedCustomerId || c.cif === tpSelectedCustomerId);
   }, [mergedCustomers, tpSelectedCustomerId]);
 
-  // Subtype catalog based on chosen Category
-  const availableSubtypes = useMemo(() => {
-    const list: string[] = [];
-    (taxonomies || []).forEach((t) => {
-      if ((t.category || '').trim().toLowerCase() === selectedCategory.trim().toLowerCase() && t.subCategory) {
-        const sub = t.subCategory.trim();
-        if (!list.includes(sub) && sub.toLowerCase() !== selectedCategory.toLowerCase()) {
-          list.push(sub);
-        }
-      }
-    });
-    if (list.length > 0) return list;
-    return CANONICAL_TAXONOMY[selectedCategory] || ['General'];
-  }, [selectedCategory, taxonomies]);
+  // Subtype catalog dynamically derived from Admin-configured Collateral Taxonomies
+  const availableSubtypes = useMemo(
+    () => getDynamicSubtypesForCategory(taxonomies, selectedCategory),
+    [selectedCategory, taxonomies]
+  );
 
   // Ensure subtype remains valid when category changes
   useEffect(() => {
@@ -818,8 +860,8 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
     }
   }, [availableSubtypes, selectedSubtype]);
 
-  // Derive asset-class values from the selected taxonomy instead of storing
-  // unrelated hard-coded defaults for every asset class.
+  // Derive asset-class values cleanly from the resolved Admin Field Profile instead of
+  // leaking unrelated fields across asset types.
   useEffect(() => {
     if (skipNextCategoryResetRef.current) {
       skipNextCategoryResetRef.current = false;
@@ -832,46 +874,70 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
     const financialKeys: (keyof Collateral)[] = ['shareIssuer', 'shareType', 'shareQuantity', 'shareFaceValue', 'shareCertRef', 'billDrawer', 'billDrawee', 'billIssueDate', 'billMaturityDate', 'billFaceValue', 'billReference', 'billPaymentPlace', 'blockedAccountNumber', 'depositAmount', 'depositCurrency', 'depositMaturityDate', 'pledgeConfirmationRef', 'treasuryBillSeries', 'treasuryBillFaceValue', 'treasuryBillIssueDate', 'treasuryBillMaturityDate', 'custodyAccountRef'];
     const agricultureKeys: (keyof Collateral)[] = ['livestockTagNumber', 'livestockBreed', 'livestockQuantity', 'veterinaryHealthCertDate', 'farmCropType', 'farmLandHoldingCert', 'farmQuantity', 'farmStorageLocation', 'farmHarvestSeason', 'warehouseReceiptNumber', 'warehouseName', 'warehouseCommodityType', 'warehouseQuantity', 'warehouseReceiptDate', 'warehouseExpiryDate', 'warehouseInspectionRef', 'ipRegistrationNumber', 'ipTitle', 'ipType', 'ipFilingDate', 'ipRegistrationDate', 'ipExpiryDate', 'ipAuthority'];
     const guaranteeKeys: (keyof Collateral)[] = ['guarantorName', 'guarantorCif', 'guarantorIdNumber', 'guarantorTin', 'guarantorContact', 'guarantorAddress', 'guaranteeAgreementRef', 'guaranteeAmount', 'guaranteeEffectiveDate', 'guaranteeExpiryDate', 'boardResolutionRef'];
+    const preciousKeys: (keyof Collateral)[] = ['preciousMetalType', 'metalPurity', 'metalWeightGrams', 'custodyVaultRef', 'approvedValuatorName'];
     const coffeeKeys: (keyof Collateral)[] = ['coffeeSiteLocation', 'coffeeSiteCertRef', 'landUseRightCertRef'];
 
     const cleared: Partial<Collateral> = {};
-    [...immovableKeys, ...vehicleKeys, ...machineryKeys, ...furnitureKeys, ...financialKeys, ...agricultureKeys, ...guaranteeKeys, ...coffeeKeys]
+    [...immovableKeys, ...vehicleKeys, ...machineryKeys, ...furnitureKeys, ...financialKeys, ...agricultureKeys, ...guaranteeKeys, ...preciousKeys, ...coffeeKeys]
       .forEach((key) => { (cleared as any)[key] = ''; });
 
+    if (!supportsUnderConstructionProfile(resolvedFieldProfile)) {
+      cleared.isUnderConstruction = false;
+    }
+
+    const isTangibleAsset =
+      resolvedFieldProfile !== 'CASH_EQUIVALENT' &&
+      resolvedFieldProfile !== 'MARKETABLE_SHARE' &&
+      resolvedFieldProfile !== 'GUARANTEE' &&
+      resolvedFieldProfile !== 'CLEAN' &&
+      resolvedFieldProfile !== 'INTELLECTUAL_PROPERTY';
+
     const derived: Partial<Collateral> = {
-      tangible: selectedCategory !== 'Financial Assets' && selectedCategory !== 'Guarantees',
-      chargeType: selectedCategory === 'Guarantees'
-        ? 'Guarantee'
-        : (selectedCategory === 'Immovable Properties' ? 'Mortgage' : 'Pledge'),
+      tangible: isTangibleAsset,
+      chargeType:
+        resolvedFieldProfile === 'GUARANTEE'
+          ? 'Guarantee'
+          : resolvedFieldProfile === 'CLEAN'
+            ? 'Clean / Unsecured'
+            : resolvedFieldProfile === 'BUILDING' || resolvedFieldProfile === 'LAND'
+              ? 'Mortgage'
+              : 'Pledge',
     };
     const sub = selectedSubtype.toLowerCase();
 
-    if (selectedCategory === 'Immovable Properties') {
+    if (resolvedFieldProfile === 'BUILDING') {
       derived.buildingType = sub.includes('commercial') ? 'Commercial'
         : sub.includes('residential') ? 'Residential'
           : sub.includes('mixed') ? 'Mixed-use'
             : selectedSubtype;
-    } else if (selectedCategory === 'Movable Properties') {
-      if (sub.includes('vehicle')) derived.vehicleType = selectedSubtype;
-      else derived.machineryType = selectedSubtype;
-    } else if (selectedCategory === 'Business Mortgages') {
+    } else if (resolvedFieldProfile === 'VEHICLE') {
+      derived.vehicleType = selectedSubtype;
+    } else if (resolvedFieldProfile === 'MACHINERY' || resolvedFieldProfile === 'BUSINESS_MORTGAGE') {
       if (sub.includes('furniture')) derived.furnitureType = selectedSubtype;
       else derived.machineryType = selectedSubtype;
-    } else if (selectedCategory === 'Financial Assets') {
-      if (sub.includes('share')) derived.shareType = selectedSubtype;
-      else if (sub.includes('treasury')) derived.treasuryBillSeries = selectedSubtype;
-      else derived.depositCurrency = 'ETB';
-    } else if (selectedCategory === 'Agricultural/Other') {
-      if (sub.includes('livestock')) derived.livestockBreed = selectedSubtype;
-      else if (sub.includes('farm')) derived.farmCropType = selectedSubtype;
-      else if (sub.includes('warehouse')) derived.warehouseCommodityType = selectedSubtype;
-      else if (sub.includes('intellectual')) derived.ipType = selectedSubtype;
-    } else if (selectedCategory === 'Guarantees') {
+    } else if (resolvedFieldProfile === 'MARKETABLE_SHARE') {
+      if (sub.includes('government') || sub.includes('treasury')) derived.treasuryBillSeries = selectedSubtype;
+      else derived.shareType = selectedSubtype;
+    } else if (resolvedFieldProfile === 'CASH_EQUIVALENT') {
+      derived.depositCurrency = 'ETB';
+    } else if (resolvedFieldProfile === 'PRECIOUS_METAL') {
+      derived.preciousMetalType = selectedSubtype;
+    } else if (resolvedFieldProfile === 'INVENTORY') {
+      derived.warehouseCommodityType = selectedSubtype;
+    } else if (resolvedFieldProfile === 'LIVESTOCK') {
+      derived.livestockBreed = selectedSubtype;
+    } else if (resolvedFieldProfile === 'FARM_PRODUCT') {
+      derived.farmCropType = selectedSubtype;
+    } else if (resolvedFieldProfile === 'WAREHOUSE_RECEIPT') {
+      derived.warehouseCommodityType = selectedSubtype;
+    } else if (resolvedFieldProfile === 'INTELLECTUAL_PROPERTY') {
+      derived.ipType = selectedSubtype;
+    } else if (resolvedFieldProfile === 'GUARANTEE') {
       derived.guaranteeAgreementRef = '';
     }
 
     setAssetDetails((prev) => ({ ...prev, ...cleared, ...derived }));
-  }, [selectedCategory, selectedSubtype]);
+  }, [selectedCategory, selectedSubtype, resolvedFieldProfile]);
 
   // Build Dynamic Document Checklist exclusively from Admin-Configured Mandatory Rules (Directive 1)
   const dynamicDocumentChecklist = useMemo(() => {
@@ -1128,9 +1194,21 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
       currency: 'ETB',
       status: statusToSet,
       ownerType: ownershipType,
-      tangible: selectedCategory !== 'Financial Assets' && selectedCategory !== 'Guarantees',
+      tangible:
+        resolvedFieldProfile !== 'CASH_EQUIVALENT' &&
+        resolvedFieldProfile !== 'MARKETABLE_SHARE' &&
+        resolvedFieldProfile !== 'GUARANTEE' &&
+        resolvedFieldProfile !== 'CLEAN' &&
+        resolvedFieldProfile !== 'INTELLECTUAL_PROPERTY',
       secured: true,
-      chargeType: 'Mortgage',
+      chargeType:
+        resolvedFieldProfile === 'GUARANTEE'
+          ? 'Guarantee'
+          : resolvedFieldProfile === 'CLEAN'
+            ? 'Clean / Unsecured'
+            : resolvedFieldProfile === 'BUILDING' || resolvedFieldProfile === 'LAND'
+              ? 'Mortgage'
+              : 'Pledge',
       valuationAmount: bankAssessedValue,
       haircut: haircutPct,
       nsv: netCollateralValue,
@@ -1753,16 +1831,24 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                     onChange={(e) => {
                       const newCat = e.target.value;
                       setSelectedCategory(newCat);
-                      const subs = CANONICAL_TAXONOMY[newCat] || ['General'];
-                      setSelectedSubtype(subs[0]);
+                      const subs = getDynamicSubtypesForCategory(taxonomies, newCat);
+                      const nextSub = subs[0] || 'General';
+                      setSelectedSubtype(nextSub);
+                      const taxMatch = findMatchingTaxonomy(taxonomies, newCat, nextSub);
+                      if (taxMatch?.defaultHaircut != null && !initialDraft) {
+                        setHaircutPct(taxMatch.defaultHaircut);
+                      }
                     }}
                     className="w-full p-2 border border-slate-300 rounded font-semibold text-[#00205B] focus:ring-1 focus:ring-blue-500 bg-white"
                   >
-                    {Object.keys(CANONICAL_TAXONOMY).map((cat) => (
+                    {availableCategories.map((cat) => (
                       <option key={cat} value={cat}>
                         {cat}
                       </option>
                     ))}
+                    {selectedCategory && !availableCategories.some((c) => c.toLowerCase() === selectedCategory.toLowerCase()) && (
+                      <option value={selectedCategory}>{selectedCategory}</option>
+                    )}
                   </select>
                 </div>
 
@@ -1772,7 +1858,14 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                   </label>
                   <select
                     value={selectedSubtype}
-                    onChange={(e) => setSelectedSubtype(e.target.value)}
+                    onChange={(e) => {
+                      const nextSub = e.target.value;
+                      setSelectedSubtype(nextSub);
+                      const taxMatch = findMatchingTaxonomy(taxonomies, selectedCategory, nextSub);
+                      if (taxMatch?.defaultHaircut != null && !initialDraft) {
+                        setHaircutPct(taxMatch.defaultHaircut);
+                      }
+                    }}
                     className="w-full p-2 border border-slate-300 rounded font-semibold text-[#00205B] focus:ring-1 focus:ring-blue-500 bg-white"
                   >
                     {availableSubtypes.map((sub) => (
@@ -1783,6 +1876,40 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                   </select>
                 </div>
               </div>
+
+              {matchedTaxonomy && (
+                <div className="p-3 bg-slate-50 border border-slate-200 rounded text-[11px] flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-bold text-[#00205B]">Admin Policy Classification:</span>
+                    {(matchedTaxonomy.cbsTypeCode || matchedTaxonomy.cbsCategoryCode) && (
+                      <span className="px-2 py-0.5 rounded bg-white border border-slate-300 font-mono text-[10px]">
+                        CBS Type: <strong>{matchedTaxonomy.cbsTypeCode || '—'}</strong> | Cat Code: <strong>{matchedTaxonomy.cbsCategoryCode || '—'}</strong>
+                      </span>
+                    )}
+                    <span className="px-2 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200 font-mono text-[10px]">
+                      Form Profile: {resolvedFieldProfile}
+                    </span>
+                    <span className={`px-2 py-0.5 rounded border text-[10px] font-bold ${
+                      !isInsuranceRequiredByTaxonomy
+                        ? 'bg-slate-100 text-slate-700 border-slate-300'
+                        : matchedTaxonomy.insurancePolicyMode === 'BEST_PRACTICE'
+                          ? 'bg-amber-50 text-amber-800 border-amber-300'
+                          : 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                    }`}>
+                      {!isInsuranceRequiredByTaxonomy
+                        ? 'Insurance: Not Required (N/A)'
+                        : matchedTaxonomy.insurancePolicyMode === 'BEST_PRACTICE'
+                          ? 'Insurance: Best Practice (Recommended Yes)'
+                          : 'Insurance: Mandatory'}
+                    </span>
+                  </div>
+                  {isInsuranceRequiredByTaxonomy && matchedTaxonomy.mandatoryCoverageType && (
+                    <div className="text-[10px] text-[#00205B]">
+                      <strong>Required Cover:</strong> {matchedTaxonomy.mandatoryCoverageType}
+                    </div>
+                  )}
+                </div>
+              )}
 
               <div className="p-3 bg-blue-50/60 border border-blue-100 rounded text-blue-900 text-[11px] flex items-center gap-2">
                 <Info className="w-4 h-4 text-blue-600 shrink-0" />
@@ -2397,8 +2524,8 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                 </p>
               </div>
 
-              {/* 5.1 IMMOVABLE PROPERTIES */}
-              {selectedCategory === 'Immovable Properties' && (
+              {/* 5.1 BUILDING & LAND USE RIGHTS */}
+              {(resolvedFieldProfile === 'BUILDING' || resolvedFieldProfile === 'LAND') && (
                 <div className="bg-white p-4 border border-slate-200 rounded-lg space-y-4">
                   <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
                     <div className="col-span-2">
@@ -2411,28 +2538,32 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                         placeholder="e.g. G+7 Multi-Purpose Commercial Complex"
                       />
                     </div>
-                    <div>
-                      <label className="block font-semibold mb-1">Building Type</label>
-                      <select
-                        value={assetDetails.buildingType || 'Commercial'}
-                        onChange={(e) => setAssetDetails({ ...assetDetails, buildingType: e.target.value })}
-                        className="w-full p-2 border border-slate-300 rounded"
-                      >
-                        <option value="Commercial">Commercial</option>
-                        <option value="Residential">Residential</option>
-                        <option value="Mixed-use">Mixed-use</option>
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block font-semibold mb-1">Building Use</label>
-                      <input
-                        type="text"
-                        value={assetDetails.buildingUse || ''}
-                        onChange={(e) => setAssetDetails({ ...assetDetails, buildingUse: e.target.value })}
-                        className="w-full p-2 border border-slate-300 rounded"
-                        placeholder="e.g. Retail, Offices, Hotel"
-                      />
-                    </div>
+                    {resolvedFieldProfile === 'BUILDING' && (
+                      <>
+                        <div>
+                          <label className="block font-semibold mb-1">Building Type</label>
+                          <select
+                            value={assetDetails.buildingType || 'Commercial'}
+                            onChange={(e) => setAssetDetails({ ...assetDetails, buildingType: e.target.value })}
+                            className="w-full p-2 border border-slate-300 rounded"
+                          >
+                            <option value="Commercial">Commercial</option>
+                            <option value="Residential">Residential</option>
+                            <option value="Mixed-use">Mixed-use</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block font-semibold mb-1">Building Use</label>
+                          <input
+                            type="text"
+                            value={assetDetails.buildingUse || ''}
+                            onChange={(e) => setAssetDetails({ ...assetDetails, buildingUse: e.target.value })}
+                            className="w-full p-2 border border-slate-300 rounded"
+                            placeholder="e.g. Retail, Offices, Hotel"
+                          />
+                        </div>
+                      </>
+                    )}
                   </div>
 
                   <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
@@ -2460,7 +2591,7 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                   <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
                     <div>
                       <label className="block font-semibold mb-1">
-                        LHC Number <span className="text-red-500">*</span>
+                        LHC Number {resolvedFieldProfile === 'BUILDING' && <span className="text-red-500">*</span>}
                       </label>
                       <input
                         type="text"
@@ -2468,7 +2599,7 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                         onChange={(e) => setAssetDetails({ ...assetDetails, lhcNumber: e.target.value } as any)}
                         className="w-full p-2 border border-slate-300 rounded font-mono font-bold"
                         placeholder="e.g. LHC-AA-04512"
-                        required
+                        required={resolvedFieldProfile === 'BUILDING'}
                       />
                     </div>
                     <div>
@@ -2482,7 +2613,7 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                       />
                     </div>
                     <div>
-                      <label className="block font-semibold mb-1">Title Deed Number <span className="text-red-500">*</span></label>
+                      <label className="block font-semibold mb-1">Title Deed Number {resolvedFieldProfile === 'BUILDING' && <span className="text-red-500">*</span>}</label>
                       <input
                         type="text"
                         value={assetDetails.titleDeedNumber || ''}
@@ -2503,215 +2634,235 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                     </div>
                   </div>
 
-                  {/* Under Construction Explicit Yes / No Selection & Conditional Fields */}
-                  <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg space-y-3">
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <div>
-                        <span className="font-bold text-slate-800 text-xs">Is the collateral building currently under construction? <span className="text-red-500">*</span></span>
-                        <p className="text-[10px] text-slate-500">
-                          Select Yes or No explicitly. Selecting &quot;Yes&quot; reveals milestone progress fields and mandates a certified Bill of Quantities (BOQ).
-                        </p>
+                  {showUnderConstruction && (
+                    <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div>
+                          <span className="font-bold text-slate-800 text-xs">Is the collateral building currently under construction? <span className="text-red-500">*</span></span>
+                          <p className="text-[10px] text-slate-500">
+                            Select Yes or No explicitly. Selecting &quot;Yes&quot; reveals milestone progress fields and mandates a certified Bill of Quantities (BOQ).
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-3">
+                          <label className={`flex items-center gap-1.5 px-3 py-1.5 rounded border cursor-pointer text-xs font-bold ${!assetDetails.isUnderConstruction ? 'border-[#00205B] bg-blue-50 text-[#00205B]' : 'border-slate-300 bg-white text-slate-600'}`}>
+                            <input
+                              type="radio"
+                              name="wizUnderConstruction"
+                              checked={!assetDetails.isUnderConstruction}
+                              onChange={() => setAssetDetails({ ...assetDetails, isUnderConstruction: false })}
+                              className="text-[#00205B]"
+                            />
+                            <span>No (Completed Building)</span>
+                          </label>
+                          <label className={`flex items-center gap-1.5 px-3 py-1.5 rounded border cursor-pointer text-xs font-bold ${!!assetDetails.isUnderConstruction ? 'border-[#00205B] bg-amber-50 text-amber-900' : 'border-slate-300 bg-white text-slate-600'}`}>
+                            <input
+                              type="radio"
+                              name="wizUnderConstruction"
+                              checked={!!assetDetails.isUnderConstruction}
+                              onChange={() => setAssetDetails({ ...assetDetails, isUnderConstruction: true })}
+                              className="text-[#00205B]"
+                            />
+                            <span>Yes (Under Construction)</span>
+                          </label>
+                        </div>
                       </div>
-                      <div className="flex items-center gap-3">
-                        <label className={`flex items-center gap-1.5 px-3 py-1.5 rounded border cursor-pointer text-xs font-bold ${!assetDetails.isUnderConstruction ? 'border-[#00205B] bg-blue-50 text-[#00205B]' : 'border-slate-300 bg-white text-slate-600'}`}>
-                          <input
-                            type="radio"
-                            name="wizUnderConstruction"
-                            checked={!assetDetails.isUnderConstruction}
-                            onChange={() => setAssetDetails({ ...assetDetails, isUnderConstruction: false })}
-                            className="text-[#00205B]"
-                          />
-                          <span>No (Completed Building)</span>
-                        </label>
-                        <label className={`flex items-center gap-1.5 px-3 py-1.5 rounded border cursor-pointer text-xs font-bold ${!!assetDetails.isUnderConstruction ? 'border-[#00205B] bg-amber-50 text-amber-900' : 'border-slate-300 bg-white text-slate-600'}`}>
-                          <input
-                            type="radio"
-                            name="wizUnderConstruction"
-                            checked={!!assetDetails.isUnderConstruction}
-                            onChange={() => setAssetDetails({ ...assetDetails, isUnderConstruction: true })}
-                            className="text-[#00205B]"
-                          />
-                          <span>Yes (Under Construction)</span>
-                        </label>
-                      </div>
-                    </div>
 
-                    {assetDetails.isUnderConstruction && (
-                      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 pt-2 border-t border-slate-200">
-                        <div>
-                          <label className="block text-[10px] font-semibold text-slate-700 mb-1">Completed Work (%)</label>
-                          <input
-                            type="number"
-                            min="1"
-                            max="99"
-                            value={assetDetails.constructionCompletionPct || 65}
-                            onChange={(e) => {
-                              const comp = Number(e.target.value);
-                              setAssetDetails({
-                                ...assetDetails,
-                                constructionCompletionPct: comp,
-                                constructionRemainingPct: Math.max(0, 100 - comp),
-                              });
-                            }}
-                            className="w-full p-1.5 border border-slate-300 rounded text-xs"
-                          />
+                      {assetDetails.isUnderConstruction && (
+                        <div className="grid grid-cols-2 md:grid-cols-4 gap-3 pt-2 border-t border-slate-200">
+                          <div>
+                            <label className="block text-[10px] font-semibold text-slate-700 mb-1">Completed Work (%)</label>
+                            <input
+                              type="number"
+                              min="1"
+                              max="99"
+                              value={assetDetails.constructionCompletionPct || 65}
+                              onChange={(e) => {
+                                const comp = Number(e.target.value);
+                                setAssetDetails({
+                                  ...assetDetails,
+                                  constructionCompletionPct: comp,
+                                  constructionRemainingPct: Math.max(0, 100 - comp),
+                                });
+                              }}
+                              className="w-full p-1.5 border border-slate-300 rounded text-xs"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[10px] font-semibold text-slate-700 mb-1">Remaining Work (%)</label>
+                            <input
+                              type="number"
+                              disabled
+                              value={assetDetails.constructionRemainingPct || 35}
+                              className="w-full p-1.5 bg-slate-100 border border-slate-200 rounded text-xs font-bold"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[10px] font-semibold text-slate-700 mb-1">Inspection Date</label>
+                            <input
+                              type="date"
+                              value={assetDetails.constructionInspectionDate || regDate}
+                              onChange={(e) => setAssetDetails({ ...assetDetails, constructionInspectionDate: e.target.value })}
+                              className="w-full p-1.5 border border-slate-300 rounded text-xs"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[10px] font-semibold text-slate-700 mb-1">Expected Completion Date</label>
+                            <input
+                              type="date"
+                              value={assetDetails.expectedCompletionDate || ''}
+                              onChange={(e) => setAssetDetails({ ...assetDetails, expectedCompletionDate: e.target.value })}
+                              className="w-full p-1.5 border border-slate-300 rounded text-xs"
+                            />
+                          </div>
                         </div>
-                        <div>
-                          <label className="block text-[10px] font-semibold text-slate-700 mb-1">Remaining Work (%)</label>
-                          <input
-                            type="number"
-                            disabled
-                            value={assetDetails.constructionRemainingPct || 35}
-                            className="w-full p-1.5 bg-slate-100 border border-slate-200 rounded text-xs font-bold"
-                          />
-                        </div>
-                        <div>
-                          <label className="block text-[10px] font-semibold text-slate-700 mb-1">Inspection Date</label>
-                          <input
-                            type="date"
-                            value={assetDetails.constructionInspectionDate || regDate}
-                            onChange={(e) => setAssetDetails({ ...assetDetails, constructionInspectionDate: e.target.value })}
-                            className="w-full p-1.5 border border-slate-300 rounded text-xs"
-                          />
-                        </div>
-                        <div>
-                          <label className="block text-[10px] font-semibold text-slate-700 mb-1">Expected Completion Date</label>
-                          <input
-                            type="date"
-                            value={assetDetails.expectedCompletionDate || ''}
-                            onChange={(e) => setAssetDetails({ ...assetDetails, expectedCompletionDate: e.target.value })}
-                            className="w-full p-1.5 border border-slate-300 rounded text-xs"
-                          />
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              )}
-
-              {/* 5.2 MOVABLE PROPERTIES */}
-              {selectedCategory === 'Movable Properties' && (
-                <div className="bg-white p-4 border border-slate-200 rounded-lg space-y-4">
-                  {selectedSubtype.toLowerCase().includes('vehicle') ? (
-                    <div className="space-y-3">
-                      <h5 className="font-bold text-slate-800 text-xs flex items-center gap-1.5">
-                        <Truck className="w-4 h-4 text-[#00205B]" />
-                        Vehicle Identity Specifications
-                      </h5>
-                      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-                        <div>
-                          <label className="block font-semibold mb-1">Vehicle Make <span className="text-red-500">*</span></label>
-                          <input
-                            type="text"
-                            value={assetDetails.vehicleMake || ''}
-                            onChange={(e) => setAssetDetails({ ...assetDetails, vehicleMake: e.target.value })}
-                            className="w-full p-2 border border-slate-300 rounded"
-                            placeholder="e.g. Toyota / Isuzu"
-                          />
-                        </div>
-                        <div>
-                          <label className="block font-semibold mb-1">Vehicle Model <span className="text-red-500">*</span></label>
-                          <input
-                            type="text"
-                            value={assetDetails.vehicleModel || ''}
-                            onChange={(e) => setAssetDetails({ ...assetDetails, vehicleModel: e.target.value })}
-                            className="w-full p-2 border border-slate-300 rounded"
-                            placeholder="e.g. Land Cruiser Prado"
-                          />
-                        </div>
-                        <div>
-                          <label className="block font-semibold mb-1">Manufacturing Year</label>
-                          <input
-                            type="number"
-                            value={assetDetails.vehicleYear || 2023}
-                            onChange={(e) => setAssetDetails({ ...assetDetails, vehicleYear: Number(e.target.value) })}
-                            className="w-full p-2 border border-slate-300 rounded"
-                          />
-                        </div>
-                        <div>
-                          <label className="block font-semibold mb-1">Plate Number <span className="text-red-500">*</span></label>
-                          <input
-                            type="text"
-                            value={assetDetails.vehiclePlateNumber || ''}
-                            onChange={(e) => setAssetDetails({ ...assetDetails, vehiclePlateNumber: e.target.value })}
-                            className="w-full p-2 border border-slate-300 rounded font-mono font-bold"
-                            placeholder="e.g. 3-B88210 AA"
-                          />
-                        </div>
-                        <div className="col-span-2">
-                          <label className="block font-semibold mb-1">Chassis Number / VIN <span className="text-red-500">*</span></label>
-                          <input
-                            type="text"
-                            value={assetDetails.vehicleChassisNumber || ''}
-                            onChange={(e) => setAssetDetails({ ...assetDetails, vehicleChassisNumber: e.target.value })}
-                            className="w-full p-2 border border-slate-300 rounded font-mono font-bold"
-                            placeholder="e.g. JTEBU25J9841209"
-                          />
-                        </div>
-                        <div className="col-span-2">
-                          <label className="block font-semibold mb-1">Engine Number <span className="text-red-500">*</span></label>
-                          <input
-                            type="text"
-                            value={assetDetails.vehicleEngineNumber || ''}
-                            onChange={(e) => setAssetDetails({ ...assetDetails, vehicleEngineNumber: e.target.value })}
-                            className="w-full p-2 border border-slate-300 rounded font-mono font-bold"
-                            placeholder="e.g. 1KD-FTV-89412"
-                          />
-                        </div>
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="space-y-3">
-                      <h5 className="font-bold text-slate-800 text-xs">Construction Machinery Identification</h5>
-                      <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
-                        <div>
-                          <label className="block font-semibold mb-1">Machinery Type</label>
-                          <input
-                            type="text"
-                            value={assetDetails.machineryType || ''}
-                            onChange={(e) => setAssetDetails({ ...assetDetails, machineryType: e.target.value })}
-                            className="w-full p-2 border border-slate-300 rounded"
-                            placeholder="e.g. Crawler Excavator / Wheel Loader"
-                          />
-                        </div>
-                        <div>
-                          <label className="block font-semibold mb-1">Manufacturer</label>
-                          <input
-                            type="text"
-                            value={assetDetails.machineryManufacturer || ''}
-                            onChange={(e) => setAssetDetails({ ...assetDetails, machineryManufacturer: e.target.value })}
-                            className="w-full p-2 border border-slate-300 rounded"
-                            placeholder="e.g. Caterpillar / Komatsu"
-                          />
-                        </div>
-                        <div>
-                          <label className="block font-semibold mb-1">Serial Number <span className="text-red-500">*</span></label>
-                          <input
-                            type="text"
-                            value={assetDetails.machinerySerialNo || ''}
-                            onChange={(e) => setAssetDetails({ ...assetDetails, machinerySerialNo: e.target.value })}
-                            className="w-full p-2 border border-slate-300 rounded font-mono font-bold"
-                            placeholder="e.g. CAT-320D-981240"
-                          />
-                        </div>
-                      </div>
+                      )}
                     </div>
                   )}
                 </div>
               )}
 
+              {/* 5.2 VEHICLES */}
+              {resolvedFieldProfile === 'VEHICLE' && (
+                <div className="bg-white p-4 border border-slate-200 rounded-lg space-y-3">
+                  <h5 className="font-bold text-slate-800 text-xs flex items-center gap-1.5">
+                    <Truck className="w-4 h-4 text-[#00205B]" />
+                    Vehicle Identity Specifications
+                  </h5>
+                  <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                    <div>
+                      <label className="block font-semibold mb-1">Vehicle Make <span className="text-red-500">*</span></label>
+                      <input
+                        type="text"
+                        value={assetDetails.vehicleMake || ''}
+                        onChange={(e) => setAssetDetails({ ...assetDetails, vehicleMake: e.target.value })}
+                        className="w-full p-2 border border-slate-300 rounded"
+                        placeholder="e.g. Toyota / Isuzu"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold mb-1">Vehicle Model <span className="text-red-500">*</span></label>
+                      <input
+                        type="text"
+                        value={assetDetails.vehicleModel || ''}
+                        onChange={(e) => setAssetDetails({ ...assetDetails, vehicleModel: e.target.value })}
+                        className="w-full p-2 border border-slate-300 rounded"
+                        placeholder="e.g. Land Cruiser Prado"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold mb-1">Manufacturing Year</label>
+                      <input
+                        type="number"
+                        value={assetDetails.vehicleYear || 2023}
+                        onChange={(e) => setAssetDetails({ ...assetDetails, vehicleYear: Number(e.target.value) })}
+                        className="w-full p-2 border border-slate-300 rounded"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold mb-1">Plate Number <span className="text-red-500">*</span></label>
+                      <input
+                        type="text"
+                        value={assetDetails.vehiclePlateNumber || ''}
+                        onChange={(e) => setAssetDetails({ ...assetDetails, vehiclePlateNumber: e.target.value })}
+                        className="w-full p-2 border border-slate-300 rounded font-mono font-bold"
+                        placeholder="e.g. 3-B88210 AA"
+                      />
+                    </div>
+                    <div className="col-span-2">
+                      <label className="block font-semibold mb-1">Chassis Number / VIN <span className="text-red-500">*</span></label>
+                      <input
+                        type="text"
+                        value={assetDetails.vehicleChassisNumber || ''}
+                        onChange={(e) => setAssetDetails({ ...assetDetails, vehicleChassisNumber: e.target.value })}
+                        className="w-full p-2 border border-slate-300 rounded font-mono font-bold"
+                        placeholder="e.g. JTEBU25J9841209"
+                      />
+                    </div>
+                    <div className="col-span-2">
+                      <label className="block font-semibold mb-1">Engine Number <span className="text-red-500">*</span></label>
+                      <input
+                        type="text"
+                        value={assetDetails.vehicleEngineNumber || ''}
+                        onChange={(e) => setAssetDetails({ ...assetDetails, vehicleEngineNumber: e.target.value })}
+                        className="w-full p-2 border border-slate-300 rounded font-mono font-bold"
+                        placeholder="e.g. 1KD-FTV-89412"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* 5.2B PLANT & MACHINERY / CONSTRUCTION MACHINERY (MPE) */}
+              {resolvedFieldProfile === 'MACHINERY' && (
+                <div className="bg-white p-4 border border-slate-200 rounded-lg space-y-4">
+                  <h5 className="font-bold text-slate-800 text-xs">Machinery, Plant &amp; Equipment (MPE) Identification</h5>
+                  <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
+                    <div>
+                      <label className="block font-semibold mb-1">Machinery / Plant Type</label>
+                      <input
+                        type="text"
+                        value={assetDetails.machineryType || ''}
+                        onChange={(e) => setAssetDetails({ ...assetDetails, machineryType: e.target.value })}
+                        className="w-full p-2 border border-slate-300 rounded"
+                        placeholder="e.g. Industrial Production Line / Excavator"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold mb-1">Manufacturer / Brand</label>
+                      <input
+                        type="text"
+                        value={assetDetails.machineryManufacturer || ''}
+                        onChange={(e) => setAssetDetails({ ...assetDetails, machineryManufacturer: e.target.value })}
+                        className="w-full p-2 border border-slate-300 rounded"
+                        placeholder="e.g. Caterpillar / Siemens"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold mb-1">Serial Number <span className="text-red-500">*</span></label>
+                      <input
+                        type="text"
+                        value={assetDetails.machinerySerialNo || ''}
+                        onChange={(e) => setAssetDetails({ ...assetDetails, machinerySerialNo: e.target.value })}
+                        className="w-full p-2 border border-slate-300 rounded font-mono font-bold"
+                        placeholder="e.g. MPE-320D-981240"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold mb-1">Purchase / Ownership Cert Ref</label>
+                      <input
+                        type="text"
+                        value={assetDetails.machineryOwnershipCertRef || ''}
+                        onChange={(e) => setAssetDetails({ ...assetDetails, machineryOwnershipCertRef: e.target.value })}
+                        className="w-full p-2 border border-slate-300 rounded font-mono"
+                        placeholder="e.g. CERT-MPE-441"
+                      />
+                    </div>
+                    <div className="col-span-2">
+                      <label className="block font-semibold mb-1">Operational Site / Plant Address <span className="text-red-500">*</span></label>
+                      <input
+                        type="text"
+                        value={assetDetails.locationAddress || ''}
+                        onChange={(e) => setAssetDetails({ ...assetDetails, locationAddress: e.target.value })}
+                        className="w-full p-2 border border-slate-300 rounded"
+                        placeholder="Industrial Park / Factory Site Location"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+
               {/* 5.3 BUSINESS MORTGAGES */}
-              {selectedCategory === 'Business Mortgages' && (
+              {resolvedFieldProfile === 'BUSINESS_MORTGAGE' && (
                 <div className="bg-white p-4 border border-slate-200 rounded-lg space-y-3">
                   <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
                     <div>
-                      <label className="block font-semibold mb-1">Equipment Description</label>
+                      <label className="block font-semibold mb-1">Pledged Equipment / Fitments Description <span className="text-red-500">*</span></label>
                       <input
                         type="text"
                         value={assetDetails.description || ''}
                         onChange={(e) => setAssetDetails({ ...assetDetails, description: e.target.value })}
                         className="w-full p-2 border border-slate-300 rounded"
-                        placeholder="e.g. Industrial Milling Line / Office Furniture"
+                        placeholder="e.g. Pledged Machinery, Equipment & Office Fixtures"
                       />
                     </div>
                     <div>
@@ -2733,34 +2884,164 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                         className="w-full p-2 border border-slate-300 rounded"
                       />
                     </div>
+                    <div className="col-span-2 md:col-span-3">
+                      <label className="block font-semibold mb-1">Business Premises Location</label>
+                      <input
+                        type="text"
+                        value={assetDetails.locationAddress || ''}
+                        onChange={(e) => setAssetDetails({ ...assetDetails, locationAddress: e.target.value })}
+                        className="w-full p-2 border border-slate-300 rounded"
+                        placeholder="Business premises street address / city"
+                      />
+                    </div>
                   </div>
                 </div>
               )}
 
-              {/* 5.4 FINANCIAL ASSETS */}
-              {selectedCategory === 'Financial Assets' && (
+              {/* 5.3B PRECIOUS METAL / BULLION */}
+              {resolvedFieldProfile === 'PRECIOUS_METAL' && (
+                <div className="bg-white p-4 border border-slate-200 rounded-lg space-y-3">
+                  <div className="p-2.5 bg-amber-50 border border-amber-200 rounded text-[11px] text-amber-900">
+                    All-risk insurance (theft, loss, damage, burglary while in Bank custody or in transit) is recommended per best practice; valuation by an approved valuator is required.
+                  </div>
+                  <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
+                    <div>
+                      <label className="block font-semibold mb-1">Precious Metal / Bullion Type <span className="text-red-500">*</span></label>
+                      <input
+                        type="text"
+                        value={assetDetails.preciousMetalType || ''}
+                        onChange={(e) => setAssetDetails({ ...assetDetails, preciousMetalType: e.target.value })}
+                        className="w-full p-2 border border-slate-300 rounded"
+                        placeholder="e.g. Gold Bullion Bar, Silver Ingot"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold mb-1">Purity / Carat</label>
+                      <input
+                        type="text"
+                        value={assetDetails.metalPurity || ''}
+                        onChange={(e) => setAssetDetails({ ...assetDetails, metalPurity: e.target.value })}
+                        className="w-full p-2 border border-slate-300 rounded"
+                        placeholder="e.g. 24K / 999.9 Fineness"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold mb-1">Gross Weight (Grams)</label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        value={assetDetails.metalWeightGrams || ''}
+                        onChange={(e) => setAssetDetails({ ...assetDetails, metalWeightGrams: Number(e.target.value) })}
+                        className="w-full p-2 border border-slate-300 rounded"
+                        placeholder="e.g. 500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold mb-1">Bank Custody / Vault Receipt Ref</label>
+                      <input
+                        type="text"
+                        value={assetDetails.custodyVaultRef || ''}
+                        onChange={(e) => setAssetDetails({ ...assetDetails, custodyVaultRef: e.target.value })}
+                        className="w-full p-2 border border-slate-300 rounded font-mono font-bold"
+                        placeholder="e.g. VLT-2026-091"
+                      />
+                    </div>
+                    <div className="col-span-2">
+                      <label className="block font-semibold mb-1">Approved Valuator / Assay Institution</label>
+                      <input
+                        type="text"
+                        value={assetDetails.approvedValuatorName || ''}
+                        onChange={(e) => setAssetDetails({ ...assetDetails, approvedValuatorName: e.target.value })}
+                        className="w-full p-2 border border-slate-300 rounded"
+                        placeholder="Approved valuator / national assay ref"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* 5.4 MARKETABLE SHARES / GOVERNMENT SECURITIES */}
+              {resolvedFieldProfile === 'MARKETABLE_SHARE' && (
                 <div className="bg-white p-4 border border-slate-200 rounded-lg space-y-3">
                   <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
                     <div>
-                      <label className="block font-semibold mb-1">Issuing Entity / Bank</label>
+                      <label className="block font-semibold mb-1">Issuing Entity / Government Authority</label>
                       <input
                         type="text"
                         value={assetDetails.shareIssuer || ''}
                         onChange={(e) => setAssetDetails({ ...assetDetails, shareIssuer: e.target.value })}
                         className="w-full p-2 border border-slate-300 rounded"
+                        placeholder="e.g. NBE / Ministry of Finance / Commercial Bank"
                       />
                     </div>
                     <div>
-                      <label className="block font-semibold mb-1">Reference / Account / Bill No</label>
+                      <label className="block font-semibold mb-1">Certificate / Security Reference</label>
                       <input
                         type="text"
-                        value={assetDetails.blockedAccountNumber || assetDetails.shareCertRef || assetDetails.billReference || ''}
-                        onChange={(e) => setAssetDetails({ ...assetDetails, blockedAccountNumber: e.target.value })}
+                        value={assetDetails.shareCertRef || ''}
+                        onChange={(e) => setAssetDetails({ ...assetDetails, shareCertRef: e.target.value })}
                         className="w-full p-2 border border-slate-300 rounded font-mono font-bold"
+                        placeholder="e.g. SHR-CERT-9021"
                       />
                     </div>
                     <div>
-                      <label className="block font-semibold mb-1">Maturity / Expiry Date</label>
+                      <label className="block font-semibold mb-1">Share / Units Quantity</label>
+                      <input
+                        type="number"
+                        value={assetDetails.shareQuantity || ''}
+                        onChange={(e) => setAssetDetails({ ...assetDetails, shareQuantity: Number(e.target.value) })}
+                        className="w-full p-2 border border-slate-300 rounded"
+                        placeholder="e.g. 1000"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold mb-1">Custody / CSD Account Reference</label>
+                      <input
+                        type="text"
+                        value={assetDetails.custodyAccountRef || ''}
+                        onChange={(e) => setAssetDetails({ ...assetDetails, custodyAccountRef: e.target.value })}
+                        className="w-full p-2 border border-slate-300 rounded font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold mb-1">Maturity Date (If Dated Security)</label>
+                      <input
+                        type="date"
+                        value={assetDetails.treasuryBillMaturityDate || ''}
+                        onChange={(e) => setAssetDetails({ ...assetDetails, treasuryBillMaturityDate: e.target.value })}
+                        className="w-full p-2 border border-slate-300 rounded"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* 5.4B CASH & CASH EQUIVALENTS / CASA / TERM DEPOSIT / NEGOTIABLE BILLS */}
+              {resolvedFieldProfile === 'CASH_EQUIVALENT' && (
+                <div className="bg-white p-4 border border-slate-200 rounded-lg space-y-3">
+                  <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
+                    <div>
+                      <label className="block font-semibold mb-1">Holding Bank / Drawer / Issuing Institution</label>
+                      <input
+                        type="text"
+                        value={assetDetails.billDrawer || assetDetails.shareIssuer || ''}
+                        onChange={(e) => setAssetDetails({ ...assetDetails, billDrawer: e.target.value, shareIssuer: e.target.value })}
+                        className="w-full p-2 border border-slate-300 rounded"
+                        placeholder="e.g. Dashen Bank S.C."
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold mb-1">CASA / TDR / Cash / Bill Reference</label>
+                      <input
+                        type="text"
+                        value={assetDetails.blockedAccountNumber || assetDetails.billReference || ''}
+                        onChange={(e) => setAssetDetails({ ...assetDetails, blockedAccountNumber: e.target.value, billReference: e.target.value })}
+                        className="w-full p-2 border border-slate-300 rounded font-mono font-bold"
+                        placeholder="e.g. CASA-BLK-00412"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold mb-1">Maturity / Hold Release Date</label>
                       <input
                         type="date"
                         value={assetDetails.depositMaturityDate || assetDetails.billMaturityDate || ''}
@@ -2772,10 +3053,51 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                 </div>
               )}
 
-              {/* 5.5 AGRICULTURAL / OTHER */}
-              {selectedCategory === 'Agricultural/Other' && (
+              {/* 5.4C INVENTORY / MERCHANDISE */}
+              {resolvedFieldProfile === 'INVENTORY' && (
                 <div className="bg-white p-4 border border-slate-200 rounded-lg space-y-3">
-                  {selectedSubtype.toLowerCase().includes('livestock') && (
+                  <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
+                    <div>
+                      <label className="block font-semibold mb-1">Merchandise / Inventory Description <span className="text-red-500">*</span></label>
+                      <input
+                        type="text"
+                        value={assetDetails.warehouseCommodityType || assetDetails.description || ''}
+                        onChange={(e) => setAssetDetails({ ...assetDetails, warehouseCommodityType: e.target.value, description: e.target.value })}
+                        className="w-full p-2 border border-slate-300 rounded"
+                        placeholder="e.g. Bonded Finished Goods / Commercial Stock"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold mb-1">Storage Premises / Bonded Store</label>
+                      <input
+                        type="text"
+                        value={assetDetails.warehouseName || ''}
+                        onChange={(e) => setAssetDetails({ ...assetDetails, warehouseName: e.target.value })}
+                        className="w-full p-2 border border-slate-300 rounded"
+                        placeholder="Warehouse / Store Facility Name"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold mb-1">Storage Address / Location</label>
+                      <input
+                        type="text"
+                        value={assetDetails.locationAddress || ''}
+                        onChange={(e) => setAssetDetails({ ...assetDetails, locationAddress: e.target.value })}
+                        className="w-full p-2 border border-slate-300 rounded"
+                        placeholder="Physical address of pledged inventory"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* 5.5 AGRICULTURAL / LIVESTOCK / FARM / WAREHOUSE / IP */}
+              {(resolvedFieldProfile === 'LIVESTOCK' ||
+                resolvedFieldProfile === 'FARM_PRODUCT' ||
+                resolvedFieldProfile === 'WAREHOUSE_RECEIPT' ||
+                resolvedFieldProfile === 'INTELLECTUAL_PROPERTY') && (
+                <div className="bg-white p-4 border border-slate-200 rounded-lg space-y-3">
+                  {resolvedFieldProfile === 'LIVESTOCK' && (
                     <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
                       <div>
                         <label className="block font-semibold mb-1">
@@ -2835,7 +3157,7 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                     </div>
                   )}
 
-                  {selectedSubtype.toLowerCase().includes('farm') && (
+                  {resolvedFieldProfile === 'FARM_PRODUCT' && (
                     <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
                       <div>
                         <label className="block font-semibold mb-1">Crop / Commodity Type</label>
@@ -2869,7 +3191,7 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                     </div>
                   )}
 
-                  {selectedSubtype.toLowerCase().includes('warehouse') && (
+                  {resolvedFieldProfile === 'WAREHOUSE_RECEIPT' && (
                     <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
                       <div>
                         <label className="block font-semibold mb-1">Warehouse Receipt Number <span className="text-red-500">*</span></label>
@@ -2902,7 +3224,7 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                     </div>
                   )}
 
-                  {selectedSubtype.toLowerCase().includes('intellectual') && (
+                  {resolvedFieldProfile === 'INTELLECTUAL_PROPERTY' && (
                     <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
                       <div>
                         <label className="block font-semibold mb-1">IP Registration Number <span className="text-red-500">*</span></label>
@@ -2937,22 +3259,22 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                 </div>
               )}
 
-              {/* 5.6 GUARANTEES */}
-              {selectedCategory === 'Guarantees' && (
+              {/* 5.6 GUARANTEES / EXPORT LC / ECG */}
+              {resolvedFieldProfile === 'GUARANTEE' && (
                 <div className="bg-white p-4 border border-slate-200 rounded-lg space-y-3">
                   <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
                     <div>
-                      <label className="block font-semibold mb-1">Guarantor Legal Name <span className="text-red-500">*</span></label>
+                      <label className="block font-semibold mb-1">Guarantor / Issuing Bank Name <span className="text-red-500">*</span></label>
                       <input
                         type="text"
                         value={assetDetails.guarantorName || ''}
                         onChange={(e) => setAssetDetails({ ...assetDetails, guarantorName: e.target.value })}
                         className="w-full p-2 border border-slate-300 rounded"
-                        placeholder="Full guarantor name"
+                        placeholder="Full guarantor / issuing bank name"
                       />
                     </div>
                     <div>
-                      <label className="block font-semibold mb-1">Guarantee Agreement Reference <span className="text-red-500">*</span></label>
+                      <label className="block font-semibold mb-1">Guarantee / LC / ECG Reference <span className="text-red-500">*</span></label>
                       <input
                         type="text"
                         value={assetDetails.guaranteeAgreementRef || ''}
@@ -2962,12 +3284,72 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                       />
                     </div>
                     <div>
-                      <label className="block font-semibold mb-1">Guarantee Expiry Date</label>
+                      <label className="block font-semibold mb-1">Guarantee / LC Expiry Date</label>
                       <input
                         type="date"
                         value={assetDetails.guaranteeExpiryDate || ''}
                         onChange={(e) => setAssetDetails({ ...assetDetails, guaranteeExpiryDate: e.target.value })}
                         className="w-full p-2 border border-slate-300 rounded"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* 5.7 CLEAN / UNSECURED */}
+              {resolvedFieldProfile === 'CLEAN' && (
+                <div className="bg-white p-4 border border-slate-200 rounded-lg space-y-3">
+                  <div className="p-2.5 bg-slate-50 border border-slate-200 rounded text-[11px] text-slate-700 flex items-center gap-2">
+                    <Info className="w-4 h-4 text-[#00205B] shrink-0" />
+                    <span>Clean / Unsecured Exposure: No physical collateral identifiers, title deeds, plate numbers, or insurance policies are required for this classification.</span>
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block font-semibold mb-1">Credit Committee / Clean Loan Facility Description</label>
+                      <input
+                        type="text"
+                        value={assetDetails.description || ''}
+                        onChange={(e) => setAssetDetails({ ...assetDetails, description: e.target.value })}
+                        className="w-full p-2 border border-slate-300 rounded"
+                        placeholder="e.g. Approved Clean / Unsecured Credit Arrangement"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold mb-1">Credit Approval / Covenant Reference</label>
+                      <input
+                        type="text"
+                        value={assetDetails.registrationNumber || ''}
+                        onChange={(e) => setAssetDetails({ ...assetDetails, registrationNumber: e.target.value })}
+                        className="w-full p-2 border border-slate-300 rounded font-mono"
+                        placeholder="e.g. CC-APPR-2026-01"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* 5.8 GENERAL FALLBACK FOR NEW CUSTOM ADMIN TAXONOMY */}
+              {resolvedFieldProfile === 'GENERAL' && (
+                <div className="bg-white p-4 border border-slate-200 rounded-lg space-y-3">
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block font-semibold mb-1">Asset Description <span className="text-red-500">*</span></label>
+                      <input
+                        type="text"
+                        value={assetDetails.description || ''}
+                        onChange={(e) => setAssetDetails({ ...assetDetails, description: e.target.value })}
+                        className="w-full p-2 border border-slate-300 rounded"
+                        placeholder={`Describe this ${selectedSubtype} asset`}
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold mb-1">Official Registration / Reference Number</label>
+                      <input
+                        type="text"
+                        value={assetDetails.registrationNumber || ''}
+                        onChange={(e) => setAssetDetails({ ...assetDetails, registrationNumber: e.target.value })}
+                        className="w-full p-2 border border-slate-300 rounded font-mono"
+                        placeholder="Asset reference number"
                       />
                     </div>
                   </div>
@@ -3028,12 +3410,14 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                     6.2 Bank-Assessed Insurable Value <span className="text-red-500">*</span>
                   </span>
                   <p className="text-[10px] text-slate-500">
-                    {selectedCategory === 'Immovable Properties'
+                    {showLandValuation
                       ? 'Represents insurable structure value (excluding land value for real estate buildings).'
-                      : 'Represents bank-assessed insurable value of the collateral asset.'}
+                      : 'Represents bank-assessed value of the collateral asset.'}
                   </p>
                   <div>
-                    <label className="block text-[10px] font-semibold text-slate-700 mb-1">Insurable Value (ETB)</label>
+                    <label className="block text-[10px] font-semibold text-slate-700 mb-1">
+                      {showLandValuation ? 'Insurable Value (ETB)' : 'Bank-Assessed Value (ETB)'}
+                    </label>
                     <AmountInput
                       value={bankAssessedValue}
                       onChange={(val) => setBankAssessedValue(val || 0)}
@@ -3041,7 +3425,7 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                       required
                     />
                   </div>
-                  {selectedCategory === 'Immovable Properties' && (
+                  {showLandValuation && (
                     <div>
                       <label className="block text-[10px] font-semibold text-slate-600 mb-1">Land Value (ETB, Excluded from Insurable Value)</label>
                       <AmountInput
@@ -3060,10 +3444,12 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                 <div className="bg-white p-4 border border-slate-200 rounded-lg space-y-2 shadow-xs">
                   <span className="font-bold text-slate-800 text-xs flex items-center gap-1.5">
                     <Shield className="w-3.5 h-3.5 text-emerald-500" />
-                    6.3 Insured Value
+                    6.3 Insured Value {!isInsuranceRequiredByTaxonomy && <span className="text-[10px] font-normal text-slate-500">(Optional / N/A)</span>}
                   </span>
                   <p className="text-[10px] text-slate-500">
-                    Sourced from active insurance policy schedule when available.
+                    {isInsuranceRequiredByTaxonomy
+                      ? `Required Cover: ${matchedTaxonomy?.mandatoryCoverageType || 'Per Admin Taxonomy Rule'}`
+                      : 'Insurance is not required for this Admin Taxonomy classification.'}
                   </p>
                   <div>
                     <label className="block text-[10px] font-semibold text-slate-600 mb-1">Insured Value (ETB)</label>
@@ -3742,7 +4128,7 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                     ETB {formatEtbNumber(collateralValueForAllocation)}
                   </span>
                   <span className="text-[10px] text-slate-500 block mt-0.5">
-                    {selectedCategory === 'Immovable Properties'
+                    {showLandValuation
                       ? `Net ${formatEtbNumber(netCollateralValue)} + Location ${formatEtbNumber(locationValue)}`
                       : `Net Security Value ${formatEtbNumber(netCollateralValue)}`}
                   </span>
@@ -4327,7 +4713,7 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                       </span>
                       <div className="space-y-1 text-[11px] text-slate-700">
                         <div>Assessed: <strong>ETB {formatEtbNumber(bankAssessedValue)}</strong></div>
-                        {selectedCategory === 'Immovable Properties' && (
+                        {showLandValuation && (
                           <div>Location / Land Value: <strong>ETB {formatEtbNumber(locationValue)}</strong></div>
                         )}
                         <div>Haircut: <strong>{haircutPct}%</strong></div>
@@ -4493,11 +4879,19 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                     dispatchInAppToast('Please select the Security Rank (First-Degree or Second-Degree) before continuing.', 'warning', 'Security Rank Required');
                     return;
                   }
-                  if (currentStep === 1 && selectedCategory === 'Immovable Properties' && !(assetDetails as any).lhcNumber?.trim()) {
-                    dispatchInAppToast('LHC Number is mandatory for immovable property registration.', 'warning', 'Mandatory Field Required');
+                  if (currentStep === 1 && resolvedFieldProfile === 'BUILDING' && !(assetDetails as any).lhcNumber?.trim()) {
+                    dispatchInAppToast('LHC Number is mandatory for building/immovable property registration.', 'warning', 'Mandatory Field Required');
                     return;
                   }
-                  if (currentStep === 1 && selectedCategory === 'Agricultural/Other' && selectedSubtype.toLowerCase().includes('livestock')) {
+                  if (currentStep === 1 && resolvedFieldProfile === 'VEHICLE' && !assetDetails.vehiclePlateNumber?.trim() && !assetDetails.vehicleChassisNumber?.trim()) {
+                    dispatchInAppToast('Vehicle Plate Number or Chassis Number / VIN is mandatory for vehicle registration.', 'warning', 'Mandatory Field Required');
+                    return;
+                  }
+                  if (currentStep === 1 && resolvedFieldProfile === 'GUARANTEE' && !assetDetails.guarantorName?.trim()) {
+                    dispatchInAppToast('Guarantor Legal Name is mandatory for guarantee collateral.', 'warning', 'Mandatory Field Required');
+                    return;
+                  }
+                  if (currentStep === 1 && resolvedFieldProfile === 'LIVESTOCK') {
                     const tagParsed = parseEarTagRange(assetDetails.livestockTagNumber || '');
                     if (tagParsed.error) {
                       dispatchInAppToast(tagParsed.error, 'warning', 'Validation Error');

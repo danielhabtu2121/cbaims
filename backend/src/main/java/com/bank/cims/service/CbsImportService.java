@@ -118,6 +118,10 @@ public class CbsImportService {
                 .map(s -> s.trim().toUpperCase())
                 .collect(Collectors.toSet());
 
+        List<CollateralTaxonomy> activeTaxonomies = taxonomyRepository.findAll().stream()
+                .filter(CollateralTaxonomy::isActive)
+                .toList();
+
         int valid = 0;
         int invalid = 0;
         int missingCrit = 0;
@@ -167,7 +171,8 @@ public class CbsImportService {
                 reqReview++;
             }
 
-            if (ccol.getCategory() == null || taxonomyRepository.findByCategoryIgnoreCase(ccol.getCategory().trim()).isEmpty()) {
+            if (ccol.getCategory() == null || CollateralTaxonomyResolver.findMatchingTaxonomy(
+                    activeTaxonomies, ccol.getCategory(), ccol.getCollateralType()).isEmpty()) {
                 unmappedTax++;
                 reqReview++;
             }

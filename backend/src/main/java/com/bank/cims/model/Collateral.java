@@ -549,6 +549,21 @@ public class Collateral {
     @Column(name = "draft_payload_json", columnDefinition = "TEXT")
     private String draftPayloadJson;
 
+    @Column(name = "precious_metal_type", length = 120)
+    private String preciousMetalType;
+
+    @Column(name = "metal_purity", length = 60)
+    private String metalPurity;
+
+    @Column(name = "metal_weight_grams")
+    private Double metalWeightGrams;
+
+    @Column(name = "custody_vault_ref", length = 150)
+    private String custodyVaultRef;
+
+    @Column(name = "approved_valuator_name", length = 200)
+    private String approvedValuatorName;
+
     @OneToMany(cascade = CascadeType.ALL, orphanRemoval = true)
     @JoinColumn(name = "collateral_id")
     @org.hibernate.annotations.BatchSize(size = 100)
@@ -1001,4 +1016,15 @@ public class Collateral {
     public void setDraftPayloadJson(String draftPayloadJson) { this.draftPayloadJson = draftPayloadJson; }
     public String getBankingType() { return bankingType != null && !bankingType.isBlank() ? bankingType : "CONVENTIONAL"; }
     public void setBankingType(String bankingType) { this.bankingType = bankingType; }
+
+    public String getPreciousMetalType() { return preciousMetalType; }
+    public void setPreciousMetalType(String preciousMetalType) { this.preciousMetalType = preciousMetalType; }
+    public String getMetalPurity() { return metalPurity; }
+    public void setMetalPurity(String metalPurity) { this.metalPurity = metalPurity; }
+    public Double getMetalWeightGrams() { return metalWeightGrams; }
+    public void setMetalWeightGrams(Double metalWeightGrams) { this.metalWeightGrams = metalWeightGrams; }
+    public String getCustodyVaultRef() { return custodyVaultRef; }
+    public void setCustodyVaultRef(String custodyVaultRef) { this.custodyVaultRef = custodyVaultRef; }
+    public String getApprovedValuatorName() { return approvedValuatorName; }
+    public void setApprovedValuatorName(String approvedValuatorName) { this.approvedValuatorName = approvedValuatorName; }
 }

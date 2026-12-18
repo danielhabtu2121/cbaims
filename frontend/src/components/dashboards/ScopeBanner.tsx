@@ -12,7 +12,8 @@ import {
   Globe,
   UserCheck,
 } from 'lucide-react';
-import { ScopeBannerData } from '../../types';
+import { ScopeBannerData, CollateralTaxonomy } from '../../types';
+import { getDynamicTaxonomyCategories } from '../../utils/collateralFieldProfiles';
 
 interface ScopeBannerProps {
   scopeData: ScopeBannerData;
@@ -31,6 +32,7 @@ interface ScopeBannerProps {
   onRefresh: () => void;
   onExport: () => void;
   isLoading?: boolean;
+  taxonomies?: CollateralTaxonomy[];
 }
 
 export const ScopeBanner: React.FC<ScopeBannerProps> = ({
@@ -223,12 +225,9 @@ export const ScopeBanner: React.FC<ScopeBannerProps> = ({
             }}
           >
             <option value="ALL">All Categories</option>
-            <option value="Immovable Properties">Immovable Properties</option>
-            <option value="Movable Properties">Movable Properties</option>
-            <option value="Business Mortgages">Business Mortgages</option>
-            <option value="Financial Assets">Financial Assets</option>
-            <option value="Agricultural / Other">Agricultural / Other</option>
-            <option value="Guarantees">Guarantees</option>
+            {getDynamicTaxonomyCategories().map((cat) => (
+              <option key={cat} value={cat}>{cat}</option>
+            ))}
           </select>
         </div>
 

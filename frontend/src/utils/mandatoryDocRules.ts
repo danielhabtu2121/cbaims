@@ -4,6 +4,9 @@ export type CollateralCategoryBucket =
   | 'BUSINESS_MORTGAGE'
   | 'FINANCIAL'
   | 'AGRICULTURAL'
+  | 'INVENTORY'
+  | 'PRECIOUS_METAL'
+  | 'CLEAN'
   | 'GUARANTEE'
   | 'IMMOVABLE'
   | 'MOVABLE';
@@ -112,9 +115,23 @@ export function classifyCollateralBucket(category?: string | null, subtype?: str
   if (c.includes('business mortgage') || (!fromRuleCategory && s.includes('business mortgage'))) {
     return 'BUSINESS_MORTGAGE';
   }
+  if (c.includes('clean') || c.includes('unsecured') || (!fromRuleCategory && s.includes('clean'))) {
+    return 'CLEAN';
+  }
+  if (c.includes('precious metal') || c.includes('bullion') || (!fromRuleCategory && (s.includes('precious metal') || s.includes('bullion')))) {
+    return 'PRECIOUS_METAL';
+  }
+  if (c.includes('inventory') || c.includes('merchant') || c.includes('merchandise') || (!fromRuleCategory && (s.includes('merchant') || s.includes('merchandise') || s.includes('inventory')))) {
+    return 'INVENTORY';
+  }
   if (
     c.includes('financial')
-    || (!fromRuleCategory && (s.includes('share') || s.includes('treasury') || s.includes('deposit') || s.includes('blocked account') || s.includes('bill of exchange') || s.includes('negotiable bill')))
+    || c.includes('cash')
+    || c.includes('marketable share')
+    || c.includes('casa')
+    || c.includes('term deposit')
+    || c.includes('share')
+    || (!fromRuleCategory && (s.includes('share') || s.includes('government') || s.includes('treasury') || s.includes('deposit') || s.includes('casa') || s === 'cash' || s.includes('blocked account') || s.includes('bill of exchange') || s.includes('negotiable bill')))
   ) {
     return 'FINANCIAL';
   }
@@ -129,15 +146,15 @@ export function classifyCollateralBucket(category?: string | null, subtype?: str
   ) {
     return 'AGRICULTURAL';
   }
-  if (c.includes('guarantee') || (!fromRuleCategory && s.includes('guarantee'))) {
+  if (c.includes('guarantee') || c.includes('export lc') || c.includes('ecg') || (!fromRuleCategory && (s.includes('guarantee') || s.includes('export lc') || s.includes('ecg')))) {
     return 'GUARANTEE';
   }
-  if (c.includes('immovable') || c.includes('real estate') || c.includes('real property') || c.includes('building') || c.includes('land')
+  if (c.includes('immovable') || c.includes('real estate') || c.includes('real property') || c.includes('building') || c.includes('land') || c === 'property'
     || (!fromRuleCategory && (s.includes('building') || s.includes('land') || s.includes('real estate') || s.includes('coffee')))) {
     return 'IMMOVABLE';
   }
-  if (c.includes('movable') || c.includes('vehicle') || c.includes('motor') || c.includes('machin') || c.includes('equipment')
-    || (!fromRuleCategory && (s.includes('vehicle') || s.includes('machin') || s.includes('equipment')))) {
+  if (/\bmovable\b/i.test(c) || c.includes('vehicle') || c.includes('motor') || c.includes('machin') || c.includes('mpe') || c.includes('equipment') || c.includes('plant')
+    || (!fromRuleCategory && (s.includes('vehicle') || s.includes('machin') || s.includes('equipment') || s.includes('mpe')))) {
     return 'MOVABLE';
   }
   return null;
@@ -176,6 +193,9 @@ export function matchesMandatoryDocumentRule(
     const docIsMovable = dt.includes('vehicle') || dt.includes('logbook') || dt.includes('libre') || dt.includes('machin');
     if (assetBucket === 'MOVABLE' && docIsImmovable) return false;
     if (assetBucket === 'IMMOVABLE' && docIsMovable) return false;
+    if ((assetBucket === 'FINANCIAL' || assetBucket === 'GUARANTEE' || assetBucket === 'CLEAN' || assetBucket === 'PRECIOUS_METAL') && (docIsImmovable || docIsMovable)) {
+      return false;
+    }
   } else {
     const ruleBucket = classifyCollateralBucket(rc, null, true);
     if (assetBucket && ruleBucket) {

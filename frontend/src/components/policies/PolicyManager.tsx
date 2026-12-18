@@ -58,6 +58,7 @@ import {
 } from '../../types';
 import { DataGrid, ColumnDef } from '../layout/DataGrid';
 import { StatusChip } from '../layout/StatusChip';
+import { findMatchingTaxonomy, resolveCollateralFieldProfile } from '../../utils/collateralFieldProfiles';
 import { CircularProgress } from '../layout/CircularProgress';
 import { cimsApi } from '../../api/cimsApi';
 import { DocumentPreviewModal } from '../documents/DocumentPreviewModal';
@@ -720,71 +721,40 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
     if (wizardCompliance?.requiredCoverageType) {
       return wizardCompliance.requiredCoverageType;
     }
-    if (taxonomies && taxonomies.length > 0 && cat) {
-      const activeTax = taxonomies.filter((t) => t.active !== false);
-      if (subType) {
-        const subMatch = activeTax.find(
-          (t) => t.category?.toLowerCase() === cat.toLowerCase() &&
-            t.subCategory?.toLowerCase() === subType.toLowerCase() &&
-            t.mandatoryCoverageType && t.mandatoryCoverageType.trim().length > 0
-        );
-        if (subMatch?.mandatoryCoverageType) return subMatch.mandatoryCoverageType;
+    const taxMatch = findMatchingTaxonomy(taxonomies, cat, subType);
+    if (taxMatch) {
+      const cov = taxMatch.mandatoryCoverageType?.trim();
+      if (cov && cov.toLowerCase() !== 'none' && cov.toLowerCase() !== 'n/a') {
+        return cov;
       }
-      const match = activeTax.find(
-        (t) => t.category?.toLowerCase() === cat.toLowerCase() && t.mandatoryCoverageType && t.mandatoryCoverageType.trim().length > 0
-      );
-      if (match?.mandatoryCoverageType) return match.mandatoryCoverageType;
+      if (taxMatch.insuranceMandatory === false) {
+        return 'None';
+      }
     }
-    const c = (cat || '').toLowerCase();
-    const st = (subType || '').toLowerCase();
-    if (st.includes('land') || c.includes('land')) {
+    const profile = resolveCollateralFieldProfile(cat, subType, taxonomies);
+    if (profile === 'LAND' || profile === 'CASH_EQUIVALENT' || profile === 'MARKETABLE_SHARE' || profile === 'GUARANTEE' || profile === 'CLEAN' || profile === 'INTELLECTUAL_PROPERTY') {
       return 'None';
     }
-    if (c.includes('immovable') || c.includes('building') || c.includes('real')) {
-      return 'Fire & Lightning';
-    }
-    if (c.includes('movable') || c.includes('vehicle') || c.includes('motor')) {
-      return 'Comprehensive Motor';
-    }
-    if (c.includes('machin') || c.includes('business mortgage') || c.includes('equipment')) {
-      return 'Machinery Breakdown & Fire';
-    }
-    if (c.includes('inventory') || c.includes('merchandise') || c.includes('warehouse')) {
-      return 'Fire, Lightning, Burglary & Spontaneous Combustion';
-    }
-    if (c.includes('financial') || c.includes('cash') || c.includes('guarantee')) {
-      return 'None';
-    }
-    return 'Fire & Lightning';
+    if (profile === 'VEHICLE') return 'Comprehensive Motor Insurance (own damage + third-party liability).';
+    if (profile === 'MACHINERY') return 'All-risk comprehensive insurance covering the plant/machinery and equipment including theft and burglary coverage';
+    if (profile === 'BUSINESS_MORTGAGE') return 'Comprehensive all-risk insurance covering machinery, equipment, furniture, fixtures and fitments pledged under the business mortgage including theft and burglary coverage';
+    if (profile === 'INVENTORY') return 'Fire, lightning, burglary and spontaneous combustion insurance';
+    if (profile === 'PRECIOUS_METAL') return 'All-risk insurance against theft, loss and damage including burglary coverage, while in Bank custody or in transit.';
+    return 'Fire and Lightning insurance';
   };
 
-  // Authoritative mandatory-insurance check resolving specific collateral subtype
+  // Authoritative mandatory-insurance check resolving specific collateral subtype via Admin Taxonomy matrix
   const isInsuranceMandatoryForCollateral = (col?: Collateral | null): boolean => {
     if (!col) return true;
     if (wizardCompliance?.insuranceRequired !== undefined) {
       return wizardCompliance.insuranceRequired;
     }
-    if (taxonomies && taxonomies.length > 0) {
-      const activeTax = taxonomies.filter((t) => t.active !== false);
-      if (col.type) {
-        const subMatch = activeTax.find(
-          (t) => t.category?.toLowerCase() === col.category?.toLowerCase() &&
-            t.subCategory?.toLowerCase() === col.type?.toLowerCase()
-        );
-        if (subMatch !== undefined && subMatch.insuranceMandatory !== undefined) {
-          return !!subMatch.insuranceMandatory;
-        }
-      }
-      const catMatch = activeTax.find(
-        (t) => t.category?.toLowerCase() === col.category?.toLowerCase()
-      );
-      if (catMatch !== undefined && catMatch.insuranceMandatory !== undefined) {
-        return !!catMatch.insuranceMandatory;
-      }
+    const taxMatch = findMatchingTaxonomy(taxonomies, col.category, col.type);
+    if (taxMatch !== undefined && taxMatch.insuranceMandatory !== undefined) {
+      return !!taxMatch.insuranceMandatory;
     }
-    const c = (col.category || '').toLowerCase();
-    const st = (col.type || '').toLowerCase();
-    if (st.includes('land') || c.includes('land') || c.includes('financial') || c.includes('cash') || c.includes('guarantee') || c.includes('blocked')) {
+    const profile = resolveCollateralFieldProfile(col.category, col.type, taxonomies);
+    if (profile === 'LAND' || profile === 'CASH_EQUIVALENT' || profile === 'MARKETABLE_SHARE' || profile === 'GUARANTEE' || profile === 'CLEAN' || profile === 'INTELLECTUAL_PROPERTY') {
       return false;
     }
     return true;
@@ -803,14 +773,15 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
       const activeTax = taxonomies.filter((t) => t.active !== false);
       // Filter strictly by the selected collateral category
       activeTax
-        .filter((t) => t.category?.toLowerCase() === wizardCol.category?.toLowerCase())
+        .filter((t) => t.category?.toLowerCase() === wizardCol.category?.toLowerCase() || t.subCategory?.toLowerCase() === wizardCol.category?.toLowerCase())
         .forEach((t) => {
-          if (t.mandatoryCoverageType && t.mandatoryCoverageType.trim() && t.mandatoryCoverageType.trim().toLowerCase() !== 'none') {
-            list.add(t.mandatoryCoverageType.trim());
+          const cov = t.mandatoryCoverageType?.trim();
+          if (cov && cov.toLowerCase() !== 'none' && cov.toLowerCase() !== 'n/a') {
+            list.add(cov);
           }
         });
     }
-    if (wizardCompliance?.requiredCoverageType && wizardCompliance.requiredCoverageType.toLowerCase() !== 'none') {
+    if (wizardCompliance?.requiredCoverageType && wizardCompliance.requiredCoverageType.toLowerCase() !== 'none' && wizardCompliance.requiredCoverageType.toLowerCase() !== 'n/a') {
       list.add(wizardCompliance.requiredCoverageType.trim());
     }
     if (wizardPolicy.coverageType && wizardPolicy.coverageType.trim()) {
@@ -818,7 +789,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
     }
     if (list.size === 0) {
       const fallback = getStandardCoverageForCollateral(wizardCol?.category, wizardCol?.type);
-      if (fallback && fallback.toLowerCase() !== 'none') {
+      if (fallback && fallback.toLowerCase() !== 'none' && fallback.toLowerCase() !== 'n/a') {
         list.add(fallback);
       }
     }
@@ -836,10 +807,11 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
       : undefined;
     if (taxonomies && col) {
       taxonomies
-        .filter((t) => t.active !== false && t.category?.toLowerCase() === col.category?.toLowerCase())
+        .filter((t) => t.active !== false && (t.category?.toLowerCase() === col.category?.toLowerCase() || t.subCategory?.toLowerCase() === col.category?.toLowerCase()))
         .forEach((t) => {
-          if (t.mandatoryCoverageType && t.mandatoryCoverageType.trim() && t.mandatoryCoverageType.trim().toLowerCase() !== 'none') {
-            list.add(t.mandatoryCoverageType.trim());
+          const cov = t.mandatoryCoverageType?.trim();
+          if (cov && cov.toLowerCase() !== 'none' && cov.toLowerCase() !== 'n/a') {
+            list.add(cov);
           }
         });
     }

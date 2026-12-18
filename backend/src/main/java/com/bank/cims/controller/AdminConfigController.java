@@ -59,6 +59,9 @@ public class AdminConfigController {
     @Autowired
     private CollateralTaxonomyRepository collateralTaxonomyRepository;
 
+    @Autowired(required = false)
+    private EffectiveInsuranceService effectiveInsuranceService;
+
     @Autowired
     private MandatoryDocumentRuleRepository mandatoryDocumentRuleRepository;
 
@@ -826,10 +829,39 @@ public class AdminConfigController {
         if (taxonomy.getSubCategory() == null || taxonomy.getSubCategory().trim().isBlank()) {
             throw new IllegalArgumentException("Taxonomy subCategory is mandatory.");
         }
+        taxonomy.setCategory(taxonomy.getCategory().trim());
+        taxonomy.setSubCategory(taxonomy.getSubCategory().trim());
+        taxonomy.setCbsTypeCode(taxonomy.getCbsTypeCode() != null && !taxonomy.getCbsTypeCode().trim().isBlank()
+                ? taxonomy.getCbsTypeCode().trim().toUpperCase(java.util.Locale.ROOT) : null);
+        taxonomy.setCbsCategoryCode(taxonomy.getCbsCategoryCode() != null && !taxonomy.getCbsCategoryCode().trim().isBlank()
+                ? taxonomy.getCbsCategoryCode().trim() : null);
+
+        // Resolve field profile if omitted or left as GENERAL
+        CollateralTaxonomyResolver.CollateralFieldProfile explicitProfile = CollateralTaxonomyResolver.parseProfile(taxonomy.getFieldProfile());
+        if (explicitProfile == null) {
+            CollateralTaxonomyResolver.CollateralFieldProfile inferred = CollateralTaxonomyResolver.inferFieldProfile(
+                    taxonomy.getCategory(), taxonomy.getSubCategory());
+            taxonomy.setFieldProfile(inferred.name());
+        } else {
+            taxonomy.setFieldProfile(explicitProfile.name());
+        }
+
+        if (taxonomy.getInsurancePolicyMode() == null || taxonomy.getInsurancePolicyMode().trim().isBlank()) {
+            taxonomy.setInsurancePolicyMode(taxonomy.isInsuranceMandatory() ? "MANDATORY" : "OPTIONAL");
+        } else {
+            taxonomy.setInsurancePolicyMode(taxonomy.getInsurancePolicyMode().trim().toUpperCase(java.util.Locale.ROOT));
+        }
+        if (!taxonomy.isInsuranceMandatory() && (taxonomy.getMandatoryCoverageType() == null || taxonomy.getMandatoryCoverageType().isBlank())) {
+            taxonomy.setMandatoryCoverageType("N/A");
+        }
+        if (taxonomy.getDefaultHaircut() != null && (taxonomy.getDefaultHaircut() < 0 || taxonomy.getDefaultHaircut() > 100)) {
+            throw new IllegalArgumentException("Default haircut percentage must be between 0% and 100%.");
+        }
+
         // Duplicate check
         collateralTaxonomyRepository.findAll().stream()
-                .filter(t -> t.getCategory().trim().equalsIgnoreCase(taxonomy.getCategory().trim())
-                        && t.getSubCategory() != null && t.getSubCategory().trim().equalsIgnoreCase(taxonomy.getSubCategory().trim()))
+                .filter(t -> t.getCategory().trim().equalsIgnoreCase(taxonomy.getCategory())
+                        && t.getSubCategory() != null && t.getSubCategory().trim().equalsIgnoreCase(taxonomy.getSubCategory()))
                 .filter(t -> taxonomy.getId() == null || taxonomy.getId().isBlank() || !t.getId().equalsIgnoreCase(taxonomy.getId()))
                 .findFirst()
                 .ifPresent(dup -> {
@@ -839,8 +871,32 @@ public class AdminConfigController {
         if (taxonomy.getId() == null || taxonomy.getId().isBlank()) {
             taxonomy.setId("tax-" + System.currentTimeMillis());
         }
+        taxonomy.setUpdatedAt(java.time.LocalDateTime.now().toString());
         CollateralTaxonomy saved = collateralTaxonomyRepository.save(taxonomy);
-        cimsService.logAudit(actor, "SYSADMIN", "ADMIN_SAVE_TAXONOMY", "CollateralTaxonomy", saved.getId(), "Taxonomy", "Old", saved.getCategory(), "Saved taxonomy");
+        if (effectiveInsuranceService != null) {
+            effectiveInsuranceService.invalidateTaxonomyCache();
+        }
+        cimsService.logAudit(actor, "SYSADMIN", "ADMIN_SAVE_TAXONOMY", "CollateralTaxonomy", saved.getId(), "Taxonomy", "Old", saved.getCategory() + " / " + saved.getSubCategory(), "Saved taxonomy rule (profile=" + saved.getFieldProfile() + ")");
+        return ResponseEntity.ok(saved);
+    }
+
+    @PostMapping("/taxonomy/{id}/toggle-status")
+    public ResponseEntity<CollateralTaxonomy> toggleTaxonomyStatus(
+            @PathVariable String id,
+            @RequestParam boolean active,
+            @RequestHeader(value = "X-User-Id", required = false) String headerUserId,
+            @RequestParam(required = false) String adminUserId) {
+        String actor = resolveAndVerifyAdminUser(headerUserId, adminUserId);
+        CollateralTaxonomy tax = collateralTaxonomyRepository.findById(id)
+                .orElseThrow(() -> new IllegalArgumentException("Taxonomy rule not found: " + id));
+        boolean oldActive = tax.isActive();
+        tax.setActive(active);
+        tax.setUpdatedAt(java.time.LocalDateTime.now().toString());
+        CollateralTaxonomy saved = collateralTaxonomyRepository.save(tax);
+        if (effectiveInsuranceService != null) {
+            effectiveInsuranceService.invalidateTaxonomyCache();
+        }
+        cimsService.logAudit(actor, "SYSADMIN", "ADMIN_TOGGLE_TAXONOMY", "CollateralTaxonomy", saved.getId(), "Active", String.valueOf(oldActive), String.valueOf(active), "Toggled taxonomy active status");
         return ResponseEntity.ok(saved);
     }
 

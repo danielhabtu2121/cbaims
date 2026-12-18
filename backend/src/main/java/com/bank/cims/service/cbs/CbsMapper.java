@@ -192,7 +192,7 @@ public class CbsMapper {
     private static final Map<String, String> COLLATERAL_TYPE_MAP = Map.of(
             "V", "Vehicle",
             "P", "Property",
-            "M", "Miscellaneous",
+            "M", "Marketable Share",
             "G", "Guarantee",
             "Y", "Plant and machinery",
             "L", "Precious Metal"
@@ -208,12 +208,12 @@ public class CbsMapper {
             Map.entry("1002", "Vehicle"),
             Map.entry("1003", "Cash"),
             Map.entry("1004", "Share Certificate"),
-            Map.entry("1005", "Merchandise"),
+            Map.entry("1005", "Merchant (Merchandise and Inventory)"),
             Map.entry("1006", "Personal Guarantee"),
             Map.entry("1007", "Business Mortgage"),
-            Map.entry("1008", "Clean"),
-            Map.entry("1009", "Negotiable Bill of Payment"),
-            Map.entry("1010", "ECG"),
+            Map.entry("1008", "Clean (Clean Loan/Unsecured)"),
+            Map.entry("1009", "Negotiable bill of Payment"),
+            Map.entry("1010", "Export Credit Guarantee(ECG)"),
             Map.entry("1011", "Foreign Bank Guarantee"),
             Map.entry("1012", "Security Issued by Government")
     );
@@ -390,6 +390,27 @@ public class CbsMapper {
         String key = rawType.trim().toUpperCase(java.util.Locale.ROOT);
         if ("E".equals(key)) return "Empty / Unspecified";
         return COLLATERAL_TYPE_MAP.getOrDefault(key, rawType.trim());
+    }
+
+    public static String resolveCollateralTypeForCategory(String rawType, String resolvedCategory) {
+        String resolved = resolveCollateralType(rawType);
+        if (!"Empty / Unspecified".equalsIgnoreCase(resolved)) {
+            return resolved;
+        }
+        if (resolvedCategory == null || resolvedCategory.isBlank()) {
+            return resolved;
+        }
+        String c = resolvedCategory.trim().toLowerCase(java.util.Locale.ROOT);
+        if (c.contains("casa") || c.contains("term deposit") || c.equals("cash") || c.contains("negotiable bill") || c.equals("2") || c.equals("5") || c.equals("1003") || c.equals("1009")) {
+            return "Cash and Cash Equivalent";
+        }
+        if (c.contains("merchant") || c.contains("merchandise") || c.contains("inventory") || c.equals("1005")) {
+            return "Inventory";
+        }
+        if (c.contains("clean") || c.equals("1008")) {
+            return "Clean";
+        }
+        return resolved;
     }
 
     public static String resolveCollateralCategory(String rawCategory) {
@@ -642,8 +663,8 @@ public class CbsMapper {
         col.setDescription(ccol.getDescription());
         col.setCategory(resolveCollateralCategory(ccol.getCategory()));
 
-        // CRITICAL: Distinct mapping for Type vs Ownership Type
-        col.setType(resolveCollateralType(ccol.getCollateralType()));
+        // CRITICAL: Distinct mapping for Type vs Ownership Type (auto-apply Recommended Type when CBS Type blank)
+        col.setType(resolveCollateralTypeForCategory(ccol.getCollateralType(), col.getCategory()));
         col.setOwnerType(ccol.getOwnershipType() != null ? ccol.getOwnershipType() : "Borrower-owned");
 
         col.setCurrency(ccol.getCurrency() != null ? ccol.getCurrency() : "ETB");
@@ -945,9 +966,9 @@ public class CbsMapper {
         col.setOriginType("CBS_IMPORTED");
         col.setDescription(row.getCollateralDescription());
 
-        // Map CBS Collateral Type (V/P/E/M/G/Y/L) & Category (1 -> Building & CDT)
-        col.setType(resolveCollateralType(row.getCollateralType()));
+        // Map CBS Collateral Type (V/P/M/G/Y/L or Recommended) & Category (1001..1012 / 1..5)
         col.setCategory(row.getCollateralCategory() != null ? resolveCollateralCategory(row.getCollateralCategory().toString()) : null);
+        col.setType(resolveCollateralTypeForCategory(row.getCollateralType(), col.getCategory()));
         col.setCurrency(row.getCollateralCurrency());
         col.setOwnerType(row.getOwnerBorrowerRelationship());
         col.setOwningSegment(null); // Explicitly unmapped until organizational routing resolves it

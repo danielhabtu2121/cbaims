@@ -87,6 +87,15 @@ import { CbsSyncedCollateralView } from './cbs/CbsSyncedCollateralView';
 import { DataQualityWorkbench } from './cbs/DataQualityWorkbench';
 import { CollateralEnrichmentModal } from './cbs/CollateralEnrichmentModal';
 import { CbsOriginalSnapshotModal } from './cbs/CbsOriginalSnapshotModal';
+import {
+  getDynamicSubtypesForCategory,
+  getDynamicTaxonomyCategories,
+  isCollateral360FieldVisible,
+  resolveCollateralFieldProfile,
+  supportsLandValuationProfile,
+  supportsTitleDeedOrLhcProfile,
+  supportsUnderConstructionProfile,
+} from '../../utils/collateralFieldProfiles';
 
 interface WizardDocItem {
   id: string;
@@ -689,33 +698,8 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
   };
 
   const getSubtypesForCategory = (categoryName?: string): string[] => {
-    const chosenCat = (categoryName || newCol.category || 'Immovable Properties').trim();
-    const list: string[] = [];
-
-    (taxonomies || []).forEach((t) => {
-      const catName = (t.category || '').trim();
-      const matchCat = catName.toLowerCase() === chosenCat.toLowerCase();
-      if (matchCat && t.subCategory) {
-        const trimmed = t.subCategory.trim();
-        if (trimmed && !list.includes(trimmed) && trimmed.toLowerCase() !== chosenCat.toLowerCase()) {
-          list.push(trimmed);
-        }
-      }
-    });
-
-    if (list.length > 0) return list;
-
-    const standardMatch = Object.entries(DEFAULT_SUBTYPES_BY_CATEGORY).find(([catName]) =>
-      catName.toLowerCase() === chosenCat.toLowerCase() ||
-      catName.toLowerCase().includes(chosenCat.toLowerCase()) ||
-      chosenCat.toLowerCase().includes(catName.toLowerCase())
-    );
-
-    if (standardMatch && standardMatch[1]) {
-      return standardMatch[1];
-    }
-
-    return DEFAULT_SUBTYPES_BY_CATEGORY['Immovable Properties'] || [];
+    const chosenCat = (categoryName || newCol.category || 'Property').trim();
+    return getDynamicSubtypesForCategory(taxonomies, chosenCat);
   };
 
   // Active sub-types configured under the chosen category from backend taxonomy
@@ -915,26 +899,28 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
       errors.push('GPS Latitude (Y coordinate) must be between -90 and +90 degrees.');
     }
 
-    // Conditional Immovable Property Validation
-    const isImmovable = (newCol.category || '').toLowerCase().includes('immovable') ||
-      (newCol.type || '').toLowerCase().includes('building') ||
-      (newCol.type || '').toLowerCase().includes('land');
+    const step3Profile = resolveCollateralFieldProfile(newCol.category, newCol.type, taxonomies);
+
+    // Conditional Immovable Property / Land Validation
+    const isImmovable = supportsTitleDeedOrLhcProfile(step3Profile);
     if (isImmovable) {
       if (!newCol.location || !newCol.location.trim()) {
         errors.push('Physical location/address is mandatory for immovable property collateral.');
       }
       const hasRegId = (newCol.titleDeedNumber && newCol.titleDeedNumber.trim()) ||
+        (newCol.lhcNumber && newCol.lhcNumber.trim()) ||
         (newCol.registrationNumber && newCol.registrationNumber.trim());
       if (!hasRegId) {
-        errors.push('Title deed number or property registration number is mandatory for immovable collateral.');
+        errors.push('LHC number, title deed number, or property registration number is mandatory for immovable collateral.');
       }
     }
 
-    // Conditional Vehicle Validation
-    const isVehicle = (newCol.category || '').toLowerCase().includes('movable') &&
-      ((newCol.type || '').toLowerCase().includes('vehicle') || (newCol.type || '').toLowerCase().includes('truck') || (newCol.type || '').toLowerCase().includes('car'));
+    // Conditional Vehicle Validation (Vehicle profile only)
+    const isVehicle = step3Profile === 'VEHICLE';
     if (isVehicle) {
-      const hasVehId = (newCol.registrationNumber && newCol.registrationNumber.trim()) ||
+      const hasVehId = (newCol.vehiclePlateNumber && newCol.vehiclePlateNumber.trim()) ||
+        (newCol.vehicleChassisNumber && newCol.vehicleChassisNumber.trim()) ||
+        (newCol.registrationNumber && newCol.registrationNumber.trim()) ||
         (newCol.chassisNumber && newCol.chassisNumber.trim()) ||
         (newCol.engineNumber && newCol.engineNumber.trim());
       if (!hasVehId) {
@@ -942,8 +928,8 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
       }
     }
 
-    // Conditional Under Construction Validation
-    if (newCol.isUnderConstruction) {
+    // Conditional Under Construction Validation (Building profile only)
+    if (supportsUnderConstructionProfile(step3Profile) && newCol.isUnderConstruction) {
       const completed = Number(newCol.constructionCompletionPct);
       const remaining = Number(newCol.constructionRemainingPct);
       if (isNaN(completed) || completed < 0 || completed > 100) {
@@ -1693,8 +1679,8 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
     setCustomerSearchQuery('');
     setSelectedFacilityIds([]);
     setFacilityAllocations({});
-    const initialCategory = taxonomies?.[0]?.category || 'Immovable Properties';
-    const initialType = 'Buildings';
+    const initialCategory = getDynamicTaxonomyCategories(taxonomies)[0] || 'Property';
+    const initialType = getDynamicSubtypesForCategory(taxonomies, initialCategory)[0] || 'Building';
     setNewCol({
       code: `COL-${Math.floor(100000 + Math.random() * 900000)}`,
       category: initialCategory,
@@ -2932,39 +2918,58 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
                     </div>
                   </div>
 
-                  {/* Complete Registration, Location, Valuation & Asset Specifications */}
+                  {/* Complete Registration, Location, Valuation & Asset Specifications (Profile-Isolated) */}
                   {(() => {
                     const c = col360Data?.collateral || selectedCol;
+                    const profile360 = resolveCollateralFieldProfile(c.category, c.type, taxonomies);
+                    const showDeeds = supportsTitleDeedOrLhcProfile(profile360);
+                    const showLand = supportsLandValuationProfile(profile360);
+                    const showLoc = isCollateral360FieldVisible(c, profile360, 'LOCATION');
+                    const showUnderCon = supportsUnderConstructionProfile(profile360);
                     const locationParts = [c.locationRegion, c.locationCity, c.locationSubcity || c.locationZone, c.locationWoreda, c.locationKebele, c.locationAddress].filter(Boolean);
                     const hasSubtypeSpecs = Boolean(
-                      c.vehiclePlateNumber || c.vehicleChassisNumber || c.vehicleEngineNumber || c.vehicleMake || c.vehicleModel || c.vehicleYear ||
-                      c.machineryType || c.machineryManufacturer || c.machineryModel || c.machinerySerialNo ||
-                      c.livestockTagNumber || c.livestockBreed || c.livestockQuantity ||
-                      c.shareIssuer || c.shareCertRef || c.blockedAccountNumber || c.depositAmount ||
-                      c.warehouseReceiptNumber || c.warehouseName || c.ipRegistrationNumber || c.guarantorName || c.guaranteeAgreementRef
+                      (profile360 === 'VEHICLE' && (c.vehiclePlateNumber || c.vehicleChassisNumber || c.vehicleEngineNumber || c.vehicleMake || c.vehicleModel || c.vehicleYear)) ||
+                      ((profile360 === 'MACHINERY' || profile360 === 'BUSINESS_MORTGAGE') && (c.machineryType || c.machineryManufacturer || c.machineryModel || c.machinerySerialNo)) ||
+                      (profile360 === 'PRECIOUS_METAL' && (c.preciousMetalType || c.metalPurity || c.metalWeightGrams || c.custodyVaultRef || c.approvedValuatorName)) ||
+                      (profile360 === 'LIVESTOCK' && (c.livestockTagNumber || c.livestockBreed || c.livestockQuantity)) ||
+                      ((profile360 === 'MARKETABLE_SHARE' || profile360 === 'CASH_EQUIVALENT') && (c.shareIssuer || c.shareCertRef || c.blockedAccountNumber || c.depositAmount)) ||
+                      ((profile360 === 'WAREHOUSE_RECEIPT' || profile360 === 'INVENTORY') && (c.warehouseReceiptNumber || c.warehouseName || c.warehouseCommodityType)) ||
+                      (profile360 === 'INTELLECTUAL_PROPERTY' && c.ipRegistrationNumber) ||
+                      (profile360 === 'GUARANTEE' && (c.guarantorName || c.guaranteeAgreementRef))
                     );
                     return (
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                         <div className="cims-card p-4 space-y-2">
                           <h4 className="font-bold text-[#101828] border-b border-[#E2E8F0] pb-1 flex items-center gap-1.5">
                             <MapPin className="w-4 h-4 text-[#00205B]" />
-                            <span>Registration Identifiers, Location &amp; Valuation Breakdown</span>
+                            <span>Registration Identifiers, Scope &amp; Valuation Breakdown</span>
                           </h4>
                           <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-xs">
-                            <div><span className="text-[#5B6472]">Title Deed No:</span> <strong className="font-mono">{c.titleDeedNumber || '—'}</strong></div>
-                            <div><span className="text-[#5B6472]">LHC Number:</span> <strong className="font-mono">{c.lhcNumber || '—'}</strong></div>
-                            <div><span className="text-[#5B6472]">Property Cert No:</span> <strong className="font-mono">{c.propertyCertNumber || '—'}</strong></div>
-                            <div><span className="text-[#5B6472]">Registration No:</span> <strong className="font-mono">{c.registrationNumber || '—'}</strong></div>
-                            <div><span className="text-[#5B6472]">Owner TIN:</span> <strong className="font-mono">{c.tinNumber || '—'}</strong></div>
-                            <div><span className="text-[#5B6472]">Zip / Postal Code:</span> <strong className="font-mono">{c.zipCode || '—'}</strong></div>
-                            <div><span className="text-[#5B6472]">Region:</span> <strong>{c.locationRegion || '—'}</strong></div>
-                            <div><span className="text-[#5B6472]">City / Town:</span> <strong>{c.locationCity || '—'}</strong></div>
-                            <div><span className="text-[#5B6472]">Sub-City / Zone:</span> <strong>{c.locationSubcity || c.locationZone || '—'}</strong></div>
-                            <div><span className="text-[#5B6472]">Woreda / Kebele:</span> <strong>{[c.locationWoreda, c.locationKebele].filter(Boolean).join(' / ') || '—'}</strong></div>
-                            <div className="col-span-2"><span className="text-[#5B6472]">Full Location Address:</span> <strong>{locationParts.length > 0 ? locationParts.join(', ') : '—'}</strong></div>
-                            <div><span className="text-[#5B6472]">Insurable Structure:</span> <strong className="tabular-nums">{c.currency || 'ETB'} {formatEtbNumber(c.insurableValue ?? c.valuationAmount ?? 0)}</strong></div>
-                            <div><span className="text-[#5B6472]">Land Value:</span> <strong className="tabular-nums">{c.landValue != null ? `${c.currency || 'ETB'} ${formatEtbNumber(c.landValue)}` : '—'}</strong></div>
-                            <div><span className="text-[#5B6472]">Estimated Market Value:</span> <strong className="tabular-nums">{c.estimatedValue != null ? `${c.currency || 'ETB'} ${formatEtbNumber(c.estimatedValue)}` : '—'}</strong></div>
+                            {showDeeds && (
+                              <>
+                                <div><span className="text-[#5B6472]">Title Deed No:</span> <strong className="font-mono">{c.titleDeedNumber || '—'}</strong></div>
+                                <div><span className="text-[#5B6472]">LHC Number:</span> <strong className="font-mono">{c.lhcNumber || '—'}</strong></div>
+                                <div><span className="text-[#5B6472]">Property Cert No:</span> <strong className="font-mono">{c.propertyCertNumber || '—'}</strong></div>
+                              </>
+                            )}
+                            <div><span className="text-[#5B6472]">Registration / Ref No:</span> <strong className="font-mono">{c.registrationNumber || '—'}</strong></div>
+                            {c.tinNumber && <div><span className="text-[#5B6472]">Owner TIN:</span> <strong className="font-mono">{c.tinNumber}</strong></div>}
+                            {showLoc && (
+                              <>
+                                <div><span className="text-[#5B6472]">Region:</span> <strong>{c.locationRegion || '—'}</strong></div>
+                                <div><span className="text-[#5B6472]">City / Town:</span> <strong>{c.locationCity || '—'}</strong></div>
+                                <div><span className="text-[#5B6472]">Sub-City / Zone:</span> <strong>{c.locationSubcity || c.locationZone || '—'}</strong></div>
+                                <div><span className="text-[#5B6472]">Woreda / Kebele:</span> <strong>{[c.locationWoreda, c.locationKebele].filter(Boolean).join(' / ') || '—'}</strong></div>
+                                <div className="col-span-2"><span className="text-[#5B6472]">Location Address:</span> <strong>{locationParts.length > 0 ? locationParts.join(', ') : (c.location || '—')}</strong></div>
+                              </>
+                            )}
+                            <div><span className="text-[#5B6472]">{showLand ? 'Insurable Structure:' : 'Bank Valuation:'}</span> <strong className="tabular-nums">{c.currency || 'ETB'} {formatEtbNumber(c.insurableValue ?? c.valuationAmount ?? 0)}</strong></div>
+                            {showLand && (
+                              <div><span className="text-[#5B6472]">Land Value:</span> <strong className="tabular-nums">{c.landValue != null ? `${c.currency || 'ETB'} ${formatEtbNumber(c.landValue)}` : '—'}</strong></div>
+                            )}
+                            {c.estimatedValue != null && (
+                              <div><span className="text-[#5B6472]">Estimated Market Value:</span> <strong className="tabular-nums">{c.currency || 'ETB'} {formatEtbNumber(c.estimatedValue)}</strong></div>
+                            )}
                             <div><span className="text-[#5B6472]">District / Branch:</span> <strong>{[c.district, c.branch].filter(Boolean).join(' / ') || '—'}</strong></div>
                           </div>
                         </div>
@@ -2972,38 +2977,79 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
                         <div className="cims-card p-4 space-y-2">
                           <h4 className="font-bold text-[#101828] border-b border-[#E2E8F0] pb-1 flex items-center gap-1.5">
                             <FileBadge className="w-4 h-4 text-[#00205B]" />
-                            <span>Construction &amp; Asset-Type Specifications</span>
+                            <span>Asset-Type Specifications ({profile360})</span>
                           </h4>
                           <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-xs">
-                            <div><span className="text-[#5B6472]">Under Construction:</span> <strong>{c.isUnderConstruction ? 'Yes' : 'No'}</strong></div>
-                            {c.isUnderConstruction && (
+                            {showUnderCon && (
                               <>
-                                <div><span className="text-[#5B6472]">Completion %:</span> <strong>{c.constructionCompletionPct ?? 0}%</strong></div>
-                                <div><span className="text-[#5B6472]">Expected Completion:</span> <strong>{c.expectedCompletionDate || '—'}</strong></div>
+                                <div><span className="text-[#5B6472]">Under Construction:</span> <strong>{c.isUnderConstruction ? 'Yes' : 'No'}</strong></div>
+                                {c.isUnderConstruction && (
+                                  <>
+                                    <div><span className="text-[#5B6472]">Completion %:</span> <strong>{c.constructionCompletionPct ?? 0}%</strong></div>
+                                    <div><span className="text-[#5B6472]">Expected Completion:</span> <strong>{c.expectedCompletionDate || '—'}</strong></div>
+                                  </>
+                                )}
                               </>
                             )}
-                            {c.buildingType && <div><span className="text-[#5B6472]">Building Type / Use:</span> <strong>{[c.buildingType, c.buildingUse].filter(Boolean).join(' / ')}</strong></div>}
-                            {c.vehiclePlateNumber && <div><span className="text-[#5B6472]">Plate Number:</span> <strong className="font-mono">{c.vehiclePlateNumber}</strong></div>}
-                            {c.vehicleChassisNumber && <div><span className="text-[#5B6472]">Chassis Number:</span> <strong className="font-mono">{c.vehicleChassisNumber}</strong></div>}
-                            {c.vehicleEngineNumber && <div><span className="text-[#5B6472]">Engine Number:</span> <strong className="font-mono">{c.vehicleEngineNumber}</strong></div>}
-                            {(c.vehicleMake || c.vehicleModel || c.vehicleYear) && (
-                              <div><span className="text-[#5B6472]">Vehicle Make / Model / Year:</span> <strong>{[c.vehicleMake, c.vehicleModel, c.vehicleYear].filter(Boolean).join(' ')}</strong></div>
+                            {profile360 === 'BUILDING' && c.buildingType && (
+                              <div><span className="text-[#5B6472]">Building Type / Use:</span> <strong>{[c.buildingType, c.buildingUse].filter(Boolean).join(' / ')}</strong></div>
                             )}
-                            {c.machineryType && <div><span className="text-[#5B6472]">Machinery Type:</span> <strong>{c.machineryType}</strong></div>}
-                            {(c.machineryManufacturer || c.machineryModel) && (
-                              <div><span className="text-[#5B6472]">Machinery Make / Model:</span> <strong>{[c.machineryManufacturer, c.machineryModel].filter(Boolean).join(' / ')}</strong></div>
+                            {profile360 === 'VEHICLE' && (
+                              <>
+                                {c.vehiclePlateNumber && <div><span className="text-[#5B6472]">Plate Number:</span> <strong className="font-mono">{c.vehiclePlateNumber}</strong></div>}
+                                {c.vehicleChassisNumber && <div><span className="text-[#5B6472]">Chassis Number:</span> <strong className="font-mono">{c.vehicleChassisNumber}</strong></div>}
+                                {c.vehicleEngineNumber && <div><span className="text-[#5B6472]">Engine Number:</span> <strong className="font-mono">{c.vehicleEngineNumber}</strong></div>}
+                                {(c.vehicleMake || c.vehicleModel || c.vehicleYear) && (
+                                  <div><span className="text-[#5B6472]">Make / Model / Year:</span> <strong>{[c.vehicleMake, c.vehicleModel, c.vehicleYear].filter(Boolean).join(' ')}</strong></div>
+                                )}
+                              </>
                             )}
-                            {c.machinerySerialNo && <div><span className="text-[#5B6472]">Serial Number:</span> <strong className="font-mono">{c.machinerySerialNo}</strong></div>}
-                            {c.livestockTagNumber && <div><span className="text-[#5B6472]">Livestock Ear Tag:</span> <strong className="font-mono">{c.livestockTagNumber}</strong></div>}
-                            {c.livestockBreed && <div><span className="text-[#5B6472]">Livestock Breed:</span> <strong>{c.livestockBreed}</strong></div>}
-                            {c.livestockQuantity != null && <div><span className="text-[#5B6472]">Headcount:</span> <strong>{c.livestockQuantity}</strong></div>}
-                            {c.shareIssuer && <div><span className="text-[#5B6472]">Share Issuer / Cert:</span> <strong>{[c.shareIssuer, c.shareCertRef].filter(Boolean).join(' / ')}</strong></div>}
-                            {c.blockedAccountNumber && <div><span className="text-[#5B6472]">Blocked Account / Deposit:</span> <strong>{c.blockedAccountNumber}</strong></div>}
-                            {c.warehouseReceiptNumber && <div><span className="text-[#5B6472]">Warehouse Receipt:</span> <strong className="font-mono">{c.warehouseReceiptNumber}</strong></div>}
-                            {c.ipRegistrationNumber && <div><span className="text-[#5B6472]">IP Registration:</span> <strong className="font-mono">{c.ipRegistrationNumber}</strong></div>}
-                            {c.guarantorName && <div><span className="text-[#5B6472]">Guarantor / Agreement:</span> <strong>{[c.guarantorName, c.guaranteeAgreementRef].filter(Boolean).join(' — ')}</strong></div>}
-                            {!hasSubtypeSpecs && !c.buildingType && !c.isUnderConstruction && (
-                              <div className="col-span-2 text-slate-500 italic">Standard property classification recorded.</div>
+                            {(profile360 === 'MACHINERY' || profile360 === 'BUSINESS_MORTGAGE') && (
+                              <>
+                                {c.machineryType && <div><span className="text-[#5B6472]">Machinery Type:</span> <strong>{c.machineryType}</strong></div>}
+                                {(c.machineryManufacturer || c.machineryModel) && (
+                                  <div><span className="text-[#5B6472]">Make / Model:</span> <strong>{[c.machineryManufacturer, c.machineryModel].filter(Boolean).join(' / ')}</strong></div>
+                                )}
+                                {c.machinerySerialNo && <div><span className="text-[#5B6472]">Serial / Asset Tag:</span> <strong className="font-mono">{c.machinerySerialNo}</strong></div>}
+                              </>
+                            )}
+                            {profile360 === 'PRECIOUS_METAL' && (
+                              <>
+                                {c.preciousMetalType && <div><span className="text-[#5B6472]">Precious Metal:</span> <strong>{c.preciousMetalType}</strong></div>}
+                                {c.metalPurity && <div><span className="text-[#5B6472]">Purity / Carat:</span> <strong>{c.metalPurity}</strong></div>}
+                                {c.metalWeightGrams != null && <div><span className="text-[#5B6472]">Weight (g):</span> <strong>{c.metalWeightGrams}</strong></div>}
+                                {c.custodyVaultRef && <div><span className="text-[#5B6472]">Custody / Vault Ref:</span> <strong className="font-mono">{c.custodyVaultRef}</strong></div>}
+                                {c.approvedValuatorName && <div className="col-span-2"><span className="text-[#5B6472]">Approved Valuator:</span> <strong>{c.approvedValuatorName}</strong></div>}
+                              </>
+                            )}
+                            {profile360 === 'LIVESTOCK' && (
+                              <>
+                                {c.livestockTagNumber && <div><span className="text-[#5B6472]">Livestock Ear Tag:</span> <strong className="font-mono">{c.livestockTagNumber}</strong></div>}
+                                {c.livestockBreed && <div><span className="text-[#5B6472]">Livestock Breed:</span> <strong>{c.livestockBreed}</strong></div>}
+                                {c.livestockQuantity != null && <div><span className="text-[#5B6472]">Headcount:</span> <strong>{c.livestockQuantity}</strong></div>}
+                              </>
+                            )}
+                            {(profile360 === 'MARKETABLE_SHARE' || profile360 === 'CASH_EQUIVALENT') && (
+                              <>
+                                {c.shareIssuer && <div><span className="text-[#5B6472]">Issuer / Bank / Cert:</span> <strong>{[c.shareIssuer, c.shareCertRef].filter(Boolean).join(' / ')}</strong></div>}
+                                {c.blockedAccountNumber && <div><span className="text-[#5B6472]">Blocked Account / Deposit:</span> <strong className="font-mono">{c.blockedAccountNumber}</strong></div>}
+                              </>
+                            )}
+                            {(profile360 === 'WAREHOUSE_RECEIPT' || profile360 === 'INVENTORY') && (
+                              <>
+                                {c.warehouseReceiptNumber && <div><span className="text-[#5B6472]">Receipt Ref:</span> <strong className="font-mono">{c.warehouseReceiptNumber}</strong></div>}
+                                {c.warehouseName && <div><span className="text-[#5B6472]">Storage / Warehouse:</span> <strong>{c.warehouseName}</strong></div>}
+                                {c.warehouseCommodityType && <div><span className="text-[#5B6472]">Commodity / Stock:</span> <strong>{c.warehouseCommodityType}</strong></div>}
+                              </>
+                            )}
+                            {profile360 === 'INTELLECTUAL_PROPERTY' && c.ipRegistrationNumber && (
+                              <div><span className="text-[#5B6472]">IP Registration:</span> <strong className="font-mono">{c.ipRegistrationNumber}</strong></div>
+                            )}
+                            {profile360 === 'GUARANTEE' && c.guarantorName && (
+                              <div><span className="text-[#5B6472]">Guarantor / Agreement:</span> <strong>{[c.guarantorName, c.guaranteeAgreementRef].filter(Boolean).join(' — ')}</strong></div>
+                            )}
+                            {!hasSubtypeSpecs && !c.buildingType && !showUnderCon && (
+                              <div className="col-span-2 text-slate-500 italic">Classification recorded ({c.category} / {c.type}).</div>
                             )}
                           </div>
                         </div>
@@ -6672,6 +6718,7 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
           collateral={colToEnrich}
           branches={branches}
           segments={segments}
+          taxonomies={taxonomies}
           onClose={() => {
             setShowEnrichmentModal(false);
             setColToEnrich(null);

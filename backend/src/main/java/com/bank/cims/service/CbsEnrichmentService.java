@@ -130,7 +130,7 @@ public class CbsEnrichmentService {
         if (req.getHaircut() != null) col.setHaircut(req.getHaircut());
         if (req.getLimitContribution() != null) col.setLimitContribution(req.getLimitContribution());
         if (req.getInsurableValue() != null) col.setInsurableValue(req.getInsurableValue());
-        if (!CimsService.supportsLandValuation(col.getCategory())) {
+        if (!CimsService.supportsLandValuation(col.getCategory(), col.getType())) {
             col.setLandValue(null);
         } else if (req.getLandValue() != null) {
             col.setLandValue(req.getLandValue());
@@ -154,6 +154,18 @@ public class CbsEnrichmentService {
         if (req.getMachineryManufacturer() != null) col.setMachineryManufacturer(req.getMachineryManufacturer());
         if (req.getMachineryModel() != null) col.setMachineryModel(req.getMachineryModel());
         if (req.getMachineryPurchaseDate() != null) col.setMachineryPurchaseDate(req.getMachineryPurchaseDate());
+
+        if (req.getPreciousMetalType() != null) col.setPreciousMetalType(req.getPreciousMetalType());
+        if (req.getMetalPurity() != null) col.setMetalPurity(req.getMetalPurity());
+        if (req.getMetalWeightGrams() != null) col.setMetalWeightGrams(req.getMetalWeightGrams());
+        if (req.getCustodyVaultRef() != null) col.setCustodyVaultRef(req.getCustodyVaultRef());
+        if (req.getApprovedValuatorName() != null) col.setApprovedValuatorName(req.getApprovedValuatorName());
+
+        if (req.getShareIssuer() != null) col.setShareIssuer(req.getShareIssuer());
+        if (req.getShareCertRef() != null) col.setShareCertRef(req.getShareCertRef());
+        if (req.getBlockedAccountNumber() != null) col.setBlockedAccountNumber(req.getBlockedAccountNumber());
+        if (req.getGuarantorName() != null) col.setGuarantorName(req.getGuarantorName());
+        if (req.getGuaranteeAgreementRef() != null) col.setGuaranteeAgreementRef(req.getGuaranteeAgreementRef());
 
         if (req.getBranch() != null) col.setBranch(req.getBranch());
         if (req.getOwningSegment() != null) col.setOwningSegment(req.getOwningSegment());

@@ -897,7 +897,12 @@ function AppContent() {
   };
 
   const handleSaveTaxonomy = async (tax: Partial<CollateralTaxonomy>) => {
-    await cimsApi.saveCollateralTaxonomy(tax);
+    await cimsApi.saveCollateralTaxonomy(tax, currentUser?.username || 'SYSADMIN');
+    await loadData();
+  };
+
+  const handleToggleTaxonomyStatus = async (taxId: string, active: boolean) => {
+    await cimsApi.toggleCollateralTaxonomyStatus(taxId, active, currentUser?.username || 'SYSADMIN');
     await loadData();
   };
 
@@ -1496,6 +1501,7 @@ function AppContent() {
                 onSaveParameter={handleSaveParameter}
                 onSaveInsurer={handleSaveInsurer}
                 onSaveTaxonomy={handleSaveTaxonomy}
+                onToggleTaxonomyStatus={handleToggleTaxonomyStatus}
                 onSaveMandatoryDocRule={handleSaveMandatoryDocRule}
                 onDeleteMandatoryDocRule={handleDeleteMandatoryDocRule}
                 onDeleteAllMandatoryDocRules={handleDeleteAllMandatoryDocRules}

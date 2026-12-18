@@ -58,6 +58,12 @@ import {
 } from '../../types';
 import { StatusChip } from '../layout/StatusChip';
 import { cimsApi } from '../../api/cimsApi';
+import {
+  COLLATERAL_FIELD_PROFILE_OPTIONS,
+  getDynamicTaxonomyCategories,
+  getDynamicSubtypesForCategory,
+  inferFieldProfile,
+} from '../../utils/collateralFieldProfiles';
 
 interface AdminPortalProps {
   segments: BusinessSegment[];
@@ -84,6 +90,7 @@ interface AdminPortalProps {
   onSaveParameter: (param: Partial<SystemParameter>) => Promise<void>;
   onSaveInsurer: (insurer: Partial<ApprovedInsurer>) => Promise<void>;
   onSaveTaxonomy: (tax: Partial<CollateralTaxonomy>) => Promise<void>;
+  onToggleTaxonomyStatus?: (id: string, active: boolean) => Promise<void>;
   onSaveMandatoryDocRule: (rule: Partial<MandatoryDocumentRule>) => Promise<void>;
   onDeleteMandatoryDocRule?: (id: string) => Promise<void>;
   onDeleteAllMandatoryDocRules?: () => Promise<void>;
@@ -158,6 +165,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   onSaveParameter,
   onSaveInsurer,
   onSaveTaxonomy,
+  onToggleTaxonomyStatus,
   onSaveMandatoryDocRule,
   onDeleteMandatoryDocRule,
   onDeleteAllMandatoryDocRules,
@@ -192,6 +200,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   const [portfolioAssignments, setPortfolioAssignments] = useState<PortfolioAssignment[]>([]);
   const [unassignedRecords, setUnassignedRecords] = useState<UnassignedRecord[]>([]);
   const [impactPreview, setImpactPreview] = useState<ImpactPreview | null>(null);
+  const [taxonomySearch, setTaxonomySearch] = useState('');
   const [loadingOrgData, setLoadingOrgData] = useState(false);
   const [showReassignModal, setShowReassignModal] = useState(false);
   const [reassignForm, setReassignForm] = useState<{ entityType: string; entityId: string; newMakerId: string; newCheckerId: string; reason: string }>({
@@ -2683,62 +2692,148 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
       )}
 
       {/* --- Tab 8: Collateral Taxonomy --- */}
-      {activeTab === 'taxonomy' && (
+      {activeTab === 'taxonomy' && (() => {
+        const q = taxonomySearch.trim().toLowerCase();
+        const filteredTaxonomies = taxonomies.filter((tax) => {
+          if (!q) return true;
+          return [
+            tax.category,
+            tax.subCategory,
+            tax.cbsTypeCode,
+            tax.cbsCategoryCode,
+            tax.fieldProfile,
+            tax.mandatoryCoverageType,
+            tax.notes,
+          ]
+            .filter(Boolean)
+            .some((v) => String(v).toLowerCase().includes(q));
+        });
+        return (
         <div className="space-y-4">
-          <div className="flex justify-between items-center bg-white p-4 rounded-lg border border-[#E2E8F0]">
+          <div className="flex flex-wrap justify-between items-center gap-3 bg-white p-4 rounded-lg border border-[#E2E8F0]">
             <div>
-              <h3 className="text-sm font-bold text-[#101828]">Collateral Asset Taxonomy & Mandatory Insurance Rules</h3>
-              <p className="text-xs text-[#5B6472]">Asset classification categories and mandated insurance coverage types</p>
+              <h3 className="text-sm font-bold text-[#101828]">Collateral Asset Taxonomy, CBS Codes &amp; Asset Field Profiles</h3>
+              <p className="text-xs text-[#5B6472]">
+                Admin-configured collateral matrix propagated system-wide across registration wizards, CBS sync/enrichment, mandatory documents, and insurance adequacy.
+              </p>
             </div>
-            <button
-              onClick={() => {
-                setModalError(null);
-                setEditingTaxonomy({
-                  category: 'Immovable Properties',
-                  subCategory: '',
-                  insuranceMandatory: true,
-                  mandatoryCoverageType: 'Fire & Lightning',
-                });
-                setShowTaxonomyModal(true);
-              }}
-              className="btn-primary py-1.5 px-3 text-xs"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              + Add Taxonomy Rule
-            </button>
+            <div className="flex items-center gap-2">
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2" />
+                <input
+                  type="text"
+                  value={taxonomySearch}
+                  onChange={(e) => setTaxonomySearch(e.target.value)}
+                  placeholder="Filter by category, CBS code, profile..."
+                  className="input-field pl-8 py-1.5 text-xs w-64"
+                />
+              </div>
+              <button
+                onClick={() => {
+                  setModalError(null);
+                  setEditingTaxonomy({
+                    category: taxonomies?.[0]?.category || 'Property',
+                    subCategory: '',
+                    cbsTypeCode: '',
+                    cbsCategoryCode: '',
+                    fieldProfile: 'GENERAL',
+                    insuranceMandatory: true,
+                    insurancePolicyMode: 'MANDATORY',
+                    mandatoryCoverageType: 'Fire and Lightning insurance',
+                    notes: '',
+                    active: true,
+                  });
+                  setShowTaxonomyModal(true);
+                }}
+                className="btn-primary py-1.5 px-3 text-xs"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                + Add Taxonomy Rule
+              </button>
+            </div>
           </div>
 
           <div className="cims-card overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead className="bg-[#EFF5FB] border-b border-[#E2E8F0] text-[#5B6472] font-semibold">
                 <tr>
-                  <th className="p-3">Category</th>
-                  <th className="p-3">Sub-Category</th>
-                  <th className="p-3">Insurance Mandatory</th>
-                  <th className="p-3">Mandatory Coverage Type</th>
+                  <th className="p-3">CBS Type / Cat</th>
+                  <th className="p-3">Category / Group</th>
+                  <th className="p-3">Sub-Type / CBS Category</th>
+                  <th className="p-3">Field Profile</th>
+                  <th className="p-3">Insurance Requirement</th>
+                  <th className="p-3">Mandatory Coverage</th>
+                  <th className="p-3">Status</th>
                   <th className="p-3 text-right">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E2E8F0]">
-                {taxonomies.map((tax) => (
-                  <tr key={tax.id} className="hover:bg-[#EFF5FB]">
-                    <td className="p-3 font-bold text-[#00205B]">{tax.category}</td>
-                    <td className="p-3">{tax.subCategory}</td>
-                    <td className="p-3">
-                      <StatusChip label={tax.insuranceMandatory ? 'Mandatory' : 'Optional'} />
+                {filteredTaxonomies.map((tax) => (
+                  <tr key={tax.id} className={`hover:bg-[#EFF5FB] ${tax.active === false ? 'opacity-60 bg-slate-50' : ''}`}>
+                    <td className="p-3 font-mono text-[11px] whitespace-nowrap">
+                      <span className="inline-block bg-slate-100 border border-slate-200 px-1.5 py-0.5 rounded font-bold text-[#00205B]">
+                        {tax.cbsTypeCode || '—'}
+                      </span>
+                      {' / '}
+                      <span className="inline-block bg-blue-50 border border-blue-200 px-1.5 py-0.5 rounded font-bold text-blue-900">
+                        {tax.cbsCategoryCode || '—'}
+                      </span>
                     </td>
-                    <td className="p-3 font-semibold text-[#00205B]">{tax.mandatoryCoverageType}</td>
-                    <td className="p-3 text-right">
+                    <td className="p-3 font-bold text-[#00205B]">{tax.category}</td>
+                    <td className="p-3 font-medium text-[#101828]">
+                      <div>{tax.subCategory}</div>
+                      {tax.notes && <div className="text-[10px] text-amber-700 mt-0.5">{tax.notes}</div>}
+                    </td>
+                    <td className="p-3">
+                      <span className="inline-block px-2 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200 font-mono text-[10px] font-semibold">
+                        {tax.fieldProfile || inferFieldProfile(tax.category, tax.subCategory)}
+                      </span>
+                      {tax.defaultHaircut != null && (
+                        <div className="text-[10px] text-slate-500 mt-0.5">Default Haircut: {tax.defaultHaircut}%</div>
+                      )}
+                    </td>
+                    <td className="p-3">
+                      <StatusChip
+                        label={
+                          tax.insurancePolicyMode === 'BEST_PRACTICE'
+                            ? 'Best Practice (Yes)'
+                            : tax.insuranceMandatory
+                              ? 'Mandatory'
+                              : 'Optional / No'
+                        }
+                      />
+                    </td>
+                    <td className="p-3 text-[#00205B] max-w-xs">{tax.mandatoryCoverageType || 'N/A'}</td>
+                    <td className="p-3">
+                      <StatusChip label={tax.active !== false ? 'Active' : 'Inactive'} />
+                    </td>
+                    <td className="p-3 text-right whitespace-nowrap space-x-2">
                       <button
                         onClick={() => {
                           setModalError(null);
-                          setEditingTaxonomy(tax);
+                          setEditingTaxonomy({
+                            ...tax,
+                            fieldProfile: tax.fieldProfile || inferFieldProfile(tax.category, tax.subCategory),
+                            insurancePolicyMode: tax.insurancePolicyMode || (tax.insuranceMandatory ? 'MANDATORY' : 'OPTIONAL'),
+                          });
                           setShowTaxonomyModal(true);
                         }}
                         className="text-[#00205B] hover:underline font-semibold"
                       >
                         Edit Rule
                       </button>
+                      {onToggleTaxonomyStatus && (
+                        <button
+                          onClick={() => executeModalSave(
+                            () => onToggleTaxonomyStatus(tax.id, tax.active === false),
+                            `Taxonomy '${tax.subCategory}' marked ${tax.active === false ? 'Active' : 'Inactive'}.`,
+                            () => {}
+                          )}
+                          className={`font-semibold hover:underline ${tax.active === false ? 'text-emerald-700' : 'text-amber-700'}`}
+                        >
+                          {tax.active === false ? 'Activate' : 'Deactivate'}
+                        </button>
+                      )}
                     </td>
                   </tr>
                 ))}
@@ -2746,7 +2841,8 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
             </table>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* --- Tab 9: Mandatory Document Rules --- */}
       {activeTab === 'doc-rules' && (
@@ -4605,7 +4701,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
       {/* Taxonomy Modal */}
       {showTaxonomyModal && editingTaxonomy && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-lg p-6 max-w-md w-full shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
+          <div className="bg-white rounded-lg p-6 max-w-lg w-full shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
             <h3 className="text-base font-bold text-[#00205B]">
               {editingTaxonomy.id ? 'Edit Collateral Asset Taxonomy Rule' : 'Add New Collateral Taxonomy Rule'}
             </h3>
@@ -4616,40 +4712,136 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
               </div>
             )}
             <div className="space-y-3 text-xs">
-              <div>
-                <label className="font-semibold text-[#5B6472] block mb-1">Asset Category *</label>
-                <select
-                  value={editingTaxonomy.category || 'Immovable Properties'}
-                  onChange={(e) => setEditingTaxonomy({ ...editingTaxonomy, category: e.target.value })}
-                  className="input-field w-full font-bold"
-                >
-                  <option value="Immovable Properties">Immovable Properties</option>
-                  <option value="Movable Properties">Movable Properties</option>
-                  <option value="Business Mortgages">Business Mortgages</option>
-                  <option value="Financial Assets">Financial Assets</option>
-                  <option value="Guarantees">Guarantees</option>
-                  <option value="Agricultural/Other">Agricultural/Other</option>
-                </select>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="font-semibold text-[#5B6472] block mb-1">CBS Type Code (Optional)</label>
+                  <input
+                    type="text"
+                    value={editingTaxonomy.cbsTypeCode || ''}
+                    onChange={(e) => setEditingTaxonomy({ ...editingTaxonomy, cbsTypeCode: e.target.value.toUpperCase() })}
+                    placeholder="e.g. V, P, M, G, Y, L"
+                    className="input-field w-full font-mono font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="font-semibold text-[#5B6472] block mb-1">CBS Category Code (Optional)</label>
+                  <input
+                    type="text"
+                    value={editingTaxonomy.cbsCategoryCode || ''}
+                    onChange={(e) => setEditingTaxonomy({ ...editingTaxonomy, cbsCategoryCode: e.target.value })}
+                    placeholder="e.g. 1001, 1002, 1007"
+                    className="input-field w-full font-mono font-bold"
+                  />
+                </div>
               </div>
               <div>
-                <label className="font-semibold text-[#5B6472] block mb-1">Collateral Type / Sub-Type *</label>
+                <label className="font-semibold text-[#5B6472] block mb-1">Collateral Category / Group *</label>
+                <input
+                  type="text"
+                  list="admin-taxonomy-categories"
+                  value={editingTaxonomy.category || ''}
+                  onChange={(e) => setEditingTaxonomy({
+                    ...editingTaxonomy,
+                    category: e.target.value,
+                    fieldProfile: editingTaxonomy.fieldProfile && editingTaxonomy.fieldProfile !== 'GENERAL'
+                      ? editingTaxonomy.fieldProfile
+                      : inferFieldProfile(e.target.value, editingTaxonomy.subCategory),
+                  })}
+                  placeholder="Select existing group or enter new Category / Group"
+                  className="input-field w-full font-bold text-[#00205B]"
+                />
+                <datalist id="admin-taxonomy-categories">
+                  {getDynamicTaxonomyCategories(taxonomies).map((cat) => (
+                    <option key={cat} value={cat} />
+                  ))}
+                </datalist>
+              </div>
+              <div>
+                <label className="font-semibold text-[#5B6472] block mb-1">Collateral Sub-Type / CBS Category *</label>
                 <input
                   type="text"
                   value={editingTaxonomy.subCategory || ''}
-                  onChange={(e) => setEditingTaxonomy({ ...editingTaxonomy, subCategory: e.target.value, subType: e.target.value })}
-                  placeholder="e.g. Commercial Building, Heavy Commercial Truck, Marketable Shares"
+                  onChange={(e) => setEditingTaxonomy({
+                    ...editingTaxonomy,
+                    subCategory: e.target.value,
+                    subType: e.target.value,
+                  })}
+                  placeholder="e.g. Building, Business Mortgage, Vehicle, Precious Metal"
                   className="input-field w-full font-semibold"
                 />
-                <p className="text-[10px] text-[#5B6472] mt-0.5">Asset classification without hardcoding hair-cut formulas</p>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="font-semibold text-[#5B6472] block mb-1">Asset Input Field Profile *</label>
+                  <select
+                    value={editingTaxonomy.fieldProfile || inferFieldProfile(editingTaxonomy.category, editingTaxonomy.subCategory)}
+                    onChange={(e) => setEditingTaxonomy({ ...editingTaxonomy, fieldProfile: e.target.value })}
+                    className="input-field w-full font-semibold"
+                  >
+                    {COLLATERAL_FIELD_PROFILE_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                  <p className="text-[10px] text-[#5B6472] mt-0.5">
+                    Controls which form inputs &amp; validations show (e.g. never asks Plate No for a Building).
+                  </p>
+                </div>
+                <div>
+                  <label className="font-semibold text-[#5B6472] block mb-1">Default Haircut % (Optional)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    max="100"
+                    step="0.5"
+                    value={editingTaxonomy.defaultHaircut ?? ''}
+                    onChange={(e) => setEditingTaxonomy({
+                      ...editingTaxonomy,
+                      defaultHaircut: e.target.value === '' ? undefined : Number(e.target.value),
+                    })}
+                    placeholder="e.g. 20"
+                    className="input-field w-full"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="font-semibold text-[#5B6472] block mb-1">Insurance Policy Requirement Mode</label>
+                <select
+                  value={editingTaxonomy.insurancePolicyMode || (editingTaxonomy.insuranceMandatory ? 'MANDATORY' : 'OPTIONAL')}
+                  onChange={(e) => {
+                    const mode = e.target.value;
+                    setEditingTaxonomy({
+                      ...editingTaxonomy,
+                      insurancePolicyMode: mode,
+                      insuranceMandatory: mode === 'MANDATORY' || mode === 'BEST_PRACTICE',
+                    });
+                  }}
+                  className="input-field w-full font-semibold"
+                >
+                  <option value="MANDATORY">Yes — Mandatory Insurance Required</option>
+                  <option value="BEST_PRACTICE">Best Practice (Yes — Recommended by Bank Procedure)</option>
+                  <option value="OPTIONAL">No — Insurance Not Required (N/A)</option>
+                </select>
               </div>
               <div>
                 <label className="font-semibold text-[#5B6472] block mb-1">Mandatory Insurance Coverage Type</label>
-                <input
-                  type="text"
+                <textarea
+                  rows={2}
                   value={editingTaxonomy.mandatoryCoverageType || ''}
                   onChange={(e) => setEditingTaxonomy({ ...editingTaxonomy, mandatoryCoverageType: e.target.value })}
-                  placeholder="e.g. Fire & Lightning, Comprehensive Motor, All Risks"
+                  placeholder="e.g. Fire and Lightning insurance, Comprehensive Motor Insurance, or N/A"
                   className="input-field w-full font-semibold text-[#00205B]"
+                />
+              </div>
+              <div>
+                <label className="font-semibold text-[#5B6472] block mb-1">Procedure / Notes</label>
+                <input
+                  type="text"
+                  value={editingTaxonomy.notes || ''}
+                  onChange={(e) => setEditingTaxonomy({ ...editingTaxonomy, notes: e.target.value })}
+                  placeholder="Optional procedure note or valuator requirement"
+                  className="input-field w-full"
                 />
               </div>
               <div className="flex items-center gap-2 pt-1">
@@ -4657,10 +4849,16 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                   type="checkbox"
                   id="taxMandatory"
                   checked={editingTaxonomy.insuranceMandatory !== false}
-                  onChange={(e) => setEditingTaxonomy({ ...editingTaxonomy, insuranceMandatory: e.target.checked })}
+                  onChange={(e) => setEditingTaxonomy({
+                    ...editingTaxonomy,
+                    insuranceMandatory: e.target.checked,
+                    insurancePolicyMode: e.target.checked
+                      ? (editingTaxonomy.insurancePolicyMode === 'BEST_PRACTICE' ? 'BEST_PRACTICE' : 'MANDATORY')
+                      : 'OPTIONAL',
+                  })}
                   className="w-4 h-4 text-[#00205B] rounded border-[#E2E8F0]"
                 />
-                <label htmlFor="taxMandatory" className="font-semibold text-[#101828]">Insurance Coverage is Strictly Mandatory for Pledging</label>
+                <label htmlFor="taxMandatory" className="font-semibold text-[#101828]">Insurance Coverage is Required / Enforced for Pledging</label>
               </div>
               <div className="flex items-center gap-2">
                 <input
@@ -4725,12 +4923,17 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                   className="input-field w-full font-bold"
                 >
                   <option value="All Categories">All Categories (Applies to Any Collateral)</option>
-                  <option value="Immovable Properties">Immovable Properties</option>
-                  <option value="Movable Properties">Movable Properties</option>
-                  <option value="Business Mortgages">Business Mortgages</option>
-                  <option value="Financial Assets">Financial Assets</option>
-                  <option value="Guarantees">Guarantees</option>
-                  <option value="Agricultural/Other">Agricultural/Other</option>
+                  {getDynamicTaxonomyCategories(taxonomies).map((cat) => (
+                    <option key={cat} value={cat}>{cat}</option>
+                  ))}
+                  {editingDocRule.collateralCategory &&
+                    editingDocRule.collateralCategory !== 'All' &&
+                    editingDocRule.collateralCategory !== 'All Categories' &&
+                    !getDynamicTaxonomyCategories(taxonomies).some(
+                      (c) => c.toLowerCase() === editingDocRule.collateralCategory!.toLowerCase()
+                    ) && (
+                      <option value={editingDocRule.collateralCategory}>{editingDocRule.collateralCategory}</option>
+                    )}
                 </select>
               </div>
               <div>
@@ -4753,11 +4956,20 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 <label className="font-semibold text-[#5B6472] block mb-1">Collateral Sub-Type / Scope (Optional)</label>
                 <input
                   type="text"
+                  list="doc-rule-subtypes"
                   value={editingDocRule.collateralType || ''}
                   onChange={(e) => setEditingDocRule({ ...editingDocRule, collateralType: e.target.value })}
-                  placeholder="e.g. Building, Commercial Vehicle, Machinery (or leave blank for Any)"
+                  placeholder="Select sub-type or leave blank for Any"
                   className="input-field w-full"
                 />
+                <datalist id="doc-rule-subtypes">
+                  {getDynamicSubtypesForCategory(
+                    taxonomies,
+                    editingDocRule.collateralCategory === 'All Categories' ? '' : editingDocRule.collateralCategory
+                  ).map((sub) => (
+                    <option key={sub} value={sub} />
+                  ))}
+                </datalist>
               </div>
               <div>
                 <label className="font-semibold text-[#5B6472] block mb-1">Required Document Type *</label>
@@ -5100,11 +5312,22 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                   <label className="font-semibold text-[#5B6472] block mb-1">Collateral Type *</label>
                   <input
                     type="text"
-                    placeholder="e.g. Buildings, Vehicles, Machinery"
+                    list="coverage-rule-collateral-types"
+                    placeholder="e.g. Building, Vehicle, Business Mortgage, MPE"
                     value={editingCoverageRule.collateralType || ''}
                     onChange={(e) => setEditingCoverageRule({ ...editingCoverageRule, collateralType: e.target.value })}
                     className="input-field w-full"
                   />
+                  <datalist id="coverage-rule-collateral-types">
+                    <option value="All" />
+                    {taxonomies
+                      .filter((t) => t.active !== false)
+                      .map((t) => t.subCategory)
+                      .filter((v, idx, arr) => v && arr.indexOf(v) === idx)
+                      .map((sub) => (
+                        <option key={sub} value={sub} />
+                      ))}
+                  </datalist>
                 </div>
               </div>
 

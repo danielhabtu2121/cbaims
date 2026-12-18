@@ -334,12 +334,22 @@ public class CimsService {
     }
 
     public static boolean supportsLandValuation(String category) {
+        return supportsLandValuation(category, null);
+    }
+
+    public static boolean supportsLandValuation(String category, String type) {
         if (category == null || category.isBlank()) return true;
-        String catNorm = category.trim().toLowerCase(Locale.ROOT);
-        return catNorm.contains("immovable")
-                || catNorm.contains("real estate")
-                || catNorm.contains("building")
-                || catNorm.contains("land");
+        CollateralTaxonomyResolver.CollateralFieldProfile profile = CollateralTaxonomyResolver.inferFieldProfile(category, type);
+        return CollateralTaxonomyResolver.supportsLandValuation(profile);
+    }
+
+    public boolean supportsLandValuation(Collateral collateral) {
+        if (collateral == null) return false;
+        List<CollateralTaxonomy> active = collateralTaxonomyRepository != null
+                ? collateralTaxonomyRepository.findAll().stream().filter(CollateralTaxonomy::isActive).toList()
+                : Collections.emptyList();
+        CollateralTaxonomyResolver.CollateralFieldProfile profile = CollateralTaxonomyResolver.resolveFieldProfile(collateral, active);
+        return CollateralTaxonomyResolver.supportsLandValuation(profile);
     }
 
     public void enrichPoliciesCustomerMetadata(List<InsurancePolicy> policies) {
@@ -2305,12 +2315,12 @@ public class CimsService {
         if (collateral.getCurrency() == null || collateral.getCurrency().isBlank()) {
             collateral.setCurrency(configurationService.getDefaultCurrency());
         }
-        if (!supportsLandValuation(collateral.getCategory())) {
+        if (!supportsLandValuation(collateral)) {
             collateral.setLandValue(null);
         }
         if (collateral.getLimitContribution() == 0 && collateral.getValuationAmount() > 0) {
             double net = collateral.getValuationAmount() * (1.0 - (collateral.getHaircut() / 100.0));
-            double location = (supportsLandValuation(collateral.getCategory()) && collateral.getLandValue() != null) ? collateral.getLandValue() : 0.0;
+            double location = (supportsLandValuation(collateral) && collateral.getLandValue() != null) ? collateral.getLandValue() : 0.0;
             collateral.setLimitContribution(Math.round((net + location) * 100.0) / 100.0);
         }
 
@@ -3315,10 +3325,8 @@ public class CimsService {
                 continue;
             }
             String excId = "exc-stale-val-" + c.getId();
-            String cat = c.getCategory() != null ? c.getCategory().toLowerCase() : "";
-            String type = c.getType() != null ? c.getType().toLowerCase() : "";
-            boolean isMovable = cat.contains("movable") || cat.contains("vehicle") || cat.contains("machin") ||
-                    type.contains("vehicle") || type.contains("machin") || type.contains("movable");
+            CollateralTaxonomyResolver.CollateralFieldProfile valProfile = CollateralTaxonomyResolver.inferFieldProfile(c.getCategory(), c.getType());
+            boolean isMovable = CollateralTaxonomyResolver.isMovableValuationCycle(valProfile);
             int maxMonths = isMovable ? 12 : 36; // NBE regulatory directives: 1 year for movables, 3 years for properties
 
             if (c.getValuationDate() == null || c.getValuationDate().isBlank()) {
@@ -5634,10 +5642,10 @@ public class CimsService {
         double netValue = Math.round(collateral.getValuationAmount() * (1.0 - (collateral.getHaircut() / 100.0)) * 100.0) / 100.0;
         // Facility-linking capacity is the net security value plus the land/location
         // value (for immovable property). Keep NSV as the pure net valuation metric.
-        if (!supportsLandValuation(collateral.getCategory())) {
+        if (!supportsLandValuation(collateral)) {
             collateral.setLandValue(null);
         }
-        double locationValue = (supportsLandValuation(collateral.getCategory()) && collateral.getLandValue() != null) ? collateral.getLandValue() : 0.0;
+        double locationValue = (supportsLandValuation(collateral) && collateral.getLandValue() != null) ? collateral.getLandValue() : 0.0;
         double allocationCapacity = Math.round((netValue + locationValue) * 100.0) / 100.0;
         collateral.setNsv(netValue);
         collateral.setLimitContribution(allocationCapacity);

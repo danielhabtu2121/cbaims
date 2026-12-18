@@ -677,10 +677,18 @@ public class ValidationService {
         String cat = collateral.getCategory() != null ? collateral.getCategory().toLowerCase() : "";
         String type = collateral.getType() != null ? collateral.getType().toLowerCase() : "";
 
-        boolean isImmovable = cat.contains("immovable") || cat.contains("building") || cat.contains("property") || type.contains("building") || type.contains("property") || type.contains("land");
-        boolean isSiteBasedMachinery = cat.contains("machinery") || type.contains("machinery") || cat.contains("plant");
-        boolean isSiteBasedStock = cat.contains("stock") || cat.contains("inventory");
-        boolean isVehicle = cat.contains("movable") || cat.contains("vehicle") || type.contains("vehicle") || type.contains("automobile");
+        List<CollateralTaxonomy> activeTaxonomies = collateralTaxonomyRepository != null
+                ? collateralTaxonomyRepository.findAll().stream().filter(CollateralTaxonomy::isActive).toList()
+                : Collections.emptyList();
+        CollateralTaxonomyResolver.CollateralFieldProfile profile =
+                CollateralTaxonomyResolver.resolveFieldProfile(collateral, activeTaxonomies);
+
+        boolean isImmovable = profile == CollateralTaxonomyResolver.CollateralFieldProfile.BUILDING
+                || profile == CollateralTaxonomyResolver.CollateralFieldProfile.LAND;
+        boolean isSiteBasedMachinery = profile == CollateralTaxonomyResolver.CollateralFieldProfile.MACHINERY;
+        boolean isSiteBasedStock = profile == CollateralTaxonomyResolver.CollateralFieldProfile.WAREHOUSE_RECEIPT
+                || cat.contains("stock");
+        boolean isVehicle = CollateralTaxonomyResolver.requiresVehicleIdentifiers(profile);
 
         // 4.1 Collateral Location Validation
         if (isImmovable || isSiteBasedMachinery || isSiteBasedStock) {
@@ -714,7 +722,7 @@ public class ValidationService {
             }
         }
 
-        // 4.2 Property Certificate / LHC Number
+        // 4.2 Property Certificate / LHC Number vs Vehicle Identifiers (strictly profile-isolated)
         if (isImmovable) {
             boolean hasLhc = collateral.getLhcNumber() != null && !collateral.getLhcNumber().isBlank();
             boolean hasCert = hasLhc ||
@@ -726,7 +734,9 @@ public class ValidationService {
                         "Property certificate number or title deed registration number is mandatory (including LHC number) for immovable property %s for unique identification and land authority verification (BR-16).",
                         collateral.getCode() != null ? collateral.getCode() : collateral.getId()));
             }
-            if ("CIMS_WIZARD".equalsIgnoreCase(collateral.getIdentifierSource()) && !hasLhc) {
+            if ("CIMS_WIZARD".equalsIgnoreCase(collateral.getIdentifierSource())
+                    && profile == CollateralTaxonomyResolver.CollateralFieldProfile.BUILDING
+                    && !hasLhc) {
                 throw new IllegalArgumentException(String.format(
                         "LHC Number is mandatory for immovable property %s before submission.",
                         collateral.getCode() != null ? collateral.getCode() : collateral.getId()));
@@ -743,7 +753,9 @@ public class ValidationService {
         }
 
         // 4.2b TIN requirement for Livestock / Farm Products (Credit Policy Requirement)
-        boolean isLivestockOrFarm = cat.contains("livestock") || type.contains("livestock") || cat.contains("agricultural") || type.contains("agricultural") || cat.contains("farm") || type.contains("farm");
+        boolean isLivestockOrFarm = profile == CollateralTaxonomyResolver.CollateralFieldProfile.LIVESTOCK
+                || (profile == CollateralTaxonomyResolver.CollateralFieldProfile.FARM_PRODUCT && !cat.contains("coffee") && !type.contains("coffee"))
+                || cat.contains("livestock") || type.contains("livestock") || cat.contains("agricultural") || type.contains("agricultural") || cat.contains("farm") || type.contains("farm");
         if (isLivestockOrFarm) {
             boolean hasTin = false;
             if (collateral.getCustomerId() != null && customerRepository != null) {
@@ -771,7 +783,7 @@ public class ValidationService {
         }
 
         // 4.2c Livestock Subtype Registration Fields (Ear tag optional; validate & auto-calc range count)
-        boolean isLivestock = cat.contains("livestock") || type.contains("livestock");
+        boolean isLivestock = profile == CollateralTaxonomyResolver.CollateralFieldProfile.LIVESTOCK;
         if (isLivestock) {
             String tagSpec = collateral.getLivestockTagNumber() != null ? collateral.getLivestockTagNumber().trim() : "";
             if (!tagSpec.isBlank()) {
@@ -782,8 +794,10 @@ public class ValidationService {
             }
         }
 
-        // 4.2d Farm Products / Warehouse Receipts
-        boolean isFarmProduct = (cat.contains("farm") || type.contains("farm") || cat.contains("crop") || type.contains("crop") || type.contains("merchandise")) && !isLivestock;
+        // 4.2d Farm Products / Crop (strictly FARM_PRODUCT — never Merchant/Inventory)
+        boolean isFarmProduct = (profile == CollateralTaxonomyResolver.CollateralFieldProfile.FARM_PRODUCT
+                && (cat.contains("farm") || type.contains("farm") || cat.contains("crop") || type.contains("crop")))
+                && !isLivestock;
         if (isFarmProduct) {
             boolean hasHoldingOrReceipt = (collateral.getFarmLandHoldingCert() != null && !collateral.getFarmLandHoldingCert().isBlank())
                     || (collateral.getWarehouseReceiptNumber() != null && !collateral.getWarehouseReceiptNumber().isBlank())
@@ -796,8 +810,9 @@ public class ValidationService {
         }
 
         // 4.2e Warehouse Receipt Subtype
-        boolean isWarehouseReceipt = cat.contains("warehouse") || type.contains("warehouse") || (collateral.getWarehouseReceiptNumber() != null && !collateral.getWarehouseReceiptNumber().isBlank());
-        if (isWarehouseReceipt && (type.contains("warehouse") || cat.contains("warehouse"))) {
+        boolean isWarehouseReceipt = profile == CollateralTaxonomyResolver.CollateralFieldProfile.WAREHOUSE_RECEIPT
+                || ((collateral.getWarehouseReceiptNumber() != null && !collateral.getWarehouseReceiptNumber().isBlank()) && (type.contains("warehouse") || cat.contains("warehouse")));
+        if (isWarehouseReceipt) {
             if (collateral.getWarehouseReceiptNumber() == null || collateral.getWarehouseReceiptNumber().isBlank()) {
                 throw new IllegalArgumentException("Warehouse receipt number is mandatory for warehouse receipt collateral " + (collateral.getCode() != null ? collateral.getCode() : collateral.getId()) + ".");
             }
@@ -807,7 +822,7 @@ public class ValidationService {
         }
 
         // 4.2f Intellectual Property / Intangible Assets
-        boolean isIp = cat.contains("intangible") || cat.contains("intellectual") || type.contains("intellectual") || type.contains("patent") || type.contains("trademark") || type.contains("copyright");
+        boolean isIp = profile == CollateralTaxonomyResolver.CollateralFieldProfile.INTELLECTUAL_PROPERTY;
         if (isIp) {
             boolean hasIpReg = (collateral.getIpRegistrationNumber() != null && !collateral.getIpRegistrationNumber().isBlank())
                     || (collateral.getRegistrationNumber() != null && !collateral.getRegistrationNumber().isBlank());
@@ -819,7 +834,7 @@ public class ValidationService {
         }
 
         // 4.2g Guarantees (Corporate or Personal)
-        boolean isGuarantee = cat.contains("guarantee") || type.contains("guarantee");
+        boolean isGuarantee = profile == CollateralTaxonomyResolver.CollateralFieldProfile.GUARANTEE;
         if (isGuarantee) {
             boolean hasGuarantor = (collateral.getGuarantorName() != null && !collateral.getGuarantorName().isBlank())
                     || (collateral.getDescription() != null && !collateral.getDescription().isBlank());
@@ -840,8 +855,8 @@ public class ValidationService {
             }
         }
 
-        // 4.3 Construction Completion Information (Conditional for Under Construction)
-        if (collateral.isUnderConstruction()) {
+        // 4.3 Construction Completion Information (Strictly BUILDING profile only)
+        if (CollateralTaxonomyResolver.supportsUnderConstruction(profile) && collateral.isUnderConstruction()) {
             Double completed = collateral.getConstructionCompletionPct();
             Double remaining = collateral.getConstructionRemainingPct();
 
@@ -1612,20 +1627,6 @@ public class ValidationService {
 
     public boolean categoryMatches(String ruleCategory, Collateral c) {
         if (c == null) return false;
-        String cat = (c.getCategory() == null ? "" : c.getCategory()).toLowerCase().trim();
-        String typ = (c.getType() == null ? "" : c.getType()).toLowerCase().trim();
-
-        boolean isCatBusinessMortgage = cat.contains("business mortgage") || typ.contains("business mortgage");
-        boolean isCatFinancial = !isCatBusinessMortgage && (cat.contains("financial") || typ.contains("financial") || typ.contains("share") || typ.contains("treasury") || typ.contains("deposit") || typ.contains("bill of exchange"));
-        boolean isCatAgricultural = !isCatBusinessMortgage && !isCatFinancial && (cat.contains("agricultural") || cat.contains("livestock") || cat.contains("farm") || cat.contains("warehouse") || cat.contains("intellectual property") || typ.contains("livestock") || typ.contains("farm") || typ.contains("warehouse") || typ.contains("coffee washing") || typ.contains("intellectual property"));
-        boolean isCatGuarantee = !isCatBusinessMortgage && !isCatFinancial && !isCatAgricultural && (cat.contains("guarantee") || typ.contains("guarantee"));
-        boolean isCatImmovable = !isCatBusinessMortgage && !isCatFinancial && !isCatAgricultural && !isCatGuarantee && (
-                cat.contains("immovable") || cat.contains("real") || cat.contains("building") || cat.contains("land") ||
-                typ.contains("immovable") || typ.contains("building") || typ.contains("real") || typ.contains("land"));
-        boolean isCatMovable = !isCatImmovable && !isCatBusinessMortgage && !isCatFinancial && !isCatAgricultural && !isCatGuarantee && (
-                cat.contains("movable") || cat.contains("vehicle") || cat.contains("machin") || cat.contains("equipment") ||
-                typ.contains("movable") || typ.contains("vehicle") || typ.contains("machin") || typ.contains("equipment"));
-
         if (ruleCategory == null || ruleCategory.isBlank()
                 || "All".equalsIgnoreCase(ruleCategory.trim())
                 || "All Categories".equalsIgnoreCase(ruleCategory.trim())
@@ -1635,26 +1636,64 @@ public class ValidationService {
             return true;
         }
 
+        String cat = (c.getCategory() == null ? "" : c.getCategory()).toLowerCase().trim();
+        String typ = (c.getType() == null ? "" : c.getType()).toLowerCase().trim();
         String x = ruleCategory.toLowerCase().trim();
-        boolean isRuleBusinessMortgage = x.contains("business mortgage");
-        boolean isRuleFinancial = !isRuleBusinessMortgage && x.contains("financial");
-        boolean isRuleGuarantee = !isRuleBusinessMortgage && !isRuleFinancial && x.contains("guarantee");
-        boolean isRuleAgricultural = !isRuleBusinessMortgage && !isRuleFinancial && !isRuleGuarantee && (x.contains("agricultural") || x.contains("livestock") || x.contains("farm") || x.contains("warehouse") || x.contains("other"));
-        boolean isRuleImmovable = !isRuleBusinessMortgage && !isRuleFinancial && !isRuleGuarantee && !isRuleAgricultural && (x.contains("immovable") || x.contains("real") || x.contains("building") || x.contains("land"));
-        boolean isRuleMovable = !isRuleImmovable && !isRuleBusinessMortgage && !isRuleFinancial && !isRuleGuarantee && !isRuleAgricultural && (x.contains("movable") || x.contains("vehicle") || x.contains("machin") || x.contains("equipment"));
 
-        if (isRuleBusinessMortgage) {
-            return isCatBusinessMortgage;
+        // Direct or exact matrix category/type match first (so Admin rules targeting Plant & Machinery / Precious Metal / Clean / Inventory match immediately)
+        if (same(ruleCategory, c.getCategory()) || same(ruleCategory, c.getType())) {
+            return true;
         }
-        if (isCatBusinessMortgage) {
-            return false;
-        }
-        if (isRuleFinancial) {
-            return isCatFinancial;
-        }
-        if (isCatFinancial) {
-            return false;
-        }
+
+        CollateralTaxonomyResolver.CollateralFieldProfile colProfile =
+                CollateralTaxonomyResolver.inferFieldProfile(c.getCategory(), c.getType());
+
+        boolean isCatBusinessMortgage = colProfile == CollateralTaxonomyResolver.CollateralFieldProfile.BUSINESS_MORTGAGE;
+        boolean isCatFinancial = colProfile == CollateralTaxonomyResolver.CollateralFieldProfile.CASH_EQUIVALENT
+                || colProfile == CollateralTaxonomyResolver.CollateralFieldProfile.MARKETABLE_SHARE;
+        boolean isCatClean = colProfile == CollateralTaxonomyResolver.CollateralFieldProfile.CLEAN;
+        boolean isCatPreciousMetal = colProfile == CollateralTaxonomyResolver.CollateralFieldProfile.PRECIOUS_METAL;
+        boolean isCatInventory = colProfile == CollateralTaxonomyResolver.CollateralFieldProfile.INVENTORY;
+        boolean isCatAgricultural = colProfile == CollateralTaxonomyResolver.CollateralFieldProfile.LIVESTOCK
+                || colProfile == CollateralTaxonomyResolver.CollateralFieldProfile.FARM_PRODUCT
+                || colProfile == CollateralTaxonomyResolver.CollateralFieldProfile.WAREHOUSE_RECEIPT
+                || colProfile == CollateralTaxonomyResolver.CollateralFieldProfile.INTELLECTUAL_PROPERTY;
+        boolean isCatGuarantee = colProfile == CollateralTaxonomyResolver.CollateralFieldProfile.GUARANTEE;
+        boolean isCatImmovable = colProfile == CollateralTaxonomyResolver.CollateralFieldProfile.BUILDING
+                || colProfile == CollateralTaxonomyResolver.CollateralFieldProfile.LAND;
+        boolean isCatMachinery = colProfile == CollateralTaxonomyResolver.CollateralFieldProfile.MACHINERY;
+        boolean isCatVehicle = colProfile == CollateralTaxonomyResolver.CollateralFieldProfile.VEHICLE;
+
+        boolean isRuleBusinessMortgage = x.contains("business mortgage");
+        boolean isRuleClean = !isRuleBusinessMortgage && x.contains("clean");
+        boolean isRulePreciousMetal = !isRuleBusinessMortgage && (x.contains("precious metal") || x.contains("bullion"));
+        boolean isRuleInventory = !isRuleBusinessMortgage && (x.contains("inventory") || x.contains("merchandise") || x.contains("merchant"));
+        boolean isRuleFinancial = !isRuleBusinessMortgage && (x.contains("financial") || x.contains("cash") || x.contains("marketable share") || x.contains("share") || x.contains("casa") || x.contains("term deposit"));
+        boolean isRuleGuarantee = !isRuleBusinessMortgage && !isRuleFinancial && (x.contains("guarantee") || x.contains("export lc") || x.contains("ecg"));
+        boolean isRuleAgricultural = !isRuleBusinessMortgage && !isRuleFinancial && !isRuleGuarantee && (x.contains("agricultural") || x.contains("livestock") || x.contains("farm") || x.contains("warehouse") || x.equals("other"));
+        boolean isRuleMachinery = !isRuleBusinessMortgage && (x.contains("plant and machin") || x.equals("machinery") || x.contains("mpe"));
+        boolean isRuleImmovable = !isRuleBusinessMortgage && !isRuleFinancial && !isRuleGuarantee && !isRuleAgricultural && !isRuleMachinery
+                && (x.contains("immovable") || x.contains("real") || x.contains("building") || x.contains("land") || x.equals("property"));
+        boolean isRuleMovable = !isRuleImmovable && !isRuleBusinessMortgage && !isRuleFinancial && !isRuleGuarantee && !isRuleAgricultural
+                && (x.contains("movable") || x.contains("vehicle") || x.contains("machin") || x.contains("equipment"));
+
+        if (isRuleClean) return isCatClean;
+        if (isCatClean) return false;
+
+        if (isRulePreciousMetal) return isCatPreciousMetal;
+        if (isCatPreciousMetal) return false;
+
+        if (isRuleInventory) return isCatInventory;
+        if (isCatInventory) return false;
+
+        if (isRuleBusinessMortgage) return isCatBusinessMortgage;
+        if (isCatBusinessMortgage) return false;
+
+        if (isRuleFinancial) return isCatFinancial;
+        if (isCatFinancial) return false;
+
+        if (isRuleMachinery) return isCatMachinery || (isCatBusinessMortgage);
+
         if (isRuleImmovable) {
             if (!isCatImmovable) return false;
             if (x.contains("under construction") || x.contains("construction in progress")) {
@@ -1665,13 +1704,10 @@ public class ValidationService {
             }
             return true;
         }
-
-        if (isCatImmovable) {
-            return false;
-        }
+        if (isCatImmovable) return false;
 
         if (isRuleMovable) {
-            return isCatMovable;
+            return isCatVehicle || isCatMachinery;
         }
         if (isRuleGuarantee) {
             return isCatGuarantee;
@@ -1680,7 +1716,8 @@ public class ValidationService {
             return isCatAgricultural || cat.contains("agricultural") || cat.contains("other") || cat.contains("livestock") || cat.contains("farm") || cat.contains(x) ||
                    typ.contains("agricultural") || typ.contains("other") || typ.contains("livestock") || typ.contains("farm");
         }
-        return same(ruleCategory, c.getCategory()) || same(ruleCategory, c.getType());
+        return CollateralTaxonomyResolver.isCategoryMatch(ruleCategory, c.getCategory())
+                || CollateralTaxonomyResolver.isCategoryMatch(ruleCategory, c.getType());
     }
 
     public boolean segmentMatches(String ruleSegment, String collateralSegment) {
@@ -1836,14 +1873,18 @@ public class ValidationService {
             return false;
         }
 
-        // 1b. Strict category isolation: Immovable assets must NEVER require Movable documents, and Movable assets must NEVER require Immovable documents
-        String cat = (collateral.getCategory() == null ? "" : collateral.getCategory()).toLowerCase().trim();
-        String typ = (collateral.getType() == null ? "" : collateral.getType()).toLowerCase().trim();
-        boolean isCatBusinessMortgage = cat.contains("business mortgage") || typ.contains("business mortgage");
-        boolean isCatImmovable = !isCatBusinessMortgage && (cat.contains("immovable") || cat.contains("real") || cat.contains("building") || cat.contains("land") ||
-                                 typ.contains("immovable") || typ.contains("building") || typ.contains("real") || typ.contains("land"));
-        boolean isCatMovable = !isCatImmovable && !isCatBusinessMortgage && (cat.contains("movable") || cat.contains("vehicle") || cat.contains("machin") ||
-                               typ.contains("movable") || typ.contains("vehicle") || typ.contains("machin"));
+        // 1b. Strict category isolation: Assets must NEVER inherit cross-category documents from generic "All Categories" rules
+        CollateralTaxonomyResolver.CollateralFieldProfile colDocProfile =
+                CollateralTaxonomyResolver.inferFieldProfile(collateral.getCategory(), collateral.getType());
+        boolean isCatImmovable = colDocProfile == CollateralTaxonomyResolver.CollateralFieldProfile.BUILDING
+                || colDocProfile == CollateralTaxonomyResolver.CollateralFieldProfile.LAND;
+        boolean isCatMovable = colDocProfile == CollateralTaxonomyResolver.CollateralFieldProfile.VEHICLE
+                || colDocProfile == CollateralTaxonomyResolver.CollateralFieldProfile.MACHINERY;
+        boolean isNonPhysicalOrClean = colDocProfile == CollateralTaxonomyResolver.CollateralFieldProfile.CASH_EQUIVALENT
+                || colDocProfile == CollateralTaxonomyResolver.CollateralFieldProfile.MARKETABLE_SHARE
+                || colDocProfile == CollateralTaxonomyResolver.CollateralFieldProfile.CLEAN
+                || colDocProfile == CollateralTaxonomyResolver.CollateralFieldProfile.GUARANTEE
+                || colDocProfile == CollateralTaxonomyResolver.CollateralFieldProfile.PRECIOUS_METAL;
 
         String dt = rule.getDocumentType() != null ? rule.getDocumentType().toLowerCase(Locale.ROOT) : "";
         boolean isDocImmovable = dt.contains("title deed") || dt.contains("building plan") || dt.contains("cadastral");
@@ -1864,6 +1905,9 @@ public class ValidationService {
                 return false;
             }
             if (isCatImmovable && isDocMovable) {
+                return false;
+            }
+            if (isNonPhysicalOrClean && (isDocImmovable || isDocMovable)) {
                 return false;
             }
         }
@@ -2020,7 +2064,9 @@ public class ValidationService {
         boolean genericType = !type.isBlank() && type.equalsIgnoreCase(category);
 
         boolean categoryMatch = activeRows.stream().anyMatch(t ->
-            t.getCategory() != null && t.getCategory().trim().equalsIgnoreCase(category));
+            (t.getCategory() != null && t.getCategory().trim().equalsIgnoreCase(category))
+            || (t.getSubCategory() != null && t.getSubCategory().trim().equalsIgnoreCase(category)
+                && (type.isBlank() || genericType || (t.getCategory() != null && t.getCategory().trim().equalsIgnoreCase(type)))));
         if (!categoryMatch) {
             throw new IllegalArgumentException("Collateral category is not present in the active CIMS taxonomy: " + category);
         }
@@ -2028,12 +2074,14 @@ public class ValidationService {
         if (type.isBlank() || genericType) return;
 
         boolean subCategoryMatch = activeRows.stream().anyMatch(t ->
-            t.getCategory() != null &&
-            t.getCategory().trim().equalsIgnoreCase(category) &&
-            t.getSubCategory() != null &&
-            (t.getSubCategory().trim().equalsIgnoreCase(type) ||
-             t.getSubCategory().toLowerCase().contains(type.toLowerCase()) ||
-             type.toLowerCase().contains(t.getSubCategory().toLowerCase())));
+            (t.getCategory() != null &&
+             t.getCategory().trim().equalsIgnoreCase(category) &&
+             t.getSubCategory() != null &&
+             (t.getSubCategory().trim().equalsIgnoreCase(type) ||
+              t.getSubCategory().toLowerCase().contains(type.toLowerCase()) ||
+              type.toLowerCase().contains(t.getSubCategory().toLowerCase())))
+            || (t.getSubCategory() != null && t.getSubCategory().trim().equalsIgnoreCase(category)
+                && t.getCategory() != null && t.getCategory().trim().equalsIgnoreCase(type)));
 
         if (!subCategoryMatch) {
             throw new IllegalArgumentException("Collateral type '" + type + "' is not configured under active taxonomy category '" + category + "'.");
@@ -2044,7 +2092,7 @@ public class ValidationService {
         if (insuranceRequirementService != null) {
             return insuranceRequirementService.isCoverageTypeCompatible(actual, required);
         }
-        if (required == null || required.isBlank() || "None".equalsIgnoreCase(required.trim())) return true;
+        if (required == null || required.isBlank() || "None".equalsIgnoreCase(required.trim()) || "N/A".equalsIgnoreCase(required.trim())) return true;
         if (actual == null || actual.isBlank()) return false;
         String a = actual.trim().toLowerCase(Locale.ROOT);
         String r = required.trim().toLowerCase(Locale.ROOT);

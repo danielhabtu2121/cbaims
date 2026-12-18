@@ -1837,10 +1837,19 @@ export const CbsSimulator: React.FC<CbsSimulatorProps> = ({
                 <div>
                   <label className="block font-semibold text-[#101828] mb-1">Category (M)</label>
                   <select
-                    value={selectedCol.category || 'Immovable Properties'}
+                    value={selectedCol.category || 'Property'}
                     onChange={(e) => setSelectedCol({ ...selectedCol, category: e.target.value })}
                     className="w-full p-2 border border-[#E2E8F0] rounded"
                   >
+                    <option value="Property">Property</option>
+                    <option value="Vehicle">Vehicle</option>
+                    <option value="Plant and Machinery">Plant and Machinery</option>
+                    <option value="Precious Metal">Precious Metal</option>
+                    <option value="Marketable Share">Marketable Share</option>
+                    <option value="Guarantee">Guarantee</option>
+                    <option value="Cash and Cash Equivalent">Cash and Cash Equivalent</option>
+                    <option value="Inventory">Inventory</option>
+                    <option value="Clean">Clean</option>
                     <option value="Immovable Properties">Immovable Properties</option>
                     <option value="Movable Properties">Movable Properties</option>
                     <option value="Business Mortgages">Business Mortgages</option>
@@ -1856,16 +1865,28 @@ export const CbsSimulator: React.FC<CbsSimulatorProps> = ({
                     className="w-full p-2 border border-[#E2E8F0] rounded"
                   >
                     <option value="Building">Building</option>
+                    <option value="Business Mortgage">Business Mortgage</option>
                     <option value="Vehicle">Vehicle</option>
+                    <option value="Machinery, Plant & Equipment (MPE)">Machinery, Plant &amp; Equipment (MPE)</option>
+                    <option value="Bullion, Precious Metals & Valuable Assets">Bullion, Precious Metals &amp; Valuable Assets</option>
+                    <option value="Share Certificate">Share Certificate</option>
+                    <option value="Security Issued by Government">Security Issued by Government</option>
+                    <option value="Guarantee">Guarantee</option>
+                    <option value="Personal Guarantee">Personal Guarantee</option>
+                    <option value="Foreign Bank Guarantee">Foreign Bank Guarantee</option>
+                    <option value="Export Credit Guarantee(ECG)">Export Credit Guarantee(ECG)</option>
+                    <option value="Export LC">Export LC</option>
+                    <option value="CASA Account">CASA Account</option>
+                    <option value="Term Deposit">Term Deposit</option>
+                    <option value="Cash">Cash</option>
+                    <option value="Negotiable bill of Payment">Negotiable bill of Payment</option>
+                    <option value="Merchant (Merchandise and Inventory)">Merchant (Merchandise and Inventory)</option>
+                    <option value="Clean (Clean Loan/Unsecured)">Clean (Clean Loan/Unsecured)</option>
                     <option value="Construction Machinery">Construction Machinery</option>
                     <option value="Industrial Machinery">Industrial Machinery</option>
-                    <option value="Furniture">Furniture</option>
-                    <option value="Marketable Shares">Marketable Shares</option>
-                    <option value="Treasury Bills">Treasury Bills</option>
                     <option value="Livestock">Livestock</option>
                     <option value="Warehouse Receipt">Warehouse Receipt</option>
                     <option value="IP Rights">IP Rights</option>
-                    <option value="Cash Deposit">Cash Deposit</option>
                     <option value="Other">Other</option>
                   </select>
                 </div>

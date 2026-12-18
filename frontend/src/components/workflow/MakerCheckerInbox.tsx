@@ -1,4 +1,5 @@
 import { formatEtbNumber } from '../../utils/format.ts';
+import { inferFieldProfile, supportsTitleDeedOrLhcProfile, supportsUnderConstructionProfile, supportsPhysicalLocationProfile } from '../../utils/collateralFieldProfiles';
 import React, { useState, useEffect, useMemo } from 'react';
 import {
   CheckSquare,
@@ -3019,35 +3020,54 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
                     const revDate = colRec.reviewDate || parsedDraftMeta.valuationReviewDate;
                     const rank = colRec.collateralRank || '1st';
 
+                    const inboxProfile = inferFieldProfile(colRec.category, colRec.type);
+                    const inboxShowLoc = supportsPhysicalLocationProfile(inboxProfile);
+                    const inboxShowDeed = supportsTitleDeedOrLhcProfile(inboxProfile);
+                    const inboxShowUnderCon = supportsUnderConstructionProfile(inboxProfile);
                     const assetSpecificRows: Array<{ label: string; value: any }> = [
                       { label: 'Asset Description', value: colRec.description },
                       { label: 'Owning Segment', value: colRec.owningSegment },
                       { label: 'Branch / District', value: [colRec.branch, colRec.district].filter(Boolean).join(' • ') },
-                      { label: 'Region / Zone', value: [colRec.locationRegion, colRec.locationZone].filter(Boolean).join(' / ') },
-                      { label: 'City / Sub-City', value: [colRec.locationCity, colRec.locationSubcity].filter(Boolean).join(' / ') },
-                      { label: 'Woreda / Kebele', value: [colRec.locationWoreda, colRec.locationKebele].filter(Boolean).join(' / ') },
-                      { label: 'Specific Address', value: colRec.locationAddress || colRec.location },
-                      { label: 'GPS Coordinates', value: colRec.gpsCoordinates },
-                      { label: 'LHC Number', value: colRec.lhcNumber },
-                      { label: 'Title Deed Number', value: colRec.titleDeedNumber },
-                      { label: 'Property Cert Number', value: colRec.propertyCertNumber },
-                      { label: 'Registration Number', value: colRec.registrationNumber },
+                      ...(inboxShowLoc ? [
+                        { label: 'Region / Zone', value: [colRec.locationRegion, colRec.locationZone].filter(Boolean).join(' / ') },
+                        { label: 'City / Sub-City', value: [colRec.locationCity, colRec.locationSubcity].filter(Boolean).join(' / ') },
+                        { label: 'Woreda / Kebele', value: [colRec.locationWoreda, colRec.locationKebele].filter(Boolean).join(' / ') },
+                        { label: 'Specific Address', value: colRec.locationAddress || colRec.location },
+                      ] : []),
+                      ...(inboxShowDeed ? [
+                        { label: 'GPS Coordinates', value: colRec.gpsCoordinates },
+                        { label: 'LHC Number', value: colRec.lhcNumber },
+                        { label: 'Title Deed Number', value: colRec.titleDeedNumber },
+                        { label: 'Property Cert Number', value: colRec.propertyCertNumber },
+                      ] : []),
+                      { label: 'Registration / Approval Number', value: colRec.registrationNumber },
                       { label: 'TIN Number', value: colRec.tinNumber },
-                      { label: 'Building Type / Use', value: [colRec.buildingType, colRec.buildingUse].filter(Boolean).join(' / ') },
-                      { label: 'Under Construction', value: colRec.isUnderConstruction !== undefined ? (colRec.isUnderConstruction ? `Yes (${colRec.constructionCompletionPct || 0}% complete, expected ${colRec.expectedCompletionDate || 'N/A'})` : 'No (Completed Building)') : undefined },
-                      { label: 'Vehicle Make / Model / Year', value: [colRec.vehicleMake, colRec.vehicleModel, colRec.vehicleYear ? String(colRec.vehicleYear) : ''].filter(Boolean).join(' ') },
-                      { label: 'Vehicle Type', value: colRec.vehicleType },
-                      { label: 'Plate Number', value: colRec.vehiclePlateNumber },
-                      { label: 'Chassis Number', value: colRec.vehicleChassisNumber },
-                      { label: 'Engine Number', value: colRec.vehicleEngineNumber },
-                      { label: 'Machinery Type / Manufacturer', value: [colRec.machineryType, colRec.machineryManufacturer].filter(Boolean).join(' — ') },
-                      { label: 'Machinery Model / Serial No', value: [colRec.machineryModel, colRec.machinerySerialNo].filter(Boolean).join(' / ') },
-                      { label: 'Machinery Purchase Date / Cert Ref', value: [colRec.machineryPurchaseDate, colRec.machineryOwnershipCertRef].filter(Boolean).join(' • ') },
-                      { label: 'Furniture Type / Qty', value: colRec.furnitureType ? `${colRec.furnitureType}${colRec.furnitureQuantity ? ` (Qty: ${colRec.furnitureQuantity})` : ''}` : undefined },
+                      ...(inboxShowUnderCon ? [
+                        { label: 'Building Type / Use', value: [colRec.buildingType, colRec.buildingUse].filter(Boolean).join(' / ') },
+                        { label: 'Under Construction', value: colRec.isUnderConstruction !== undefined ? (colRec.isUnderConstruction ? `Yes (${colRec.constructionCompletionPct || 0}% complete, expected ${colRec.expectedCompletionDate || 'N/A'})` : 'No (Completed Building)') : undefined },
+                      ] : []),
+                      ...(inboxProfile === 'VEHICLE' ? [
+                        { label: 'Vehicle Make / Model / Year', value: [colRec.vehicleMake, colRec.vehicleModel, colRec.vehicleYear ? String(colRec.vehicleYear) : ''].filter(Boolean).join(' ') },
+                        { label: 'Vehicle Type', value: colRec.vehicleType },
+                        { label: 'Plate Number', value: colRec.vehiclePlateNumber },
+                        { label: 'Chassis Number', value: colRec.vehicleChassisNumber },
+                        { label: 'Engine Number', value: colRec.vehicleEngineNumber },
+                      ] : []),
+                      ...((inboxProfile === 'MACHINERY' || inboxProfile === 'BUSINESS_MORTGAGE') ? [
+                        { label: 'Machinery Type / Manufacturer', value: [colRec.machineryType, colRec.machineryManufacturer].filter(Boolean).join(' — ') },
+                        { label: 'Machinery Model / Serial No', value: [colRec.machineryModel, colRec.machinerySerialNo].filter(Boolean).join(' / ') },
+                        { label: 'Machinery Purchase Date / Cert Ref', value: [colRec.machineryPurchaseDate, colRec.machineryOwnershipCertRef].filter(Boolean).join(' • ') },
+                        { label: 'Furniture Type / Qty', value: colRec.furnitureType ? `${colRec.furnitureType}${colRec.furnitureQuantity ? ` (Qty: ${colRec.furnitureQuantity})` : ''}` : undefined },
+                      ] : []),
+                      ...(inboxProfile === 'PRECIOUS_METAL' ? [
+                        { label: 'Precious Metal / Purity / Weight', value: [colRec.preciousMetalType, colRec.metalPurity, colRec.metalWeightGrams ? `${colRec.metalWeightGrams}g` : ''].filter(Boolean).join(' • ') },
+                        { label: 'Bank Custody / Vault Ref', value: colRec.custodyVaultRef },
+                        { label: 'Approved Valuator', value: colRec.approvedValuatorName },
+                      ] : []),
                       { label: 'Livestock Breed / Qty / Tag', value: [colRec.livestockBreed, colRec.livestockQuantity ? `${colRec.livestockQuantity} head(s)` : '', colRec.livestockTagNumber].filter(Boolean).join(' • ') },
                       { label: 'Vet Health Cert Date', value: colRec.veterinaryHealthCertDate },
                       { label: 'Farm Crop / Holding Cert / Qty', value: [colRec.farmCropType, colRec.farmLandHoldingCert, colRec.farmQuantity ? String(colRec.farmQuantity) : ''].filter(Boolean).join(' • ') },
-                      { label: 'Warehouse Receipt / Operator', value: [colRec.warehouseReceiptNumber, colRec.warehouseName, colRec.warehouseCommodityType].filter(Boolean).join(' • ') },
+                      { label: 'Warehouse / Inventory Ref', value: [colRec.warehouseReceiptNumber, colRec.warehouseName, colRec.warehouseCommodityType].filter(Boolean).join(' • ') },
                       { label: 'Share Issuer / Type / Qty / Cert', value: [colRec.shareIssuer, colRec.shareType, colRec.shareQuantity ? `${colRec.shareQuantity} shares` : '', colRec.shareCertRef].filter(Boolean).join(' • ') },
                       { label: 'Blocked Deposit Account / Amount', value: colRec.blockedAccountNumber ? `${colRec.blockedAccountNumber} (${colRec.depositCurrency || 'ETB'} ${formatEtbNumber(Number(colRec.depositAmount || 0))})` : undefined },
                       { label: 'Treasury Bill Series / Face Value', value: colRec.treasuryBillSeries ? `${colRec.treasuryBillSeries} (ETB ${formatEtbNumber(Number(colRec.treasuryBillFaceValue || 0))})` : undefined },

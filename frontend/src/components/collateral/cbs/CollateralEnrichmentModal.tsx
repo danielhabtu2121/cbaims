@@ -32,6 +32,7 @@ import {
   Collateral,
   CollateralOwner,
   CollateralQualityFindingDto,
+  CollateralTaxonomy,
   Branch,
   BusinessSegment,
   OwnershipDocument,
@@ -43,11 +44,22 @@ import { authenticatedFetch, cimsApi } from '../../../api/cimsApi';
 import { DocumentAttachmentPreviewModal, PendingDocumentAttachment } from '../../documents/DocumentAttachmentPreviewModal';
 import { EthiopianLocationFields } from '../../common/EthiopianLocationFields';
 import { resolveApplicableMandatoryDocumentRules } from '../../../utils/mandatoryDocRules';
+import {
+  resolveCollateralFieldProfile,
+  getDynamicTaxonomyCategories,
+  getDynamicSubtypesForCategory,
+  supportsLandValuationProfile,
+  supportsTitleDeedOrLhcProfile,
+  supportsUnderConstructionProfile,
+  supportsPhysicalLocationProfile,
+  requiresVehicleIdsProfile,
+} from '../../../utils/collateralFieldProfiles';
 
 interface CollateralEnrichmentModalProps {
   collateral: Collateral;
   branches: Branch[];
   segments: BusinessSegment[];
+  taxonomies?: CollateralTaxonomy[];
   onClose: () => void;
   onSuccess: (updated: Collateral) => void;
   currentUser?: UserSession;
@@ -57,10 +69,12 @@ export const CollateralEnrichmentModal: React.FC<CollateralEnrichmentModalProps>
   collateral,
   branches,
   segments,
+  taxonomies = [],
   onClose,
   onSuccess,
   currentUser,
 }) => {
+  const [liveTaxonomies, setLiveTaxonomies] = useState<CollateralTaxonomy[]>(taxonomies);
   const [activeTab, setActiveTab] = useState<'asset' | 'ownership' | 'location' | 'valuation' | 'org' | 'documents' | 'audit'>('asset');
   const [findings, setFindings] = useState<CollateralQualityFindingDto[]>([]);
   const [loadingFindings, setLoadingFindings] = useState(false);
@@ -145,10 +159,39 @@ export const CollateralEnrichmentModal: React.FC<CollateralEnrichmentModalProps>
   const [insurableValue, setInsurableValue] = useState<number | undefined>(collateral.insurableValue);
   const [landValue, setLandValue] = useState<number | undefined>(collateral.landValue);
 
-  // Movables & Machinery state
+  // Movables, Machinery & Profile-Specific Identifiers state
   const [vehiclePlateNumber, setVehiclePlateNumber] = useState(collateral.vehiclePlateNumber || '');
   const [vehicleChassisNumber, setVehicleChassisNumber] = useState(collateral.vehicleChassisNumber || '');
   const [machinerySerialNo, setMachinerySerialNo] = useState(collateral.machinerySerialNo || '');
+  const [preciousMetalType, setPreciousMetalType] = useState(collateral.preciousMetalType || '');
+  const [metalPurity, setMetalPurity] = useState(collateral.metalPurity || '');
+  const [metalWeightGrams, setMetalWeightGrams] = useState<number | undefined>(collateral.metalWeightGrams);
+  const [custodyVaultRef, setCustodyVaultRef] = useState(collateral.custodyVaultRef || '');
+  const [approvedValuatorName, setApprovedValuatorName] = useState(collateral.approvedValuatorName || '');
+  const [shareIssuer, setShareIssuer] = useState(collateral.shareIssuer || '');
+  const [shareCertRef, setShareCertRef] = useState(collateral.shareCertRef || '');
+  const [blockedAccountNumber, setBlockedAccountNumber] = useState(collateral.blockedAccountNumber || '');
+  const [guarantorName, setGuarantorName] = useState(collateral.guarantorName || '');
+  const [guaranteeAgreementRef, setGuaranteeAgreementRef] = useState(collateral.guaranteeAgreementRef || '');
+
+  const effectiveTaxonomies = liveTaxonomies.length > 0 ? liveTaxonomies : taxonomies;
+  const fieldProfile = resolveCollateralFieldProfile(category, type, effectiveTaxonomies);
+  const showLandValuation = supportsLandValuationProfile(fieldProfile);
+  const showTitleDeedOrLhc = supportsTitleDeedOrLhcProfile(fieldProfile);
+  const showUnderConstruction = supportsUnderConstructionProfile(fieldProfile);
+  const showPhysicalLocation = supportsPhysicalLocationProfile(fieldProfile);
+  const showVehicleIds = requiresVehicleIdsProfile(fieldProfile);
+  const showMachineryIds = fieldProfile === 'MACHINERY' || fieldProfile === 'BUSINESS_MORTGAGE';
+  const dynamicCategories = getDynamicTaxonomyCategories(effectiveTaxonomies);
+  const dynamicSubtypes = getDynamicSubtypesForCategory(effectiveTaxonomies, category);
+
+  useEffect(() => {
+    if ((!taxonomies || taxonomies.length === 0) && liveTaxonomies.length === 0) {
+      cimsApi.getTaxonomies().then((res) => {
+        if (Array.isArray(res) && res.length > 0) setLiveTaxonomies(res);
+      }).catch(() => {});
+    }
+  }, []);
 
   // Org state
   const [branch, setBranch] = useState(collateral.branch || 'BRN-001');
@@ -523,28 +566,38 @@ export const CollateralEnrichmentModal: React.FC<CollateralEnrichmentModalProps>
         category,
         type,
         ownerType,
-        locationAddress,
-        locationCity,
-        locationRegion,
-        locationSubcity,
-        locationWoreda,
-        locationKebele,
-        locationZone,
-        gpsCoordinates,
-        titleDeedNumber,
-        propertyCertNumber,
-        isUnderConstruction,
-        constructionCompletionPct,
+        locationAddress: showPhysicalLocation ? locationAddress : '',
+        locationCity: showPhysicalLocation ? locationCity : '',
+        locationRegion: showPhysicalLocation ? locationRegion : '',
+        locationSubcity: showPhysicalLocation ? locationSubcity : '',
+        locationWoreda: showPhysicalLocation ? locationWoreda : '',
+        locationKebele: showPhysicalLocation ? locationKebele : '',
+        locationZone: showPhysicalLocation ? locationZone : '',
+        gpsCoordinates: showTitleDeedOrLhc ? gpsCoordinates : '',
+        titleDeedNumber: showTitleDeedOrLhc ? titleDeedNumber : '',
+        propertyCertNumber: showTitleDeedOrLhc ? propertyCertNumber : '',
+        isUnderConstruction: showUnderConstruction ? isUnderConstruction : false,
+        constructionCompletionPct: showUnderConstruction ? constructionCompletionPct : undefined,
         valuationAmount,
         valuationDate,
         valuationMethod,
         haircut,
         limitContribution,
         insurableValue,
-        landValue: category === 'Immovable Properties' ? landValue : 0,
-        vehiclePlateNumber,
-        vehicleChassisNumber,
-        machinerySerialNo,
+        landValue: showLandValuation ? landValue : 0,
+        vehiclePlateNumber: showVehicleIds ? vehiclePlateNumber : '',
+        vehicleChassisNumber: showVehicleIds ? vehicleChassisNumber : '',
+        machinerySerialNo: showMachineryIds ? machinerySerialNo : '',
+        preciousMetalType: fieldProfile === 'PRECIOUS_METAL' ? preciousMetalType : undefined,
+        metalPurity: fieldProfile === 'PRECIOUS_METAL' ? metalPurity : undefined,
+        metalWeightGrams: fieldProfile === 'PRECIOUS_METAL' ? metalWeightGrams : undefined,
+        custodyVaultRef: fieldProfile === 'PRECIOUS_METAL' ? custodyVaultRef : undefined,
+        approvedValuatorName: fieldProfile === 'PRECIOUS_METAL' ? approvedValuatorName : undefined,
+        shareIssuer: fieldProfile === 'MARKETABLE_SHARE' ? shareIssuer : undefined,
+        shareCertRef: fieldProfile === 'MARKETABLE_SHARE' ? shareCertRef : undefined,
+        blockedAccountNumber: fieldProfile === 'CASH_EQUIVALENT' ? blockedAccountNumber : undefined,
+        guarantorName: fieldProfile === 'GUARANTEE' ? guarantorName : undefined,
+        guaranteeAgreementRef: fieldProfile === 'GUARANTEE' ? guaranteeAgreementRef : undefined,
         branch,
         owningSegment,
         district,
@@ -659,7 +712,7 @@ export const CollateralEnrichmentModal: React.FC<CollateralEnrichmentModalProps>
               }`}
           >
             <MapPin className="w-3.5 h-3.5" />
-            Location & Coordinates
+            Asset Specs &amp; Identifiers
           </button>
 
           <button
@@ -736,20 +789,32 @@ export const CollateralEnrichmentModal: React.FC<CollateralEnrichmentModalProps>
                 <label className="font-semibold text-slate-700">Collateral Category *</label>
                 <input
                   type="text"
+                  list="enrich-taxonomy-categories"
                   value={category}
                   onChange={(e) => setCategory(e.target.value)}
-                  className="w-full px-3 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-xs"
+                  className="w-full px-3 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-xs font-semibold text-[#00205B]"
                 />
+                <datalist id="enrich-taxonomy-categories">
+                  {dynamicCategories.map((c) => (
+                    <option key={c} value={c} />
+                  ))}
+                </datalist>
               </div>
 
               <div className="space-y-1">
                 <label className="font-semibold text-slate-700">Collateral Subtype *</label>
                 <input
                   type="text"
+                  list="enrich-taxonomy-subtypes"
                   value={type}
                   onChange={(e) => setType(e.target.value)}
-                  className="w-full px-3 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-xs"
+                  className="w-full px-3 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-xs font-semibold text-[#00205B]"
                 />
+                <datalist id="enrich-taxonomy-subtypes">
+                  {dynamicSubtypes.map((s) => (
+                    <option key={s} value={s} />
+                  ))}
+                </datalist>
               </div>
 
               <div className="md:col-span-2 space-y-1">
@@ -776,45 +841,49 @@ export const CollateralEnrichmentModal: React.FC<CollateralEnrichmentModalProps>
                 </select>
               </div>
 
-              <div className="space-y-1">
-                <label className="font-semibold text-slate-700 block">Is the collateral building currently under construction?</label>
-                <div className="flex items-center gap-4 pt-1.5">
-                  <label className="flex items-center gap-1.5 cursor-pointer font-medium text-slate-700">
-                    <input
-                      type="radio"
-                      name="enrichUnderConstruction"
-                      checked={!isUnderConstruction}
-                      onChange={() => setIsUnderConstruction(false)}
-                      className="text-[#00205B]"
-                    />
-                    <span>No (Completed)</span>
-                  </label>
-                  <label className="flex items-center gap-1.5 cursor-pointer font-medium text-slate-700">
-                    <input
-                      type="radio"
-                      name="enrichUnderConstruction"
-                      checked={isUnderConstruction}
-                      onChange={() => setIsUnderConstruction(true)}
-                      className="text-[#00205B]"
-                    />
-                    <span>Yes (Under Construction)</span>
-                  </label>
-                </div>
-              </div>
+              {showUnderConstruction && (
+                <>
+                  <div className="space-y-1">
+                    <label className="font-semibold text-slate-700 block">Is the collateral building currently under construction?</label>
+                    <div className="flex items-center gap-4 pt-1.5">
+                      <label className="flex items-center gap-1.5 cursor-pointer font-medium text-slate-700">
+                        <input
+                          type="radio"
+                          name="enrichUnderConstruction"
+                          checked={!isUnderConstruction}
+                          onChange={() => setIsUnderConstruction(false)}
+                          className="text-[#00205B]"
+                        />
+                        <span>No (Completed)</span>
+                      </label>
+                      <label className="flex items-center gap-1.5 cursor-pointer font-medium text-slate-700">
+                        <input
+                          type="radio"
+                          name="enrichUnderConstruction"
+                          checked={isUnderConstruction}
+                          onChange={() => setIsUnderConstruction(true)}
+                          className="text-[#00205B]"
+                        />
+                        <span>Yes (Under Construction)</span>
+                      </label>
+                    </div>
+                  </div>
 
-              {isUnderConstruction && (
-                <div className="space-y-1">
-                  <label className="font-semibold text-slate-700">Completion Percentage (%) *</label>
-                  <input
-                    type="number"
-                    min="0"
-                    max="100"
-                    value={constructionCompletionPct ?? ''}
-                    onChange={(e) => setConstructionCompletionPct(Number(e.target.value))}
-                    className="w-full px-3 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-xs"
-                    placeholder="e.g. 65"
-                  />
-                </div>
+                  {isUnderConstruction && (
+                    <div className="space-y-1">
+                      <label className="font-semibold text-slate-700">Completion Percentage (%) *</label>
+                      <input
+                        type="number"
+                        min="0"
+                        max="100"
+                        value={constructionCompletionPct ?? ''}
+                        onChange={(e) => setConstructionCompletionPct(Number(e.target.value))}
+                        className="w-full px-3 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-xs"
+                        placeholder="e.g. 65"
+                      />
+                    </div>
+                  )}
+                </>
               )}
             </div>
           )}
@@ -925,89 +994,231 @@ export const CollateralEnrichmentModal: React.FC<CollateralEnrichmentModalProps>
             </div>
           )}
 
-          {/* 3. Location & Coordinates */}
+          {/* 3. Profile-Isolated Asset Identifiers & Location */}
           {activeTab === 'location' && (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="space-y-1">
-                <label className="font-semibold text-slate-700">GPS Coordinates (Latitude, Longitude) *</label>
-                <input
-                  type="text"
-                  value={gpsCoordinates}
-                  onChange={(e) => setGpsCoordinates(e.target.value)}
-                  className="w-full px-3 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-xs"
-                  placeholder="e.g. 9.0227, 38.7468"
-                />
-                <span className="text-[11px] text-slate-500">Required for immovable properties and buildings</span>
-              </div>
+              {showTitleDeedOrLhc && (
+                <>
+                  <div className="space-y-1">
+                    <label className="font-semibold text-slate-700">GPS Coordinates (Latitude, Longitude) *</label>
+                    <input
+                      type="text"
+                      value={gpsCoordinates}
+                      onChange={(e) => setGpsCoordinates(e.target.value)}
+                      className="w-full px-3 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-xs"
+                      placeholder="e.g. 9.0227, 38.7468"
+                    />
+                    <span className="text-[11px] text-slate-500">Required for immovable properties and buildings</span>
+                  </div>
 
-              <div className="space-y-1">
-                <label className="font-semibold text-slate-700">Title Deed / Property Cert Number *</label>
-                <input
-                  type="text"
-                  value={titleDeedNumber}
-                  onChange={(e) => setTitleDeedNumber(e.target.value)}
-                  className="w-full px-3 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-xs"
-                  placeholder="e.g. TD-AA-2024-99881"
-                />
-              </div>
+                  <div className="space-y-1">
+                    <label className="font-semibold text-slate-700">Title Deed / Property Cert Number *</label>
+                    <input
+                      type="text"
+                      value={titleDeedNumber}
+                      onChange={(e) => setTitleDeedNumber(e.target.value)}
+                      className="w-full px-3 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-xs"
+                      placeholder="e.g. TD-AA-2024-99881"
+                    />
+                  </div>
+                </>
+              )}
 
-              <div className="space-y-1">
-                <label className="font-semibold text-slate-700">Location Address *</label>
-                <input
-                  type="text"
-                  value={locationAddress}
-                  onChange={(e) => setLocationAddress(e.target.value)}
-                  className="w-full px-3 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-xs"
-                  placeholder="Street / Landmark / House No."
-                />
-              </div>
+              {showPhysicalLocation && (
+                <>
+                  <div className="space-y-1">
+                    <label className="font-semibold text-slate-700">Location Address *</label>
+                    <input
+                      type="text"
+                      value={locationAddress}
+                      onChange={(e) => setLocationAddress(e.target.value)}
+                      className="w-full px-3 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-xs"
+                      placeholder="Street / Landmark / Premises"
+                    />
+                  </div>
 
-              <EthiopianLocationFields
-                region={locationRegion}
-                city={locationCity}
-                subcity={locationSubcity}
-                woreda={locationWoreda}
-                onChange={(patch) => {
-                  if (patch.locationRegion !== undefined) setLocationRegion(patch.locationRegion);
-                  if (patch.locationCity !== undefined) setLocationCity(patch.locationCity);
-                  if (patch.locationSubcity !== undefined) setLocationSubcity(patch.locationSubcity);
-                  if (patch.locationWoreda !== undefined) setLocationWoreda(patch.locationWoreda);
-                }}
-                inputClassName="w-full px-3 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-xs"
-                labelClassName="font-semibold text-slate-700 block mb-1"
-              />
-
-              <div className="space-y-1">
-                <label className="font-semibold text-slate-700">Kebele</label>
-                <input
-                  type="text"
-                  placeholder="Kebele"
-                  value={locationKebele}
-                  onChange={(e) => setLocationKebele(e.target.value)}
-                  className="w-full px-3 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-xs"
-                />
-              </div>
-
-              {/* Movable Specific Identifiers */}
-              <div className="space-y-1">
-                <label className="font-semibold text-slate-700">Vehicle Plate / Chassis (If Movable)</label>
-                <div className="grid grid-cols-2 gap-2">
-                  <input
-                    type="text"
-                    placeholder="Plate No"
-                    value={vehiclePlateNumber}
-                    onChange={(e) => setVehiclePlateNumber(e.target.value)}
-                    className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-300 rounded text-xs"
+                  <EthiopianLocationFields
+                    region={locationRegion}
+                    city={locationCity}
+                    subcity={locationSubcity}
+                    woreda={locationWoreda}
+                    onChange={(patch) => {
+                      if (patch.locationRegion !== undefined) setLocationRegion(patch.locationRegion);
+                      if (patch.locationCity !== undefined) setLocationCity(patch.locationCity);
+                      if (patch.locationSubcity !== undefined) setLocationSubcity(patch.locationSubcity);
+                      if (patch.locationWoreda !== undefined) setLocationWoreda(patch.locationWoreda);
+                    }}
+                    inputClassName="w-full px-3 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-xs"
+                    labelClassName="font-semibold text-slate-700 block mb-1"
                   />
+
+                  <div className="space-y-1">
+                    <label className="font-semibold text-slate-700">Kebele</label>
+                    <input
+                      type="text"
+                      placeholder="Kebele"
+                      value={locationKebele}
+                      onChange={(e) => setLocationKebele(e.target.value)}
+                      className="w-full px-3 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-xs"
+                    />
+                  </div>
+                </>
+              )}
+
+              {showVehicleIds && (
+                <div className="space-y-1 md:col-span-2">
+                  <label className="font-semibold text-slate-700">Vehicle Plate &amp; Chassis Identifiers *</label>
+                  <div className="grid grid-cols-2 gap-3">
+                    <input
+                      type="text"
+                      placeholder="Plate No"
+                      value={vehiclePlateNumber}
+                      onChange={(e) => setVehiclePlateNumber(e.target.value)}
+                      className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-300 rounded text-xs font-mono"
+                    />
+                    <input
+                      type="text"
+                      placeholder="Chassis / VIN No"
+                      value={vehicleChassisNumber}
+                      onChange={(e) => setVehicleChassisNumber(e.target.value)}
+                      className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-300 rounded text-xs font-mono"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {showMachineryIds && (
+                <div className="space-y-1">
+                  <label className="font-semibold text-slate-700">Machinery / Equipment Serial Number</label>
                   <input
                     type="text"
-                    placeholder="Chassis No"
-                    value={vehicleChassisNumber}
-                    onChange={(e) => setVehicleChassisNumber(e.target.value)}
-                    className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-300 rounded text-xs"
+                    placeholder="e.g. MPE-SER-2026-01"
+                    value={machinerySerialNo}
+                    onChange={(e) => setMachinerySerialNo(e.target.value)}
+                    className="w-full px-3 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-xs font-mono"
                   />
                 </div>
-              </div>
+              )}
+
+              {fieldProfile === 'PRECIOUS_METAL' && (
+                <>
+                  <div className="space-y-1">
+                    <label className="font-semibold text-slate-700">Precious Metal / Bullion Type</label>
+                    <input
+                      type="text"
+                      placeholder="e.g. Gold Bullion, Gold Jewellery, Valuable Asset"
+                      value={preciousMetalType}
+                      onChange={(e) => setPreciousMetalType(e.target.value)}
+                      className="w-full px-3 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-xs"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="font-semibold text-slate-700">Purity / Carat &amp; Weight (grams)</label>
+                    <div className="grid grid-cols-2 gap-2">
+                      <input
+                        type="text"
+                        placeholder="Purity (e.g. 24K / 999.9)"
+                        value={metalPurity}
+                        onChange={(e) => setMetalPurity(e.target.value)}
+                        className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-300 rounded text-xs"
+                      />
+                      <input
+                        type="number"
+                        step="0.01"
+                        placeholder="Weight (grams)"
+                        value={metalWeightGrams ?? ''}
+                        onChange={(e) => setMetalWeightGrams(e.target.value === '' ? undefined : Number(e.target.value))}
+                        className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-300 rounded text-xs"
+                      />
+                    </div>
+                  </div>
+                  <div className="space-y-1">
+                    <label className="font-semibold text-slate-700">Bank Custody / Vault Receipt Ref</label>
+                    <input
+                      type="text"
+                      placeholder="Vault / Safe Custody Receipt No"
+                      value={custodyVaultRef}
+                      onChange={(e) => setCustodyVaultRef(e.target.value)}
+                      className="w-full px-3 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-xs font-mono"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="font-semibold text-slate-700">Approved Valuator / Assay Entity</label>
+                    <input
+                      type="text"
+                      placeholder="Name of bank-approved valuator / assay office"
+                      value={approvedValuatorName}
+                      onChange={(e) => setApprovedValuatorName(e.target.value)}
+                      className="w-full px-3 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-xs"
+                    />
+                  </div>
+                </>
+              )}
+
+              {fieldProfile === 'MARKETABLE_SHARE' && (
+                <>
+                  <div className="space-y-1">
+                    <label className="font-semibold text-slate-700">Share / Security Issuer</label>
+                    <input
+                      type="text"
+                      value={shareIssuer}
+                      onChange={(e) => setShareIssuer(e.target.value)}
+                      className="w-full px-3 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-xs"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="font-semibold text-slate-700">Certificate / Security Reference</label>
+                    <input
+                      type="text"
+                      value={shareCertRef}
+                      onChange={(e) => setShareCertRef(e.target.value)}
+                      className="w-full px-3 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-xs font-mono"
+                    />
+                  </div>
+                </>
+              )}
+
+              {fieldProfile === 'CASH_EQUIVALENT' && (
+                <div className="space-y-1">
+                  <label className="font-semibold text-slate-700">Blocked Account / Deposit / Bill Reference</label>
+                  <input
+                    type="text"
+                    value={blockedAccountNumber}
+                    onChange={(e) => setBlockedAccountNumber(e.target.value)}
+                    className="w-full px-3 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-xs font-mono"
+                  />
+                </div>
+              )}
+
+              {fieldProfile === 'GUARANTEE' && (
+                <>
+                  <div className="space-y-1">
+                    <label className="font-semibold text-slate-700">Guarantor / Issuing Bank Name *</label>
+                    <input
+                      type="text"
+                      value={guarantorName}
+                      onChange={(e) => setGuarantorName(e.target.value)}
+                      className="w-full px-3 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-xs"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="font-semibold text-slate-700">Guarantee / LC Reference</label>
+                    <input
+                      type="text"
+                      value={guaranteeAgreementRef}
+                      onChange={(e) => setGuaranteeAgreementRef(e.target.value)}
+                      className="w-full px-3 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-xs font-mono"
+                    />
+                  </div>
+                </>
+              )}
+
+              {fieldProfile === 'CLEAN' && (
+                <div className="md:col-span-2 p-3 bg-slate-50 border border-slate-200 rounded-lg text-slate-700 text-xs flex items-center gap-2">
+                  <Info className="w-4 h-4 text-[#00205B] shrink-0" />
+                  <span>Clean / Unsecured Exposure: No physical property location, title deed, plate number, or GPS coordinates apply to this classification.</span>
+                </div>
+              )}
             </div>
           )}
 
@@ -1062,7 +1273,9 @@ export const CollateralEnrichmentModal: React.FC<CollateralEnrichmentModalProps>
               </div>
 
               <div className="space-y-1">
-                <label className="font-semibold text-slate-700">Insurable Value (Excluding Land for Buildings)</label>
+                <label className="font-semibold text-slate-700">
+                  {showLandValuation ? 'Insurable Structure Value (Excluding Land)' : 'Insurable Value (ETB)'}
+                </label>
                 <input
                   type="number"
                   min="0"
@@ -1073,7 +1286,7 @@ export const CollateralEnrichmentModal: React.FC<CollateralEnrichmentModalProps>
                 />
               </div>
 
-              {category === 'Immovable Properties' && (
+              {showLandValuation && (
                 <div className="space-y-1">
                   <label className="font-semibold text-slate-700">Land Value</label>
                   <input

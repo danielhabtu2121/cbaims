@@ -571,6 +571,11 @@ export interface Collateral {
   coffeeSiteLocation?: string;
   coffeeSiteCertRef?: string;
   landUseRightCertRef?: string;
+  preciousMetalType?: string;
+  metalPurity?: string;
+  metalWeightGrams?: number;
+  custodyVaultRef?: string;
+  approvedValuatorName?: string;
   // CBS Imported Collateral Management & Enrichment
   originType?: 'CBAIMS_REGISTERED' | 'CBS_IMPORTED' | string;
   dataQualityStatus?: 'COMPLETE' | 'INCOMPLETE' | 'UNDER_REVIEW' | 'BLOCKED' | 'ORGANIZATIONAL_MAPPING_REQUIRED' | 'CLASSIFICATION_REVIEW' | string;
@@ -1445,11 +1450,17 @@ export interface CollateralTaxonomy {
   category: string;
   subCategory?: string;
   subType?: string;
+  cbsTypeCode?: string;
+  cbsCategoryCode?: string;
+  fieldProfile?: string;
   defaultHaircut?: number;
   valuationFrequencyMonths?: number;
   status?: string;
   insuranceMandatory?: boolean;
   mandatoryCoverageType?: string;
+  insurancePolicyMode?: 'MANDATORY' | 'OPTIONAL' | 'BEST_PRACTICE' | string;
+  notes?: string;
+  updatedAt?: string;
   active?: boolean;
 }
 

@@ -1564,8 +1564,21 @@ export const cimsApi = {
   async saveApprovedInsurer(insurer: Partial<ApprovedInsurer>, adminUserId = 'SYSADMIN'): Promise<any> { return requestJson<any>(`${API_BASE}/admin/insurers/save?adminUserId=${encodeURIComponent(adminUserId)}`, { method: 'POST', body: JSON.stringify(insurer) }); },
   async saveRolePermission(permission: Partial<RolePermission>, adminUserId = 'SYSADMIN'): Promise<any> { return requestJson<any>(`${API_BASE}/admin/permissions/save?adminUserId=${encodeURIComponent(adminUserId)}`, { method: 'POST', body: JSON.stringify(permission) }); },
   async saveRolePermissionsBatch(permissions: RolePermission[], adminUserId = 'SYSADMIN'): Promise<any> { return requestJson<any>(`${API_BASE}/admin/permissions/save-batch?adminUserId=${encodeURIComponent(adminUserId)}`, { method: 'POST', body: JSON.stringify(permissions) }); },
-  async saveCollateralTaxonomy(taxonomy: Partial<CollateralTaxonomy>, adminUserId = 'SYSADMIN'): Promise<any> { return requestJson<any>(`${API_BASE}/admin/taxonomy/save?userId=${encodeURIComponent(adminUserId)}`, { method: 'POST', body: JSON.stringify(taxonomy) }); },
-  async saveMandatoryDocRule(rule: Partial<MandatoryDocumentRule>, adminUserId = 'SYSADMIN'): Promise<any> { return requestJson<any>(`${API_BASE}/admin/document-rules/save?userId=${encodeURIComponent(adminUserId)}`, { method: 'POST', body: JSON.stringify(rule) }); },
+  async saveCollateralTaxonomy(taxonomy: Partial<CollateralTaxonomy>, adminUserId = 'SYSADMIN'): Promise<any> {
+    const res = await requestJson<any>(`${API_BASE}/admin/taxonomy/save?adminUserId=${encodeURIComponent(adminUserId)}`, { method: 'POST', body: JSON.stringify(taxonomy) });
+    invalidateStateCache();
+    return res;
+  },
+  async toggleCollateralTaxonomyStatus(taxonomyId: string, active: boolean, adminUserId = 'SYSADMIN'): Promise<any> {
+    const res = await requestJson<any>(`${API_BASE}/admin/taxonomy/${encodeURIComponent(taxonomyId)}/toggle-status?active=${active}&adminUserId=${encodeURIComponent(adminUserId)}`, { method: 'POST' });
+    invalidateStateCache();
+    return res;
+  },
+  async saveMandatoryDocRule(rule: Partial<MandatoryDocumentRule>, adminUserId = 'SYSADMIN'): Promise<any> {
+    const res = await requestJson<any>(`${API_BASE}/admin/document-rules/save?userId=${encodeURIComponent(adminUserId)}`, { method: 'POST', body: JSON.stringify(rule) });
+    invalidateStateCache();
+    return res;
+  },
   async deleteMandatoryDocRule(ruleId: string, adminUserId = 'SYSADMIN'): Promise<any> { return requestJson<any>(`${API_BASE}/admin/document-rules/${encodeURIComponent(ruleId)}/delete?userId=${encodeURIComponent(adminUserId)}`, { method: 'POST' }); },
   async deleteAllMandatoryDocRules(adminUserId = 'SYSADMIN'): Promise<any> { return requestJson<any>(`${API_BASE}/admin/document-rules/delete-all?userId=${encodeURIComponent(adminUserId)}`, { method: 'POST' }); },
   async saveHolidayCalendar(holiday: Partial<HolidayCalendar>, adminUserId = 'SYSADMIN'): Promise<HolidayCalendar> { return requestJson<HolidayCalendar>(`${API_BASE}/admin/holidays/save?userId=${encodeURIComponent(adminUserId)}`, { method: 'POST', body: JSON.stringify(holiday) }); },
