@@ -60,45 +60,47 @@ public final class CollateralTaxonomyResolver {
                 .filter(Objects::nonNull)
                 .filter(CollateralTaxonomy::isActive)
                 .toList();
-        List<CollateralTaxonomy> pool = active.isEmpty() ? taxonomies : active;
+        if (active.isEmpty()) return Optional.empty();
+        List<CollateralTaxonomy> pool = active;
 
-        // Tier 1: Exact category + exact subCategory
+        if (isLegacyOrUnmappedName(cat) || isLegacyOrUnmappedName(typ)) {
+            return Optional.empty();
+        }
+
+        // Tier 1: Exact canonical orientation (col.type -> t.category, col.category -> t.subCategory)
         if (!cat.isBlank() && !typ.isBlank()) {
+            for (CollateralTaxonomy t : pool) {
+                if (equalsTrim(t.getCategory(), typ) && equalsTrim(t.getSubCategory(), cat)) {
+                    return Optional.of(t);
+                }
+            }
+            // Alternate parameter order (t.category == cat, t.subCategory == typ)
             for (CollateralTaxonomy t : pool) {
                 if (equalsTrim(t.getCategory(), cat) && equalsTrim(t.getSubCategory(), typ)) {
                     return Optional.of(t);
                 }
             }
-            // Swapped CBS orientation: col.category = Excel Col D (t.subCategory), col.type = Excel Col B (t.category)
-            for (CollateralTaxonomy t : pool) {
-                if (equalsTrim(t.getSubCategory(), cat) && equalsTrim(t.getCategory(), typ)) {
-                    return Optional.of(t);
-                }
-            }
         }
 
-        // Tier 2: Match by CBS category code if numeric/alpha code passed
+        // Tier 2: Match by CBS category code or CBS type+category code pair
         if (!cat.isBlank()) {
             for (CollateralTaxonomy t : pool) {
                 if (t.getCbsCategoryCode() != null && !t.getCbsCategoryCode().isBlank()
+                        && !"-".equals(t.getCbsCategoryCode().trim())
                         && t.getCbsCategoryCode().trim().equalsIgnoreCase(cat)) {
                     return Optional.of(t);
                 }
             }
         }
 
-        // Tier 3: Fuzzy subtype within matching category
-        if (!cat.isBlank() && !typ.isBlank()) {
+        // Tier 3: Match by exact Collateral Category (t.subCategory) when compatible with Collateral Type
+        if (!cat.isBlank()) {
             for (CollateralTaxonomy t : pool) {
-                if (t.getCategory() != null && isCategoryMatch(t.getCategory(), cat)
-                        && t.getSubCategory() != null && isSubCategoryMatch(t.getSubCategory(), typ)) {
+                if (equalsTrim(t.getSubCategory(), cat)
+                        && (typ.isBlank() || equalsTrim(t.getCategory(), typ) || equalsTrim(t.getCbsTypeCode(), typ))) {
                     return Optional.of(t);
                 }
             }
-        }
-
-        // Tier 4: Exact match where col.category is actually a configured subCategory (e.g. CBS "Building", "Share Certificate")
-        if (!cat.isBlank()) {
             for (CollateralTaxonomy t : pool) {
                 if (equalsTrim(t.getSubCategory(), cat)) {
                     return Optional.of(t);
@@ -106,26 +108,72 @@ public final class CollateralTaxonomyResolver {
             }
         }
 
-        // Tier 5: Exact category-only match (preferring matrix rows with explicit profile over generic rows)
-        if (!cat.isBlank()) {
-            Optional<CollateralTaxonomy> exactCatWithProfile = pool.stream()
-                    .filter(t -> equalsTrim(t.getCategory(), cat) && parseProfile(t.getFieldProfile()) != null)
-                    .findFirst();
-            if (exactCatWithProfile.isPresent()) return exactCatWithProfile;
-
-            Optional<CollateralTaxonomy> exactCat = pool.stream()
-                    .filter(t -> equalsTrim(t.getCategory(), cat))
-                    .findFirst();
-            if (exactCat.isPresent()) return exactCat;
-
+        // Tier 4: Fuzzy match within Collateral Type -> Collateral Category
+        if (!cat.isBlank() && !typ.isBlank()) {
             for (CollateralTaxonomy t : pool) {
-                if (t.getCategory() != null && isCategoryMatch(t.getCategory(), cat)) {
+                if (t.getCategory() != null && isCategoryMatch(t.getCategory(), typ)
+                        && t.getSubCategory() != null && isSubCategoryMatch(t.getSubCategory(), cat)) {
+                    return Optional.of(t);
+                }
+                if (t.getCategory() != null && isCategoryMatch(t.getCategory(), cat)
+                        && t.getSubCategory() != null && isSubCategoryMatch(t.getSubCategory(), typ)) {
                     return Optional.of(t);
                 }
             }
         }
 
+        // Tier 5: Exact Collateral Type only match when category is omitted or custom subtype falls under parent Type
+        String parentCandidate = !typ.isBlank() ? typ : cat;
+        if (!parentCandidate.isBlank()) {
+            Optional<CollateralTaxonomy> exactParentWithProfile = pool.stream()
+                    .filter(t -> equalsTrim(t.getCategory(), parentCandidate) && parseProfile(t.getFieldProfile()) != null)
+                    .findFirst();
+            if (exactParentWithProfile.isPresent()) return exactParentWithProfile;
+
+            Optional<CollateralTaxonomy> exactParent = pool.stream()
+                    .filter(t -> equalsTrim(t.getCategory(), parentCandidate))
+                    .findFirst();
+            if (exactParent.isPresent()) return exactParent;
+        }
+
         return Optional.empty();
+    }
+
+    /**
+     * Strict validation check used by CBS Import & Collateral Data Quality:
+     * returns true ONLY when the collateral's (category, type) matches an active non-legacy taxonomy rule.
+     */
+    public static boolean isStrictlyMappedToActiveTaxonomy(
+            List<CollateralTaxonomy> taxonomies,
+            String category,
+            String type) {
+        if (taxonomies == null || taxonomies.isEmpty()) return false;
+        String cat = category != null ? category.trim() : "";
+        String typ = type != null ? type.trim() : "";
+        if (cat.isBlank() || typ.isBlank()) return false;
+        if (isLegacyOrUnmappedName(cat) || isLegacyOrUnmappedName(typ)) return false;
+        for (CollateralTaxonomy t : taxonomies) {
+            if (t == null || !t.isActive()) continue;
+            if ((equalsTrim(t.getCategory(), typ) && equalsTrim(t.getSubCategory(), cat))
+                    || (equalsTrim(t.getCategory(), cat) && equalsTrim(t.getSubCategory(), typ))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public static boolean isLegacyOrUnmappedName(String value) {
+        if (value == null || value.isBlank()) return false;
+        String v = value.trim().toLowerCase(Locale.ROOT);
+        return v.equals("empty / unspecified")
+                || v.equals("building & cdt")
+                || v.contains("immovable")
+                || v.contains("movable")
+                || v.equals("business mortgages")
+                || v.equals("financial assets")
+                || v.equals("agricultural/other")
+                || v.equals("guarantees")
+                || v.equals("draft asset");
     }
 
     public static CollateralFieldProfile resolveFieldProfile(
@@ -141,12 +189,18 @@ public final class CollateralTaxonomyResolver {
             List<CollateralTaxonomy> taxonomies) {
         Optional<CollateralTaxonomy> matched = findMatchingTaxonomy(taxonomies, category, type);
         if (matched.isPresent()) {
-            CollateralFieldProfile configured = parseProfile(matched.get().getFieldProfile());
+            CollateralTaxonomy tax = matched.get();
+            CollateralFieldProfile configured = parseProfile(tax.getFieldProfile());
             if (configured != null) {
-                // Guard generic Movable/Agricultural/Financial category fallback when subtype makes exact asset clear
-                CollateralFieldProfile fromSubtype = inferFieldProfileFromText(type);
-                if (fromSubtype != CollateralFieldProfile.GENERAL && isSpecificOverrideNeeded(configured, fromSubtype)) {
-                    return fromSubtype;
+                boolean exactSubMatch = equalsTrim(tax.getSubCategory(), category) || equalsTrim(tax.getSubCategory(), type);
+                if (exactSubMatch) {
+                    return configured;
+                }
+                CollateralFieldProfile fromCategory = inferSpecificClassification(category);
+                CollateralFieldProfile fromType = inferSpecificClassification(type);
+                CollateralFieldProfile specific = fromCategory != CollateralFieldProfile.GENERAL ? fromCategory : fromType;
+                if (specific != CollateralFieldProfile.GENERAL && isSpecificOverrideNeeded(configured, specific)) {
+                    return specific;
                 }
                 return configured;
             }

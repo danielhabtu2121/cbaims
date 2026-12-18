@@ -8,8 +8,8 @@ export type CollateralCategoryBucket =
   | 'PRECIOUS_METAL'
   | 'CLEAN'
   | 'GUARANTEE'
-  | 'IMMOVABLE'
-  | 'MOVABLE';
+  | 'PROPERTY_BUILDING'
+  | 'VEHICLE_MACHINERY';
 
 export interface MandatoryDocRuleMatchContext {
   category?: string | null;
@@ -80,7 +80,7 @@ export function isWildcardSegment(segment?: string | null): boolean {
 
 export function isWildcardCategory(category?: string | null): boolean {
   const c = String(category || '').toLowerCase().trim();
-  return !c || c === 'all' || c === 'all categories' || c === 'all category' || c === 'any' || c.startsWith('all categor');
+  return !c || c === 'all' || c === 'all categories' || c === 'all category' || c === 'all types' || c === 'all type' || c === 'any' || c.startsWith('all categor');
 }
 
 export function isWildcardSubtype(subtype?: string | null): boolean {
@@ -150,12 +150,12 @@ export function classifyCollateralBucket(category?: string | null, subtype?: str
     return 'GUARANTEE';
   }
   if (c.includes('immovable') || c.includes('real estate') || c.includes('real property') || c.includes('building') || c.includes('land') || c === 'property'
-    || (!fromRuleCategory && (s.includes('building') || s.includes('land') || s.includes('real estate') || s.includes('coffee')))) {
-    return 'IMMOVABLE';
+    || (!fromRuleCategory && (s.includes('building') || s.includes('land') || s.includes('real estate') || s.includes('coffee') || s === 'property'))) {
+    return 'PROPERTY_BUILDING';
   }
   if (/\bmovable\b/i.test(c) || c.includes('vehicle') || c.includes('motor') || c.includes('machin') || c.includes('mpe') || c.includes('equipment') || c.includes('plant')
-    || (!fromRuleCategory && (s.includes('vehicle') || s.includes('machin') || s.includes('equipment') || s.includes('mpe')))) {
-    return 'MOVABLE';
+    || (!fromRuleCategory && (s.includes('vehicle') || s.includes('machin') || s.includes('equipment') || s.includes('mpe') || s.includes('plant')))) {
+    return 'VEHICLE_MACHINERY';
   }
   return null;
 }
@@ -186,14 +186,14 @@ export function matchesMandatoryDocumentRule(
   const assetBucket = classifyCollateralBucket(ctx.category, ctx.subtype, false);
   const allCats = isWildcardCategory(rc);
 
-  // Guard only generic "All Categories" rules against obvious cross-category immovable/movable leakage;
-  // when Admin explicitly picks a category, respect that Admin choice.
+  // Guard generic "All Categories" rules against cross-type leakage;
+  // explicit Type/Category rules configured by Admin must be respected.
   if (allCats) {
-    const docIsImmovable = dt.includes('title deed') || dt.includes('building plan') || dt.includes('cadastral');
-    const docIsMovable = dt.includes('vehicle') || dt.includes('logbook') || dt.includes('libre') || dt.includes('machin');
-    if (assetBucket === 'MOVABLE' && docIsImmovable) return false;
-    if (assetBucket === 'IMMOVABLE' && docIsMovable) return false;
-    if ((assetBucket === 'FINANCIAL' || assetBucket === 'GUARANTEE' || assetBucket === 'CLEAN' || assetBucket === 'PRECIOUS_METAL') && (docIsImmovable || docIsMovable)) {
+    const docIsProperty = dt.includes('title deed') || dt.includes('building plan') || dt.includes('cadastral');
+    const docIsVehicleMach = dt.includes('vehicle') || dt.includes('logbook') || dt.includes('libre') || dt.includes('machin');
+    if (assetBucket === 'VEHICLE_MACHINERY' && docIsProperty) return false;
+    if (assetBucket === 'PROPERTY_BUILDING' && docIsVehicleMach) return false;
+    if ((assetBucket === 'FINANCIAL' || assetBucket === 'GUARANTEE' || assetBucket === 'CLEAN' || assetBucket === 'PRECIOUS_METAL') && (docIsProperty || docIsVehicleMach)) {
       return false;
     }
   } else {
@@ -203,32 +203,35 @@ export function matchesMandatoryDocumentRule(
     } else if (rc) {
       const catLow = String(ctx.category || '').toLowerCase().trim();
       const subLow = String(ctx.subtype || '').toLowerCase().trim();
-      if (!catLow.includes(rc) && !rc.includes(catLow) && !subLow.includes(rc)) {
+      if (!catLow.includes(rc) && !rc.includes(catLow) && !subLow.includes(rc) && !rc.includes(subLow)) {
         return false;
       }
     }
   }
 
-  // 2. Collateral Sub-Type match
+  // 2. Collateral Type / Category scope match (matches both Collateral.type and Collateral.category)
   const subNorm = normalizeSubtypeStems(ctx.subtype);
+  const catNorm = normalizeSubtypeStems(ctx.category);
   const isUnderCon = Boolean(ctx.isUnderConstruction);
   if (!isWildcardSubtype(rt)) {
     const ruleSubNorm = normalizeSubtypeStems(rt);
-    let subtypeMatched = false;
+    let scopeMatched = false;
 
     if (ruleSubNorm.includes('construction')) {
-      subtypeMatched = isUnderCon || subNorm.includes('construction');
-    } else if (subNorm) {
-      subtypeMatched = subNorm === ruleSubNorm || subNorm.includes(ruleSubNorm) || ruleSubNorm.includes(subNorm);
-      if (!subtypeMatched && ruleSubNorm.includes('land') && !ruleSubNorm.includes('building')) {
-        subtypeMatched = subNorm.includes('land');
+      scopeMatched = isUnderCon || subNorm.includes('construction') || catNorm.includes('construction');
+    } else {
+      const matchesSub = Boolean(subNorm && (subNorm === ruleSubNorm || subNorm.includes(ruleSubNorm) || ruleSubNorm.includes(subNorm)));
+      const matchesCat = Boolean(catNorm && (catNorm === ruleSubNorm || catNorm.includes(ruleSubNorm) || ruleSubNorm.includes(catNorm)));
+      scopeMatched = matchesSub || matchesCat;
+      if (!scopeMatched && ruleSubNorm.includes('land') && !ruleSubNorm.includes('building')) {
+        scopeMatched = subNorm.includes('land') || catNorm.includes('land');
       }
-      if (!subtypeMatched && ruleSubNorm.includes('building') && !ruleSubNorm.includes('land')) {
-        subtypeMatched = subNorm.includes('building') || subNorm.includes('built');
+      if (!scopeMatched && ruleSubNorm.includes('building') && !ruleSubNorm.includes('land')) {
+        scopeMatched = subNorm.includes('building') || subNorm.includes('built') || catNorm.includes('building') || catNorm.includes('built');
       }
     }
 
-    if (!subtypeMatched) return false;
+    if (!scopeMatched) return false;
   }
 
   // 3. Ownership condition

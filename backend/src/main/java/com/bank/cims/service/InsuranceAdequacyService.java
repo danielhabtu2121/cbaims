@@ -118,7 +118,8 @@ public class InsuranceAdequacyService {
         dto.setBankAssessedInsurableValue(insurableVal);
 
         // 2. Applicable Configurable Credit Policy Rule (BR-18)
-        Optional<InsuranceCoverageRule> ruleOpt = insuranceCoverageRuleService.resolveApplicableRule(collateral.getType(), collateral.getOwningSegment());
+        Optional<InsuranceCoverageRule> ruleOpt = insuranceCoverageRuleService.resolveApplicableRule(
+                collateral.getType(), collateral.getCategory(), collateral.getOwningSegment());
         double reqPct = 100.0;
         double tolerancePct = 10.0;
         boolean creditPolicyApproved = false;
@@ -436,10 +437,9 @@ public class InsuranceAdequacyService {
     }
 
     private boolean isBuildingCollateral(String category, String type) {
-        String cat = category != null ? category.toLowerCase() : "";
-        String t = type != null ? type.toLowerCase() : "";
-        return cat.contains("immovable") || cat.contains("building") || cat.contains("property")
-                || t.contains("building") || t.contains("property") || t.contains("warehouse") || t.contains("factory");
+        CollateralTaxonomyResolver.CollateralFieldProfile profile =
+                CollateralTaxonomyResolver.inferFieldProfile(category, type);
+        return profile == CollateralTaxonomyResolver.CollateralFieldProfile.BUILDING;
     }
 
     // --- Insurance Exception Workflow (BR-07, BR-12) ---

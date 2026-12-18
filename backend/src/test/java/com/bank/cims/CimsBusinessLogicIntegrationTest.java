@@ -166,8 +166,8 @@ public class CimsBusinessLogicIntegrationTest {
         col.setCode("COL-BOLE-BLD-01");
         col.setDescription("Commercial Building in Bole");
         col.setCustomerId(testCustomer.getId());
-        col.setCategory("Immovable Properties");
-        col.setType("Commercial/Residential/Mixed-use Buildings");
+        col.setType("Property");
+        col.setCategory("Building");
         col.setCurrency("ETB");
         col.setValuationAmount(20000000.0); // 20M Market Value
         col.setHaircut(20.0); // 20% haircut => 16M Net Security Value
@@ -204,8 +204,8 @@ public class CimsBusinessLogicIntegrationTest {
         col.setCode("COL-OVERFLOW-01");
         col.setDescription("Small Warehouse");
         col.setCustomerId(testCustomer.getId());
-        col.setCategory("Immovable Properties");
-        col.setType("Commercial/Residential/Mixed-use Buildings");
+        col.setType("Property");
+        col.setCategory("Building");
         col.setCurrency("ETB");
         col.setValuationAmount(10000000.0); // 10M Market Value
         col.setHaircut(20.0); // 8M Net Security Value
@@ -251,8 +251,8 @@ public class CimsBusinessLogicIntegrationTest {
         col.setCode("COL-ISO-01");
         col.setDescription("Warehouse");
         col.setCustomerId(testCustomer.getId());
-        col.setCategory("Immovable Properties");
-        col.setType("Commercial/Residential/Mixed-use Buildings");
+        col.setType("Property");
+        col.setCategory("Building");
         col.setCurrency("ETB");
         col.setValuationAmount(5000000.0);
         col.setHaircut(10.0);
@@ -280,8 +280,8 @@ public class CimsBusinessLogicIntegrationTest {
         col.setCode("COL-DC-01");
         col.setDescription("Factory Unit");
         col.setCustomerId(testCustomer.getId());
-        col.setCategory("Immovable Properties");
-        col.setType("Commercial/Residential/Mixed-use Buildings");
+        col.setType("Property");
+        col.setCategory("Building");
         col.setCurrency("ETB");
         col.setValuationAmount(10000000.0);
         col.setHaircut(20.0);
@@ -309,8 +309,8 @@ public class CimsBusinessLogicIntegrationTest {
         col.setCode("COL-ATOMIC-01");
         col.setDescription("Modern Office Block");
         col.setCustomerId(testCustomer.getId());
-        col.setCategory("Immovable Properties");
-        col.setType("Commercial/Residential/Mixed-use Buildings");
+        col.setType("Property");
+        col.setCategory("Building");
         col.setCurrency("ETB");
         col.setValuationAmount(25000000.0);
         col.setHaircut(20.0); // 20M net
@@ -351,8 +351,8 @@ public class CimsBusinessLogicIntegrationTest {
         col.setCode("COL-RET-01");
         col.setDescription("Land Parcel");
         col.setCustomerId(testCustomer.getId());
-        col.setCategory("Immovable Properties");
-        col.setType("Commercial/Residential/Mixed-use Buildings");
+        col.setType("Property");
+        col.setCategory("Building");
         col.setCurrency("ETB");
         col.setValuationAmount(5000000.0);
         col.setHaircut(20.0);
@@ -384,8 +384,8 @@ public class CimsBusinessLogicIntegrationTest {
         col.setCode("COL-INS-01");
         col.setDescription("Commercial Depot");
         col.setCustomerId(testCustomer.getId());
-        col.setCategory("Immovable Properties");
-        col.setType("Commercial/Residential/Mixed-use Buildings");
+        col.setType("Property");
+        col.setCategory("Building");
         col.setCurrency("ETB");
         col.setValuationAmount(10000000.0);
         col.setHaircut(20.0);
@@ -487,8 +487,8 @@ public class CimsBusinessLogicIntegrationTest {
         col.setCode("COL-DOC-01");
         col.setDescription("Manufacturing Plant & Warehouse");
         col.setCustomerId(testCustomer.getId());
-        col.setCategory("Immovable Properties");
-        col.setType("Commercial/Residential/Mixed-use Buildings");
+        col.setType("Property");
+        col.setCategory("Building");
         col.setCurrency("ETB");
         col.setValuationAmount(15000000.0);
         col.setHaircut(20.0);
@@ -626,8 +626,8 @@ public class CimsBusinessLogicIntegrationTest {
         col.setCode("COL-RNW-01");
         col.setDescription("Commercial Office Building");
         col.setCustomerId(testCustomer.getId());
-        col.setCategory("Immovable Properties");
-        col.setType("Commercial/Residential/Mixed-use Buildings");
+        col.setType("Property");
+        col.setCategory("Building");
         col.setCurrency("ETB");
         col.setValuationAmount(12000000.0);
         col.setHaircut(20.0);

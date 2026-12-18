@@ -162,8 +162,8 @@ public class CollateralModule2IntegrationTest {
         col.setId(id);
         col.setCode(code);
         col.setCustomerId(testCustomerA.getId());
-        col.setCategory("Immovable Properties");
-        col.setType("Buildings - Commercial");
+        col.setType("Property");
+        col.setCategory("Building");
         col.setDescription("Commercial Office Complex - 8 Storey Building");
         col.setValuationAmount(value);
         col.setHaircut(haircut);
@@ -420,8 +420,8 @@ public class CollateralModule2IntegrationTest {
         newCol.setId("col-wf-" + uid);
         newCol.setCode("COL-WF-" + uid);
         newCol.setCustomerId(testCustomerA.getId());
-        newCol.setCategory("Immovable Properties");
-        newCol.setType("Buildings - Commercial");
+        newCol.setType("Property");
+        newCol.setCategory("Building");
         newCol.setDescription("Maker Checker Test Collateral");
         newCol.setValuationAmount(70_000_000.0);
         newCol.setHaircut(20.0);

@@ -41,7 +41,7 @@ import {
   Pie,
   Cell,
 } from 'recharts';
-import { UserSession, BusinessSegment, Branch, KpiExplanation } from '../../types';
+import { UserSession, BusinessSegment, Branch, CollateralTaxonomy, KpiExplanation } from '../../types';
 import { cimsApi } from '../../api/cimsApi';
 import { EnterpriseScopeHeader } from './components/EnterpriseScopeHeader';
 import { FiveTierKpiStrip } from './components/FiveTierKpiStrip';
@@ -70,6 +70,7 @@ interface HierarchicalDashboardProps {
   onSelectSegment?: (segment: string) => void;
   segments?: BusinessSegment[];
   branches?: Branch[];
+  taxonomies?: CollateralTaxonomy[];
   onNavigate?: (screen: string, params?: any) => void;
   onRefreshTelemetry?: () => void;
   refreshVersion?: number;
@@ -81,6 +82,7 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
   onSelectSegment,
   segments = [],
   branches = [],
+  taxonomies: _taxonomies = [],
   onNavigate,
   onRefreshTelemetry,
   refreshVersion = 0,
@@ -2589,7 +2591,7 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
                       <thead className="bg-slate-50 border-b border-[#E2E8F0] text-[#5B6472] uppercase text-[10px]">
                         <tr>
                           <th className="p-3 whitespace-nowrap">Collateral Code</th>
-                          <th className="p-3 whitespace-nowrap">Category / Type</th>
+                          <th className="p-3 whitespace-nowrap">Collateral Type / Category</th>
                           <th className="p-3">Description</th>
                           <th className="p-3 whitespace-nowrap">Market Value</th>
                           <th className="p-3 whitespace-nowrap">Haircut</th>
@@ -2605,7 +2607,12 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
                         {(data.collateralDetails || data.collaterals)?.map((c: any) => (
                           <tr key={c.id} className="hover:bg-slate-50 transition-colors">
                             <td className="p-3 font-mono font-bold text-[#1F4E7A] whitespace-nowrap">{c.code || c.id}</td>
-                            <td className="p-3 whitespace-nowrap">{c.category}</td>
+                            <td className="p-3 whitespace-nowrap">
+                              <div className="font-semibold text-slate-800">{c.type || c.category}</div>
+                              {c.category && c.category !== c.type && (
+                                <div className="text-[11px] text-slate-500">{c.category}</div>
+                              )}
+                            </td>
                             <td className="p-3 max-w-xs truncate" title={c.description}>{c.description}</td>
                             <td className="p-3 font-bold whitespace-nowrap">ETB {formatEtbNumber(Number(c.marketValue || c.valuationAmount || 0))}</td>
                             <td className="p-3 whitespace-nowrap">{c.haircut}%</td>
@@ -2815,7 +2822,7 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
                     <thead className="bg-slate-50 border-b border-[#E2E8F0] text-[#5B6472] uppercase text-[10px]">
                       <tr>
                         <th className="p-3">Collateral Code</th>
-                        <th className="p-3">Category</th>
+                        <th className="p-3">Collateral Type / Category</th>
                         <th className="p-3">Description</th>
                         <th className="p-3">Market Value</th>
                         <th className="p-3">Haircut</th>
@@ -2833,7 +2840,12 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
                       {(data.securityMatrix || data.linkedCollaterals)?.map((col: any) => (
                         <tr key={col.linkId || col.collateralId} className="hover:bg-slate-50 transition-colors">
                           <td className="p-3 font-mono font-bold text-[#1F4E7A]">{col.collateralCode}</td>
-                          <td className="p-3">{col.category}</td>
+                          <td className="p-3">
+                            <span className="font-semibold text-slate-800">{col.collateralType || col.type || col.category}</span>
+                            {col.category && col.category !== (col.collateralType || col.type) && (
+                              <span className="block text-[11px] text-slate-500">{col.category}</span>
+                            )}
+                          </td>
                           <td className="p-3 max-w-xs truncate">{col.description}</td>
                           <td className="p-3 font-bold">ETB {formatEtbNumber(Number(col.marketValue || col.valuationAmount || 0))}</td>
                           <td className="p-3">{col.haircut}%</td>
@@ -2918,7 +2930,9 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
                   <div className="flex items-center gap-3 mt-1">
                     <h2 className="text-2xl font-black text-[#101828]">{data.collateral?.code || data.collateral?.id}</h2>
                     <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-[#EFF5FB] text-[#1F4E7A] border border-[#B9D3EB]">
-                      {data.collateral?.category}
+                      {data.collateral?.type && data.collateral?.category && data.collateral.type !== data.collateral.category
+                        ? `${data.collateral.type} — ${data.collateral.category}`
+                        : (data.collateral?.category || data.collateral?.type)}
                     </span>
                     <span className={`px-2.5 py-0.5 rounded-full text-xs font-bold border ${data.insuranceProtection?.adequacyStatus === 'Adequate' || data.insuranceProtection?.adequacyStatus === 'Compliant'
                       ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
@@ -3286,7 +3300,7 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
                           onClick={() => drillToCollateral(data.collateral.id)}
                           className="font-bold text-[#1F4E7A] hover:underline"
                         >
-                          {data.collateral.code} ({data.collateral.category})
+                          {data.collateral.code} ({data.collateral.type && data.collateral.category && data.collateral.type !== data.collateral.category ? `${data.collateral.type} — ${data.collateral.category}` : (data.collateral.category || data.collateral.type)})
                         </button>
                       </span>
                     )}

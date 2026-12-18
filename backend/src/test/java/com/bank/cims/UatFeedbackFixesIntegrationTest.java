@@ -191,8 +191,8 @@ public class UatFeedbackFixesIntegrationTest {
         col.setId("COL-NOLINK-" + UUID.randomUUID().toString().substring(0, 6));
         col.setCode("CIMS-NOLINK-" + UUID.randomUUID().toString().substring(0, 4));
         col.setCustomerId(custBole.getId());
-        col.setCategory("Immovable Properties");
-        col.setType("Residential Building");
+        col.setType("Property");
+        col.setCategory("Building");
         col.setOwningSegment("Corporate Banking");
         col.setBranch("Bole Branch");
         col.setOwnerType("Borrower-Owned");

@@ -678,10 +678,14 @@ public class RealCbsAdapter implements CbsAdapter {
         String code = r.getCollateralCode() != null ? r.getCollateralCode().trim() : "";
         c.setId(code);
         c.setCollateralCode(code);
-        c.setCollateralType(CbsMapper.resolveCollateralType(r.getCollateralType()));
-        if (r.getCollateralCategory() != null) {
-            c.setCategory(CbsMapper.resolveCollateralCategory(r.getCollateralCategory().toPlainString()));
-        }
+        String resolvedType = CbsMapper.resolveCollateralTypeForCategory(
+                r.getCollateralType(),
+                r.getCollateralCategory() != null ? r.getCollateralCategory().toPlainString() : null);
+        String resolvedCategory = CbsMapper.resolveCollateralCategoryForType(
+                r.getCollateralCategory() != null ? r.getCollateralCategory().toPlainString() : null,
+                resolvedType);
+        c.setCollateralType(resolvedType);
+        c.setCategory(resolvedCategory);
         c.setOwnershipType(r.getOwnerBorrowerRelationship());
         c.setDescription(r.getCollateralDescription());
         c.setCollateralValue(r.getCollateralValue() != null ? r.getCollateralValue().doubleValue() : 0.0);

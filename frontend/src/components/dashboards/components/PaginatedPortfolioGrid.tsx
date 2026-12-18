@@ -21,7 +21,8 @@ import {
   FileText,
 } from 'lucide-react';
 
-import { DashboardPortfolioRow, PaginatedPortfolioResponse } from '../../../types';
+import { DashboardPortfolioRow, PaginatedPortfolioResponse, CollateralTaxonomy } from '../../../types';
+import { getDynamicCollateralTypes } from '../../../utils/collateralFieldProfiles';
 
 import { cimsApi } from '../../../api/cimsApi';
 
@@ -31,6 +32,7 @@ interface PaginatedPortfolioGridProps {
   district?: string;
   branch?: string;
   initialStatus?: string;
+  taxonomies?: CollateralTaxonomy[];
   refreshVersion?: number;
   onDrillToCollateral?: (collateralId: string) => void;
   onDrillToCustomer?: (cif: string) => void;
@@ -43,6 +45,7 @@ export const PaginatedPortfolioGrid: React.FC<PaginatedPortfolioGridProps> = ({
   district,
   branch,
   initialStatus,
+  taxonomies = [],
   refreshVersion = 0,
   onDrillToCollateral,
   onDrillToCustomer,
@@ -345,7 +348,7 @@ export const PaginatedPortfolioGrid: React.FC<PaginatedPortfolioGridProps> = ({
 
         <div className="flex items-center gap-2 text-xs">
           <div className="flex items-center gap-1">
-            <span className="text-slate-500 font-medium">Category:</span>
+            <span className="text-slate-500 font-medium">Collateral Type:</span>
             <select
               value={category}
               onChange={(e) => {
@@ -354,12 +357,12 @@ export const PaginatedPortfolioGrid: React.FC<PaginatedPortfolioGridProps> = ({
               }}
               className="py-1 px-2 border border-slate-300 rounded-lg text-xs bg-white focus:outline-hidden focus:border-blue-500"
             >
-              <option value="ALL">All Categories</option>
-              <option value="Real Estate">Real Estate</option>
-              <option value="Vehicle">Vehicle</option>
-              <option value="Machinery">Machinery</option>
-              <option value="Goods">Inventory / Goods</option>
-              <option value="Financial">Financial / Cash</option>
+              <option value="ALL">All Types &amp; Categories</option>
+              {getDynamicCollateralTypes(taxonomies).map((colType) => (
+                <option key={colType} value={colType}>
+                  {colType}
+                </option>
+              ))}
             </select>
           </div>
 
@@ -423,7 +426,7 @@ export const PaginatedPortfolioGrid: React.FC<PaginatedPortfolioGridProps> = ({
                   <ArrowUpDown className="w-3 h-3" />
                 </div>
               </th>
-              <th className="p-3">Category</th>
+              <th className="p-3">Collateral Type / Category</th>
               <th className="p-3">Branch & District</th>
               <th
                 onClick={() => handleSort('marketValue')}
@@ -500,7 +503,12 @@ export const PaginatedPortfolioGrid: React.FC<PaginatedPortfolioGridProps> = ({
                       </div>
                       <div className="font-mono text-[11px] text-slate-500">{row.cif}</div>
                     </td>
-                    <td className="p-3 text-slate-600 whitespace-nowrap">{row.collateralCategory}</td>
+                    <td className="p-3 text-slate-600 whitespace-nowrap">
+                      <div className="font-semibold text-slate-800">{row.collateralType || row.collateralCategory}</div>
+                      {row.collateralCategory && row.collateralCategory !== row.collateralType && (
+                        <div className="text-[11px] text-slate-500">{row.collateralCategory}</div>
+                      )}
+                    </td>
                     <td className="p-3 whitespace-nowrap">
                       <div className="font-semibold text-slate-800">{row.branch}</div>
                       <div className="text-[10px] text-slate-500">{row.district}</div>

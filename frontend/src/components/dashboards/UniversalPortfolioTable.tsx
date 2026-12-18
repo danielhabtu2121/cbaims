@@ -249,7 +249,9 @@ export const UniversalPortfolioTable: React.FC<UniversalPortfolioTableProps> = (
                     <td style={{ padding: '12px 14px' }}>
                       <div style={{ fontWeight: 700, color: '#0E284E' }}>{r.collateralCode}</div>
                       <div style={{ fontSize: '11px', color: '#64748B' }}>
-                        {r.collateralCategory} · {r.collateralType || r.ownershipType}
+                        {r.collateralType && r.collateralCategory && r.collateralType !== r.collateralCategory
+                          ? `${r.collateralType} · ${r.collateralCategory}`
+                          : (r.collateralType || r.collateralCategory || r.ownershipType)}
                       </div>
                     </td>
 

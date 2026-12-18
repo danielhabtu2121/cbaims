@@ -89,7 +89,8 @@ public class InsuranceRequirementService {
         double reqPct = 100.0;
         double tolerancePct = 10.0;
         if (insuranceCoverageRuleService != null) {
-            Optional<InsuranceCoverageRule> ruleOpt = insuranceCoverageRuleService.resolveApplicableRule(collateral.getType(), collateral.getOwningSegment());
+            Optional<InsuranceCoverageRule> ruleOpt = insuranceCoverageRuleService.resolveApplicableRule(
+                    collateral.getType(), collateral.getCategory(), collateral.getOwningSegment());
             if (ruleOpt.isPresent()) {
                 reqPct = ruleOpt.get().getRequiredCoveragePercentage();
                 tolerancePct = ruleOpt.get().getOverInsuranceTolerancePct();

@@ -58,7 +58,11 @@ import {
 } from '../../types';
 import { DataGrid, ColumnDef } from '../layout/DataGrid';
 import { StatusChip } from '../layout/StatusChip';
-import { findMatchingTaxonomy, resolveCollateralFieldProfile } from '../../utils/collateralFieldProfiles';
+import {
+  findMatchingTaxonomy,
+  getDynamicCollateralTypes,
+  resolveCollateralFieldProfile,
+} from '../../utils/collateralFieldProfiles';
 import { CircularProgress } from '../layout/CircularProgress';
 import { cimsApi } from '../../api/cimsApi';
 import { DocumentPreviewModal } from '../documents/DocumentPreviewModal';
@@ -417,6 +421,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
   const [wizardCustomerId, setWizardCustomerId] = useState('');
   const [customerSearchQuery, setCustomerSearchQuery] = useState('');
   const [collateralSearchQuery, setCollateralSearchQuery] = useState('');
+  const [wizardColTypeFilter, setWizardColTypeFilter] = useState('');
   const [wizardColId, setWizardColId] = useState('');
   const [wizardCollateralAllocations, setWizardCollateralAllocations] = useState<Record<string, number>>({});
   const [wizardExposure, setWizardExposure] = useState<ExposureAdequacySummary | null>(null);
@@ -686,6 +691,13 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
       const insStat = (c.insuranceStatus || '').toLowerCase();
       if (insStat && insStat !== 'uninsured' && insStat !== 'expired' && insStat !== 'gap') return false;
     }
+    if (wizardColTypeFilter) {
+      const filterLower = wizardColTypeFilter.trim().toLowerCase();
+      const matchedTax = findMatchingTaxonomy(taxonomies, c.type, c.category);
+      const colTypeLower = (matchedTax?.category || c.type || '').trim().toLowerCase();
+      const colCatLower = (c.category || '').trim().toLowerCase();
+      if (colTypeLower !== filterLower && colCatLower !== filterLower) return false;
+    }
     if (wizardCustomerId) {
       const matchesCust = c.customerId === wizardCustomerId || (selectedCustomer && (c.customerId === selectedCustomer.cif || c.customerId === selectedCustomer.id));
       if (!matchesCust) return false;
@@ -716,12 +728,9 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
     )
     : availableCollaterals;
 
-  // Determine standard mandatory insurance coverage type by collateral category AND subtype using configured taxonomies
-  const getStandardCoverageForCollateral = (cat?: string, subType?: string): string => {
-    if (wizardCompliance?.requiredCoverageType) {
-      return wizardCompliance.requiredCoverageType;
-    }
-    const taxMatch = findMatchingTaxonomy(taxonomies, cat, subType);
+  // Determine standard mandatory insurance coverage type by Collateral Type + Collateral Category using configured taxonomies
+  const getStandardCoverageForCollateral = (colType?: string, colCategory?: string): string => {
+    const taxMatch = findMatchingTaxonomy(taxonomies, colType, colCategory);
     if (taxMatch) {
       const cov = taxMatch.mandatoryCoverageType?.trim();
       if (cov && cov.toLowerCase() !== 'none' && cov.toLowerCase() !== 'n/a') {
@@ -731,7 +740,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
         return 'None';
       }
     }
-    const profile = resolveCollateralFieldProfile(cat, subType, taxonomies);
+    const profile = resolveCollateralFieldProfile(colType, colCategory, taxonomies);
     if (profile === 'LAND' || profile === 'CASH_EQUIVALENT' || profile === 'MARKETABLE_SHARE' || profile === 'GUARANTEE' || profile === 'CLEAN' || profile === 'INTELLECTUAL_PROPERTY') {
       return 'None';
     }
@@ -743,43 +752,54 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
     return 'Fire and Lightning insurance';
   };
 
-  // Authoritative mandatory-insurance check resolving specific collateral subtype via Admin Taxonomy matrix
+  // Authoritative mandatory-insurance check resolving specific Collateral Type + Category via Admin Taxonomy matrix
   const isInsuranceMandatoryForCollateral = (col?: Collateral | null): boolean => {
     if (!col) return true;
-    if (wizardCompliance?.insuranceRequired !== undefined) {
+    const isWizardTarget = Boolean(wizardColId && (col.id === wizardColId || col.code === wizardColId));
+    if (isWizardTarget && wizardCompliance?.insuranceRequired !== undefined) {
       return wizardCompliance.insuranceRequired;
     }
-    const taxMatch = findMatchingTaxonomy(taxonomies, col.category, col.type);
+    const taxMatch = findMatchingTaxonomy(taxonomies, col.type, col.category);
     if (taxMatch !== undefined && taxMatch.insuranceMandatory !== undefined) {
       return !!taxMatch.insuranceMandatory;
     }
-    const profile = resolveCollateralFieldProfile(col.category, col.type, taxonomies);
+    const profile = resolveCollateralFieldProfile(col.type, col.category, taxonomies);
     if (profile === 'LAND' || profile === 'CASH_EQUIVALENT' || profile === 'MARKETABLE_SHARE' || profile === 'GUARANTEE' || profile === 'CLEAN' || profile === 'INTELLECTUAL_PROPERTY') {
       return false;
     }
     return true;
   };
 
-  // Backward-compatible alias helpers for category & subType parameter calls
-  const getStandardCoverageForCategory = (cat?: string, subType?: string): string =>
-    getStandardCoverageForCollateral(cat, subType);
-  const isInsuranceMandatoryForCategory = (cat?: string, subType?: string): boolean =>
-    isInsuranceMandatoryForCollateral(cat ? ({ category: cat, type: subType } as Collateral) : null);
+  // Backward-compatible alias helpers for Collateral Type & Category parameter calls
+  const getStandardCoverageForCategory = (colType?: string, colCategory?: string): string =>
+    getStandardCoverageForCollateral(colType, colCategory);
+  const isInsuranceMandatoryForCategory = (colType?: string, colCategory?: string): boolean =>
+    isInsuranceMandatoryForCollateral(colType ? ({ type: colType, category: colCategory } as Collateral) : null);
 
-  // Dynamically configured coverage types strictly relevant to the selected collateral
+  const getTaxonomiesMatchingCollateral = (col?: Collateral | null): CollateralTaxonomy[] => {
+    if (!col || !taxonomies) return [];
+    const exact = findMatchingTaxonomy(taxonomies, col.type, col.category);
+    if (exact) return [exact];
+    const activeTax = taxonomies.filter((t) => t.active !== false);
+    return activeTax.filter((t) => {
+      const tc = (t.category || '').trim().toLowerCase();
+      const ts = (t.subCategory || '').trim().toLowerCase();
+      const ct = (col.type || '').trim().toLowerCase();
+      const cc = (col.category || '').trim().toLowerCase();
+      return (tc && (tc === ct || tc === cc)) || (ts && (ts === cc || ts === ct));
+    });
+  };
+
+  // Dynamically configured coverage types strictly relevant to the selected Collateral Type & Category
   const availableCoverageTypes = React.useMemo(() => {
     const list = new Set<string>();
     if (taxonomies && wizardCol) {
-      const activeTax = taxonomies.filter((t) => t.active !== false);
-      // Filter strictly by the selected collateral category
-      activeTax
-        .filter((t) => t.category?.toLowerCase() === wizardCol.category?.toLowerCase() || t.subCategory?.toLowerCase() === wizardCol.category?.toLowerCase())
-        .forEach((t) => {
-          const cov = t.mandatoryCoverageType?.trim();
-          if (cov && cov.toLowerCase() !== 'none' && cov.toLowerCase() !== 'n/a') {
-            list.add(cov);
-          }
-        });
+      getTaxonomiesMatchingCollateral(wizardCol).forEach((t) => {
+        const cov = t.mandatoryCoverageType?.trim();
+        if (cov && cov.toLowerCase() !== 'none' && cov.toLowerCase() !== 'n/a') {
+          list.add(cov);
+        }
+      });
     }
     if (wizardCompliance?.requiredCoverageType && wizardCompliance.requiredCoverageType.toLowerCase() !== 'none' && wizardCompliance.requiredCoverageType.toLowerCase() !== 'n/a') {
       list.add(wizardCompliance.requiredCoverageType.trim());
@@ -788,7 +808,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
       list.add(wizardPolicy.coverageType.trim());
     }
     if (list.size === 0) {
-      const fallback = getStandardCoverageForCollateral(wizardCol?.category, wizardCol?.type);
+      const fallback = getStandardCoverageForCollateral(wizardCol?.type, wizardCol?.category);
       if (fallback && fallback.toLowerCase() !== 'none' && fallback.toLowerCase() !== 'n/a') {
         list.add(fallback);
       }
@@ -806,23 +826,20 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
           approvedEligibleCollaterals.find((c) => c.id === pol.collateralId || c.code === pol.collateralId))
       : undefined;
     if (taxonomies && col) {
-      taxonomies
-        .filter((t) => t.active !== false && (t.category?.toLowerCase() === col.category?.toLowerCase() || t.subCategory?.toLowerCase() === col.category?.toLowerCase()))
-        .forEach((t) => {
-          const cov = t.mandatoryCoverageType?.trim();
-          if (cov && cov.toLowerCase() !== 'none' && cov.toLowerCase() !== 'n/a') {
-            list.add(cov);
-          }
-        });
+      getTaxonomiesMatchingCollateral(col).forEach((t) => {
+        const cov = t.mandatoryCoverageType?.trim();
+        if (cov && cov.toLowerCase() !== 'none' && cov.toLowerCase() !== 'n/a') {
+          list.add(cov);
+        }
+      });
     }
     if (col) {
-      const std = getStandardCoverageForCollateral(col.category, col.type);
+      const std = getStandardCoverageForCollateral(col.type, col.category);
       if (std && std.toLowerCase() !== 'none') list.add(std);
     }
     if (list.size === 0) {
-      list.add('Fire & Allied Perils');
-      list.add('Fire & Lightning');
-      list.add('Comprehensive Motor');
+      list.add('Fire and Lightning insurance');
+      list.add('Comprehensive Motor Insurance (own damage + third-party liability).');
     }
     return Array.from(list);
   };
@@ -1021,7 +1038,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
         console.warn('Authoritative adequacy assessment query fallback:', e);
       }
 
-      const stdCoverage = mandatoryCov || getStandardCoverageForCollateral(chosenCol?.category, chosenCol?.type);
+      const stdCoverage = mandatoryCov || getStandardCoverageForCollateral(chosenCol?.type, chosenCol?.category);
       const isMandatory = isInsuranceMandatoryForCollateral(chosenCol);
       const requiredAmt = adequacyData?.requiredCoverageAmount ?? (
         isMandatory ? (chosenCol?.insurableValue || chosenCol?.valuationAmount || 0) : 0
@@ -1113,7 +1130,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
       const draftPol: Partial<InsurancePolicy> = {
         policyNumber: wizardPolicy.policyNumber,
         insurerName: wizardPolicy.insurerName,
-        coverageType: wizardPolicy.coverageType || getStandardCoverageForCategory(selectedCol?.category || '') || 'Fire & Allied Perils',
+        coverageType: wizardPolicy.coverageType || getStandardCoverageForCollateral(selectedCol?.type, selectedCol?.category) || 'Fire and Lightning insurance',
         insuredAmount: Number(wizardPolicy.insuredAmount) || 0,
         premium: Number(wizardPolicy.premium) || 0,
         effectiveDate: wizardPolicy.effectiveDate || defaultEffectiveDate,
@@ -1249,7 +1266,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
 
     setExceptionSubmitting(true);
     try {
-      const coverage = wizardPolicy.coverageType || getStandardCoverageForCategory(selectedCol.category, selectedCol.type) || 'Fire & Allied Perils';
+      const coverage = wizardPolicy.coverageType || getStandardCoverageForCollateral(selectedCol.type, selectedCol.category) || 'Fire and Lightning insurance';
       const selectedAllocIds = Object.keys(wizardCollateralAllocations);
       const allocPayload = selectedAllocIds.length > 0
         ? selectedAllocIds.map((cid) => ({
@@ -1400,6 +1417,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
     setWizardCustomerId(draftMeta.wizardCustomerId || initialDraftPolicy.customerId || linkedCol?.customerId || '');
     setCustomerSearchQuery('');
     setCollateralSearchQuery('');
+    setWizardColTypeFilter('');
     setWizardColId(colId);
     setWizardCollateralAllocations(allocMap);
     setWizardExposure(null);
@@ -1494,6 +1512,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
     setWizardCustomerId('');
     setCustomerSearchQuery('');
     setCollateralSearchQuery('');
+    setWizardColTypeFilter('');
     setWizardColId('');
     setWizardCollateralAllocations({});
     setWizardExposure(null);
@@ -1593,7 +1612,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
       setWizardCustomerId(col.customerId || '');
       const baseAmount = Number(col.insurableValue || col.estimatedValue || col.valuationAmount || 0);
       setWizardCollateralAllocations({ [col.id]: baseAmount });
-      const stdCoverage = getStandardCoverageForCollateral(col.category, col.type);
+      const stdCoverage = getStandardCoverageForCollateral(col.type, col.category);
       setWizardPolicy((prev) => ({
         ...prev,
         coverageType: stdCoverage && stdCoverage !== 'None' ? stdCoverage : prev.coverageType || 'Fire & Allied Perils',
@@ -1891,7 +1910,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
       const policyData: Partial<InsurancePolicy> = {
         ...wizardPolicy,
         id: editingDraftPolicyId || wizardPolicy.id || undefined,
-        coverageType: wizardPolicy.coverageType || (selectedCol ? getStandardCoverageForCategory(selectedCol.category) : '') || 'Fire & Allied Perils',
+        coverageType: wizardPolicy.coverageType || (selectedCol ? getStandardCoverageForCollateral(selectedCol.type, selectedCol.category) : '') || 'Fire and Lightning insurance',
         collateralId: selectedCol?.id || wizardColId || undefined,
         collateralAllocations: allocationsPayload,
         customerId: selectedCol?.customerId || wizardCustomerId || undefined,
@@ -1978,7 +1997,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
         return;
       }
 
-      const coverage = wizardPolicy.coverageType || getStandardCoverageForCategory(selectedCol.category) || 'Fire & Allied Perils';
+      const coverage = wizardPolicy.coverageType || getStandardCoverageForCollateral(selectedCol.type, selectedCol.category) || 'Fire and Lightning insurance';
       const policyData: Partial<InsurancePolicy> = {
         ...wizardPolicy,
         id: editingDraftPolicyId || wizardPolicy.id || undefined,
@@ -2083,7 +2102,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
               <div className="font-semibold text-[#00205B]">—</div>
             )}
             <div className="text-[11px] text-[#5B6472] flex items-center gap-1.5 flex-wrap">
-              <span>{col?.category || 'Collateral'}</span>
+              <span>{col ? (col.type && col.category && col.type !== col.category ? `${col.type} — ${col.category}` : (col.type || col.category || 'Collateral')) : 'Collateral'}</span>
               {p.collateralAllocations && p.collateralAllocations.length > 1 && (
                 <span className="px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200 font-semibold text-[10px]">
                   +{p.collateralAllocations.length - 1} more ({p.collateralAllocations.length} assets)
@@ -2795,7 +2814,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                                       <ArrowUpRight className="w-3 h-3" />
                                     </button>
                                     <div className="text-[11px] text-slate-600">
-                                      {colObj ? `${colObj.category} — ${colObj.type}` : (alloc.collateralType || 'Pledged Collateral')}
+                                      {colObj ? (colObj.type && colObj.category && colObj.type !== colObj.category ? `${colObj.type} — ${colObj.category}` : (colObj.type || colObj.category)) : (alloc.collateralType || 'Pledged Collateral')}
                                     </div>
                                   </div>
                                   <div className="text-right">
@@ -3289,12 +3308,12 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
 
                   {/* Filter & Search Bar */}
                   <div className="space-y-2">
-                    <div className="grid grid-cols-2 gap-3">
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                       <div className="relative">
                         <Search className="w-4 h-4 text-[#5B6472] absolute left-3 top-2.5" />
                         <input
                           type="text"
-                          placeholder="Search by Collateral Code, Category, Type, Location, or Borrower..."
+                          placeholder="Search by Code, Collateral Type, Category, Location, or Borrower..."
                           value={collateralSearchQuery}
                           onChange={(e) => setCollateralSearchQuery(e.target.value)}
                           className="w-full pl-9 pr-8 py-2 border border-slate-200 rounded-lg text-xs bg-slate-50 focus:bg-white focus:border-[#D48806] focus:ring-1 focus:ring-[#D48806] outline-none transition-colors"
@@ -3309,6 +3328,20 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                             ✕
                           </button>
                         )}
+                      </div>
+                      <div>
+                        <select
+                          value={wizardColTypeFilter}
+                          onChange={(e) => setWizardColTypeFilter(e.target.value)}
+                          className="w-full p-2 border border-slate-200 rounded-lg text-xs bg-slate-50 focus:bg-white focus:border-[#D48806] focus:ring-1 focus:ring-[#D48806] outline-none transition-colors font-medium text-[#00205B]"
+                        >
+                          <option value="">-- All Collateral Types --</option>
+                          {getDynamicCollateralTypes(taxonomies).map((tp) => (
+                            <option key={tp} value={tp}>
+                              {tp}
+                            </option>
+                          ))}
+                        </select>
                       </div>
                       <div>
                         <select
@@ -3422,8 +3455,34 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                                   <div className="flex items-center gap-2.5">
                                     <Building2 className={`w-4 h-4 ${isSelected ? 'text-[#00205B]' : 'text-slate-400'}`} />
                                     <div>
-                                      <div className="font-bold text-[#101828] text-xs flex items-center gap-2">
-                                        <span>{c.code} — {c.category} ({c.type || c.category})</span>
+                                      <div className="font-bold text-[#101828] text-xs flex items-center gap-2 flex-wrap">
+                                        <span>
+                                          {c.code} — {c.type && c.category && c.type !== c.category ? `${c.type} (${c.category})` : (c.type || c.category)}
+                                        </span>
+                                        {(() => {
+                                          const taxMatch = findMatchingTaxonomy(taxonomies, c.type, c.category);
+                                          const mode = (taxMatch?.insurancePolicyMode || '').toUpperCase();
+                                          const mand = isInsuranceMandatoryForCollateral(c);
+                                          if (mode === 'BEST_PRACTICE') {
+                                            return (
+                                              <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-100 text-amber-800 border border-amber-200">
+                                                Best Practice (Yes)
+                                              </span>
+                                            );
+                                          }
+                                          if (!mand) {
+                                            return (
+                                              <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-slate-100 text-slate-600 border border-slate-200">
+                                                Not Required (N/A)
+                                              </span>
+                                            );
+                                          }
+                                          return (
+                                            <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-blue-50 text-blue-800 border border-blue-200">
+                                              Mandatory Insurance
+                                            </span>
+                                          );
+                                        })()}
                                         {isSelected && (
                                           <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-100 text-emerald-800 flex items-center gap-1">
                                             <CheckCircle className="w-3 h-3 text-emerald-600" /> Selected
@@ -5779,7 +5838,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                       <div key={item.collateralId} className="flex items-center justify-between gap-3 p-2.5 bg-white border border-slate-200 rounded-lg">
                         <div className="min-w-0 flex-1">
                           <div className="font-semibold text-[#00205B] truncate">
-                            {col ? `${col.code} — ${col.category || col.type}` : item.collateralId}
+                            {col ? `${col.code} — ${col.type && col.category && col.type !== col.category ? `${col.type} (${col.category})` : (col.type || col.category)}` : item.collateralId}
                           </div>
                           <div className="text-[11px] text-slate-500">
                             Branch: {col?.branch || '—'} | Market Value: ETB {formatEtbNumber(col?.valuationAmount || 0)}
@@ -5830,7 +5889,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                       <option value="">-- Select Collateral ({availableSameBranchCols.length} eligible) --</option>
                       {availableSameBranchCols.map((c) => (
                         <option key={c.id} value={c.id}>
-                          {c.code} — {c.category || c.type} ({c.branch}) — ETB {formatEtbNumber(c.valuationAmount)}
+                          {c.code} — {c.type && c.category && c.type !== c.category ? `${c.type} (${c.category})` : (c.type || c.category)} ({c.branch}) — ETB {formatEtbNumber(c.valuationAmount)}
                         </option>
                       ))}
                     </select>

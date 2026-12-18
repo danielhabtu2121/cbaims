@@ -171,8 +171,8 @@ public class CbsImportService {
                 reqReview++;
             }
 
-            if (ccol.getCategory() == null || CollateralTaxonomyResolver.findMatchingTaxonomy(
-                    activeTaxonomies, ccol.getCategory(), ccol.getCollateralType()).isEmpty()) {
+            if (ccol.getCategory() == null || !CollateralTaxonomyResolver.isStrictlyMappedToActiveTaxonomy(
+                    activeTaxonomies, ccol.getCategory(), ccol.getCollateralType())) {
                 unmappedTax++;
                 reqReview++;
             }
@@ -316,8 +316,10 @@ public class CbsImportService {
                 col.setImportDate(startTime);
                 col.setEnrichmentStatus("NOT_APPLICABLE");
                 col.setDescription(ccol.getDescription());
-                col.setCategory(ccol.getCategory());
-                col.setType(ccol.getCollateralType() != null ? ccol.getCollateralType() : "Building");
+                String resolvedType = com.bank.cims.service.cbs.CbsMapper.resolveCollateralTypeForCategory(ccol.getCollateralType(), ccol.getCategory());
+                String resolvedCat = com.bank.cims.service.cbs.CbsMapper.resolveCollateralCategoryForType(ccol.getCategory(), resolvedType);
+                col.setCategory(resolvedCat);
+                col.setType(resolvedType);
                 col.setOwnerType(ccol.getOwnershipType() != null ? ccol.getOwnershipType() : "Borrower-owned");
                 col.setCurrency(ccol.getCurrency() != null ? ccol.getCurrency() : "ETB");
                 col.setValuationAmount(ccol.getCollateralValue());

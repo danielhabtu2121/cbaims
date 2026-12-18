@@ -102,16 +102,6 @@ public class ConfigurationService {
 
         if (collateralTaxonomyRepository != null && collateralTaxonomyRepository.count() == 0) {
             List<CollateralTaxonomy> taxonomies = new ArrayList<>(List.of(
-                new CollateralTaxonomy("tax-1", "Immovable Properties", "Commercial/Residential/Mixed-use Buildings", "P", "1001", "BUILDING", true, "Fire & Lightning", "MANDATORY", null),
-                new CollateralTaxonomy("tax-1b", "Immovable Properties", "Buildings - Commercial", "P", "1001", "BUILDING", true, "Fire & Lightning", "MANDATORY", null),
-                new CollateralTaxonomy("tax-1c", "Immovable Properties", "Building", "P", "1001", "BUILDING", true, "Fire & Lightning", "MANDATORY", null),
-                new CollateralTaxonomy("tax-1d", "Immovable Properties", "Commercial Building", "P", "1001", "BUILDING", true, "Fire & Lightning", "MANDATORY", null),
-                new CollateralTaxonomy("tax-2", "Movable Properties", "Vehicles & Construction Machinery", "V", "1002", "VEHICLE", true, "Comprehensive Motor / All-Risk", "MANDATORY", null),
-                new CollateralTaxonomy("tax-2b", "Movable Properties", "Vehicles/Automobiles", "V", "1002", "VEHICLE", true, "Comprehensive Motor / All-Risk", "MANDATORY", null),
-                new CollateralTaxonomy("tax-3", "Business Mortgages", "Industrial/Office Machinery & Furniture", "P", "1007", "BUSINESS_MORTGAGE", true, "Fire, Lightning & Burglary", "MANDATORY", null),
-                new CollateralTaxonomy("tax-4", "Financial Assets", "Marketable Shares, Bills, Cash", null, null, "CASH_EQUIVALENT", false, "None", "OPTIONAL", null),
-                new CollateralTaxonomy("tax-5", "Agricultural/Other", "Livestock, Farm Products, Warehouse Receipts", null, null, "FARM_PRODUCT", true, "Fire, Theft & Combustion", "MANDATORY", null),
-                new CollateralTaxonomy("tax-6", "Guarantees", "Personal / Corporate Guarantee", "G", "1006", "GUARANTEE", false, "None", "OPTIONAL", null),
                 new CollateralTaxonomy("tax-mat-v-1002", "Vehicle", "Vehicle", "V", "1002", "VEHICLE", true, "Comprehensive Motor Insurance (own damage + third-party liability).", "MANDATORY", null),
                 new CollateralTaxonomy("tax-mat-p-1001", "Property", "Building", "P", "1001", "BUILDING", true, "Fire and Lightning insurance", "MANDATORY", null),
                 new CollateralTaxonomy("tax-mat-p-1007", "Property", "Business Mortgage", "P", "1007", "BUSINESS_MORTGAGE", true, "Comprehensive all-risk insurance covering machinery, equipment, furniture, fixtures and fitments pledged under the business mortgage including theft and burglary coverage", "MANDATORY", null),
@@ -122,8 +112,8 @@ public class ConfigurationService {
                 new CollateralTaxonomy("tax-mat-g-1011", "Guarantee", "Foreign Bank Guarantee", "G", "1011", "GUARANTEE", false, "N/A", "OPTIONAL", null),
                 new CollateralTaxonomy("tax-mat-g-1010", "Guarantee", "Export Credit Guarantee(ECG)", "G", "1010", "GUARANTEE", false, "N/A", "OPTIONAL", null),
                 new CollateralTaxonomy("tax-mat-g-3", "Guarantee", "Export LC", "G", "3", "GUARANTEE", false, "N/A", "OPTIONAL", null),
-                new CollateralTaxonomy("tax-mat-y-mpe", "Plant and Machinery", "Machinery, Plant & Equipment (MPE)", "Y", null, "MACHINERY", true, "All-risk comprehensive insurance covering the plant/machinery and equipment including theft and burglary coverage", "MANDATORY", null),
-                new CollateralTaxonomy("tax-mat-l-metal", "Precious Metal", "Bullion, Precious Metals & Valuable Assets", "L", null, "PRECIOUS_METAL", true, "All-risk insurance against theft, loss and damage including burglary coverage, while in Bank custody or in transit. Valuation by approved valuator required.", "BEST_PRACTICE", "Recommended Collateral Type | Not stated in the Procedure (Best practice Yes)"),
+                new CollateralTaxonomy("tax-mat-y-mpe", "Plant and Machinery", "Machinery, Plant & Equipment (MPE)", "Y", "-", "MACHINERY", true, "All-risk comprehensive insurance covering the plant/machinery and equipment including theft and burglary coverage", "MANDATORY", null),
+                new CollateralTaxonomy("tax-mat-l-metal", "Precious Metal", "Bullion, Precious Metals & Valuable Assets", "L", "-", "PRECIOUS_METAL", true, "All-risk insurance against theft, loss and damage including burglary coverage, while in Bank custody or in transit. Valuation by approved valuator required.", "BEST_PRACTICE", "Recommended Collateral Type | Not stated in the Procedure (Best practice Yes)"),
                 new CollateralTaxonomy("tax-mat-2", "Cash and Cash Equivalent", "CASA Account", null, "2", "CASH_EQUIVALENT", false, "N/A", "OPTIONAL", "Recommended Collateral Type: Cash and Cash Equivalent"),
                 new CollateralTaxonomy("tax-mat-5", "Cash and Cash Equivalent", "Term Deposit", null, "5", "CASH_EQUIVALENT", false, "N/A", "OPTIONAL", "Recommended Collateral Type: Cash and Cash Equivalent"),
                 new CollateralTaxonomy("tax-mat-1003", "Cash and Cash Equivalent", "Cash", null, "1003", "CASH_EQUIVALENT", false, "N/A", "OPTIONAL", "Recommended Collateral Type: Cash and Cash Equivalent"),

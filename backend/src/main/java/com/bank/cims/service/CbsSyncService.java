@@ -495,9 +495,6 @@ public class CbsSyncService {
                     if (mapped.getOwnerType() == null || mapped.getOwnerType().isBlank()) {
                         mapped.setOwnerType("Borrower-owned");
                     }
-                    if (mapped.getType() == null || mapped.getType().isBlank()) {
-                        mapped.setType("Commercial Property");
-                    }
                     if (entityManager != null) {
                         if (existing == null) {
                             entityManager.persist(mapped);

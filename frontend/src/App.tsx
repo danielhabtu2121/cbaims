@@ -1243,6 +1243,7 @@ function AppContent() {
                 links={scopedLinks}
                 segments={segments}
                 branches={branches}
+                taxonomies={taxonomies}
                 systemParameters={systemParameters}
                 onNavigate={handleNavigate}
                 onApproveTask={handleApproveTask}

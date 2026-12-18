@@ -259,11 +259,11 @@ public class CbsSimController {
         if (collateral.getDescription() == null || collateral.getDescription().isBlank()) {
             collateral.setDescription("Pledged Collateral Asset " + cleanCode);
         }
-        if (collateral.getCategory() == null || collateral.getCategory().isBlank()) {
-            collateral.setCategory("Immovable Properties");
-        }
         if (collateral.getCollateralType() == null || collateral.getCollateralType().isBlank()) {
-            collateral.setCollateralType("Building");
+            collateral.setCollateralType("Property");
+        }
+        if (collateral.getCategory() == null || collateral.getCategory().isBlank()) {
+            collateral.setCategory("Building");
         }
         if (collateral.getOwnershipType() == null || collateral.getOwnershipType().isBlank()) {
             collateral.setOwnershipType("Borrower-owned");

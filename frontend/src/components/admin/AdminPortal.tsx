@@ -2758,8 +2758,8 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
               <thead className="bg-[#EFF5FB] border-b border-[#E2E8F0] text-[#5B6472] font-semibold">
                 <tr>
                   <th className="p-3">CBS Type / Cat</th>
-                  <th className="p-3">Category / Group</th>
-                  <th className="p-3">Sub-Type / CBS Category</th>
+                  <th className="p-3">Collateral Type</th>
+                  <th className="p-3">Collateral Category</th>
                   <th className="p-3">Field Profile</th>
                   <th className="p-3">Insurance Requirement</th>
                   <th className="p-3">Mandatory Coverage</th>
@@ -2889,9 +2889,9 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
             <table className="w-full text-left text-xs">
               <thead className="bg-[#EFF5FB] border-b border-[#E2E8F0] text-[#5B6472] font-semibold">
                 <tr>
+                  <th className="p-3">Collateral Type</th>
                   <th className="p-3">Collateral Category</th>
                   <th className="p-3">Business Segment</th>
-                  <th className="p-3">Asset Sub-Type</th>
                   <th className="p-3">Required Document Type</th>
                   <th className="p-3">Ownership Scope</th>
                   <th className="p-3">Applicability</th>
@@ -2903,9 +2903,9 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
               <tbody className="divide-y divide-[#E2E8F0]">
                 {mandatoryDocRules.map((rule) => (
                   <tr key={rule.id} className="hover:bg-[#EFF5FB]">
+                    <td className="p-3 font-medium text-[#00205B]">{rule.collateralType || 'All Types'}</td>
                     <td className="p-3 font-bold text-[#00205B]">{rule.collateralCategory}</td>
                     <td className="p-3 font-medium text-[#00205B]">{rule.segment || 'All Segments'}</td>
-                    <td className="p-3 font-medium text-[#00205B]">{rule.collateralType || 'All Sub-Types'}</td>
                     <td className="p-3 font-semibold">{rule.documentType}</td>
                     <td className="p-3">{rule.ownershipCondition || 'Any'}</td>
                     <td className="p-3">{rule.applicabilityCondition || 'Standard'}</td>
@@ -4735,7 +4735,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 </div>
               </div>
               <div>
-                <label className="font-semibold text-[#5B6472] block mb-1">Collateral Category / Group *</label>
+                <label className="font-semibold text-[#5B6472] block mb-1">Collateral Type *</label>
                 <input
                   type="text"
                   list="admin-taxonomy-categories"
@@ -4747,7 +4747,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                       ? editingTaxonomy.fieldProfile
                       : inferFieldProfile(e.target.value, editingTaxonomy.subCategory),
                   })}
-                  placeholder="Select existing group or enter new Category / Group"
+                  placeholder="Select existing Collateral Type or enter new Type (e.g. Property, Vehicle)"
                   className="input-field w-full font-bold text-[#00205B]"
                 />
                 <datalist id="admin-taxonomy-categories">
@@ -4757,7 +4757,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 </datalist>
               </div>
               <div>
-                <label className="font-semibold text-[#5B6472] block mb-1">Collateral Sub-Type / CBS Category *</label>
+                <label className="font-semibold text-[#5B6472] block mb-1">Collateral Category *</label>
                 <input
                   type="text"
                   value={editingTaxonomy.subCategory || ''}
@@ -4912,6 +4912,40 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
             )}
             <div className="space-y-3 text-xs">
               <div>
+                <label className="font-semibold text-[#5B6472] block mb-1">Collateral Type *</label>
+                <select
+                  value={editingDocRule.collateralType || 'All'}
+                  onChange={(e) => {
+                    const nextType = e.target.value;
+                    const validCats = nextType === 'All'
+                      ? []
+                      : getDynamicSubtypesForCategory(taxonomies, nextType);
+                    const keepCat = editingDocRule.collateralCategory === 'All Categories'
+                      || editingDocRule.collateralCategory === 'All'
+                      || validCats.some((c) => c.toLowerCase() === (editingDocRule.collateralCategory || '').toLowerCase());
+                    setEditingDocRule({
+                      ...editingDocRule,
+                      collateralType: nextType,
+                      collateralCategory: keepCat ? (editingDocRule.collateralCategory || 'All Categories') : (validCats[0] || 'All Categories'),
+                    });
+                  }}
+                  className="input-field w-full font-bold"
+                >
+                  <option value="All">All Types (Applies to Any Collateral Type)</option>
+                  {getDynamicTaxonomyCategories(taxonomies).map((colType) => (
+                    <option key={colType} value={colType}>{colType}</option>
+                  ))}
+                  {editingDocRule.collateralType &&
+                    editingDocRule.collateralType !== 'All' &&
+                    editingDocRule.collateralType !== 'All Types' &&
+                    !getDynamicTaxonomyCategories(taxonomies).some(
+                      (c) => c.toLowerCase() === editingDocRule.collateralType!.toLowerCase()
+                    ) && (
+                      <option value={editingDocRule.collateralType}>{editingDocRule.collateralType}</option>
+                    )}
+                </select>
+              </div>
+              <div>
                 <label className="font-semibold text-[#5B6472] block mb-1">Collateral Category *</label>
                 <select
                   value={
@@ -4922,15 +4956,21 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                   onChange={(e) => setEditingDocRule({ ...editingDocRule, collateralCategory: e.target.value })}
                   className="input-field w-full font-bold"
                 >
-                  <option value="All Categories">All Categories (Applies to Any Collateral)</option>
-                  {getDynamicTaxonomyCategories(taxonomies).map((cat) => (
+                  <option value="All Categories">All Categories</option>
+                  {(editingDocRule.collateralType && editingDocRule.collateralType !== 'All'
+                    ? getDynamicSubtypesForCategory(taxonomies, editingDocRule.collateralType)
+                    : taxonomies
+                        .filter((t) => t.active !== false)
+                        .map((t) => t.subCategory)
+                        .filter((v, idx, arr) => v && arr.indexOf(v) === idx)
+                  ).map((cat) => (
                     <option key={cat} value={cat}>{cat}</option>
                   ))}
                   {editingDocRule.collateralCategory &&
                     editingDocRule.collateralCategory !== 'All' &&
                     editingDocRule.collateralCategory !== 'All Categories' &&
-                    !getDynamicTaxonomyCategories(taxonomies).some(
-                      (c) => c.toLowerCase() === editingDocRule.collateralCategory!.toLowerCase()
+                    !taxonomies.some(
+                      (t) => (t.subCategory || '').toLowerCase() === editingDocRule.collateralCategory!.toLowerCase()
                     ) && (
                       <option value={editingDocRule.collateralCategory}>{editingDocRule.collateralCategory}</option>
                     )}
@@ -4951,25 +4991,6 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 <p className="mt-1 text-[10px] text-[#5B6472]">
                   All Segments applies everywhere. A specific segment takes precedence for that segment; duplicate document types are only required once.
                 </p>
-              </div>
-              <div>
-                <label className="font-semibold text-[#5B6472] block mb-1">Collateral Sub-Type / Scope (Optional)</label>
-                <input
-                  type="text"
-                  list="doc-rule-subtypes"
-                  value={editingDocRule.collateralType || ''}
-                  onChange={(e) => setEditingDocRule({ ...editingDocRule, collateralType: e.target.value })}
-                  placeholder="Select sub-type or leave blank for Any"
-                  className="input-field w-full"
-                />
-                <datalist id="doc-rule-subtypes">
-                  {getDynamicSubtypesForCategory(
-                    taxonomies,
-                    editingDocRule.collateralCategory === 'All Categories' ? '' : editingDocRule.collateralCategory
-                  ).map((sub) => (
-                    <option key={sub} value={sub} />
-                  ))}
-                </datalist>
               </div>
               <div>
                 <label className="font-semibold text-[#5B6472] block mb-1">Required Document Type *</label>
@@ -5309,23 +5330,26 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                   />
                 </div>
                 <div>
-                  <label className="font-semibold text-[#5B6472] block mb-1">Collateral Type *</label>
+                  <label className="font-semibold text-[#5B6472] block mb-1">Collateral Type / Category *</label>
                   <input
                     type="text"
                     list="coverage-rule-collateral-types"
-                    placeholder="e.g. Building, Vehicle, Business Mortgage, MPE"
+                    placeholder="e.g. Property, Building, Business Mortgage, Vehicle, MPE"
                     value={editingCoverageRule.collateralType || ''}
                     onChange={(e) => setEditingCoverageRule({ ...editingCoverageRule, collateralType: e.target.value })}
                     className="input-field w-full"
                   />
                   <datalist id="coverage-rule-collateral-types">
                     <option value="All" />
+                    {getDynamicTaxonomyCategories(taxonomies).map((tp) => (
+                      <option key={`type-${tp}`} value={tp} />
+                    ))}
                     {taxonomies
                       .filter((t) => t.active !== false)
                       .map((t) => t.subCategory)
                       .filter((v, idx, arr) => v && arr.indexOf(v) === idx)
                       .map((sub) => (
-                        <option key={sub} value={sub} />
+                        <option key={`cat-${sub}`} value={sub} />
                       ))}
                   </datalist>
                 </div>

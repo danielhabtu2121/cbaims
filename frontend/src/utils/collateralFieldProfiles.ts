@@ -42,45 +42,15 @@ export const COLLATERAL_FIELD_PROFILE_OPTIONS: Array<{
 ];
 
 export const DEFAULT_MATRIX_TAXONOMY_FALLBACK: Record<string, string[]> = {
-  'Property': ['Building', 'Business Mortgage'],
-  'Vehicle': ['Vehicle'],
+  Property: ['Building', 'Business Mortgage'],
+  Vehicle: ['Vehicle'],
   'Plant and Machinery': ['Machinery, Plant & Equipment (MPE)'],
   'Precious Metal': ['Bullion, Precious Metals & Valuable Assets'],
   'Marketable Share': ['Share Certificate', 'Security Issued by Government'],
-  'Guarantee': ['Guarantee', 'Personal Guarantee', 'Foreign Bank Guarantee', 'Export Credit Guarantee(ECG)', 'Export LC'],
+  Guarantee: ['Guarantee', 'Personal Guarantee', 'Foreign Bank Guarantee', 'Export Credit Guarantee(ECG)', 'Export LC'],
   'Cash and Cash Equivalent': ['CASA Account', 'Term Deposit', 'Cash', 'Negotiable bill of Payment'],
-  'Inventory': ['Merchant (Merchandise and Inventory)'],
-  'Clean': ['Clean (Clean Loan/Unsecured)'],
-  'Immovable Properties': [
-    'Buildings - Commercial',
-    'Buildings - Residential',
-    'Buildings - Mixed-use',
-    'Coffee Sites',
-    'Land Use Rights',
-  ],
-  'Movable Properties': [
-    'Vehicles',
-    'Construction Machineries',
-  ],
-  'Business Mortgages': [
-    'Industrial Machinery',
-    'Office Machinery',
-    'Furniture',
-  ],
-  'Financial Assets': [
-    'Marketable Shares - Banks',
-    'Marketable Shares - Insurance Companies',
-    'Negotiable Bills of Payments',
-    'Cash and Cash Substitutes - Blocked Accounts',
-    'Cash and Cash Substitutes - Treasury Bills',
-  ],
-  'Agricultural/Other': [
-    'Livestock',
-    'Farm Products',
-    'Warehouse Receipts',
-    'Intellectual Property Rights',
-  ],
-  'Guarantees': ['Personal Guarantee'],
+  Inventory: ['Merchant (Merchandise and Inventory)'],
+  Clean: ['Clean (Clean Loan/Unsecured)'],
 };
 
 const VALID_PROFILES = new Set<string>([
@@ -282,7 +252,15 @@ export function resolveCollateralFieldProfile(
   if (matched) {
     const configured = parseFieldProfile(matched.fieldProfile);
     if (configured) {
-      const subP = inferFieldProfileFromText(subtype);
+      const catLow = (category || '').trim().toLowerCase();
+      const subLow = (subtype || '').trim().toLowerCase();
+      const taxSubLow = (matched.subCategory || matched.subType || '').trim().toLowerCase();
+      if (taxSubLow && (taxSubLow === catLow || taxSubLow === subLow)) {
+        return configured;
+      }
+      const catSpecific = inferFieldProfileFromText(category);
+      const subSpecific = inferFieldProfileFromText(subtype);
+      const subP = catSpecific !== 'GENERAL' ? catSpecific : subSpecific;
       if (configured === 'BUILDING' && subP === 'BUSINESS_MORTGAGE') return 'BUSINESS_MORTGAGE';
       if (configured === 'VEHICLE' && subP === 'MACHINERY') return 'MACHINERY';
       if (
@@ -297,27 +275,35 @@ export function resolveCollateralFieldProfile(
   return inferFieldProfile(category, subtype);
 }
 
-export function getDynamicTaxonomyCategories(taxonomies?: CollateralTaxonomy[] | null): string[] {
+/**
+ * Returns distinct active Collateral Types (e.g. Property, Vehicle, Plant and Machinery, Precious Metal, ...)
+ * ordered from Admin taxonomies (with clean matrix fallback).
+ */
+export function getDynamicCollateralTypes(taxonomies?: CollateralTaxonomy[] | null): string[] {
   const active = (taxonomies || []).filter((t) => t.active !== false && t.category && t.category.trim().length > 0);
   const ordered: string[] = [];
   const seen = new Set<string>();
   active.forEach((t) => {
-    const cat = t.category.trim();
-    const key = cat.toLowerCase();
+    const colType = t.category.trim();
+    const key = colType.toLowerCase();
     if (!seen.has(key)) {
       seen.add(key);
-      ordered.push(cat);
+      ordered.push(colType);
     }
   });
   if (ordered.length > 0) return ordered;
   return Object.keys(DEFAULT_MATRIX_TAXONOMY_FALLBACK);
 }
 
-export function getDynamicSubtypesForCategory(
+/**
+ * Returns distinct active Collateral Categories under a given Collateral Type
+ * (e.g. Property -> ['Building', 'Business Mortgage']).
+ */
+export function getDynamicCategoriesForType(
   taxonomies: CollateralTaxonomy[] | undefined | null,
-  category?: string | null
+  collateralType?: string | null
 ): string[] {
-  const target = (category || '').trim().toLowerCase();
+  const target = (collateralType || '').trim().toLowerCase();
   const active = (taxonomies || []).filter((t) => t.active !== false);
   const list: string[] = [];
   const seen = new Set<string>();
@@ -325,10 +311,10 @@ export function getDynamicSubtypesForCategory(
   if (target) {
     active.forEach((t) => {
       if ((t.category || '').trim().toLowerCase() === target) {
-        const sub = (t.subCategory || t.subType || '').trim();
-        if (sub && !seen.has(sub.toLowerCase())) {
-          seen.add(sub.toLowerCase());
-          list.push(sub);
+        const cat = (t.subCategory || t.subType || '').trim();
+        if (cat && !seen.has(cat.toLowerCase())) {
+          seen.add(cat.toLowerCase());
+          list.push(cat);
         }
       }
     });
@@ -336,13 +322,25 @@ export function getDynamicSubtypesForCategory(
 
   if (list.length > 0) return list;
 
-  if (category) {
+  if (collateralType) {
     const fallback = Object.entries(DEFAULT_MATRIX_TAXONOMY_FALLBACK).find(
-      ([k]) => k.toLowerCase() === target || isCategorySemanticallyEqual(k, category)
+      ([k]) => k.toLowerCase() === target || isCategorySemanticallyEqual(k, collateralType)
     );
     if (fallback) return fallback[1];
   }
-  return ['General'];
+  return [];
+}
+
+export function getDynamicTaxonomyCategories(taxonomies?: CollateralTaxonomy[] | null): string[] {
+  return getDynamicCollateralTypes(taxonomies);
+}
+
+export function getDynamicSubtypesForCategory(
+  taxonomies: CollateralTaxonomy[] | undefined | null,
+  category?: string | null
+): string[] {
+  const res = getDynamicCategoriesForType(taxonomies, category);
+  return res.length > 0 ? res : ['Building'];
 }
 
 export function supportsLandValuationProfile(profile: CollateralFieldProfile): boolean {

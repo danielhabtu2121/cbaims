@@ -29,10 +29,10 @@ interface ScopeBannerProps {
   onSelectStatus: (status: string) => void;
   filterExpiry: string;
   onSelectExpiry: (expiry: string) => void;
+  taxonomies?: CollateralTaxonomy[];
   onRefresh: () => void;
   onExport: () => void;
   isLoading?: boolean;
-  taxonomies?: CollateralTaxonomy[];
 }
 
 export const ScopeBanner: React.FC<ScopeBannerProps> = ({
@@ -49,6 +49,7 @@ export const ScopeBanner: React.FC<ScopeBannerProps> = ({
   onSelectStatus,
   filterExpiry,
   onSelectExpiry,
+  taxonomies = [],
   onRefresh,
   onExport,
   isLoading = false,
@@ -207,9 +208,9 @@ export const ScopeBanner: React.FC<ScopeBannerProps> = ({
           <span>Filters:</span>
         </div>
 
-        {/* Collateral Category Filter */}
+        {/* Collateral Type / Category Filter */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-          <span style={{ color: '#64748B' }}>Category:</span>
+          <span style={{ color: '#64748B' }}>Collateral Type:</span>
           <select
             value={filterCategory}
             onChange={(e) => onSelectCategory(e.target.value)}
@@ -224,8 +225,8 @@ export const ScopeBanner: React.FC<ScopeBannerProps> = ({
               outline: 'none',
             }}
           >
-            <option value="ALL">All Categories</option>
-            {getDynamicTaxonomyCategories().map((cat) => (
+            <option value="ALL">All Types &amp; Categories</option>
+            {getDynamicTaxonomyCategories(taxonomies).map((cat) => (
               <option key={cat} value={cat}>{cat}</option>
             ))}
           </select>

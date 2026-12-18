@@ -78,8 +78,8 @@ public class UatRound3FixesIntegrationTest {
         if (!hasTitleDeedRule) {
             MandatoryDocumentRule rule = new MandatoryDocumentRule();
             rule.setId("MDR-TD-" + tag);
-            rule.setCollateralCategory("Immovable Properties");
-            rule.setCollateralType("Commercial Building");
+            rule.setCollateralCategory("Property");
+            rule.setCollateralType("Building");
             rule.setDocumentType("Title Deed / Property Ownership Certificate");
             rule.setMandatory(true);
             rule.setActive(true);
@@ -103,8 +103,8 @@ public class UatRound3FixesIntegrationTest {
         colEast.setId("COL-R3E-" + tag);
         colEast.setCode("CIMS-R3E-" + tag);
         colEast.setCustomerId(custEast.getId());
-        colEast.setCategory("Immovable Properties");
-        colEast.setType("Commercial Building");
+        colEast.setType("Property");
+        colEast.setCategory("Building");
         colEast.setOwningSegment("Corporate Banking");
         colEast.setBankingType("CONVENTIONAL");
         colEast.setBranch("Bole Branch " + tag);
@@ -133,8 +133,8 @@ public class UatRound3FixesIntegrationTest {
         colWest.setId("COL-R3W-" + tag);
         colWest.setCode("CIMS-R3W-" + tag);
         colWest.setCustomerId(custWest.getId());
-        colWest.setCategory("Immovable Properties");
-        colWest.setType("Commercial Building");
+        colWest.setType("Property");
+        colWest.setCategory("Building");
         colWest.setOwningSegment("Corporate Banking");
         colWest.setBankingType("CONVENTIONAL");
         colWest.setBranch("Kirkos Branch " + tag);

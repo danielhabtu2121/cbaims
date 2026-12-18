@@ -51,22 +51,19 @@ public class CollateralDataQualityService {
             return findings;
         }
 
-        // 1. Taxonomy & Classification Mapping (Section 9.3 - supports matrix & swapped CBS category/type)
+        // 1. Taxonomy & Classification Mapping (strictly enforced against active matrix rules)
         List<CollateralTaxonomy> activeTaxonomies = taxonomyRepository.findAll().stream()
                 .filter(CollateralTaxonomy::isActive)
                 .toList();
         if (collateral.getCategory() == null || collateral.getCategory().isBlank()) {
             findings.add(new CollateralQualityFindingDto("category", "MISSING", "Collateral Category is missing from CBS feed", "ERROR", true));
-        } else {
-            Optional<CollateralTaxonomy> matchedTax = CollateralTaxonomyResolver.findMatchingTaxonomy(
-                    activeTaxonomies, collateral.getCategory(), collateral.getType());
-            if (matchedTax.isEmpty()) {
-                findings.add(new CollateralQualityFindingDto("category", "INVALID", "Collateral Category '" + collateral.getCategory() + "' does not match CBAIMS approved taxonomy", "ERROR", true));
-            } else {
-                if (collateral.getType() == null || collateral.getType().isBlank()) {
-                    findings.add(new CollateralQualityFindingDto("type", "MISSING", "Collateral Type is missing from classification", "WARNING", false));
-                }
-            }
+        } else if (!CollateralTaxonomyResolver.isStrictlyMappedToActiveTaxonomy(
+                activeTaxonomies, collateral.getCategory(), collateral.getType())) {
+            String msg = "Collateral classification (Type: '"
+                    + (collateral.getType() != null ? collateral.getType() : "Missing")
+                    + "', Category: '" + collateral.getCategory()
+                    + "') does not match active CBAIMS Collateral Type / Category matrix";
+            findings.add(new CollateralQualityFindingDto("category", "INVALID", msg, "ERROR", true));
         }
 
         // 2. Organizational Assignment (Section 11)
@@ -148,7 +145,7 @@ public class CollateralDataQualityService {
             case BUILDING:
             case LAND:
                 if (collateral.getGpsCoordinates() == null || collateral.getGpsCoordinates().isBlank()) {
-                    findings.add(new CollateralQualityFindingDto("gpsCoordinates", "MISSING", "Property X/Y GPS Coordinates are required for immovable property", "ERROR", true));
+                    findings.add(new CollateralQualityFindingDto("gpsCoordinates", "MISSING", "Property X/Y GPS Coordinates are required for building / property collateral", "ERROR", true));
                 }
                 if ((collateral.getTitleDeedNumber() == null || collateral.getTitleDeedNumber().isBlank()) &&
                     (collateral.getPropertyCertNumber() == null || collateral.getPropertyCertNumber().isBlank()) &&

@@ -20,8 +20,8 @@ public class Collateral {
     @Column(name = "customer_id")
     private String customerId;
 
-    private String type = "Commercial Property";
-    private String category = "Immovable Properties";
+    private String type = "Property";
+    private String category = "Building";
     private String currency = "ETB";
     
     @Column(name = "valuation_amount", nullable = false)

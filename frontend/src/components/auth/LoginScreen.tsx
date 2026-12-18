@@ -226,7 +226,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                 </div>
                 <div>
                   <h4 className="text-xs font-bold text-white">Collateral Perfection &amp; 360° View</h4>
-                  <p className="text-[11px] text-blue-200/70">Movable and immovable asset tracking with automated LTV calculations.</p>
+                  <p className="text-[11px] text-blue-200/70">Matrix-driven Collateral Type &amp; Category tracking with automated LTV calculations.</p>
                 </div>
               </div>
 

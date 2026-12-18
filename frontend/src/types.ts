@@ -1450,6 +1450,8 @@ export interface CollateralTaxonomy {
   category: string;
   subCategory?: string;
   subType?: string;
+  collateralType?: string;
+  collateralCategory?: string;
   cbsTypeCode?: string;
   cbsCategoryCode?: string;
   fieldProfile?: string;

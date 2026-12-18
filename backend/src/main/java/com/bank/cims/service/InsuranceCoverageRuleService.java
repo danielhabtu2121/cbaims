@@ -96,14 +96,29 @@ public class InsuranceCoverageRuleService {
                 .filter(r -> isWithinEffectiveDates(r, today))
                 .collect(Collectors.toList());
 
-        // 1. Exact type + matching segment
+        // 1. Exact category OR exact type + matching segment (specific category checked first so Building vs Business Mortgage is exact)
+        if (collateralCategory != null && !collateralCategory.isBlank()) {
+            final String rawCat = collateralCategory.trim();
+            Optional<InsuranceCoverageRule> exactCat = rules.stream()
+                    .filter(r -> r.getCollateralType() != null && r.getCollateralType().equalsIgnoreCase(rawCat)
+                            && isSegmentMatch(r.getBusinessSegment(), canonicalSeg, segment))
+                    .findFirst();
+            if (exactCat.isPresent()) return exactCat;
+        }
         Optional<InsuranceCoverageRule> exact = rules.stream()
                 .filter(r -> r.getCollateralType() != null && r.getCollateralType().equalsIgnoreCase(type)
                         && isSegmentMatch(r.getBusinessSegment(), canonicalSeg, segment))
                 .findFirst();
         if (exact.isPresent()) return exact;
 
-        // 2. Specific collateral sub-bucket (e.g. Commercial vs Residential Building, Commercial vs Private Vehicle) + matching segment
+        // 2. Specific collateral sub-bucket (e.g. Commercial vs Residential Building, Business Mortgage, Commercial vs Private Vehicle) + matching segment
+        if (canonicalCategory != null && !canonicalCategory.equalsIgnoreCase(canonicalType)) {
+            Optional<InsuranceCoverageRule> catSeg = rules.stream()
+                    .filter(r -> isTypeMatch(r.getCollateralType(), canonicalCategory, collateralCategory)
+                            && isSegmentMatch(r.getBusinessSegment(), canonicalSeg, segment))
+                    .findFirst();
+            if (catSeg.isPresent()) return catSeg;
+        }
         if (subType != null) {
             Optional<InsuranceCoverageRule> subMatch = rules.stream()
                     .filter(r -> isSpecificSubTypeMatch(r.getCollateralType(), subType)
@@ -119,14 +134,29 @@ public class InsuranceCoverageRuleService {
                 .findFirst();
         if (canonicalMatch.isPresent()) return canonicalMatch;
 
-        // 4. Exact type + 'All' segment
+        // 4. Exact category / exact type + 'All' segment
+        if (collateralCategory != null && !collateralCategory.isBlank()) {
+            final String rawCat = collateralCategory.trim();
+            Optional<InsuranceCoverageRule> exactCatAllSeg = rules.stream()
+                    .filter(r -> r.getCollateralType() != null && r.getCollateralType().equalsIgnoreCase(rawCat)
+                            && "All".equalsIgnoreCase(r.getBusinessSegment()))
+                    .findFirst();
+            if (exactCatAllSeg.isPresent()) return exactCatAllSeg;
+        }
         Optional<InsuranceCoverageRule> typeAllSeg = rules.stream()
                 .filter(r -> r.getCollateralType() != null && r.getCollateralType().equalsIgnoreCase(type)
                         && "All".equalsIgnoreCase(r.getBusinessSegment()))
                 .findFirst();
         if (typeAllSeg.isPresent()) return typeAllSeg;
 
-        // 5. Specific sub-bucket + 'All' segment
+        // 5. Category / specific sub-bucket + 'All' segment
+        if (canonicalCategory != null && !canonicalCategory.equalsIgnoreCase(canonicalType)) {
+            Optional<InsuranceCoverageRule> catAllSeg = rules.stream()
+                    .filter(r -> isTypeMatch(r.getCollateralType(), canonicalCategory, collateralCategory)
+                            && "All".equalsIgnoreCase(r.getBusinessSegment()))
+                    .findFirst();
+            if (catAllSeg.isPresent()) return catAllSeg;
+        }
         if (subType != null) {
             Optional<InsuranceCoverageRule> subAllSeg = rules.stream()
                     .filter(r -> isSpecificSubTypeMatch(r.getCollateralType(), subType)
@@ -141,21 +171,6 @@ public class InsuranceCoverageRuleService {
                         && "All".equalsIgnoreCase(r.getBusinessSegment()))
                 .findFirst();
         if (canonicalTypeAllSeg.isPresent()) return canonicalTypeAllSeg;
-
-        // 7. Category-level fallback match (matching segment, then 'All' segment)
-        if (canonicalCategory != null && !canonicalCategory.equalsIgnoreCase(canonicalType)) {
-            Optional<InsuranceCoverageRule> catSeg = rules.stream()
-                    .filter(r -> isTypeMatch(r.getCollateralType(), canonicalCategory, collateralCategory)
-                            && isSegmentMatch(r.getBusinessSegment(), canonicalSeg, segment))
-                    .findFirst();
-            if (catSeg.isPresent()) return catSeg;
-
-            Optional<InsuranceCoverageRule> catAllSeg = rules.stream()
-                    .filter(r -> isTypeMatch(r.getCollateralType(), canonicalCategory, collateralCategory)
-                            && "All".equalsIgnoreCase(r.getBusinessSegment()))
-                    .findFirst();
-            if (catAllSeg.isPresent()) return catAllSeg;
-        }
 
         // 8. 'All' type with specific segment match
         Optional<InsuranceCoverageRule> allTypeSeg = rules.stream()

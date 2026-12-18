@@ -82,6 +82,14 @@ public class CollateralTaxonomy {
     public void setCategory(String category) { this.category = category; }
     public String getSubCategory() { return subCategory; }
     public void setSubCategory(String subCategory) { this.subCategory = subCategory; }
+
+    /** Explicit semantic alias: Collateral Type (Excel Col B / G, e.g. Property, Vehicle, Plant and Machinery) */
+    @com.fasterxml.jackson.annotation.JsonProperty("collateralType")
+    public String getCollateralType() { return category; }
+
+    /** Explicit semantic alias: Collateral Category (Excel Col D, e.g. Building, Business Mortgage, Vehicle) */
+    @com.fasterxml.jackson.annotation.JsonProperty("collateralCategory")
+    public String getCollateralCategory() { return subCategory; }
     public String getCbsTypeCode() { return cbsTypeCode; }
     public void setCbsTypeCode(String cbsTypeCode) { this.cbsTypeCode = cbsTypeCode; }
     public String getCbsCategoryCode() { return cbsCategoryCode; }

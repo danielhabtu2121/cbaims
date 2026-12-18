@@ -6,6 +6,7 @@ import com.bank.cims.model.*;
 import com.bank.cims.repository.*;
 import com.bank.cims.service.*;
 import com.bank.cims.service.cbs.CbsMapper;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -95,12 +96,30 @@ public class AdminTaxonomyAndFieldIsolationIntegrationTest {
         }
     }
 
+    @AfterEach
+    void tearDown() {
+        SecurityContextHolder.clearContext();
+        RequestContextHolder.resetRequestAttributes();
+    }
+
     @Test
     @DisplayName("Excel Matrix: All 18 classifications seeded with correct CBS codes, field profiles, and insurance flags")
     void testExcelMatrixTaxonomiesSeededAndEffective() {
         effectiveInsuranceService.invalidateTaxonomyCache();
         List<CollateralTaxonomy> all = taxonomyRepository.findAll();
         assertFalse(all.isEmpty());
+
+        // Confirm legacy Immovable / Movable classification categories are deactivated
+        List<CollateralTaxonomy> active = taxonomyRepository.findAll().stream()
+                .filter(CollateralTaxonomy::isActive)
+                .toList();
+        assertTrue(active.stream().noneMatch(t ->
+                "Immovable Properties".equalsIgnoreCase(t.getCategory()) ||
+                "Movable Properties".equalsIgnoreCase(t.getCategory()) ||
+                "Business Mortgages".equalsIgnoreCase(t.getCategory()) ||
+                "Financial Assets".equalsIgnoreCase(t.getCategory()) ||
+                "Agricultural/Other".equalsIgnoreCase(t.getCategory()) ||
+                "Guarantees".equalsIgnoreCase(t.getCategory())));
 
         // Mandatory insurance = Yes classifications
         assertTrue(effectiveInsuranceService.isInsuranceMandatory("Vehicle", "Vehicle"));
@@ -140,7 +159,7 @@ public class AdminTaxonomyAndFieldIsolationIntegrationTest {
         assertEquals("Property", CbsMapper.resolveCollateralType("P"));
         assertEquals("Marketable Share", CbsMapper.resolveCollateralType("M"));
         assertEquals("Guarantee", CbsMapper.resolveCollateralType("G"));
-        assertEquals("Plant and machinery", CbsMapper.resolveCollateralType("Y"));
+        assertEquals("Plant and Machinery", CbsMapper.resolveCollateralType("Y"));
         assertEquals("Precious Metal", CbsMapper.resolveCollateralType("L"));
 
         assertEquals("Merchant (Merchandise and Inventory)", CbsMapper.resolveCollateralCategory("1005"));
@@ -190,6 +209,22 @@ public class AdminTaxonomyAndFieldIsolationIntegrationTest {
     @Test
     @DisplayName("Field Isolation: Building never needs plate; Vehicle never needs LHC/location; Business Mortgage never needs LHC; Clean/Precious Metal/Cash/Inventory validate cleanly")
     void testStrictFieldIsolationAcrossAllCollateralProfiles() {
+        // Canonical order: collateral.type = Parent Collateral Type ("Property"), collateral.category = Child Collateral Category ("Building")
+        Collateral canonicalBldg = baseCollateral("COL-CBLD-" + tag, "Building", "Property");
+        canonicalBldg.setIdentifierSource("CIMS_WIZARD");
+        canonicalBldg.setLhcNumber("LHC-CANON-01");
+        canonicalBldg.setLocationAddress("Bole Subcity, Woreda 03");
+        canonicalBldg.setGpsCoordinates("9.0054, 38.7636");
+        assertDoesNotThrow(() -> validationService.validateCollateralBasicData(canonicalBldg));
+        assertTrue(dataQualityService.evaluateDataQuality(canonicalBldg).stream()
+                .noneMatch(f -> "vehiclePlateNumber".equals(f.getFieldName())));
+
+        // Legacy Immovable/Movable unmapped record is flagged by Data Quality for CLASSIFICATION_REVIEW
+        Collateral unmappedLegacy = baseCollateral("COL-UNM-" + tag, "Immovable Properties", "Buildings");
+        unmappedLegacy.setOriginType("CBS_IMPORTED");
+        assertTrue(dataQualityService.evaluateDataQuality(unmappedLegacy).stream()
+                .anyMatch(f -> "category".equals(f.getFieldName()) && "INVALID".equalsIgnoreCase(f.getStatus())));
+
         // 1. Building: requires LHC/location, NEVER requires vehicle plate/chassis; Data Quality has NO vehicle findings
         Collateral bldg = baseCollateral("COL-BLD-" + tag, "Property", "Building");
         bldg.setIdentifierSource("CIMS_WIZARD");

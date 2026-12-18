@@ -88,8 +88,8 @@ import { DataQualityWorkbench } from './cbs/DataQualityWorkbench';
 import { CollateralEnrichmentModal } from './cbs/CollateralEnrichmentModal';
 import { CbsOriginalSnapshotModal } from './cbs/CbsOriginalSnapshotModal';
 import {
-  getDynamicSubtypesForCategory,
-  getDynamicTaxonomyCategories,
+  getDynamicCategoriesForType,
+  getDynamicCollateralTypes,
   isCollateral360FieldVisible,
   resolveCollateralFieldProfile,
   supportsLandValuationProfile,
@@ -415,8 +415,8 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
 
   const [newCol, setNewCol] = useState<Partial<Collateral>>({
     code: `COL-${Math.floor(100000 + Math.random() * 900000)}`,
-    category: taxonomies?.[0]?.category || 'Immovable Properties',
-    type: 'Buildings',
+    type: getDynamicCollateralTypes(taxonomies)[0] || 'Property',
+    category: getDynamicCategoriesForType(taxonomies, getDynamicCollateralTypes(taxonomies)[0] || 'Property')[0] || 'Building',
     description: '',
     location: '',
     registrationNumber: '',
@@ -632,88 +632,23 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
   const wizardExcessExposure = isWizardExposureExceeded ? wizardCombinedExposure - (Number(newCol.valuationAmount) || 0) : 0;
   const isWizardInsuranceDeficient = isSecondDegreeNew && (Number(newCol.insuredAmount) || 0) < wizardCombinedExposure;
 
-  // Standard full collateral subtype catalog per category
-  const DEFAULT_SUBTYPES_BY_CATEGORY: Record<string, string[]> = {
-    'Immovable Properties': [
-      'Commercial Building (Office / Retail / Mall)',
-      'Residential Villa / Single Family House',
-      'Apartment / Condominium Unit',
-      'Industrial Warehouse / Factory Plant',
-      'Commercial Land / Developed Plot',
-      'Agricultural Land / Farmland',
-      'Hotel / Hospitality & Resort Facility',
-      'Fuel Station / Petroleum Depot',
-      'Hospital / Medical Clinic Complex',
-      'School / University Educational Facility',
-      'Mixed-Use Commercial & Residential Building',
-    ],
-    'Movable Properties': [
-      'Private Passenger Vehicle (Sedan / SUV)',
-      'Commercial Heavy Truck / Prime Mover / Trailer',
-      'Commercial Bus / Public Transport Fleet',
-      'Construction Machinery (Bulldozer / Excavator / Crane / Loader)',
-      'Agricultural Machinery (Tractor / Combine Harvester)',
-      'Light Commercial Delivery Van / Pickup',
-      'Motorcycle & Delivery Fleet',
-      'Aviation Aircraft / Cargo Helicopter',
-      'Marine Vessel / Cargo Boat / Barge',
-    ],
-    'Business Mortgages': [
-      'Manufacturing & Industrial Plant Machinery / Assembly Line',
-      'Medical & Diagnostic Healthcare Equipment',
-      'Printing, Packaging & Publishing Machinery',
-      'Textile, Garment & Leather Processing Machinery',
-      'Mining, Quarrying & Mineral Extraction Equipment',
-      'Food & Beverage Processing Equipment',
-      'Heavy Electrical Generators & Power Transformers',
-      'Finished Goods Merchandise Stock / Inventory',
-      'Raw Materials & Work-in-Progress Inventory',
-    ],
-    'Financial Assets': [
-      'Fixed Term Deposit Receipt (TDR) / Certificate',
-      'Government Treasury Bills (T-Bills)',
-      'Government Treasury Bonds (T-Bonds)',
-      'National Bank (NBE) Stabilization Bills',
-      'Corporate Debt Bonds / Commercial Paper',
-      'Listed Company Equities / Shares Certificate',
-      'Cash Collateral / Blocked Margin Account',
-      'Letter of Credit (LC) Cash Margin Deposit',
-      'Life Insurance Policy Surrender Value',
-    ],
-    'Guarantees': [
-      'Corporate Cross-Guarantee',
-      'Personal Guarantee of Managing Director / Principal Shareholder',
-      'First-Class Third-Party Bank Guarantee',
-      'Sovereign / Ministry of Finance Guarantee',
-      'Multilateral Development Agency Guarantee (e.g. Aceli, FSD, IFC)',
-      'Export Credit Guarantee Facility',
-    ],
-    'Agricultural / Other': [
-      'Warehouse Receipt System (ECX WRS Certificate)',
-      'Export Coffee / Sesame / Pulse Commodity Stored in Warehouse',
-      'Commercial Livestock & Dairy Breeding Herd',
-      'Standing Crop / Commercial Plantation Mortgage',
-      'Perishable Horticultural Export Goods',
-    ],
+  const getCategoriesForType = (typeName?: string): string[] => {
+    const chosenType = (typeName || newCol.type || 'Property').trim();
+    return getDynamicCategoriesForType(taxonomies, chosenType);
   };
 
-  const getSubtypesForCategory = (categoryName?: string): string[] => {
-    const chosenCat = (categoryName || newCol.category || 'Property').trim();
-    return getDynamicSubtypesForCategory(taxonomies, chosenCat);
-  };
-
-  // Active sub-types configured under the chosen category from backend taxonomy
+  // Active categories configured under the chosen Collateral Type from Admin taxonomy
   const availableTaxonomyTypes = useMemo(() => {
-    return getSubtypesForCategory(newCol.category);
-  }, [taxonomies, newCol.category]);
+    return getCategoriesForType(newCol.type);
+  }, [taxonomies, newCol.type]);
 
-  // Helper to determine mandatory documents configured in Admin for category + type + ownership
+  // Helper to determine mandatory documents configured in Admin for Collateral Type + Collateral Category + ownership
   // Authoritative Chain: Admin Configuration -> active mandatory-document rules -> registration wizard.
   // NO hardcoded fallback rules are permitted.
-  const getRequiredDocs = (category?: string, type?: string, ownershipType?: string): MandatoryDocumentRule[] => {
+  const getRequiredDocs = (colType?: string, colCategory?: string, ownershipType?: string): MandatoryDocumentRule[] => {
     return resolveApplicableMandatoryDocumentRules(mandatoryDocRules || [], {
-      category: category || newCol.category,
-      subtype: type || newCol.type,
+      category: colType || newCol.type,
+      subtype: colCategory || newCol.category,
       segment: newCol.owningSegment || currentUser?.segment,
       ownershipType: ownershipType || ownerDetails.ownershipType,
       isUnderConstruction: newCol.isUnderConstruction,
@@ -825,12 +760,12 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
     return false;
   };
 
-  const populateDefaultDocs = (category?: string, type?: string, ownershipType?: string) => {
-    const targetCat = category || newCol.category || 'Immovable Properties';
-    const targetType = type || newCol.type;
+  const populateDefaultDocs = (colType?: string, colCategory?: string, ownershipType?: string) => {
+    const targetType = colType || newCol.type || 'Property';
+    const targetCat = colCategory || newCol.category || 'Building';
     const targetOwnerType = ownershipType || ownerDetails.ownershipType;
     const defaultExpiry = new Date(Date.now() + 5 * 365 * 24 * 3600 * 1000).toISOString().substring(0, 10);
-    const reqRules = getRequiredDocs(targetCat, targetType, targetOwnerType);
+    const reqRules = getRequiredDocs(targetType, targetCat, targetOwnerType);
 
     // Keep any existing uploaded additional docs
     const existingAdditional = wizardDocuments.filter((d) => !d.isMandatory);
@@ -845,7 +780,7 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
           name: '',
           type: rule.documentType,
           expiryDate: defaultExpiry,
-          remarks: `Admin Mandatory Rule for ${targetCat}`,
+          remarks: `Admin Mandatory Rule for ${targetType} — ${targetCat}`,
           fileName: '',
           fileSize: '',
           fileSizeNum: 0,
@@ -859,7 +794,7 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
     setWizardDocuments([...mandatorySlots, ...existingAdditional]);
   };
 
-  const mandatoryRulesList = getRequiredDocs(newCol.category, newCol.type, ownerDetails.ownershipType);
+  const mandatoryRulesList = getRequiredDocs(newCol.type, newCol.category, ownerDetails.ownershipType);
   const missingMandatoryDocs = mandatoryRulesList.filter((req) => {
     return !wizardDocuments.some(
       (d) =>
@@ -887,6 +822,7 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
   const getStep3Errors = (): string[] => {
     const errors: string[] = [];
     if (!newCol.code || newCol.code.trim() === '') errors.push('Collateral Code is mandatory.');
+    if (!newCol.type) errors.push('Collateral Type is mandatory.');
     if (!newCol.category) errors.push('Collateral Category is mandatory.');
     if (!newCol.valuationAmount || Number(newCol.valuationAmount) <= 0) errors.push('Market Valuation Amount must be greater than zero.');
     if (newCol.haircut === undefined || newCol.haircut === null || Number(newCol.haircut) < 0 || Number(newCol.haircut) > 95) errors.push('Haircut Percentage must be specified between 0% and 95%.');
@@ -899,19 +835,19 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
       errors.push('GPS Latitude (Y coordinate) must be between -90 and +90 degrees.');
     }
 
-    const step3Profile = resolveCollateralFieldProfile(newCol.category, newCol.type, taxonomies);
+    const step3Profile = resolveCollateralFieldProfile(newCol.type, newCol.category, taxonomies);
 
-    // Conditional Immovable Property / Land Validation
-    const isImmovable = supportsTitleDeedOrLhcProfile(step3Profile);
-    if (isImmovable) {
+    // Conditional Building / Property Validation
+    const isProperty = supportsTitleDeedOrLhcProfile(step3Profile);
+    if (isProperty) {
       if (!newCol.location || !newCol.location.trim()) {
-        errors.push('Physical location/address is mandatory for immovable property collateral.');
+        errors.push('Physical location/address is mandatory for building / property collateral.');
       }
       const hasRegId = (newCol.titleDeedNumber && newCol.titleDeedNumber.trim()) ||
         (newCol.lhcNumber && newCol.lhcNumber.trim()) ||
         (newCol.registrationNumber && newCol.registrationNumber.trim());
       if (!hasRegId) {
-        errors.push('LHC number, title deed number, or property registration number is mandatory for immovable collateral.');
+        errors.push('LHC number, title deed number, or property registration number is mandatory for building / property collateral.');
       }
     }
 
@@ -1374,12 +1310,12 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
       },
     },
     {
-      header: 'Category / Type',
-      accessorKey: 'category',
+      header: 'Type / Category',
+      accessorKey: 'type',
       cell: (c) => (
         <div>
-          <div className="font-semibold text-[#101828]">{c.category}</div>
-          <div className="text-[11px] text-[#5B6472]">{c.type || c.category}</div>
+          <div className="font-semibold text-[#101828]">{c.type || c.category}</div>
+          <div className="text-[11px] text-[#5B6472]">{c.category}</div>
         </div>
       ),
     },
@@ -1679,12 +1615,12 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
     setCustomerSearchQuery('');
     setSelectedFacilityIds([]);
     setFacilityAllocations({});
-    const initialCategory = getDynamicTaxonomyCategories(taxonomies)[0] || 'Property';
-    const initialType = getDynamicSubtypesForCategory(taxonomies, initialCategory)[0] || 'Building';
+    const initialType = getDynamicCollateralTypes(taxonomies)[0] || 'Property';
+    const initialCategory = getDynamicCategoriesForType(taxonomies, initialType)[0] || 'Building';
     setNewCol({
       code: `COL-${Math.floor(100000 + Math.random() * 900000)}`,
-      category: initialCategory,
       type: initialType,
+      category: initialCategory,
       description: '',
       location: '',
       registrationNumber: '',
@@ -1756,7 +1692,7 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
       },
     ]);
     setFacilityLinkMeta({});
-    populateDefaultDocs(initialCategory, initialType, 'Borrower-owned');
+    populateDefaultDocs(initialType, initialCategory, 'Borrower-owned');
     setShowRegisterWizard(true);
   };
 
@@ -2279,7 +2215,7 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-3">
                   <h2 className="text-lg font-bold">
-                    {selectedCol.code} — {selectedCol.category}
+                    {selectedCol.code} — {selectedCol.type || 'Property'} ({selectedCol.category})
                   </h2>
                   {colPolicies.length > 0 ? (
                     <button
@@ -2846,10 +2782,10 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
                         <span className="text-[#5B6472]">Description:</span> <strong>{selectedCol.description || '—'}</strong>
                       </div>
                       <div>
-                        <span className="text-[#5B6472]">Collateral Category:</span> <strong>{selectedCol.category}</strong>
+                        <span className="text-[#5B6472]">Collateral Type:</span> <strong>{selectedCol.type || selectedCol.category}</strong>
                       </div>
                       <div>
-                        <span className="text-[#5B6472]">Collateral Type:</span> <strong>{selectedCol.type || selectedCol.category}</strong>
+                        <span className="text-[#5B6472]">Collateral Category:</span> <strong>{selectedCol.category}</strong>
                       </div>
                       <div>
                         <span className="text-[#5B6472]">Ownership Type:</span>{' '}
@@ -3049,7 +2985,7 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
                               <div><span className="text-[#5B6472]">Guarantor / Agreement:</span> <strong>{[c.guarantorName, c.guaranteeAgreementRef].filter(Boolean).join(' — ')}</strong></div>
                             )}
                             {!hasSubtypeSpecs && !c.buildingType && !showUnderCon && (
-                              <div className="col-span-2 text-slate-500 italic">Classification recorded ({c.category} / {c.type}).</div>
+                              <div className="col-span-2 text-slate-500 italic">Classification recorded ({c.type || 'Property'} / {c.category}).</div>
                             )}
                           </div>
                         </div>
@@ -4755,7 +4691,7 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
                             Regulatory Mandatory Document Checklist
                           </h5>
                           <p className="text-[11px] text-[#5B6472]">
-                            Prerequisite documentation required by Bank Credit Policy and NBE Directives for {selectedCol.category} — {selectedCol.type || selectedCol.category}
+                            Prerequisite documentation required by Bank Credit Policy and NBE Directives for {selectedCol.type || 'Property'} — {selectedCol.category}
                             {selectedCol.ownerType === 'Third-party-owned' && ' (including Third-Party Consent/Pledge Contract)'}.
                           </p>
                         </div>
@@ -6143,8 +6079,8 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
                   <strong className="font-mono text-slate-900">{promotingCol.code}</strong>
                 </div>
                 <div>
-                  <span className="text-slate-500 block text-[10px]">Category / Type:</span>
-                  <strong className="text-slate-900">{promotingCol.category} — {promotingCol.type || promotingCol.category}</strong>
+                  <span className="text-slate-500 block text-[10px]">Type / Category:</span>
+                  <strong className="text-slate-900">{promotingCol.type || 'Property'} — {promotingCol.category}</strong>
                 </div>
                 <div>
                   <span className="text-slate-500 block text-[10px]">Current Priority:</span>

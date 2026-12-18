@@ -311,7 +311,7 @@ export const DataQualityWorkbench: React.FC<DataQualityWorkbenchProps> = ({
                     <thead>
                       <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold uppercase text-[11px]">
                         <th className="py-2.5 px-3">Collateral Code</th>
-                        <th className="py-2.5 px-3">Category / Type</th>
+                        <th className="py-2.5 px-3">Collateral Type / Category</th>
                         <th className="py-2.5 px-3">Branch / Segment</th>
                         <th className="py-2.5 px-3">Valuation</th>
                         <th className="py-2.5 px-3">Quality Status</th>
@@ -329,7 +329,10 @@ export const DataQualityWorkbench: React.FC<DataQualityWorkbenchProps> = ({
                         incompleteList.map((col) => (
                           <tr key={col.id} className="hover:bg-slate-50">
                             <td className="py-2.5 px-3 font-mono font-medium text-slate-900">{col.code}</td>
-                            <td className="py-2.5 px-3">{col.type || col.category}</td>
+                            <td className="py-2.5 px-3">
+                              <div className="font-semibold text-slate-900">{col.type || 'Unmapped'}</div>
+                              {col.category && <div className="text-[11px] text-slate-500">{col.category}</div>}
+                            </td>
                             <td className="py-2.5 px-3">{col.branch} ({col.owningSegment})</td>
                             <td className="py-2.5 px-3 font-semibold text-slate-800">
                               {col.currency || 'ETB'} {formatEtbNumber(col.valuationAmount)}
@@ -443,6 +446,7 @@ export const DataQualityWorkbench: React.FC<DataQualityWorkbenchProps> = ({
                     <thead>
                       <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold uppercase text-[11px]">
                         <th className="py-2.5 px-3">Collateral Code</th>
+                        <th className="py-2.5 px-3">Raw CBS Type</th>
                         <th className="py-2.5 px-3">Raw CBS Category</th>
                         <th className="py-2.5 px-3">Description</th>
                         <th className="py-2.5 px-3 text-right">Action</th>
@@ -459,7 +463,8 @@ export const DataQualityWorkbench: React.FC<DataQualityWorkbenchProps> = ({
                         taxonomyQueue.map((col) => (
                           <tr key={col.id} className="hover:bg-slate-50">
                             <td className="py-2.5 px-3 font-mono font-medium text-slate-900">{col.code}</td>
-                            <td className="py-2.5 px-3 font-semibold text-rose-700">{col.category}</td>
+                            <td className="py-2.5 px-3 font-semibold text-amber-700">{col.type || 'Empty / Unspecified'}</td>
+                            <td className="py-2.5 px-3 font-semibold text-rose-700">{col.category || 'Unmapped'}</td>
                             <td className="py-2.5 px-3 text-slate-600">{col.description}</td>
                             <td className="py-2.5 px-3 text-right">
                               <button

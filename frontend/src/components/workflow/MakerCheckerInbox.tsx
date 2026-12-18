@@ -3085,7 +3085,7 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
                         <div className="flex items-center justify-between border-b border-slate-200 pb-1.5">
                           <span className="font-bold text-[#00205B]">Complete Valuation Details (Read-Only)</span>
                           <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-slate-200 text-slate-700">
-                            {colRec.category || 'Collateral'} — {colRec.type || 'Asset'}
+                            {colRec.type || 'Collateral'} — {colRec.category || 'Asset'}
                           </span>
                         </div>
                         <div className="grid grid-cols-2 md:grid-cols-4 gap-3">

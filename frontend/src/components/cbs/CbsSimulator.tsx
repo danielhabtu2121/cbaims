@@ -1039,8 +1039,8 @@ export const CbsSimulator: React.FC<CbsSimulatorProps> = ({
                 const defaultCustomer = customers[0];
                 setSelectedCol({
                   collateralCode: `COL-2026-${Math.floor(100000 + Math.random() * 900000)}`,
-                  category: 'Immovable Properties',
-                  collateralType: 'Building',
+                  collateralType: 'Property',
+                  category: 'Building',
                   ownershipType: 'Borrower-owned',
                   currency: 'ETB',
                   collateralValue: val,
@@ -1850,11 +1850,20 @@ export const CbsSimulator: React.FC<CbsSimulatorProps> = ({
                     <option value="Cash and Cash Equivalent">Cash and Cash Equivalent</option>
                     <option value="Inventory">Inventory</option>
                     <option value="Clean">Clean</option>
-                    <option value="Immovable Properties">Immovable Properties</option>
-                    <option value="Movable Properties">Movable Properties</option>
-                    <option value="Business Mortgages">Business Mortgages</option>
-                    <option value="Financial Assets">Financial Assets</option>
-                    <option value="Agricultural/Other">Agricultural/Other</option>
+                    <option value="Building">Building (1001 - Property)</option>
+                    <option value="Business Mortgage">Business Mortgage (1007 - Property)</option>
+                    <option value="Vehicle">Vehicle (1002 - Vehicle)</option>
+                    <option value="Machinery, Plant & Equipment (MPE)">Machinery, Plant &amp; Equipment (Y - Plant and Machinery)</option>
+                    <option value="Bullion, Precious Metals & Valuable Assets">Bullion, Precious Metals &amp; Valuable Assets (L - Precious Metal)</option>
+                    <option value="Share Certificate">Share Certificate (1004 - Marketable Share)</option>
+                    <option value="Security Issued by Government">Security Issued by Government (1012 - Marketable Share)</option>
+                    <option value="Guarantee">Guarantee (4 - Guarantee)</option>
+                    <option value="Personal Guarantee">Personal Guarantee (1006 - Guarantee)</option>
+                    <option value="Merchant (Merchandise and Inventory)">Merchant (Merchandise and Inventory) (1005 - Inventory)</option>
+                    <option value="CASA Account">CASA Account (2 - Cash and Cash Equivalent)</option>
+                    <option value="Term Deposit">Term Deposit (5 - Cash and Cash Equivalent)</option>
+                    <option value="Cash">Cash (1003 - Cash and Cash Equivalent)</option>
+                    <option value="Clean (Clean Loan/Unsecured)">Clean (Clean Loan/Unsecured) (1008 - Clean)</option>
                   </select>
                 </div>
                 <div>

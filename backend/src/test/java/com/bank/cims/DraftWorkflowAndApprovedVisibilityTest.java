@@ -173,8 +173,8 @@ public class DraftWorkflowAndApprovedVisibilityTest {
         draftCol.put("customerId", "cst-draft-001");
         draftCol.put("branch", BRANCH_NAME);
         draftCol.put("owningSegment", SEGMENT_NAME);
-        draftCol.put("category", "Immovable Properties");
-        draftCol.put("type", "Buildings - Commercial");
+        draftCol.put("type", "Property");
+        draftCol.put("category", "Building");
         draftCol.put("description", "Initial commercial building draft");
         draftCol.put("valuationAmount", 8_000_000.0);
         draftCol.put("status", "Draft");
@@ -374,8 +374,8 @@ public class DraftWorkflowAndApprovedVisibilityTest {
         approvedCol.setCustomerId("cst-draft-001");
         approvedCol.setBranch(BRANCH_NAME);
         approvedCol.setOwningSegment(SEGMENT_NAME);
-        approvedCol.setCategory("Immovable Properties");
-        approvedCol.setType("Buildings - Commercial");
+        approvedCol.setType("Property");
+        approvedCol.setCategory("Building");
         approvedCol.setOwnerType("Borrower-owned");
         approvedCol.setValuationAmount(10_000_000.0);
         approvedCol.setInsurableValue(10_000_000.0);
@@ -536,8 +536,8 @@ public class DraftWorkflowAndApprovedVisibilityTest {
 
         MandatoryDocumentRule movableRule = new MandatoryDocumentRule();
         movableRule.setId("rule-movable-libre-test");
-        movableRule.setCollateralCategory("Movable Properties");
-        movableRule.setCollateralType("Vehicles");
+        movableRule.setCollateralCategory("Vehicle");
+        movableRule.setCollateralType("Vehicle");
         movableRule.setDocumentType("Vehicle Ownership Libre Booklet");
         movableRule.setSegment("All Segments");
         movableRule.setMandatory(true);
@@ -545,22 +545,22 @@ public class DraftWorkflowAndApprovedVisibilityTest {
         movableRule.setActive(true);
         mandatoryDocumentRuleRepository.save(movableRule);
 
-        // Business Mortgages (Industrial Machinery) must NOT inherit Movable Properties rules
+        // Business Mortgage (Property) must NOT inherit Vehicle rules
         Collateral bizCol = new Collateral();
-        bizCol.setCategory("Business Mortgages");
-        bizCol.setType("Industrial Machinery");
+        bizCol.setType("Property");
+        bizCol.setCategory("Business Mortgage");
         bizCol.setOwningSegment(SEGMENT_NAME);
         assertFalse(validationService.isDocumentRuleRelevant(movableRule, bizCol),
-                "Movable Properties rule must NOT apply to Business Mortgages");
+                "Vehicle rule must NOT apply to Business Mortgage");
 
-        // Missing mandatory document on Movable Properties / Vehicles must BLOCK submission without exception
+        // Missing mandatory document on Vehicle must BLOCK submission without exception
         Map<String, Object> blockedCol = new LinkedHashMap<>();
         blockedCol.put("code", "COL-MAND-BLK-01");
         blockedCol.put("customerId", "cst-draft-001");
         blockedCol.put("branch", BRANCH_NAME);
         blockedCol.put("owningSegment", SEGMENT_NAME);
-        blockedCol.put("category", "Movable Properties");
-        blockedCol.put("type", "Vehicles");
+        blockedCol.put("type", "Vehicle");
+        blockedCol.put("category", "Vehicle");
         blockedCol.put("ownerType", "Borrower-owned");
         blockedCol.put("collateralRank", "1st");
         blockedCol.put("valuationAmount", 2_000_000.0);
@@ -628,8 +628,8 @@ public class DraftWorkflowAndApprovedVisibilityTest {
         draftCol.put("customerId", "cst-draft-001");
         draftCol.put("branch", BRANCH_NAME);
         draftCol.put("owningSegment", SEGMENT_NAME);
-        draftCol.put("category", "Immovable Properties");
-        draftCol.put("type", "Buildings - Commercial");
+        draftCol.put("type", "Property");
+        draftCol.put("category", "Building");
         draftCol.put("ownerType", "Borrower-owned");
         draftCol.put("collateralRank", "2nd");
         draftCol.put("firstDegreeHolderName", "Awash Bank S.C.");

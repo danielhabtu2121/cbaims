@@ -1167,7 +1167,9 @@ public class DashboardService {
             }
 
             if (categoryFilter != null && !categoryFilter.equalsIgnoreCase("ALL")) {
-                if (c.getCategory() == null || !c.getCategory().equalsIgnoreCase(categoryFilter)) return false;
+                boolean matchesCat = c.getCategory() != null && c.getCategory().equalsIgnoreCase(categoryFilter);
+                boolean matchesType = c.getType() != null && c.getType().equalsIgnoreCase(categoryFilter);
+                if (!matchesCat && !matchesType) return false;
             }
 
             return true;
@@ -1301,7 +1303,9 @@ public class DashboardService {
             for (Collateral c : allCollaterals) {
                 if (c.getId() != null && existingColIds.contains(c.getId())) continue;
                 if (categoryFilter != null && !categoryFilter.equalsIgnoreCase("ALL")) {
-                    if (c.getCategory() == null || !c.getCategory().equalsIgnoreCase(categoryFilter)) continue;
+                    boolean matchesCat = c.getCategory() != null && c.getCategory().equalsIgnoreCase(categoryFilter);
+                    boolean matchesType = c.getType() != null && c.getType().equalsIgnoreCase(categoryFilter);
+                    if (!matchesCat && !matchesType) continue;
                 }
                 if (scope.effectiveBankingType != null && !scope.effectiveBankingType.equalsIgnoreCase("ALL")) {
                     String cBt = (c.getBankingType() != null && !c.getBankingType().isBlank())

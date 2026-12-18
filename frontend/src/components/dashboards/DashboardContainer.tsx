@@ -15,6 +15,7 @@ import {
   BusinessSegment,
   Branch,
   SystemParameter,
+  CollateralTaxonomy,
   LoanAccount,
   Collateral,
   InsurancePolicy,
@@ -43,6 +44,7 @@ interface DashboardContainerProps {
   links?: LoanCollateralLink[];
   segments?: BusinessSegment[];
   branches?: Branch[];
+  taxonomies?: CollateralTaxonomy[];
   systemParameters?: SystemParameter[];
   onNavigate: (pageId: any, params?: any) => void;
   onApproveTask?: (taskId: string, comments: string) => Promise<void>;
@@ -56,6 +58,7 @@ export const DashboardContainer: React.FC<DashboardContainerProps> = ({
   onSelectSegment = () => {},
   segments = [],
   branches = [],
+  taxonomies = [],
   systemParameters = [],
   onNavigate,
   onApproveTask,
@@ -326,6 +329,7 @@ export const DashboardContainer: React.FC<DashboardContainerProps> = ({
           onSelectSegment={onSelectSegment}
           segments={segments}
           branches={branches}
+          taxonomies={taxonomies}
           onNavigate={onNavigate}
           onRefreshTelemetry={fetchDashboardData}
           refreshVersion={refreshVersion}
@@ -340,6 +344,7 @@ export const DashboardContainer: React.FC<DashboardContainerProps> = ({
             district={filterDistrict && filterDistrict !== 'ALL' ? filterDistrict : undefined}
             branch={filterBranch && filterBranch !== 'ALL' ? filterBranch : undefined}
             initialStatus={filterStatus}
+            taxonomies={taxonomies}
             refreshVersion={refreshVersion}
             onDrillToCollateral={(id) => onNavigate('collateral-detail', { id })}
             onDrillToCustomer={(cif) => onNavigate('customer-360', { cif })}

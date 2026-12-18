@@ -194,7 +194,7 @@ public class CbsMapper {
             "P", "Property",
             "M", "Marketable Share",
             "G", "Guarantee",
-            "Y", "Plant and machinery",
+            "Y", "Plant and Machinery",
             "L", "Precious Metal"
     );
 
@@ -401,6 +401,27 @@ public class CbsMapper {
             return resolved;
         }
         String c = resolvedCategory.trim().toLowerCase(java.util.Locale.ROOT);
+        if (c.equals("building") || c.equals("1001") || c.contains("business mortgage") || c.equals("1007")) {
+            return "Property";
+        }
+        if (c.equals("vehicle") || c.equals("1002")) {
+            return "Vehicle";
+        }
+        if (c.contains("machinery") || c.contains("mpe")) {
+            return "Plant and Machinery";
+        }
+        if (c.contains("bullion") || c.contains("precious metal")) {
+            return "Precious Metal";
+        }
+        if (c.contains("share certificate") || c.contains("security issued by government") || c.equals("1004") || c.equals("1012")) {
+            return "Marketable Share";
+        }
+        if (c.equals("guarantee") || c.equals("4") || c.contains("personal guarantee") || c.equals("1006")
+                || c.contains("foreign bank guarantee") || c.equals("1011")
+                || c.contains("export credit guarantee") || c.equals("1010")
+                || c.contains("export lc") || c.equals("3")) {
+            return "Guarantee";
+        }
         if (c.contains("casa") || c.contains("term deposit") || c.equals("cash") || c.contains("negotiable bill") || c.equals("2") || c.equals("5") || c.equals("1003") || c.equals("1009")) {
             return "Cash and Cash Equivalent";
         }
@@ -411,6 +432,27 @@ public class CbsMapper {
             return "Clean";
         }
         return resolved;
+    }
+
+    public static String resolveCollateralCategoryForType(String rawCategory, String resolvedType) {
+        String cat = resolveCollateralCategory(rawCategory);
+        if (cat != null && !cat.isBlank() && !"-".equals(cat.trim())) {
+            return cat;
+        }
+        if (resolvedType == null || resolvedType.isBlank()) {
+            return cat;
+        }
+        String t = resolvedType.trim().toLowerCase(java.util.Locale.ROOT);
+        if (t.equals("plant and machinery") || t.equals("y")) {
+            return "Machinery, Plant & Equipment (MPE)";
+        }
+        if (t.equals("precious metal") || t.equals("l")) {
+            return "Bullion, Precious Metals & Valuable Assets";
+        }
+        if (t.equals("vehicle") || t.equals("v")) {
+            return "Vehicle";
+        }
+        return cat;
     }
 
     public static String resolveCollateralCategory(String rawCategory) {
@@ -661,10 +703,12 @@ public class CbsMapper {
         }
 
         col.setDescription(ccol.getDescription());
-        col.setCategory(resolveCollateralCategory(ccol.getCategory()));
+        String resolvedType = resolveCollateralTypeForCategory(ccol.getCollateralType(), ccol.getCategory());
+        String resolvedCat = resolveCollateralCategoryForType(ccol.getCategory(), resolvedType);
+        col.setCategory(resolvedCat);
 
         // CRITICAL: Distinct mapping for Type vs Ownership Type (auto-apply Recommended Type when CBS Type blank)
-        col.setType(resolveCollateralTypeForCategory(ccol.getCollateralType(), col.getCategory()));
+        col.setType(resolvedType);
         col.setOwnerType(ccol.getOwnershipType() != null ? ccol.getOwnershipType() : "Borrower-owned");
 
         col.setCurrency(ccol.getCurrency() != null ? ccol.getCurrency() : "ETB");
@@ -967,8 +1011,11 @@ public class CbsMapper {
         col.setDescription(row.getCollateralDescription());
 
         // Map CBS Collateral Type (V/P/M/G/Y/L or Recommended) & Category (1001..1012 / 1..5)
-        col.setCategory(row.getCollateralCategory() != null ? resolveCollateralCategory(row.getCollateralCategory().toString()) : null);
-        col.setType(resolveCollateralTypeForCategory(row.getCollateralType(), col.getCategory()));
+        String rawCat = row.getCollateralCategory() != null ? row.getCollateralCategory().toString() : null;
+        String resolvedType = resolveCollateralTypeForCategory(row.getCollateralType(), rawCat);
+        String resolvedCat = resolveCollateralCategoryForType(rawCat, resolvedType);
+        col.setCategory(resolvedCat);
+        col.setType(resolvedType);
         col.setCurrency(row.getCollateralCurrency());
         col.setOwnerType(row.getOwnerBorrowerRelationship());
         col.setOwningSegment(null); // Explicitly unmapped until organizational routing resolves it

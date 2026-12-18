@@ -115,8 +115,8 @@ export const CollateralEnrichmentModal: React.FC<CollateralEnrichmentModalProps>
 
   // Form states
   const [description, setDescription] = useState(collateral.description || '');
-  const [category, setCategory] = useState(collateral.category || 'Immovable Properties');
-  const [type, setType] = useState(collateral.type || 'Commercial Property');
+  const [type, setType] = useState(collateral.type || 'Property');
+  const [category, setCategory] = useState(collateral.category || 'Building');
   const [ownerType, setOwnerType] = useState(collateral.ownerType || 'Borrower-owned');
 
   // Ownership state
@@ -175,15 +175,15 @@ export const CollateralEnrichmentModal: React.FC<CollateralEnrichmentModalProps>
   const [guaranteeAgreementRef, setGuaranteeAgreementRef] = useState(collateral.guaranteeAgreementRef || '');
 
   const effectiveTaxonomies = liveTaxonomies.length > 0 ? liveTaxonomies : taxonomies;
-  const fieldProfile = resolveCollateralFieldProfile(category, type, effectiveTaxonomies);
+  const fieldProfile = resolveCollateralFieldProfile(type, category, effectiveTaxonomies);
   const showLandValuation = supportsLandValuationProfile(fieldProfile);
   const showTitleDeedOrLhc = supportsTitleDeedOrLhcProfile(fieldProfile);
   const showUnderConstruction = supportsUnderConstructionProfile(fieldProfile);
   const showPhysicalLocation = supportsPhysicalLocationProfile(fieldProfile);
   const showVehicleIds = requiresVehicleIdsProfile(fieldProfile);
   const showMachineryIds = fieldProfile === 'MACHINERY' || fieldProfile === 'BUSINESS_MORTGAGE';
-  const dynamicCategories = getDynamicTaxonomyCategories(effectiveTaxonomies);
-  const dynamicSubtypes = getDynamicSubtypesForCategory(effectiveTaxonomies, category);
+  const dynamicTypes = getDynamicTaxonomyCategories(effectiveTaxonomies);
+  const dynamicCategories = getDynamicSubtypesForCategory(effectiveTaxonomies, type);
 
   useEffect(() => {
     if ((!taxonomies || taxonomies.length === 0) && liveTaxonomies.length === 0) {
@@ -786,35 +786,42 @@ export const CollateralEnrichmentModal: React.FC<CollateralEnrichmentModalProps>
           {activeTab === 'asset' && (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="space-y-1">
-                <label className="font-semibold text-slate-700">Collateral Category *</label>
-                <input
-                  type="text"
-                  list="enrich-taxonomy-categories"
-                  value={category}
-                  onChange={(e) => setCategory(e.target.value)}
+                <label className="font-semibold text-slate-700">Collateral Type *</label>
+                <select
+                  value={type}
+                  onChange={(e) => {
+                    const nextType = e.target.value;
+                    setType(nextType);
+                    const nextCats = getDynamicSubtypesForCategory(effectiveTaxonomies, nextType);
+                    if (nextCats.length > 0 && !nextCats.some((c) => c.toLowerCase() === category.toLowerCase())) {
+                      setCategory(nextCats[0]);
+                    }
+                  }}
                   className="w-full px-3 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-xs font-semibold text-[#00205B]"
-                />
-                <datalist id="enrich-taxonomy-categories">
-                  {dynamicCategories.map((c) => (
-                    <option key={c} value={c} />
+                >
+                  {dynamicTypes.map((tp) => (
+                    <option key={tp} value={tp}>{tp}</option>
                   ))}
-                </datalist>
+                  {type && !dynamicTypes.some((tp) => tp.toLowerCase() === type.toLowerCase()) && (
+                    <option value={type}>{type} (Unmapped)</option>
+                  )}
+                </select>
               </div>
 
               <div className="space-y-1">
-                <label className="font-semibold text-slate-700">Collateral Subtype *</label>
-                <input
-                  type="text"
-                  list="enrich-taxonomy-subtypes"
-                  value={type}
-                  onChange={(e) => setType(e.target.value)}
+                <label className="font-semibold text-slate-700">Collateral Category *</label>
+                <select
+                  value={category}
+                  onChange={(e) => setCategory(e.target.value)}
                   className="w-full px-3 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-xs font-semibold text-[#00205B]"
-                />
-                <datalist id="enrich-taxonomy-subtypes">
-                  {dynamicSubtypes.map((s) => (
-                    <option key={s} value={s} />
+                >
+                  {dynamicCategories.map((c) => (
+                    <option key={c} value={c}>{c}</option>
                   ))}
-                </datalist>
+                  {category && !dynamicCategories.some((c) => c.toLowerCase() === category.toLowerCase()) && (
+                    <option value={category}>{category} (Unmapped)</option>
+                  )}
+                </select>
               </div>
 
               <div className="md:col-span-2 space-y-1">
@@ -1008,7 +1015,7 @@ export const CollateralEnrichmentModal: React.FC<CollateralEnrichmentModalProps>
                       className="w-full px-3 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-xs"
                       placeholder="e.g. 9.0227, 38.7468"
                     />
-                    <span className="text-[11px] text-slate-500">Required for immovable properties and buildings</span>
+                    <span className="text-[11px] text-slate-500">Required for building / property collaterals</span>
                   </div>
 
                   <div className="space-y-1">

@@ -56,8 +56,8 @@ import { formatEtbNumber, parseEtb } from '../../../utils/format';
 import { canonicalDocKey, resolveApplicableMandatoryDocumentRules } from '../../../utils/mandatoryDocRules';
 import {
   findMatchingTaxonomy,
-  getDynamicSubtypesForCategory,
-  getDynamicTaxonomyCategories,
+  getDynamicCategoriesForType,
+  getDynamicCollateralTypes,
   resolveCollateralFieldProfile,
   supportsLandValuationProfile,
   supportsUnderConstructionProfile,
@@ -126,42 +126,6 @@ export interface SupportingDocItem {
   remarks?: string;
   verificationStatus: string;
 }
-
-// Canonical 6 Categories and Subtypes (Part 3)
-const CANONICAL_TAXONOMY: Record<string, string[]> = {
-  'Immovable Properties': [
-    'Buildings - Commercial',
-    'Buildings - Residential',
-    'Buildings - Mixed-use',
-    'Coffee Sites',
-    'Land Use Rights',
-  ],
-  'Movable Properties': [
-    'Vehicles',
-    'Construction Machineries',
-  ],
-  'Business Mortgages': [
-    'Industrial Machinery',
-    'Office Machinery',
-    'Furniture',
-  ],
-  'Financial Assets': [
-    'Marketable Shares - Banks',
-    'Marketable Shares - Insurance Companies',
-    'Negotiable Bills of Payments',
-    'Cash and Cash Substitutes - Blocked Accounts',
-    'Cash and Cash Substitutes - Treasury Bills',
-  ],
-  'Agricultural/Other': [
-    'Livestock',
-    'Farm Products',
-    'Warehouse Receipts',
-    'Intellectual Property Rights',
-  ],
-  'Guarantees': [
-    'Personal Guarantee',
-  ],
-};
 
 const RELATIONSHIP_TYPES = [
   'Shareholder',
@@ -365,8 +329,8 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
   // 11 Wizard Steps
   const [currentStep, setCurrentStep] = useState<number>(() => Number(draftState.currentStep) || 1);
 
-  const availableCategories = useMemo(
-    () => getDynamicTaxonomyCategories(taxonomies),
+  const availableTypes = useMemo(
+    () => getDynamicCollateralTypes(taxonomies),
     [taxonomies]
   );
 
@@ -376,19 +340,36 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
   const [regDate] = useState<string>(() => draftState.regDate || new Date().toISOString().substring(0, 10));
   const [selectedBranch, setSelectedBranch] = useState<string>(initialBranch);
   const [selectedSegment, setSelectedSegment] = useState<string>(initialSegment);
-  const [selectedCategory, setSelectedCategory] = useState<string>(
-    () => initialDraft?.category || draftState.selectedCategory || availableCategories[0] || 'Property'
-  );
-  const [selectedSubtype, setSelectedSubtype] = useState<string>(
-    () =>
-      initialDraft?.type ||
-      draftState.selectedSubtype ||
-      getDynamicSubtypesForCategory(
-        taxonomies,
-        initialDraft?.category || draftState.selectedCategory || availableCategories[0] || 'Property'
-      )[0] ||
-      'Building'
-  );
+  const initialResolvedType = (() => {
+    const lowerTypes = availableTypes.map((t) => t.toLowerCase());
+    const candidates = [
+      initialDraft?.type,
+      draftState.selectedType,
+      initialDraft?.category,
+      draftState.selectedCategory,
+    ].filter(Boolean) as string[];
+    for (const cand of candidates) {
+      const idx = lowerTypes.indexOf(cand.trim().toLowerCase());
+      if (idx >= 0) return availableTypes[idx];
+    }
+    return availableTypes[0] || 'Property';
+  })();
+  const [selectedType, setSelectedType] = useState<string>(() => initialResolvedType);
+  const [selectedCategory, setSelectedCategory] = useState<string>(() => {
+    const cats = getDynamicCategoriesForType(taxonomies, initialResolvedType);
+    const lowerCats = cats.map((c) => c.toLowerCase());
+    const candidates = [
+      initialDraft?.category,
+      draftState.selectedCategory,
+      draftState.selectedSubtype,
+      initialDraft?.type,
+    ].filter(Boolean) as string[];
+    for (const cand of candidates) {
+      const idx = lowerCats.indexOf(cand.trim().toLowerCase());
+      if (idx >= 0) return cats[idx];
+    }
+    return cats[0] || 'Building';
+  });
   const [regStatus, setRegStatus] = useState<string>(() => initialDraft?.status || 'Draft');
 
   // Borrower Selection (Page 2)
@@ -586,13 +567,13 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
   const [valuationReviewDate, setValuationReviewDate] = useState<string>(() => draftState.valuationReviewDate || '');
 
   const matchedTaxonomy = useMemo(
-    () => findMatchingTaxonomy(taxonomies, selectedCategory, selectedSubtype),
-    [taxonomies, selectedCategory, selectedSubtype]
+    () => findMatchingTaxonomy(taxonomies, selectedType, selectedCategory),
+    [taxonomies, selectedType, selectedCategory]
   );
 
   const resolvedFieldProfile = useMemo(
-    () => resolveCollateralFieldProfile(selectedCategory, selectedSubtype, taxonomies),
-    [selectedCategory, selectedSubtype, taxonomies]
+    () => resolveCollateralFieldProfile(selectedType, selectedCategory, taxonomies),
+    [selectedType, selectedCategory, taxonomies]
   );
 
   const showLandValuation = supportsLandValuationProfile(resolvedFieldProfile);
@@ -847,18 +828,18 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
     return mergedCustomers.find((c: Customer) => c.id === tpSelectedCustomerId || c.cif === tpSelectedCustomerId);
   }, [mergedCustomers, tpSelectedCustomerId]);
 
-  // Subtype catalog dynamically derived from Admin-configured Collateral Taxonomies
-  const availableSubtypes = useMemo(
-    () => getDynamicSubtypesForCategory(taxonomies, selectedCategory),
-    [selectedCategory, taxonomies]
+  // Category catalog dynamically derived from Admin-configured Collateral Taxonomies for selectedType
+  const availableCategories = useMemo(
+    () => getDynamicCategoriesForType(taxonomies, selectedType),
+    [selectedType, taxonomies]
   );
 
-  // Ensure subtype remains valid when category changes
+  // Ensure Collateral Category remains valid when Collateral Type changes
   useEffect(() => {
-    if (availableSubtypes.length > 0 && !availableSubtypes.includes(selectedSubtype)) {
-      setSelectedSubtype(availableSubtypes[0]);
+    if (availableCategories.length > 0 && !availableCategories.includes(selectedCategory)) {
+      setSelectedCategory(availableCategories[0]);
     }
-  }, [availableSubtypes, selectedSubtype]);
+  }, [availableCategories, selectedCategory]);
 
   // Derive asset-class values cleanly from the resolved Admin Field Profile instead of
   // leaking unrelated fields across asset types.
@@ -867,7 +848,7 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
       skipNextCategoryResetRef.current = false;
       return;
     }
-    const immovableKeys: (keyof Collateral)[] = ['buildingType', 'buildingUse'];
+    const propertyKeys: (keyof Collateral)[] = ['buildingType', 'buildingUse'];
     const vehicleKeys: (keyof Collateral)[] = ['vehicleType', 'vehicleMake', 'vehicleModel', 'vehicleYear', 'vehiclePlateNumber', 'vehicleChassisNumber', 'vehicleEngineNumber'];
     const machineryKeys: (keyof Collateral)[] = ['machineryType', 'machineryManufacturer', 'machineryModel', 'machinerySerialNo', 'machineryPurchaseDate', 'machineryOwnershipCertRef', 'machineryPurchaseDocRef'];
     const furnitureKeys: (keyof Collateral)[] = ['furnitureType', 'furnitureQuantity'];
@@ -878,7 +859,7 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
     const coffeeKeys: (keyof Collateral)[] = ['coffeeSiteLocation', 'coffeeSiteCertRef', 'landUseRightCertRef'];
 
     const cleared: Partial<Collateral> = {};
-    [...immovableKeys, ...vehicleKeys, ...machineryKeys, ...furnitureKeys, ...financialKeys, ...agricultureKeys, ...guaranteeKeys, ...preciousKeys, ...coffeeKeys]
+    [...propertyKeys, ...vehicleKeys, ...machineryKeys, ...furnitureKeys, ...financialKeys, ...agricultureKeys, ...guaranteeKeys, ...preciousKeys, ...coffeeKeys]
       .forEach((key) => { (cleared as any)[key] = ''; });
 
     if (!supportsUnderConstructionProfile(resolvedFieldProfile)) {
@@ -903,48 +884,48 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
               ? 'Mortgage'
               : 'Pledge',
     };
-    const sub = selectedSubtype.toLowerCase();
+    const catLower = selectedCategory.toLowerCase();
 
     if (resolvedFieldProfile === 'BUILDING') {
-      derived.buildingType = sub.includes('commercial') ? 'Commercial'
-        : sub.includes('residential') ? 'Residential'
-          : sub.includes('mixed') ? 'Mixed-use'
-            : selectedSubtype;
+      derived.buildingType = catLower.includes('commercial') ? 'Commercial'
+        : catLower.includes('residential') ? 'Residential'
+          : catLower.includes('mixed') ? 'Mixed-use'
+            : selectedCategory;
     } else if (resolvedFieldProfile === 'VEHICLE') {
-      derived.vehicleType = selectedSubtype;
+      derived.vehicleType = selectedCategory;
     } else if (resolvedFieldProfile === 'MACHINERY' || resolvedFieldProfile === 'BUSINESS_MORTGAGE') {
-      if (sub.includes('furniture')) derived.furnitureType = selectedSubtype;
-      else derived.machineryType = selectedSubtype;
+      if (catLower.includes('furniture')) derived.furnitureType = selectedCategory;
+      else derived.machineryType = selectedCategory;
     } else if (resolvedFieldProfile === 'MARKETABLE_SHARE') {
-      if (sub.includes('government') || sub.includes('treasury')) derived.treasuryBillSeries = selectedSubtype;
-      else derived.shareType = selectedSubtype;
+      if (catLower.includes('government') || catLower.includes('treasury')) derived.treasuryBillSeries = selectedCategory;
+      else derived.shareType = selectedCategory;
     } else if (resolvedFieldProfile === 'CASH_EQUIVALENT') {
       derived.depositCurrency = 'ETB';
     } else if (resolvedFieldProfile === 'PRECIOUS_METAL') {
-      derived.preciousMetalType = selectedSubtype;
+      derived.preciousMetalType = selectedCategory;
     } else if (resolvedFieldProfile === 'INVENTORY') {
-      derived.warehouseCommodityType = selectedSubtype;
+      derived.warehouseCommodityType = selectedCategory;
     } else if (resolvedFieldProfile === 'LIVESTOCK') {
-      derived.livestockBreed = selectedSubtype;
+      derived.livestockBreed = selectedCategory;
     } else if (resolvedFieldProfile === 'FARM_PRODUCT') {
-      derived.farmCropType = selectedSubtype;
+      derived.farmCropType = selectedCategory;
     } else if (resolvedFieldProfile === 'WAREHOUSE_RECEIPT') {
-      derived.warehouseCommodityType = selectedSubtype;
+      derived.warehouseCommodityType = selectedCategory;
     } else if (resolvedFieldProfile === 'INTELLECTUAL_PROPERTY') {
-      derived.ipType = selectedSubtype;
+      derived.ipType = selectedCategory;
     } else if (resolvedFieldProfile === 'GUARANTEE') {
       derived.guaranteeAgreementRef = '';
     }
 
     setAssetDetails((prev) => ({ ...prev, ...cleared, ...derived }));
-  }, [selectedCategory, selectedSubtype, resolvedFieldProfile]);
+  }, [selectedType, selectedCategory, resolvedFieldProfile]);
 
   // Build Dynamic Document Checklist exclusively from Admin-Configured Mandatory Rules (Directive 1)
   const dynamicDocumentChecklist = useMemo(() => {
     const isTp = ownershipType === 'Third-party-owned';
     const dedupedRules = resolveApplicableMandatoryDocumentRules(effectiveMandatoryDocRules, {
-      category: selectedCategory,
-      subtype: selectedSubtype,
+      category: selectedType,
+      subtype: selectedCategory,
       segment: selectedSegment,
       ownershipType,
       isUnderConstruction: !!assetDetails.isUnderConstruction,
@@ -959,8 +940,9 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
     if (isTp && !seenKeys.has('third-party-consent')) {
       rulesWithThirdParty.push({
         id: 'RULE-THIRDPARTY-CONSENT-AUTO',
-        collateralCategory: selectedCategory || 'All Categories',
-        collateralType: 'All',
+        collateralCategory: selectedType || 'All Types',
+        collateralSubtype: selectedCategory || 'All Categories',
+        collateralType: selectedType || 'All Types',
         segment: 'All Segments',
         ownershipCondition: 'Third-party-owned',
         documentType: 'Third-Party Consent and Pledge Agreement / Letter of Consent',
@@ -979,8 +961,8 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
     }));
   }, [
     effectiveMandatoryDocRules,
+    selectedType,
     selectedCategory,
-    selectedSubtype,
     selectedSegment,
     assetDetails.isUnderConstruction,
     assetDetails.propertyCertNumber,
@@ -1142,8 +1124,8 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
         regDate,
         selectedBranch,
         selectedSegment,
+        selectedType,
         selectedCategory,
-        selectedSubtype,
         selectedBorrowerId,
         ownershipType,
         tpIsExistingCustomer,
@@ -1185,9 +1167,9 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
     return {
       id: resolvedCollateralId,
       code: regCode,
+      type: selectedType,
       category: selectedCategory,
-      type: selectedSubtype,
-      description: assetDetails.description || `${selectedSubtype} secured under ${regCode}`,
+      description: assetDetails.description || `${selectedCategory} (${selectedType}) secured under ${regCode}`,
       customerId: selectedBorrower ? (selectedBorrower.id || selectedBorrower.cif) : '',
       branch: selectedBranch,
       owningSegment: selectedSegment as any,
@@ -1824,17 +1806,44 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
 
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">
+                    Collateral Type <span className="text-red-500">*</span>
+                  </label>
+                  <select
+                    value={selectedType}
+                    onChange={(e) => {
+                      const newType = e.target.value;
+                      setSelectedType(newType);
+                      const cats = getDynamicCategoriesForType(taxonomies, newType);
+                      const nextCat = cats[0] || '';
+                      setSelectedCategory(nextCat);
+                      const taxMatch = findMatchingTaxonomy(taxonomies, newType, nextCat);
+                      if (taxMatch?.defaultHaircut != null && !initialDraft) {
+                        setHaircutPct(taxMatch.defaultHaircut);
+                      }
+                    }}
+                    className="w-full p-2 border border-slate-300 rounded font-semibold text-[#00205B] focus:ring-1 focus:ring-blue-500 bg-white"
+                  >
+                    {availableTypes.map((tp) => (
+                      <option key={tp} value={tp}>
+                        {tp}
+                      </option>
+                    ))}
+                    {selectedType && !availableTypes.some((t) => t.toLowerCase() === selectedType.toLowerCase()) && (
+                      <option value={selectedType}>{selectedType}</option>
+                    )}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">
                     Collateral Category <span className="text-red-500">*</span>
                   </label>
                   <select
                     value={selectedCategory}
                     onChange={(e) => {
-                      const newCat = e.target.value;
-                      setSelectedCategory(newCat);
-                      const subs = getDynamicSubtypesForCategory(taxonomies, newCat);
-                      const nextSub = subs[0] || 'General';
-                      setSelectedSubtype(nextSub);
-                      const taxMatch = findMatchingTaxonomy(taxonomies, newCat, nextSub);
+                      const nextCat = e.target.value;
+                      setSelectedCategory(nextCat);
+                      const taxMatch = findMatchingTaxonomy(taxonomies, selectedType, nextCat);
                       if (taxMatch?.defaultHaircut != null && !initialDraft) {
                         setHaircutPct(taxMatch.defaultHaircut);
                       }
@@ -1849,30 +1858,6 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                     {selectedCategory && !availableCategories.some((c) => c.toLowerCase() === selectedCategory.toLowerCase()) && (
                       <option value={selectedCategory}>{selectedCategory}</option>
                     )}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">
-                    Collateral Subtype <span className="text-red-500">*</span>
-                  </label>
-                  <select
-                    value={selectedSubtype}
-                    onChange={(e) => {
-                      const nextSub = e.target.value;
-                      setSelectedSubtype(nextSub);
-                      const taxMatch = findMatchingTaxonomy(taxonomies, selectedCategory, nextSub);
-                      if (taxMatch?.defaultHaircut != null && !initialDraft) {
-                        setHaircutPct(taxMatch.defaultHaircut);
-                      }
-                    }}
-                    className="w-full p-2 border border-slate-300 rounded font-semibold text-[#00205B] focus:ring-1 focus:ring-blue-500 bg-white"
-                  >
-                    {availableSubtypes.map((sub) => (
-                      <option key={sub} value={sub}>
-                        {sub}
-                      </option>
-                    ))}
                   </select>
                 </div>
               </div>
@@ -2517,7 +2502,7 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
               <div className="border-b border-slate-200 pb-3">
                 <h4 className="font-bold text-[#101828] text-sm flex items-center gap-2">
                   <Layers className="w-4 h-4 text-[#00205B]" />
-                  Asset-Specific Details · {selectedCategory} ({selectedSubtype})
+                  Asset-Specific Details · {selectedType} — {selectedCategory}
                 </h4>
                 <p className="text-[#5B6472] text-[11px]">
                   Capture granular technical specifications unique to the selected asset classification.
@@ -3339,7 +3324,7 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                         value={assetDetails.description || ''}
                         onChange={(e) => setAssetDetails({ ...assetDetails, description: e.target.value })}
                         className="w-full p-2 border border-slate-300 rounded"
-                        placeholder={`Describe this ${selectedSubtype} asset`}
+                        placeholder={`Describe this ${selectedCategory} (${selectedType}) asset`}
                       />
                     </div>
                     <div>
@@ -3734,7 +3719,7 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                     Documents &amp; Exceptions
                   </h4>
                   <p className="text-[#5B6472] text-[11px]">
-                    Admin-configured mandatory document rules for {selectedCategory} ({selectedSubtype}). Attach supporting documents or request authorized management exceptions with justification.
+                    Admin-configured mandatory document rules for {selectedType} — {selectedCategory}. Attach supporting documents or request authorized management exceptions with justification.
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
@@ -3990,7 +3975,7 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                             <CheckCircle2 className="w-8 h-8 text-emerald-500 mx-auto mb-2" />
                             <p className="font-semibold text-slate-700">No Admin Mandatory Document Rules Configured</p>
                             <p className="text-[11px] text-slate-500 mt-0.5">
-                              The administrator has not marked any documents as mandatory for category &quot;{selectedCategory}&quot; ({selectedSubtype}). Registration can proceed without document attachments.
+                              The administrator has not marked any documents as mandatory for {selectedType} — &quot;{selectedCategory}&quot;. Registration can proceed without document attachments.
                             </p>
                           </td>
                         </tr>
@@ -4665,8 +4650,8 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                       <div className="space-y-1 text-[11px] text-slate-700">
                         <div>Ref: <strong className="font-mono">{regCode}</strong></div>
                         <div>Date: <strong>{regDate}</strong></div>
-                        <div>Category: <strong>{selectedCategory}</strong></div>
-                        <div>Subtype: <strong>{selectedSubtype}</strong></div>
+                        <div>Collateral Type: <strong>{selectedType}</strong></div>
+                        <div>Collateral Category: <strong>{selectedCategory}</strong></div>
                         <div>Branch: <strong>{selectedBranch}</strong></div>
                         <div>Segment: <strong>{selectedSegment}</strong></div>
                       </div>
@@ -4880,7 +4865,7 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                     return;
                   }
                   if (currentStep === 1 && resolvedFieldProfile === 'BUILDING' && !(assetDetails as any).lhcNumber?.trim()) {
-                    dispatchInAppToast('LHC Number is mandatory for building/immovable property registration.', 'warning', 'Mandatory Field Required');
+                    dispatchInAppToast('LHC Number is mandatory for building / property collateral registration.', 'warning', 'Mandatory Field Required');
                     return;
                   }
                   if (currentStep === 1 && resolvedFieldProfile === 'VEHICLE' && !assetDetails.vehiclePlateNumber?.trim() && !assetDetails.vehicleChassisNumber?.trim()) {

@@ -2293,10 +2293,10 @@ public class CimsService {
             collateral.setCode("COL-" + (System.currentTimeMillis() % 100000));
         }
         if (collateral.getType() == null || collateral.getType().isBlank()) {
-            collateral.setType(collateral.getCategory() != null ? collateral.getCategory() : "Primary Collateral");
+            collateral.setType("Property");
         }
         if (collateral.getCategory() == null || collateral.getCategory().isBlank()) {
-            collateral.setCategory("Immovable Properties");
+            collateral.setCategory("Building");
         }
         if (collateral.getDescription() == null || collateral.getDescription().isBlank()) {
             collateral.setDescription("Registered Collateral Asset " + collateral.getCode());
@@ -5351,13 +5351,22 @@ public class CimsService {
             collateral.setCode("COL-" + (System.currentTimeMillis() % 1000000));
         }
         if (collateral.getType() == null || collateral.getType().isBlank()) {
-            if (collateral.getCategory() != null && !collateral.getCategory().isBlank()) {
+            if (isDraft) {
+                collateral.setType("Property");
+                if (collateral.getCategory() == null || collateral.getCategory().isBlank()) {
+                    collateral.setCategory("Building");
+                }
+            } else if (collateral.getCategory() != null && !collateral.getCategory().isBlank()) {
                 collateral.setType(collateral.getCategory());
-            } else if (isDraft) {
-                collateral.setCategory("Immovable Properties");
-                collateral.setType("Draft Asset");
             } else {
-                throw new IllegalArgumentException("Collateral category and type are mandatory.");
+                throw new IllegalArgumentException("Collateral Type and Collateral Category are mandatory.");
+            }
+        }
+        if (collateral.getCategory() == null || collateral.getCategory().isBlank()) {
+            if (isDraft) {
+                collateral.setCategory("Building");
+            } else {
+                throw new IllegalArgumentException("Collateral Category is mandatory.");
             }
         }
         if (collateral.getCurrency() == null || collateral.getCurrency().isBlank()) {

@@ -266,6 +266,7 @@ public class ReportExecutionService {
                 row.put("RelationshipId", l.getId());
                 row.put("RelationshipPattern", pattern);
                 row.put("CollateralCode", c != null ? c.getCode() : l.getCollateralId());
+                row.put("CollateralType", c != null && c.getType() != null ? c.getType() : "N/A");
                 row.put("CollateralCategory", c != null ? c.getCategory() : "N/A");
                 row.put("SecurityRank", c != null && "2nd".equalsIgnoreCase(c.getCollateralRank()) ? "2nd-Degree" : "1st-Degree");
                 row.put("FacilityRef", fac != null ? (fac.getLoanReference() != null ? fac.getLoanReference() : fac.getId()) : facKey);
@@ -333,6 +334,8 @@ public class ReportExecutionService {
                 }
                 Map<String, Object> row = new LinkedHashMap<>();
                 row.put("CollateralCode", c.getCode());
+                row.put("CollateralType", c.getType() != null ? c.getType() : "N/A");
+                row.put("CollateralCategory", c.getCategory() != null ? c.getCategory() : "N/A");
                 row.put("Type", c.getType());
                 row.put("SecurityRank", "2nd".equalsIgnoreCase(c.getCollateralRank()) ? "2nd-Degree" : "1st-Degree");
                 row.put("OwnershipBreakdown", formatOwnershipBreakdown(c));
@@ -508,7 +511,9 @@ public class ReportExecutionService {
                 if (isDeficient) {
                     Map<String, Object> row = new LinkedHashMap<>();
                     row.put("CollateralCode", c.getCode());
-                    row.put("Type", c.getType());
+                    row.put("CollateralType", c.getType() != null ? c.getType() : "N/A");
+                row.put("CollateralCategory", c.getCategory() != null ? c.getCategory() : "N/A");
+                row.put("Type", c.getType());
                     row.put("Branch", c.getBranch() != null ? c.getBranch() : "N/A");
                     row.put("ValuationAmount", c.getValuationAmount());
                     row.put("RequiredCoverage", requiredCov);
@@ -628,6 +633,8 @@ public class ReportExecutionService {
                 if (filterBranch != null && !"All".equalsIgnoreCase(filterBranch) && !filterBranch.equalsIgnoreCase(c.getBranch())) continue;
                 Map<String, Object> row = new LinkedHashMap<>();
                 row.put("CollateralCode", c.getCode());
+                row.put("CollateralType", c.getType() != null ? c.getType() : "N/A");
+                row.put("CollateralCategory", c.getCategory() != null ? c.getCategory() : "N/A");
                 row.put("Type", c.getType());
                 row.put("Branch", c.getBranch());
                 row.put("Valuation", c.getValuationAmount());

@@ -303,8 +303,8 @@ public class CimsPrompt1IntegrityVerificationTest {
         asset1.setId("col-s09-a1-" + UUID.randomUUID());
         asset1.setCode("COL-DUP-01");
         asset1.setCustomerId(borrowerCust.getId());
-        asset1.setCategory("Immovable Properties");
-        asset1.setType("Buildings - Commercial");
+        asset1.setType("Property");
+        asset1.setCategory("Building");
         asset1.setLocationAddress("Piassa, Addis Ababa");
         asset1.setTitleDeedNumber("TD-DUP-COMMON-777");
         asset1.setValuationAmount(10_000_000.0);
@@ -317,8 +317,8 @@ public class CimsPrompt1IntegrityVerificationTest {
         asset2.setId("col-s09-a2-" + UUID.randomUUID());
         asset2.setCode("COL-DUP-02");
         asset2.setCustomerId(borrowerCust.getId());
-        asset2.setCategory("Immovable Properties");
-        asset2.setType("Buildings - Residential");
+        asset2.setType("Property");
+        asset2.setCategory("Building");
         asset2.setLocationAddress("Bole, Addis Ababa");
         asset2.setTitleDeedNumber("TD-DUP-COMMON-777"); // Exact duplicate 1st rank
         asset2.setValuationAmount(8_000_000.0);
@@ -1212,8 +1212,8 @@ public class CimsPrompt1IntegrityVerificationTest {
         firstDegree.setId("col-s33-1st-" + UUID.randomUUID());
         firstDegree.setCode("COL-1ST-001");
         firstDegree.setCustomerId(borrowerCust.getId());
-        firstDegree.setCategory("Immovable Properties");
-        firstDegree.setType("Buildings - Commercial");
+        firstDegree.setType("Property");
+        firstDegree.setCategory("Building");
         firstDegree.setTitleDeedNumber("TD-CHARGE-001");
         firstDegree.setValuationAmount(25_000_000.0);
         firstDegree.setCollateralRank("1st");
@@ -1224,8 +1224,8 @@ public class CimsPrompt1IntegrityVerificationTest {
         secondDegree.setId("col-s33-2nd-" + UUID.randomUUID());
         secondDegree.setCode("COL-2ND-001");
         secondDegree.setCustomerId(borrowerCust.getId());
-        secondDegree.setCategory("Immovable Properties");
-        secondDegree.setType("Buildings - Commercial");
+        secondDegree.setType("Property");
+        secondDegree.setCategory("Building");
         secondDegree.setTitleDeedNumber("TD-CHARGE-001");
         secondDegree.setValuationAmount(25_000_000.0);
         secondDegree.setCollateralRank("2nd");
@@ -1281,8 +1281,8 @@ public class CimsPrompt1IntegrityVerificationTest {
         firstDegree.setId("col-s35-1st-" + UUID.randomUUID());
         firstDegree.setCode("COL-S35-1ST");
         firstDegree.setCustomerId(borrowerCust.getId());
-        firstDegree.setCategory("Immovable Properties");
-        firstDegree.setType("Buildings - Commercial");
+        firstDegree.setType("Property");
+        firstDegree.setCategory("Building");
         firstDegree.setLocationAddress("Bole, Addis Ababa");
         firstDegree.setTitleDeedNumber("TD-SHARED-LEGAL-IDENTIFIER");
         firstDegree.setValuationAmount(20_000_000.0);
@@ -1295,8 +1295,8 @@ public class CimsPrompt1IntegrityVerificationTest {
         secondDegree.setId("col-s35-2nd-" + UUID.randomUUID());
         secondDegree.setCode("COL-S35-2ND");
         secondDegree.setCustomerId(borrowerCust.getId());
-        secondDegree.setCategory("Immovable Properties");
-        secondDegree.setType("Buildings - Commercial");
+        secondDegree.setType("Property");
+        secondDegree.setCategory("Building");
         secondDegree.setLocationAddress("Bole, Addis Ababa");
         secondDegree.setTitleDeedNumber("TD-SHARED-LEGAL-IDENTIFIER"); // Shares title deed with parent 1st degree
         secondDegree.setValuationAmount(20_000_000.0);
@@ -1320,8 +1320,8 @@ public class CimsPrompt1IntegrityVerificationTest {
         firstDegreeA.setId("col-s36-a-" + UUID.randomUUID());
         firstDegreeA.setCode("COL-S36-1ST-A");
         firstDegreeA.setCustomerId(borrowerCust.getId());
-        firstDegreeA.setCategory("Immovable Properties");
-        firstDegreeA.setType("Buildings - Commercial");
+        firstDegreeA.setType("Property");
+        firstDegreeA.setCategory("Building");
         firstDegreeA.setLocationAddress("Piassa, Addis Ababa");
         firstDegreeA.setTitleDeedNumber("TD-STRICT-UNIQUE-001");
         firstDegreeA.setValuationAmount(15_000_000.0);
@@ -1334,8 +1334,8 @@ public class CimsPrompt1IntegrityVerificationTest {
         firstDegreeB.setId("col-s36-b-" + UUID.randomUUID());
         firstDegreeB.setCode("COL-S36-1ST-B");
         firstDegreeB.setCustomerId(borrowerCust.getId());
-        firstDegreeB.setCategory("Immovable Properties");
-        firstDegreeB.setType("Buildings - Commercial");
+        firstDegreeB.setType("Property");
+        firstDegreeB.setCategory("Building");
         firstDegreeB.setLocationAddress("Piassa, Addis Ababa");
         firstDegreeB.setTitleDeedNumber("TD-STRICT-UNIQUE-001"); // True duplicate at 1st rank
         firstDegreeB.setValuationAmount(15_000_000.0);
@@ -1453,8 +1453,8 @@ public class CimsPrompt1IntegrityVerificationTest {
         firstDegree.setId("col-s40-1st-" + UUID.randomUUID());
         firstDegree.setCode("COL-S40-1ST");
         firstDegree.setCustomerId(borrowerCust.getId());
-        firstDegree.setCategory("Immovable Properties");
-        firstDegree.setType("Buildings - Commercial");
+        firstDegree.setType("Property");
+        firstDegree.setCategory("Building");
         firstDegree.setTitleDeedNumber("TD-FLAG-001");
         firstDegree.setValuationAmount(20_000_000.0);
         firstDegree.setCollateralRank("1st");
@@ -1465,8 +1465,8 @@ public class CimsPrompt1IntegrityVerificationTest {
         secondDegree.setId("col-s40-2nd-" + UUID.randomUUID());
         secondDegree.setCode("COL-S40-2ND");
         secondDegree.setCustomerId(borrowerCust.getId());
-        secondDegree.setCategory("Immovable Properties");
-        secondDegree.setType("Buildings - Commercial");
+        secondDegree.setType("Property");
+        secondDegree.setCategory("Building");
         secondDegree.setTitleDeedNumber("TD-FLAG-001");
         secondDegree.setValuationAmount(20_000_000.0);
         secondDegree.setCollateralRank("2nd");

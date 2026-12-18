@@ -161,7 +161,8 @@ public class ExposureCalculationService {
         double thresholdPct = configurationService.getMinimumCoverageAdequacyPct();
         double tolerancePct = 10.0;
         if (insuranceCoverageRuleService != null) {
-            Optional<InsuranceCoverageRule> ruleOpt = insuranceCoverageRuleService.resolveApplicableRule(collateral.getType(), collateral.getOwningSegment());
+            Optional<InsuranceCoverageRule> ruleOpt = insuranceCoverageRuleService.resolveApplicableRule(
+                    collateral.getType(), collateral.getCategory(), collateral.getOwningSegment());
             if (ruleOpt.isPresent()) {
                 thresholdPct = ruleOpt.get().getRequiredCoveragePercentage();
                 tolerancePct = ruleOpt.get().getOverInsuranceTolerancePct();

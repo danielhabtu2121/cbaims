@@ -699,7 +699,7 @@ public class ValidationService {
             if (!hasLocation) {
                 throw new IllegalArgumentException(String.format(
                         "Collateral Location is mandatory for %s collateral assets (Asset: %s). Location address, city, or coordinates required to match insured risk address.",
-                        isImmovable ? "immovable property" : (isSiteBasedMachinery ? "site-based machinery" : "site-based stock"),
+                        isImmovable ? "building / property" : (isSiteBasedMachinery ? "site-based machinery" : "site-based stock"),
                         collateral.getCode() != null ? collateral.getCode() : collateral.getId()));
             }
         }
@@ -731,14 +731,14 @@ public class ValidationService {
                     (collateral.getRegistrationNumber() != null && !collateral.getRegistrationNumber().isBlank());
             if (!hasCert) {
                 throw new IllegalArgumentException(String.format(
-                        "Property certificate number or title deed registration number is mandatory (including LHC number) for immovable property %s for unique identification and land authority verification (BR-16).",
+                        "Property certificate number or title deed registration number is mandatory (including LHC number) for building / property collateral %s for unique identification and land authority verification (BR-16).",
                         collateral.getCode() != null ? collateral.getCode() : collateral.getId()));
             }
             if ("CIMS_WIZARD".equalsIgnoreCase(collateral.getIdentifierSource())
                     && profile == CollateralTaxonomyResolver.CollateralFieldProfile.BUILDING
                     && !hasLhc) {
                 throw new IllegalArgumentException(String.format(
-                        "LHC Number is mandatory for immovable property %s before submission.",
+                        "LHC Number is mandatory for building / property collateral %s before submission.",
                         collateral.getCode() != null ? collateral.getCode() : collateral.getId()));
             }
         } else if (isVehicle) {
@@ -1912,25 +1912,25 @@ public class ValidationService {
             }
         }
 
-        // 2. Collateral Subtype match
+        // 2. Collateral Type / Category scope match (supports both canonical Type/Category and Admin subtype rules)
         String rawRuleType = rule.getCollateralType() != null ? rule.getCollateralType().trim() : "";
         if (!isWildcardCollateralSubtype(rawRuleType)) {
             String cType = normalizeSubtypeStems(collateral.getType());
+            String cCat = normalizeSubtypeStems(collateral.getCategory());
             String rType = normalizeSubtypeStems(rawRuleType);
-            boolean typeMatches = !cType.isBlank() && (
-                    cType.equals(rType)
-                    || cType.contains(rType)
-                    || rType.contains(cType));
+            boolean matchesColType = !cType.isBlank() && (cType.equals(rType) || cType.contains(rType) || rType.contains(cType));
+            boolean matchesColCat = !cCat.isBlank() && (cCat.equals(rType) || cCat.contains(rType) || rType.contains(cCat));
+            boolean typeMatches = matchesColType || matchesColCat;
 
             if (!typeMatches && rType.contains("construction")
-                    && (collateral.isUnderConstruction() || cType.contains("construction"))) {
+                    && (collateral.isUnderConstruction() || cType.contains("construction") || cCat.contains("construction"))) {
                 typeMatches = true;
             }
-            if (!typeMatches && rType.contains("land") && !rType.contains("building") && cType.contains("land")) {
+            if (!typeMatches && rType.contains("land") && !rType.contains("building") && (cType.contains("land") || cCat.contains("land"))) {
                 typeMatches = true;
             }
             if (!typeMatches && rType.contains("building") && !rType.contains("land")
-                    && (cType.contains("building") || cType.contains("built"))) {
+                    && (cType.contains("building") || cType.contains("built") || cCat.contains("building") || cCat.contains("built"))) {
                 typeMatches = true;
             }
             if (!typeMatches) {
@@ -1988,6 +1988,8 @@ public class ValidationService {
         String t = subtype.trim().toLowerCase(Locale.ROOT).replaceAll("\\s+", " ");
         return t.equals("all")
                 || t.equals("any")
+                || t.equals("all categories")
+                || t.equals("all category")
                 || t.equals("all types")
                 || t.equals("all type")
                 || t.equals("all sub-types")
@@ -2593,29 +2595,37 @@ public class ValidationService {
             }
         }
 
-        // 3. Category & Taxonomy
-        if (collateral.getCategory() == null || collateral.getCategory().isBlank()) {
+        // 3. Taxonomy Classification (Collateral Type & Collateral Category)
+        if ((collateral.getCategory() == null || collateral.getCategory().isBlank())
+                && (collateral.getType() == null || collateral.getType().isBlank())) {
             result.addCheck(new ValidationCheckItemDto("Taxonomy", "Collateral Taxonomy", false,
-                    "Collateral category is mandatory.", false, null, null, "CATEGORY_REQUIRED"));
+                    "Collateral Type and Collateral Category are mandatory.", false, null, null, "CATEGORY_REQUIRED"));
         } else {
+            String displayCat = collateral.getCategory() != null && !collateral.getCategory().isBlank() ? collateral.getCategory() : "Unspecified";
+            String displayType = collateral.getType() != null && !collateral.getType().isBlank() ? collateral.getType() : displayCat;
             result.addCheck(new ValidationCheckItemDto("Taxonomy", "Collateral Taxonomy", true,
-                    "Category '" + collateral.getCategory() + "' / Type '" + (collateral.getType() != null ? collateral.getType() : collateral.getCategory()) + "' matches taxonomy catalog.", false, null, null, "TAXONOMY_VALID"));
+                    "Collateral Type '" + displayType + "' / Category '" + displayCat + "' matches taxonomy catalog.", false, null, null, "TAXONOMY_VALID"));
         }
 
-        // 3b. Immovable LHC Number & Livestock Tag Range Checks
-        String preCat = collateral.getCategory() != null ? collateral.getCategory().toLowerCase(Locale.ROOT) : "";
-        String preType = collateral.getType() != null ? collateral.getType().toLowerCase(Locale.ROOT) : "";
-        boolean preImmovable = preCat.contains("immovable") || preCat.contains("building") || preCat.contains("property")
-                || preType.contains("building") || preType.contains("property") || preType.contains("land");
+        // 3b. Property/Building LHC Number & Livestock Tag Range Checks
+        List<CollateralTaxonomy> activeTaxList = collateralTaxonomyRepository != null
+                ? collateralTaxonomyRepository.findAll().stream().filter(CollateralTaxonomy::isActive).toList()
+                : java.util.Collections.emptyList();
+        CollateralTaxonomyResolver.CollateralFieldProfile preProfile =
+                CollateralTaxonomyResolver.resolveFieldProfile(collateral, activeTaxList);
+        boolean preRequiresLhc = preProfile == CollateralTaxonomyResolver.CollateralFieldProfile.BUILDING
+                || preProfile == CollateralTaxonomyResolver.CollateralFieldProfile.LAND;
         boolean preWizard = "CIMS_WIZARD".equalsIgnoreCase(collateral.getIdentifierSource());
-        if (preImmovable && preWizard) {
+        if (preRequiresLhc && preWizard) {
             boolean hasLhc = collateral.getLhcNumber() != null && !collateral.getLhcNumber().isBlank();
             result.addCheck(new ValidationCheckItemDto("Identification", "LHC Number", hasLhc,
                     hasLhc ? "LHC Number '" + collateral.getLhcNumber().trim() + "' provided."
-                            : "LHC Number is mandatory for immovable property registration.",
+                            : "LHC Number is mandatory for building / property registration.",
                     false, null, null, hasLhc ? "LHC_VALID" : "LHC_NUMBER_REQUIRED"));
         }
 
+        String preCat = collateral.getCategory() != null ? collateral.getCategory().toLowerCase(Locale.ROOT) : "";
+        String preType = collateral.getType() != null ? collateral.getType().toLowerCase(Locale.ROOT) : "";
         boolean preLivestock = preCat.contains("livestock") || preType.contains("livestock");
         if (preLivestock && collateral.getLivestockTagNumber() != null && !collateral.getLivestockTagNumber().isBlank()) {
             try {
