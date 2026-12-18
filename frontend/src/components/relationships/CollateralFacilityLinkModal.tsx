@@ -817,8 +817,37 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
 
   const collateralAllocationPct = useMemo(() => {
     if (netCollateralValue <= 0 || allocatedAmount <= 0) return 0;
-    return Math.min(100, Math.round((allocatedAmount / netCollateralValue) * 10000) / 100);
+    return Math.round((allocatedAmount / netCollateralValue) * 10000) / 100;
   }, [allocatedAmount, netCollateralValue]);
+
+  const currentOtherAllocations = useMemo(() => {
+    if (!selectedCollateral) return 0;
+    const existingAlloc = mode === 'edit' && existingLink ? Number(existingLink.allocatedAmount || 0) : 0;
+    const curAlloc = validationResult?.currentActiveAllocations ?? Number(selectedCollateral.currentAllocation || 0);
+    return Math.max(0, curAlloc - existingAlloc);
+  }, [selectedCollateral, existingLink, mode, validationResult]);
+
+  const projectedCollateralAllocationPct = useMemo(() => {
+    if (netCollateralValue <= 0) return 0;
+    const projected = currentOtherAllocations + Number(allocatedAmount || 0);
+    if (projected <= 0) return 0;
+    return Math.round((projected / netCollateralValue) * 10000) / 100;
+  }, [currentOtherAllocations, allocatedAmount, netCollateralValue]);
+
+  const isOver100PctCollateral = useMemo(() => {
+    const rankCeiling = collateralRank === '2nd'
+      ? Math.max(0, netCollateralValue - priorChargeDeduction)
+      : netCollateralValue;
+    return Number(allocatedAmount || 0) > 0 && (currentOtherAllocations + Number(allocatedAmount || 0)) > (rankCeiling + 0.01);
+  }, [collateralRank, netCollateralValue, priorChargeDeduction, currentOtherAllocations, allocatedAmount]);
+
+  const effectiveExceptionType = useMemo(() => {
+    if (!submitWithException) return undefined;
+    if (isOver100PctCollateral && (!exceptionType || exceptionType === 'Missing Mandatory Document')) {
+      return 'Capacity Overflow';
+    }
+    return exceptionType || 'Missing Mandatory Document';
+  }, [submitWithException, isOver100PctCollateral, exceptionType]);
 
   const remainingCapacity = useMemo(() => {
     if (!selectedCollateral) return 0;
@@ -991,7 +1020,7 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
       firstDegreeConfirmationDocId: collateralRank === '2nd' ? firstDegreeConfirmationDocId : undefined,
       firstDegreeExtractDocId: collateralRank === '2nd' ? firstDegreeExtractDocId : undefined,
       submitWithException,
-      exceptionType: submitWithException ? (exceptionType || 'Missing Mandatory Document') : undefined,
+      exceptionType: effectiveExceptionType,
       exceptionReason: submitWithException ? exceptionReason : undefined,
       exceptionComments: submitWithException ? exceptionComments : undefined,
       exceptionTargetDate: submitWithException ? exceptionTargetDate : undefined,
@@ -1264,15 +1293,24 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
       return;
     }
     if (isThirdParty && !hasVerifiedThirdPartyDoc && !submitWithException) {
-      setErrorMsg('Missing required document: Please attach a Third-Party Pledge Agreement / Letter of Consent in DMS (and preview to confirm), or choose Submit with Exception.');
+      setErrorMsg('Third-Party Documentation Rule Violation: Please attach a Third-Party Pledge Agreement / Letter of Consent in DMS, or submit via Exception Path with business justification.');
+      return;
+    }
+    if (isOver100PctCollateral && !submitWithException) {
+      const rankCeiling = collateralRank === '2nd' ? Math.max(0, netCollateralValue - priorChargeDeduction) : netCollateralValue;
+      const excess = (currentOtherAllocations + Number(allocatedAmount || 0)) - rankCeiling;
+      setErrorMsg(`Allocation Capacity Rule Violation: Projected allocation (${projectedCollateralAllocationPct.toFixed(1)}% of NSV, excess ETB ${formatEtbNumber(excess)}) exceeds 100% capacity (ETB ${formatEtbNumber(rankCeiling)}). Reduce allocation or choose "Request >100% Exception (RM / BRMGR)".`);
+      setShowExceptionForm(true);
+      setExceptionType('Capacity Overflow');
+      setExceptionFailedRequirement('Collateral Allocation Capacity (<= 100% of NSV)');
       return;
     }
     if (submitWithException && !exceptionReason.trim()) {
-      setErrorMsg('Please provide a business justification/reason for the exception request.');
+      setErrorMsg('Exception Justification Rule Violation: Business justification / reason is mandatory when submitting via Exception Path.');
       return;
     }
     if (mode === 'edit' && !isEditingDraft && !changeReason.trim()) {
-      setErrorMsg('Please specify a valid Change Reason for auditing relationship modifications.');
+      setErrorMsg('Audit Trail Rule Violation: Please specify a Change Reason for modifying this facility-collateral relationship.');
       return;
     }
 
@@ -1315,7 +1353,7 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
       firstDegreeConfirmationDocId: collateralRank === '2nd' ? firstDegreeConfirmationDocId : undefined,
       firstDegreeExtractDocId: collateralRank === '2nd' ? firstDegreeExtractDocId : undefined,
       submitWithException,
-      exceptionType: submitWithException ? (exceptionType || 'Missing Mandatory Document') : undefined,
+      exceptionType: effectiveExceptionType,
       exceptionReason: submitWithException ? exceptionReason : undefined,
       exceptionComments: submitWithException ? exceptionComments : undefined,
       exceptionTargetDate: submitWithException ? exceptionTargetDate : undefined,
@@ -2819,7 +2857,6 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
                               type="number"
                               step="0.01"
                               min="0.01"
-                              max={netCollateralValue}
                               value={allocatedAmount !== undefined && allocatedAmount !== null ? allocatedAmount : ''}
                               onChange={(e) => setAllocatedAmount(e.target.value === '' ? ('' as any) : Number(e.target.value))}
                               placeholder="e.g. 5000000.00"
@@ -2841,23 +2878,23 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
                             <div className="p-2 bg-white dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700 space-y-1">
                               <div className="flex items-center justify-between">
                                 <span className="text-slate-500 font-medium">Collateral Allocated:</span>
-                                <strong className={`font-mono ${collateralAllocationPct > 100 ? 'text-red-600' : 'text-slate-900 dark:text-white'}`}>
-                                  {collateralAllocationPct.toFixed(1)}% of NSV
+                                <strong className={`font-mono ${projectedCollateralAllocationPct > 100 || collateralAllocationPct > 100 ? 'text-red-600' : 'text-slate-900 dark:text-white'}`}>
+                                  {projectedCollateralAllocationPct.toFixed(1)}% total ({collateralAllocationPct.toFixed(1)}% this link)
                                 </strong>
                               </div>
                               <div className="w-full bg-slate-200 dark:bg-slate-700 h-1.5 rounded-full overflow-hidden">
                                 <div
-                                  className={`h-full transition-all duration-300 ${collateralAllocationPct > 100
+                                  className={`h-full transition-all duration-300 ${projectedCollateralAllocationPct > 100 || collateralAllocationPct > 100
                                       ? 'bg-red-600'
-                                      : collateralAllocationPct > 80
+                                      : projectedCollateralAllocationPct > 80
                                         ? 'bg-amber-500'
                                         : 'bg-blue-600'
                                     }`}
-                                  style={{ width: `${Math.min(100, collateralAllocationPct)}%` }}
+                                  style={{ width: `${Math.min(100, projectedCollateralAllocationPct || collateralAllocationPct)}%` }}
                                 />
                               </div>
                               <div className="text-[10px] text-slate-400">
-                                ETB {formatEtbNumber(allocatedAmount)} of ETB {formatEtbNumber(netCollateralValue)}
+                                This link ETB {formatEtbNumber(allocatedAmount)} | Total ETB {formatEtbNumber(currentOtherAllocations + Number(allocatedAmount || 0))} of ETB {formatEtbNumber(netCollateralValue)}
                               </div>
                             </div>
 
@@ -2890,6 +2927,46 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
                           </div>
 
                           {/* COVERAGE OVER-100% ALERT & 1-CLICK AUTO-CAP */}
+                          {isOver100PctCollateral && (
+                            <div className="p-2.5 bg-red-50 dark:bg-red-950/30 border border-red-300 dark:border-red-800 rounded-lg text-xs text-red-950 dark:text-red-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                              <div className="flex items-start gap-1.5">
+                                <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+                                <div>
+                                  <div className="font-bold text-[11px]">
+                                    Over-100% Collateral Allocation ({projectedCollateralAllocationPct.toFixed(1)}% of NSV Capacity)
+                                  </div>
+                                  <span className="text-[10px] text-red-800 dark:text-red-300">
+                                    Exceeds available collateral capacity (ETB {formatEtbNumber(availableCollateralCapacity)} remaining). Reduce amount to 100% or submit a <strong>Capacity Overflow Exception</strong> for <strong>RM or BRMGR</strong> approval.
+                                  </span>
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
+                                <button
+                                  type="button"
+                                  onClick={() => setAllocatedAmount(availableCollateralCapacity)}
+                                  className="px-2.5 py-1 bg-slate-700 hover:bg-slate-800 text-white rounded-md font-bold text-[11px] transition-colors"
+                                >
+                                  Cap to Available
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setShowExceptionForm(true);
+                                    setSubmitWithException(true);
+                                    setExceptionType('Capacity Overflow');
+                                    setExceptionFailedRequirement('Collateral Allocation Capacity (<= 100% of NSV)');
+                                    if (wizardViewMode === 'guided') {
+                                      setWizardStep(6);
+                                    }
+                                  }}
+                                  className="px-2.5 py-1 bg-amber-600 hover:bg-amber-700 text-white rounded-md font-bold text-[11px] transition-colors"
+                                >
+                                  Request &gt;100% Exception (RM / BRMGR)
+                                </button>
+                              </div>
+                            </div>
+                          )}
+
                           {isFacilityCoverageOver100 && (
                             <div className="p-2.5 bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 rounded-lg text-xs text-amber-900 dark:text-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                               <div className="flex items-start gap-1.5">
@@ -3055,7 +3132,7 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
                         </div>
                       )}
 
-                      {(isThirdParty || (validationResult && !validationResult.canProceed) || showExceptionForm || submitWithException) && (
+                      {(isThirdParty || isOver100PctCollateral || (validationResult && !validationResult.canProceed) || showExceptionForm || submitWithException) && (
                         <div className="p-4 rounded-xl border border-amber-300 bg-amber-50/70 space-y-3">
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <div className="text-xs font-bold text-amber-900 flex items-center gap-1.5">
@@ -3146,7 +3223,11 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
                                     setExceptionReason(e.target.value);
                                     if (e.target.value.trim()) setSubmitWithException(true);
                                   }}
-                                  placeholder="Explain why this facility link should enter Exception Approval before attaching the missing document..."
+                                  placeholder={
+                                    isOver100PctCollateral || exceptionType.toLowerCase().includes('capacity')
+                                      ? 'Explain the commercial justification for exceeding 100% NSV collateral capacity (routed to RM or BRMGR)...'
+                                      : 'Explain why this facility link should enter Exception Approval before attaching the missing document...'
+                                  }
                                   className="w-full px-2.5 py-1.5 rounded border border-slate-300 text-xs"
                                 />
                               </div>

@@ -1361,21 +1361,27 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
       return;
     }
 
+    if (haircutPct < 0 || haircutPct > 100 || Number.isNaN(Number(haircutPct))) {
+      const msg = `Haircut Rule Violation: Haircut percentage (${haircutPct}%) must be between 0% and 100%.`;
+      setExceptionError(msg);
+      dispatchInAppToast(msg, 'warning', 'Invalid Haircut');
+      return;
+    }
+    if (valuationDate && valuationDate.slice(0, 10) > registrationDateIso) {
+      const msg = `Valuation Date Rule Violation: Valuation date (${valuationDate.slice(0, 10)}) cannot be later than collateral registration date (${registrationDateIso}).`;
+      setExceptionError(msg);
+      dispatchInAppToast(msg, 'warning', 'Invalid Valuation Date');
+      return;
+    }
+
     exceptionSubmitLockRef.current = true;
     setIsSubmittingException(true);
     setExceptionMessage('');
     setExceptionError('');
-    if (haircutPct < 0 || haircutPct > 100 || Number.isNaN(Number(haircutPct))) {
-      dispatchInAppToast('Haircut percentage must be between 0% and 100%.', 'warning', 'Invalid Haircut');
-      return;
-    }
-    if (valuationDate && valuationDate.slice(0, 10) > registrationDateIso) {
-      dispatchInAppToast(`Valuation date (${valuationDate.slice(0, 10)}) cannot be later than collateral registration date (${registrationDateIso}).`, 'warning', 'Invalid Valuation Date');
-      return;
-    }
     try {
       const colPayload = buildCollateralPayload('Pending Exception Approval');
       const docsPayload = buildDocumentsPayload();
+      const allocsPayload = buildAllocationsPayload();
       const payload: EntryTimeExceptionRequest = {
         exceptionType: exceptionForm.exceptionType,
         failedRequirement: exceptionForm.failedRequirement || exceptionForm.exceptionType,
@@ -1387,6 +1393,7 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
         severity: 'HIGH',
         collateral: colPayload,
         documents: docsPayload,
+        allocations: allocsPayload,
       };
 
       const response = await cimsApi.submitCollateralExceptionRequest(payload);
@@ -1492,17 +1499,21 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
       return;
     }
     if (finalSubmitLockRef.current || isSubmittingFinal || submissionResult) return;
-    finalSubmitLockRef.current = true;
-    setIsSubmittingFinal(true);
-    setErrorMessage('');
     if (haircutPct < 0 || haircutPct > 100 || Number.isNaN(Number(haircutPct))) {
-      dispatchInAppToast('Haircut percentage must be between 0% and 100%.', 'warning', 'Invalid Haircut');
+      const msg = `Haircut Rule Violation: Haircut percentage (${haircutPct}%) must be between 0% and 100%.`;
+      setErrorMessage(msg);
+      dispatchInAppToast(msg, 'warning', 'Invalid Haircut');
       return;
     }
     if (valuationDate && valuationDate.slice(0, 10) > registrationDateIso) {
-      dispatchInAppToast(`Valuation date (${valuationDate.slice(0, 10)}) cannot be later than collateral registration date (${registrationDateIso}).`, 'warning', 'Invalid Valuation Date');
+      const msg = `Valuation Date Rule Violation: Valuation date (${valuationDate.slice(0, 10)}) cannot be later than collateral registration date (${registrationDateIso}).`;
+      setErrorMessage(msg);
+      dispatchInAppToast(msg, 'warning', 'Invalid Valuation Date');
       return;
     }
+    finalSubmitLockRef.current = true;
+    setIsSubmittingFinal(true);
+    setErrorMessage('');
     try {
       const targetStatus = collateralExceptions.length > 0 ? 'Pending Exception Approval' : 'Pending Approval';
       const colPayload = buildCollateralPayload(targetStatus);
@@ -4138,10 +4149,35 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                   />
                 </div>
                 {isAllocationOverflow && (
-                  <p className="text-[11px] text-red-600 font-bold flex items-center gap-1">
-                    <AlertTriangle className="w-3.5 h-3.5" />
-                    Allocation Overflow: Total allocated security exceeds net value + location value. A risk waiver exception is required.
-                  </p>
+                  <div className="p-2.5 bg-amber-50 border border-amber-300 rounded-lg text-[11px] text-amber-950 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div className="flex items-start gap-1.5">
+                      <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                      <div>
+                        <div className="font-bold text-red-700">
+                          Allocation Capacity Rule (100% Cap Exceeded: {collateralValueForAllocation > 0 ? ((totalAllocated / collateralValueForAllocation) * 100).toFixed(1) : '0.0'}%)
+                        </div>
+                        <div>
+                          Total allocated ETB {formatEtbNumber(totalAllocated)} exceeds available capacity ETB {formatEtbNumber(collateralValueForAllocation)} by ETB {formatEtbNumber(totalAllocated - collateralValueForAllocation)}.
+                          To allocate more than 100%, submit a <strong>Capacity Overflow Exception</strong> for <strong>RM or Branch Manager (BRMGR)</strong> approval.
+                        </div>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setExceptionForm((prev) => ({
+                          ...prev,
+                          exceptionType: 'Capacity Overflow',
+                          failedRequirement: 'Collateral Capacity Overflow (>100% Allocation)',
+                        }));
+                        setCurrentStep(3);
+                        dispatchInAppToast('Prefilled Capacity Overflow Exception in Step 3 for RM / BRMGR approval.', 'info', 'Over-100% Exception');
+                      }}
+                      className="shrink-0 px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded font-bold text-[11px] shadow-2xs"
+                    >
+                      Request &gt;100% Exception (RM / BRMGR)
+                    </button>
+                  </div>
                 )}
               </div>
 
@@ -4310,7 +4346,9 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                       Exceptions in Current Registration Package ({collateralExceptions.length})
                     </span>
                     <span className="text-[10px] text-amber-800 bg-amber-100 px-2 py-0.5 rounded font-semibold">
-                      Requires configured approval
+                      {collateralExceptions.some((e) => (e.exceptionType || '').toLowerCase().includes('capacity'))
+                        ? 'Routed to RM or Branch Manager (BRMGR) / Configured Approver'
+                        : 'Requires configured exception approval'}
                     </span>
                   </div>
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
@@ -4378,7 +4416,7 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                         className="w-full p-2 border border-slate-300 rounded font-semibold text-xs"
                       >
                         <option value="Missing Mandatory Document">Missing Mandatory Document</option>
-                        <option value="Capacity Overflow">Collateral Capacity Overflow Waiver</option>
+                        <option value="Capacity Overflow">Over-100% Allocation (Capacity Overflow — RM / BRMGR Approval)</option>
                         <option value="Unapproved Insurer">Unapproved Insurer Exception</option>
                         <option value="Underinsured Collateral">Underinsured Collateral Waiver</option>
                         <option value="Short Policy Tenor">Short Policy Tenor Exception</option>

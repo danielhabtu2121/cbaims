@@ -954,9 +954,11 @@ public class CimsController {
         try {
             return ResponseEntity.ok(cimsService.submitEntryTimeException(request, userId));
         } catch (IllegalArgumentException e) {
-            return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage()));
-        } catch (Exception e) {
-            return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage() != null ? e.getMessage() : "Exception request submission failed"));
+            String msg = e.getMessage() != null ? e.getMessage() : "Collateral exception validation rule rejected this submission.";
+            return ResponseEntity.badRequest().body(Map.of("success", false, "error", msg, "message", msg));
+        } catch (IllegalStateException e) {
+            String msg = e.getMessage() != null ? e.getMessage() : "Collateral workflow state or scope rule rejected this exception request.";
+            return ResponseEntity.status(409).body(Map.of("success", false, "error", msg, "message", msg));
         }
     }
 
@@ -970,7 +972,8 @@ public class CimsController {
         try {
             return ResponseEntity.ok(collateralFacilityRelationshipService.allocateCollateralFacilities(id, allocations, fullReplacement, userId));
         } catch (IllegalArgumentException e) {
-            return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage()));
+            String msg = e.getMessage() != null ? e.getMessage() : "Facility allocation validation rule rejected this request.";
+            return ResponseEntity.badRequest().body(Map.of("success", false, "error", msg, "message", msg));
         }
     }
 

@@ -123,6 +123,7 @@ const ROLE_LABELS: Record<string, string> = {
 
 const EXCEPTION_TYPE_OPTIONS = [
   'Missing Mandatory Document',
+  'Capacity Overflow',
   'Missing Insurance',
   'Expired Policy',
   'Underinsured Collateral',

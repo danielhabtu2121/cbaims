@@ -977,7 +977,7 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
   const getStep5Errors = (): string[] => {
     const errors: string[] = [];
     if (isAllocationOverflow) {
-      errors.push(`Allocation Overflow: Total allocated security amount (ETB ${formatEtbNumber(totalAllocatedAmount)}) exceeds Net Collateral Value (ETB ${formatEtbNumber(netCollateralValue)}).`);
+      errors.push(`Allocation Capacity Rule Violation: Total allocated security (ETB ${formatEtbNumber(totalAllocatedAmount)}) exceeds Net Collateral Value (ETB ${formatEtbNumber(netCollateralValue)}). Reduce allocation or submit a Capacity Overflow Exception for RM or Branch Manager (BRMGR) approval.`);
     }
     return errors;
   };
@@ -1702,7 +1702,7 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
       return;
     }
     if (isAllocationOverflow) {
-      alert('Total allocated security amount exceeds the Net Collateral Value.');
+      alert(`Allocation Capacity Rule Violation: Total allocated security (ETB ${formatEtbNumber(totalAllocatedAmount)}) exceeds Net Collateral Value (ETB ${formatEtbNumber(netCollateralValue)}).\n\nStandard allocations are capped at 100%. To allocate more than 100%, submit a Capacity Overflow Exception via the Full Registration Wizard or Facility Link modal for RM or Branch Manager (BRMGR) approval.`);
       return;
     }
     if (preValidationResult && !preValidationResult.valid) {
@@ -1862,7 +1862,7 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
         setShowM3LinkModal(true);
       }
     } catch (err: any) {
-      alert(`Registration failed: ${err.message || err}`);
+      alert(`Collateral Registration Blocked: ${err?.message || 'Unable to save collateral due to a validation or server rule. Review details and retry.'}`);
     } finally {
       setWizardRegistering(false);
     }
@@ -1886,7 +1886,7 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
       loadExposureSummary(selectedCol.id);
       loadCollateral360(selectedCol.id);
     } catch (e: any) {
-      alert(`Failed to link facility: ${e?.message || e}`);
+      alert(`Facility Link Blocked: ${e?.message || 'Unable to link facility due to a validation or capacity rule. Review details and retry.'}`);
     } finally {
       setLinkSubmitting(false);
     }

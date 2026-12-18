@@ -1347,16 +1347,35 @@ public class CollateralFacilityRelationshipService {
         }
 
         // Rule 2: Allocation Ceiling Check (Section 17 & 18) - Total allocations <= Net Collateral Value
+        boolean hasJustifiedCapacityException = !req.isDraft()
+                && req.isSubmitWithException()
+                && req.getExceptionReason() != null
+                && !req.getExceptionReason().trim().isBlank();
+
         if (projectedTotal > (nsv + 0.01)) {
             double excess = projectedTotal - nsv;
+            double pct = nsv > 0 ? (projectedTotal / nsv) * 100.0 : 0.0;
             result.setExcessAllocationAmount(excess);
+            String capMsg = hasJustifiedCapacityException
+                    ? String.format(Locale.ROOT,
+                    "Over-100%% Allocation Exception Requested (%.1f%% of NSV): Proposed allocation of ETB %,.2f results in total allocation of ETB %,.2f against Net Security Value of ETB %,.2f (ETB %,.2f excess). Routed via Exception Path for RM or Branch Manager (BRMGR) approval.",
+                    pct, req.getAllocatedAmount(), projectedTotal, nsv, excess)
+                    : String.format(Locale.ROOT,
+                    "Allocation Overflow (Collateral Capacity Exceeded): Proposed allocation of ETB %,.2f results in total allocation of ETB %,.2f (%.1f%% of NSV), which exceeds net collateral value (Net Security Value of ETB %,.2f) by ETB %,.2f excess. Reduce allocation or submit a Capacity Overflow Exception for RM or Branch Manager (BRMGR) approval.",
+                    req.getAllocatedAmount(), projectedTotal, pct, nsv, excess);
             ValidationCheckItemDto check = new ValidationCheckItemDto(
-                    "VAL-REL-CAPACITY", "Collateral Security Allocation Capacity", "Capacity", false, false,
-                    String.format(Locale.ROOT, "Allocation Overflow (Collateral Capacity Exceeded): Proposed allocation of ETB %,.2f results in total allocation of ETB %,.2f, which exceeds net collateral value (Net Security Value of ETB %,.2f) by ETB %,.2f excess.",
-                            req.getAllocatedAmount(), projectedTotal, nsv, excess), "Allocation within NSV capacity", "High"
+                    "VAL-REL-CAPACITY", "Collateral Security Allocation Capacity", "Capacity",
+                    hasJustifiedCapacityException, true,
+                    capMsg,
+                    "Collateral Capacity Overflow", "Capacity Overflow"
             );
-            check.setSeverity("HARD_STOP");
+            check.setSeverity(hasJustifiedCapacityException ? "WARNING" : "HARD_STOP");
             result.addCheck(check);
+            if (!hasJustifiedCapacityException) {
+                result.setCanProceed(false);
+                result.setOverallDecision("BLOCKED");
+                result.getBlockingMessages().add(capMsg);
+            }
         } else {
             result.setExcessAllocationAmount(0.0);
             ValidationCheckItemDto check = new ValidationCheckItemDto(
@@ -1389,15 +1408,27 @@ public class CollateralFacilityRelationshipService {
 
             if (projectedSecondDegreeTotal > (secondDegreeAvailableCeiling + 0.01)) {
                 double excess = projectedSecondDegreeTotal - secondDegreeAvailableCeiling;
+                result.setExcessAllocationAmount(Math.max(result.getExcessAllocationAmount(), excess));
+                String secCapMsg = hasJustifiedCapacityException
+                        ? String.format(Locale.ROOT,
+                        "Second-Degree Over-Allocation Exception Requested: Proposed allocation of ETB %,.2f results in total second-degree allocation of ETB %,.2f against available second-degree capacity of ETB %,.2f (ETB %,.2f excess). Routed via Exception Path for RM or Branch Manager (BRMGR) approval.",
+                        req.getAllocatedAmount(), projectedSecondDegreeTotal, secondDegreeAvailableCeiling, excess)
+                        : String.format(Locale.ROOT,
+                        "Second-Degree Allocation Overflow: Proposed allocation of ETB %,.2f results in total second-degree allocation of ETB %,.2f, which exceeds available second-degree security capacity of ETB %,.2f (Net Security Value ETB %,.2f less prior-degree senior charge exposure of ETB %,.2f) by ETB %,.2f excess. Reduce allocation or submit a Capacity Overflow Exception for RM or Branch Manager (BRMGR) approval.",
+                        req.getAllocatedAmount(), projectedSecondDegreeTotal, secondDegreeAvailableCeiling, nsv, priorExposure, excess);
                 ValidationCheckItemDto check = new ValidationCheckItemDto(
-                        "VAL-REL-2ND-CAPACITY", "Second-Degree Allocation Ceiling Check", "Capacity", false, false,
-                        String.format(Locale.ROOT,
-                                "Second-Degree Allocation Overflow: Proposed allocation of ETB %,.2f results in total second-degree allocation of ETB %,.2f, which exceeds available second-degree security capacity of ETB %,.2f (Net Security Value ETB %,.2f less prior-degree senior charge exposure of ETB %,.2f) by ETB %,.2f excess.",
-                                req.getAllocatedAmount(), projectedSecondDegreeTotal, secondDegreeAvailableCeiling, nsv, priorExposure, excess),
-                        "Available 2nd-Degree Capacity Exceeded", "High"
+                        "VAL-REL-2ND-CAPACITY", "Second-Degree Allocation Ceiling Check", "Capacity",
+                        hasJustifiedCapacityException, true,
+                        secCapMsg,
+                        "Collateral Capacity Overflow", "Capacity Overflow"
                 );
-                check.setSeverity("HARD_STOP");
+                check.setSeverity(hasJustifiedCapacityException ? "WARNING" : "HARD_STOP");
                 result.addCheck(check);
+                if (!hasJustifiedCapacityException) {
+                    result.setCanProceed(false);
+                    result.setOverallDecision("BLOCKED");
+                    result.getBlockingMessages().add(secCapMsg);
+                }
             } else {
                 ValidationCheckItemDto check = new ValidationCheckItemDto(
                         "VAL-REL-2ND-CAPACITY", "Second-Degree Allocation Ceiling Check", "Capacity", true, false,
@@ -1775,11 +1806,20 @@ public class CollateralFacilityRelationshipService {
 
         double currentActiveAllocations = currentActiveLinks.stream().mapToDouble(LoanCollateralLink::getAllocatedAmount).sum();
         double projected = currentActiveAllocations + req.getAllocatedAmount();
+        boolean hasJustifiedCapacityException = !isDraft
+                && req.isSubmitWithException()
+                && req.getExceptionReason() != null
+                && !req.getExceptionReason().trim().isBlank();
+        boolean isOverCapacitySubmission = false;
         if (projected > nsv + 0.01) {
             double excess = projected - nsv;
-            throw new IllegalArgumentException(String.format(Locale.ROOT,
-                    "Allocation Overflow (Collateral Capacity Exceeded): Total allocation of ETB %,.2f exceeds net collateral value (exceeds collateral Net Security Value of ETB %,.2f) by ETB %,.2f excess. Write transaction aborted to prevent concurrent over-allocation.",
-                    projected, nsv, excess));
+            double pct = nsv > 0 ? (projected / nsv) * 100.0 : 0.0;
+            if (!hasJustifiedCapacityException) {
+                throw new IllegalArgumentException(String.format(Locale.ROOT,
+                        "Allocation Overflow (Collateral Capacity Exceeded): Total allocation of ETB %,.2f (%.1f%% of NSV) exceeds net collateral value (exceeds collateral Net Security Value of ETB %,.2f) by ETB %,.2f excess. To allocate more than 100%%, submit via Exception Path with business justification for RM or Branch Manager (BRMGR) approval.",
+                        projected, pct, nsv, excess));
+            }
+            isOverCapacitySubmission = true;
         }
 
         // Rank-Aware Second-Degree Atomic Capacity Check
@@ -1799,10 +1839,16 @@ public class CollateralFacilityRelationshipService {
             double projectedSecondDegree = existingSecondDegreeAllocations + req.getAllocatedAmount();
             if (projectedSecondDegree > secondDegreeAvailableCeiling + 0.01) {
                 double excess = projectedSecondDegree - secondDegreeAvailableCeiling;
-                throw new IllegalArgumentException(String.format(Locale.ROOT,
-                        "Second-Degree Allocation Overflow: Proposed allocation of ETB %,.2f results in total second-degree allocation of ETB %,.2f, which exceeds available second-degree security capacity of ETB %,.2f (NSV ETB %,.2f less prior senior charge of ETB %,.2f) by ETB %,.2f excess. Write transaction aborted.",
-                        req.getAllocatedAmount(), projectedSecondDegree, secondDegreeAvailableCeiling, nsv, priorExposure, excess));
+                if (!hasJustifiedCapacityException) {
+                    throw new IllegalArgumentException(String.format(Locale.ROOT,
+                            "Second-Degree Allocation Overflow: Proposed allocation of ETB %,.2f results in total second-degree allocation of ETB %,.2f, which exceeds available second-degree security capacity of ETB %,.2f (NSV ETB %,.2f less prior senior charge of ETB %,.2f) by ETB %,.2f excess. Reduce allocation or submit via Exception Path for RM or Branch Manager (BRMGR) approval.",
+                            req.getAllocatedAmount(), projectedSecondDegree, secondDegreeAvailableCeiling, nsv, priorExposure, excess));
+                }
+                isOverCapacitySubmission = true;
             }
+        }
+        if (isOverCapacitySubmission && (req.getExceptionType() == null || req.getExceptionType().isBlank() || "Missing Mandatory Document".equalsIgnoreCase(req.getExceptionType()))) {
+            req.setExceptionType("Capacity Overflow");
         }
 
         // Check user portfolio authorization scope (Section 7 & 12) - must fail closed
@@ -2021,11 +2067,20 @@ public class CollateralFacilityRelationshipService {
 
         double currentActiveAllocations = currentActiveLinks.stream().mapToDouble(LoanCollateralLink::getAllocatedAmount).sum();
         double projected = currentActiveAllocations + req.getAllocatedAmount();
+        boolean hasJustifiedCapacityException = !isDraftRequest
+                && req.isSubmitWithException()
+                && req.getExceptionReason() != null
+                && !req.getExceptionReason().trim().isBlank();
+        boolean isOverCapacitySubmission = false;
         if (projected > nsv + 0.01) {
             double excess = projected - nsv;
-            throw new IllegalArgumentException(String.format(Locale.ROOT,
-                    "Allocation Overflow (Collateral Capacity Exceeded): Total allocation of ETB %,.2f exceeds net collateral value (exceeds collateral Net Security Value of ETB %,.2f) by ETB %,.2f excess. Write transaction aborted to prevent concurrent over-allocation.",
-                    projected, nsv, excess));
+            double pct = nsv > 0 ? (projected / nsv) * 100.0 : 0.0;
+            if (!hasJustifiedCapacityException) {
+                throw new IllegalArgumentException(String.format(Locale.ROOT,
+                        "Allocation Overflow (Collateral Capacity Exceeded): Total allocation of ETB %,.2f (%.1f%% of NSV) exceeds net collateral value (exceeds collateral Net Security Value of ETB %,.2f) by ETB %,.2f excess. To allocate more than 100%%, submit via Exception Path with business justification for RM or Branch Manager (BRMGR) approval.",
+                        projected, pct, nsv, excess));
+            }
+            isOverCapacitySubmission = true;
         }
 
         // Rank-Aware Second-Degree Atomic Capacity Check
@@ -2045,10 +2100,16 @@ public class CollateralFacilityRelationshipService {
             double projectedSecondDegree = existingSecondDegreeAllocations + req.getAllocatedAmount();
             if (projectedSecondDegree > secondDegreeAvailableCeiling + 0.01) {
                 double excess = projectedSecondDegree - secondDegreeAvailableCeiling;
-                throw new IllegalArgumentException(String.format(Locale.ROOT,
-                        "Second-Degree Allocation Overflow: Proposed allocation of ETB %,.2f results in total second-degree allocation of ETB %,.2f, which exceeds available second-degree security capacity of ETB %,.2f (NSV ETB %,.2f less prior senior charge of ETB %,.2f) by ETB %,.2f excess. Write transaction aborted.",
-                        req.getAllocatedAmount(), projectedSecondDegree, secondDegreeAvailableCeiling, nsv, priorExposure, excess));
+                if (!hasJustifiedCapacityException) {
+                    throw new IllegalArgumentException(String.format(Locale.ROOT,
+                            "Second-Degree Allocation Overflow: Proposed allocation of ETB %,.2f results in total second-degree allocation of ETB %,.2f, which exceeds available second-degree security capacity of ETB %,.2f (NSV ETB %,.2f less prior senior charge of ETB %,.2f) by ETB %,.2f excess. Reduce allocation or submit via Exception Path for RM or Branch Manager (BRMGR) approval.",
+                            req.getAllocatedAmount(), projectedSecondDegree, secondDegreeAvailableCeiling, nsv, priorExposure, excess));
+                }
+                isOverCapacitySubmission = true;
             }
+        }
+        if (isOverCapacitySubmission && (req.getExceptionType() == null || req.getExceptionType().isBlank() || "Missing Mandatory Document".equalsIgnoreCase(req.getExceptionType()))) {
+            req.setExceptionType("Capacity Overflow");
         }
 
         // Snapshot prior values for history
@@ -2129,20 +2190,21 @@ public class CollateralFacilityRelationshipService {
             link.setAuthStat("U");
             link.setRecordStat("U");
             link.setDraftPayloadJson(req.getDraftPayloadJson());
+        } else if (req.isSubmitWithException()) {
+            link.setDraftPayloadJson(null);
+            if (req.getExceptionReason() == null || req.getExceptionReason().isBlank()) {
+                throw new IllegalArgumentException("Exception submission requires a justification/reason.");
+            }
+            link.setStatus("Pending Exception Approval");
+            link.setRelationshipStatus("Pending Exception Approval");
+            link.setMakerId(userId);
+            link.setMakerDtStamp(LocalDateTime.now().toString());
+            link.setAuthStat("U");
+            link.setRecordStat("U");
+            routeLinkExceptionToWorkflow(link, lockedCol, loan, req, userId, taskPayloadJson);
         } else if (wasDraft) {
             link.setDraftPayloadJson(null);
-            if (req.isSubmitWithException()) {
-                if (req.getExceptionReason() == null || req.getExceptionReason().isBlank()) {
-                    throw new IllegalArgumentException("Exception submission requires a justification/reason.");
-                }
-                link.setStatus("Pending Exception Approval");
-                link.setRelationshipStatus("Pending Exception Approval");
-                link.setMakerId(userId);
-                link.setMakerDtStamp(LocalDateTime.now().toString());
-                link.setAuthStat("U");
-                link.setRecordStat("U");
-                routeLinkExceptionToWorkflow(link, lockedCol, loan, req, userId, taskPayloadJson);
-            } else if (isChecker) {
+            if (isChecker) {
                 link.setStatus("Active");
                 link.setRelationshipStatus("Active");
                 link.setCheckerId(userId);
@@ -2648,6 +2710,7 @@ public class CollateralFacilityRelationshipService {
         if (cimsExceptionRepository == null) return;
         String excType = req.getExceptionType() != null && !req.getExceptionType().isBlank()
                 ? req.getExceptionType().trim() : "Missing Mandatory Document";
+        boolean isCapOverflow = RoleHierarchyService.isCapacityOverflowExceptionType(excType);
         String reason = req.getExceptionReason() != null ? req.getExceptionReason().trim() : "";
         String comments = req.getExceptionComments() != null ? req.getExceptionComments().trim() : "";
         String combinedRemarks = !comments.isBlank() && !comments.equalsIgnoreCase(reason)
@@ -2656,14 +2719,18 @@ public class CollateralFacilityRelationshipService {
 
         CimsException exc = new CimsException();
         exc.setId("exc-" + UUID.randomUUID().toString().substring(0, 8));
-        exc.setExceptionType(excType);
+        exc.setExceptionType(isCapOverflow ? "Capacity Overflow" : excType);
         exc.setEntityType("LoanCollateralLink");
         exc.setEntityId(link.getId());
         exc.setSeverity("High");
-        exc.setFailedRequirement("Third-Party Consent and Pledge Agreement / Letter of Consent in DMS");
+        exc.setFailedRequirement(isCapOverflow
+                ? "Collateral Allocation Capacity (<= 100% of NSV — Requires RM or BRMGR Waiver)"
+                : (req.getExceptionFailedRequirement() != null && !req.getExceptionFailedRequirement().isBlank()
+                    ? req.getExceptionFailedRequirement().trim()
+                    : "Third-Party Consent and Pledge Agreement / Letter of Consent in DMS"));
         exc.setDescription("Facility Link " + (col != null ? col.getCode() : link.getCollateralId()) + " ↔ "
                 + (loan != null ? loan.getLoanReference() : link.getLoanAccountId())
-                + " submitted with exception (" + excType + "): " + combinedRemarks);
+                + " submitted with exception (" + exc.getExceptionType() + "): " + combinedRemarks);
         exc.setResolutionNotes(combinedRemarks);
         exc.setStatus("Open");
         exc.setSlaDueDate(req.getExceptionTargetDate() != null && !req.getExceptionTargetDate().isBlank()

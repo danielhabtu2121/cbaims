@@ -50,6 +50,7 @@ public class RelationshipRequestDto {
     private String draftPayloadJson;
     private boolean submitWithException;
     private String exceptionType;
+    private String exceptionFailedRequirement;
     private String exceptionReason;
     private String exceptionComments;
     private String exceptionTargetDate;
@@ -175,6 +176,8 @@ public class RelationshipRequestDto {
     public void setSubmitWithException(boolean submitWithException) { this.submitWithException = submitWithException; }
     public String getExceptionType() { return exceptionType; }
     public void setExceptionType(String exceptionType) { this.exceptionType = exceptionType; }
+    public String getExceptionFailedRequirement() { return exceptionFailedRequirement; }
+    public void setExceptionFailedRequirement(String exceptionFailedRequirement) { this.exceptionFailedRequirement = exceptionFailedRequirement; }
     public String getExceptionReason() { return exceptionReason; }
     public void setExceptionReason(String exceptionReason) { this.exceptionReason = exceptionReason; }
     public String getExceptionComments() { return exceptionComments; }

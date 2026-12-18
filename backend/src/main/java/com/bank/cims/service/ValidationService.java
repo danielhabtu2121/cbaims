@@ -482,13 +482,16 @@ public class ValidationService {
         double total = 0;
         for (Double alloc : allocations) {
             if (alloc == null || alloc <= 0) {
-                throw new IllegalArgumentException("Allocation amount must be greater than zero.");
+                throw new IllegalArgumentException("Allocation Rule Violation: Allocation amount must be greater than ETB 0.00.");
             }
             total += alloc;
         }
         if (total > netCollateralValue + 1e-6) {
+            double pct = netCollateralValue > 0 ? (total / netCollateralValue) * 100.0 : 0.0;
+            double excess = total - netCollateralValue;
             throw new IllegalArgumentException(String.format(Locale.ROOT,
-                    "Allocation Overflow: Total allocated security of ETB %,.2f exceeds net collateral value (exceeds collateral Net Security Value of ETB %,.2f).", total, netCollateralValue));
+                    "Allocation Overflow: Total allocated security of ETB %,.2f (%.1f%% of capacity, ETB %,.2f excess) exceeds net collateral value (exceeds collateral Net Security Value of ETB %,.2f). Standard allocations are capped at 100.0%%; to allocate more than 100%%, submit a Capacity Overflow Exception with business justification for RM or Branch Manager (BRMGR) approval.",
+                    total, pct, excess, netCollateralValue));
         }
     }
 
@@ -2828,6 +2831,8 @@ public class ValidationService {
         // 6. Allocations & Capacity
         if (allocations != null && !allocations.isEmpty()) {
             double nsv = Math.round(collateral.getValuationAmount() * (1.0 - (collateral.getHaircut() / 100.0)) * 100.0) / 100.0;
+            double locationVal = (collateral.getLandValue() != null && collateral.getLandValue() > 0) ? collateral.getLandValue() : 0.0;
+            double capacity = Math.round((nsv + locationVal) * 100.0) / 100.0;
             double totalAlloc = 0;
             for (Map<String, Object> a : allocations) {
                 Object amt = a.get("allocatedAmount");
@@ -2836,13 +2841,30 @@ public class ValidationService {
                     try { totalAlloc += Double.parseDouble((String) amt); } catch (Exception ignored) {}
                 }
             }
-            if (totalAlloc > nsv + 0.01) {
-                result.addCheck(new ValidationCheckItemDto("Allocations", "Allocation Capacity", false,
-                        "Total facility allocation (ETB " + String.format(Locale.ROOT, "%,.2f", totalAlloc) + ") exceeds Net Security Value (ETB " + String.format(Locale.ROOT, "%,.2f", nsv) + "). Over-allocation requires risk waiver.",
-                        true, "Capacity Overflow", "Collateral Capacity Overflow", "ALLOCATION_OVERFLOW"));
+            boolean hasCapacityException = attachedExceptions != null && attachedExceptions.stream().anyMatch(e ->
+                    (RoleHierarchyService.isCapacityOverflowExceptionType(String.valueOf(e.getOrDefault("exceptionType", "")))
+                            || RoleHierarchyService.isCapacityOverflowExceptionType(String.valueOf(e.getOrDefault("failedRequirement", "")))
+                            || RoleHierarchyService.isCapacityOverflowExceptionType(String.valueOf(e.getOrDefault("documentType", ""))))
+                            && e.get("reason") != null && !e.get("reason").toString().trim().isBlank());
+            if (totalAlloc > capacity + 0.01) {
+                double pct = capacity > 0 ? (totalAlloc / capacity) * 100.0 : 0.0;
+                double excess = totalAlloc - capacity;
+                if (hasCapacityException) {
+                    result.addCheck(new ValidationCheckItemDto("Allocations", "Allocation Capacity (>100% Exception Requested)", true,
+                            String.format(Locale.ROOT,
+                                    "Allocated ETB %,.2f (%.1f%% of ETB %,.2f NSV capacity, ETB %,.2f excess). Capacity Overflow exception attached for RM or Branch Manager (BRMGR) approval.",
+                                    totalAlloc, pct, capacity, excess),
+                            true, "Capacity Overflow", "Collateral Capacity Overflow", "ALLOCATION_OVERFLOW"));
+                } else {
+                    result.addCheck(new ValidationCheckItemDto("Allocations", "Allocation Capacity", false,
+                            String.format(Locale.ROOT,
+                                    "Allocation Overflow: Total facility allocation (ETB %,.2f, %.1f%% of Net Security Value capacity ETB %,.2f, ETB %,.2f excess) exceeds 100%%. Reduce allocation or request a Capacity Overflow exception approved by RM or BRMGR.",
+                                    totalAlloc, pct, capacity, excess),
+                            true, "Capacity Overflow", "Collateral Capacity Overflow", "ALLOCATION_OVERFLOW"));
+                }
             } else {
                 result.addCheck(new ValidationCheckItemDto("Allocations", "Allocation Capacity", true,
-                        "Allocated ETB " + String.format(Locale.ROOT, "%,.2f", totalAlloc) + " within Net Security Value capacity (ETB " + String.format(Locale.ROOT, "%,.2f", nsv) + ").", false, null, null, "ALLOCATION_VALID"));
+                        "Allocated ETB " + String.format(Locale.ROOT, "%,.2f", totalAlloc) + " within Net Security Value capacity (ETB " + String.format(Locale.ROOT, "%,.2f", capacity) + ").", false, null, null, "ALLOCATION_VALID"));
             }
         }
 

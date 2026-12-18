@@ -116,6 +116,45 @@ export function authenticatedFetch(input: RequestInfo | URL, init: RequestInit =
         }));
       }
     }
+    // Guard response.json() globally so HTML/proxy/empty responses never surface raw
+    // "Unexpected token '<'" or "JSON.parse unexpected character" crashes.
+    const origJson = response.json.bind(response);
+    (response as any).json = async () => {
+      const cloned = response.clone();
+      const rawText = await cloned.text();
+      if (!rawText || !rawText.trim()) {
+        if (!response.ok) {
+          return {
+            success: false,
+            status: response.status,
+            error: `Server returned empty error response (HTTP ${response.status}).`,
+            message: `Server returned empty error response (HTTP ${response.status}).`,
+          };
+        }
+        return {};
+      }
+      try {
+        return JSON.parse(rawText);
+      } catch {
+        const cleaned = rawText.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 220);
+        const ruleMsg = response.status === 413
+          ? 'Upload / Request Size Limit Rule Exceeded (HTTP 413). The request exceeds the proxy or server body size ceiling.'
+          : response.status >= 500
+            ? `Service Error (HTTP ${response.status}): ${cleaned || 'The backend service returned a non-JSON error page.'}`
+            : !response.ok
+              ? `Request Rejected (HTTP ${response.status}): ${cleaned || 'Server returned non-JSON validation content.'}`
+              : `Unexpected Non-JSON Response (HTTP ${response.status}): Expected JSON data from API endpoint.${cleaned ? ` (${cleaned})` : ''}`;
+        if (!response.ok) {
+          return { success: false, status: response.status, error: ruleMsg, message: ruleMsg };
+        }
+        // Preserve native origJson only when valid JSON existed; otherwise throw explicit readable Error
+        try {
+          return await origJson();
+        } catch {
+          throw new Error(ruleMsg);
+        }
+      }
+    };
     return response;
   });
 }

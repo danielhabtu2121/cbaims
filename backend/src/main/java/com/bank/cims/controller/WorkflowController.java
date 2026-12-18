@@ -470,10 +470,10 @@ public class WorkflowController {
             @RequestParam(required = false, defaultValue = "Approved by checker") String comments) {
         User actor = currentActor();
         if (actor == null) {
-            return ResponseEntity.status(401).body(Map.of("success", false, "error", "Authentication required."));
+            return ResponseEntity.status(401).body(Map.of("success", false, "error", "Authentication required.", "message", "Authentication required."));
         }
         if (comments == null || comments.trim().isBlank()) {
-            return ResponseEntity.badRequest().body(Map.of("success", false, "error", "Approval comments cannot be blank."));
+            return ResponseEntity.badRequest().body(Map.of("success", false, "error", "Approval comments cannot be blank.", "message", "Approval comments cannot be blank."));
         }
         try {
             User authorized = workflowAuthorizationService.assertCanApprove(actor.getUsername(), taskId);
@@ -494,7 +494,10 @@ public class WorkflowController {
             if (dto.getAssignmentWarning() != null) body.put("assignmentWarning", dto.getAssignmentWarning());
             return ResponseEntity.ok(body);
         } catch (RuntimeException e) {
-            return ResponseEntity.status(409).body(Map.of("success", false, "error", e.getMessage() == null ? "Workflow action failed." : e.getMessage()));
+            String msg = (e.getMessage() != null && !e.getMessage().isBlank())
+                    ? e.getMessage()
+                    : "Workflow approval rule check failed. Verify authorization role, maker-checker segregation, and organizational scope.";
+            return ResponseEntity.status(409).body(Map.of("success", false, "error", msg, "message", msg));
         }
     }
 
@@ -506,17 +509,20 @@ public class WorkflowController {
             @RequestParam String comments) {
         User actor = currentActor();
         if (actor == null) {
-            return ResponseEntity.status(401).body(Map.of("success", false, "error", "Authentication required."));
+            return ResponseEntity.status(401).body(Map.of("success", false, "error", "Authentication required.", "message", "Authentication required."));
         }
         if (comments == null || comments.trim().isBlank()) {
-            return ResponseEntity.badRequest().body(Map.of("success", false, "error", "Mandatory rejection reason/comments required."));
+            return ResponseEntity.badRequest().body(Map.of("success", false, "error", "Mandatory rejection reason/comments required.", "message", "Mandatory rejection reason/comments required."));
         }
         try {
             User authorized = workflowAuthorizationService.assertCanApprove(actor.getUsername(), taskId);
             cimsService.rejectWorkflowTask(taskId, authorized.getUsername(), authorized.getRole(), comments.trim());
             return ResponseEntity.ok(Map.of("success", true, "message", "Task " + taskId + " rejected."));
         } catch (RuntimeException e) {
-            return ResponseEntity.status(409).body(Map.of("success", false, "error", e.getMessage() == null ? "Workflow action failed." : e.getMessage()));
+            String msg = (e.getMessage() != null && !e.getMessage().isBlank())
+                    ? e.getMessage()
+                    : "Workflow rejection rule check failed. Verify authorization role and task state.";
+            return ResponseEntity.status(409).body(Map.of("success", false, "error", msg, "message", msg));
         }
     }
 
@@ -528,17 +534,20 @@ public class WorkflowController {
             @RequestParam String correctionNote) {
         User actor = currentActor();
         if (actor == null) {
-            return ResponseEntity.status(401).body(Map.of("success", false, "error", "Authentication required."));
+            return ResponseEntity.status(401).body(Map.of("success", false, "error", "Authentication required.", "message", "Authentication required."));
         }
         if (correctionNote == null || correctionNote.trim().isBlank()) {
-            return ResponseEntity.badRequest().body(Map.of("success", false, "error", "Mandatory return/correction notes required."));
+            return ResponseEntity.badRequest().body(Map.of("success", false, "error", "Mandatory return/correction notes required.", "message", "Mandatory return/correction notes required."));
         }
         try {
             User authorized = workflowAuthorizationService.assertCanApprove(actor.getUsername(), taskId);
             cimsService.returnWorkflowTask(taskId, authorized.getUsername(), authorized.getRole(), correctionNote.trim());
             return ResponseEntity.ok(Map.of("success", true, "message", "Task " + taskId + " returned to maker for correction."));
         } catch (RuntimeException e) {
-            return ResponseEntity.status(409).body(Map.of("success", false, "error", e.getMessage() == null ? "Workflow action failed." : e.getMessage()));
+            String msg = (e.getMessage() != null && !e.getMessage().isBlank())
+                    ? e.getMessage()
+                    : "Workflow return rule check failed. Verify authorization role and task state.";
+            return ResponseEntity.status(409).body(Map.of("success", false, "error", msg, "message", msg));
         }
     }
 

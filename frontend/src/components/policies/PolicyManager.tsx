@@ -2016,7 +2016,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
       alert(`Insurance policy ${policyData.policyNumber} submitted for Checker approval with ${docsToSave.length} DMS documents attached.`);
       closeWizardModal();
     } catch (err: any) {
-      alert(`Policy submission failed: ${err.message || err}`);
+      alert(`Insurance Policy Submission Blocked: ${err?.message || 'Unable to submit policy due to a validation or authorization rule. Review the policy fields and retry.'}`);
     } finally {
       setWizardSubmitting(false);
     }

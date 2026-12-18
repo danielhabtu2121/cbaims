@@ -5577,7 +5577,13 @@ public class CimsService {
                             }
                             if (matchingException == null) {
                                 matchingException = exceptions.stream()
-                                        .filter(e -> e.get("reason") != null && !e.get("reason").toString().trim().isBlank())
+                                        .filter(e -> {
+                                            String et = e.get("exceptionType") != null ? e.get("exceptionType").toString() : "";
+                                            String fr = e.get("failedRequirement") != null ? e.get("failedRequirement").toString() : "";
+                                            return !RoleHierarchyService.isCapacityOverflowExceptionType(et)
+                                                    && !RoleHierarchyService.isCapacityOverflowExceptionType(fr)
+                                                    && e.get("reason") != null && !e.get("reason").toString().trim().isBlank();
+                                        })
                                         .findFirst()
                                         .orElse(null);
                             }
@@ -5700,8 +5706,94 @@ public class CimsService {
             }
         }
 
+        Map<String, Object> capacityOverflowExcReq = (exceptions == null) ? null : exceptions.stream()
+                .filter(e -> {
+                    String et = e.get("exceptionType") != null ? e.get("exceptionType").toString() : "";
+                    String fr = e.get("failedRequirement") != null ? e.get("failedRequirement").toString() : "";
+                    String dt = e.get("documentType") != null ? e.get("documentType").toString() : "";
+                    return (RoleHierarchyService.isCapacityOverflowExceptionType(et)
+                            || RoleHierarchyService.isCapacityOverflowExceptionType(fr)
+                            || RoleHierarchyService.isCapacityOverflowExceptionType(dt))
+                            && e.get("reason") != null && !e.get("reason").toString().trim().isBlank();
+                })
+                .findFirst()
+                .orElse(null);
+
         if (!allocAmounts.isEmpty() && !effectivelyDraft) {
-            validationService.validateAllocationOverflow(allocationCapacity, allocAmounts);
+            double totalRequestedAlloc = allocAmounts.stream().mapToDouble(Double::doubleValue).sum();
+            for (Double amt : allocAmounts) {
+                if (amt == null || amt <= 0) {
+                    throw new IllegalArgumentException("Allocation Rule Violation: Allocated amount must be greater than ETB 0.00.");
+                }
+            }
+            if (totalRequestedAlloc > allocationCapacity + 0.01) {
+                if (capacityOverflowExcReq == null) {
+                    validationService.validateAllocationOverflow(allocationCapacity, allocAmounts);
+                } else {
+                    double pct = allocationCapacity > 0 ? (totalRequestedAlloc / allocationCapacity) * 100.0 : 0.0;
+                    double excess = totalRequestedAlloc - allocationCapacity;
+                    String reason = capacityOverflowExcReq.get("reason").toString().trim();
+                    String comments = capacityOverflowExcReq.get("comments") != null
+                            ? capacityOverflowExcReq.get("comments").toString().trim() : reason;
+                    String evidenceDoc = capacityOverflowExcReq.get("evidenceDocument") != null
+                            ? capacityOverflowExcReq.get("evidenceDocument").toString().trim() : null;
+                    int graceDays = 30;
+                    if (capacityOverflowExcReq.get("validityDays") != null) {
+                        try { graceDays = Integer.parseInt(capacityOverflowExcReq.get("validityDays").toString()); } catch (Exception ignored) {}
+                    } else if (capacityOverflowExcReq.get("gracePeriodDays") != null) {
+                        try { graceDays = Integer.parseInt(capacityOverflowExcReq.get("gracePeriodDays").toString()); } catch (Exception ignored) {}
+                    }
+
+                    String colDist = collateral.getDistrict() != null && !collateral.getDistrict().isBlank()
+                            ? collateral.getDistrict()
+                            : resolveDistrictForBranchName(collateral.getBranch());
+                    String approverRole = roleHierarchyService.resolveExceptionApproverRole(
+                            "Capacity Overflow",
+                            collateral.getOwningSegment() != null ? collateral.getOwningSegment() : "Corporate Banking",
+                            collateral.getBranch() != null ? collateral.getBranch() : "Bole Special Branch",
+                            colDist
+                    );
+
+                    CimsException capExc = new CimsException();
+                    capExc.setId("exc-" + UUID.randomUUID().toString().substring(0, 8));
+                    capExc.setEntityType("Collateral");
+                    capExc.setEntityId(collateral.getId());
+                    capExc.setCollateralId(collateral.getId());
+                    capExc.setCollateralCode(collateral.getCode());
+                    capExc.setCustomerId(collateral.getCustomerId());
+                    capExc.setExceptionType("Capacity Overflow");
+                    capExc.setFailedRequirement("Collateral Capacity Overflow (>100% Allocation)");
+                    capExc.setRuleId("ALLOCATION_OVERFLOW");
+                    capExc.setSeverity("High");
+                    capExc.setDescription(String.format(Locale.ROOT,
+                            "Over-100%% Collateral Allocation: Total allocated security ETB %,.2f (%.1f%% of NSV capacity ETB %,.2f, excess ETB %,.2f). Justification: %s",
+                            totalRequestedAlloc, pct, allocationCapacity, excess, reason));
+                    capExc.setStatus("Pending Exception Approval");
+                    capExc.setCorrectiveAction("RM / Branch Manager Over-Allocation Waiver");
+                    capExc.setResolutionNotes(comments);
+                    capExc.setEvidenceDocument(evidenceDoc);
+                    capExc.setDetectedAt(LocalDateTime.now().toString());
+                    capExc.setDetectionSource("USER_REQUEST");
+                    capExc.setSlaDueDate(LocalDate.now().plusDays(graceDays).toString());
+                    capExc.computeSlaAndOperationalMetrics(LocalDate.now());
+                    capExc.setBranch(collateral.getBranch());
+                    capExc.setDistrict(colDist);
+                    capExc.setBusinessSegment(collateral.getOwningSegment());
+                    capExc.setBankingType(collateral.getBankingType());
+                    capExc.setAssignedToRole(approverRole);
+                    cimsExceptionRepository.save(capExc);
+
+                    CimsExceptionInvestigationNote note = new CimsExceptionInvestigationNote(
+                            "note-" + UUID.randomUUID().toString().substring(0, 8),
+                            capExc.getId(),
+                            userId,
+                            "Maker (" + userId + ")",
+                            "Capacity Overflow Exception Request (>100%): " + reason + " | Remarks: " + comments
+                    );
+                    cimsExceptionInvestigationNoteRepository.save(note);
+                    createdExceptions.add(capExc);
+                }
+            }
         }
 
         if (effectivelyDraft) {

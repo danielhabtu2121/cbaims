@@ -237,7 +237,22 @@ public class RoleHierarchyService {
                 return stages.get(idx).getApproverRole();
             }
         }
+        if (isCapacityOverflowExceptionType(exceptionType)) {
+            return level <= 1 ? "RM,BRMGR" : null;
+        }
         return level <= 1 ? "BRMGR" : "RISK";
+    }
+
+    public static boolean isCapacityOverflowExceptionType(String exceptionType) {
+        if (exceptionType == null || exceptionType.isBlank()) return false;
+        String n = exceptionType.toLowerCase(Locale.ROOT)
+                .replace("_", " ").replace("-", " ").replace("%", " ")
+                .replaceAll("\\s+", " ").trim();
+        return n.contains("capacity overflow")
+                || n.contains("allocation overflow")
+                || n.contains("over allocation")
+                || n.contains("over 100")
+                || n.contains("excess allocation");
     }
 
     public String findConfiguredExceptionRole(String exceptionType, String segment, String branch, String district, int level) {
@@ -286,11 +301,13 @@ public class RoleHierarchyService {
         if (!cfgType.isEmpty()) {
             if ("all".equals(cfgType)) return 30;
             if (cfgType.equals(exc)) return 100;
+            if (isCapacityOverflowExceptionType(exceptionType) && isCapacityOverflowExceptionType(cfg.getExceptionType())) return 95;
             if (!exc.isEmpty() && (cfgType.contains(exc) || exc.contains(cfgType))) return 60;
             return -1;
         }
         String cfgTx = normalize(cfg.getTransactionType());
         if (cfgTx.isEmpty()) return -1;
+        if (isCapacityOverflowExceptionType(exceptionType) && isCapacityOverflowExceptionType(cfgTx)) return 90;
         if (!exc.isEmpty() && (cfgTx.equals(exc) || cfgTx.contains(exc) || exc.contains(cfgTx))) return 50;
         if (cfgTx.contains("exception")) return 10;
         return -1;
@@ -338,6 +355,23 @@ public class RoleHierarchyService {
     }
 
     private ApprovalHierarchyConfig buildDefaultExceptionFallback(String exceptionType) {
+        if (isCapacityOverflowExceptionType(exceptionType)) {
+            ApprovalHierarchyConfig cap = new ApprovalHierarchyConfig();
+            cap.setId("ah-exc-capacity-overflow");
+            cap.setWorkflowName("Exception Approval – Capacity Overflow (>100% Allocation)");
+            cap.setWorkflowKind("EXCEPTION");
+            cap.setTransactionType("EXCEPTION_CAPACITY_OVERFLOW");
+            cap.setExceptionType("Capacity Overflow");
+            cap.setMakerRole("RO");
+            cap.setApprovalLevels(1);
+            cap.setLevel1Role("RM,BRMGR");
+            cap.setSlaHours(24);
+            cap.setActive(true);
+            cap.setStages(List.of(
+                    new ApprovalWorkflowStage("st-exc-cap-1", cap.getId(), 1, "Over-100% Allocation Exception Approval (RM / Branch Manager)", "RM,BRMGR", "BRANCH", true)
+            ));
+            return cap;
+        }
         ApprovalHierarchyConfig cfg = new ApprovalHierarchyConfig();
         cfg.setId("ah-exc-fallback");
         cfg.setWorkflowName("Exception Approval" + (hasText(exceptionType) ? " – " + exceptionType : ""));

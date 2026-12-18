@@ -783,15 +783,58 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
 
       const totalProposed = existingAllocations + proposedAlloc;
       const isOverflow = colNsv > 0 && totalProposed > colNsv + 0.01;
+      const isCapExcToken = (e: any) =>
+        /capacity\s*overflow|allocation\s*overflow|over[-_\s]?allocation|over[-_\s]?100/i.test(
+          `${e?.exceptionType || ''} ${e?.failedRequirement || ''} ${e?.description || ''}`
+        );
+      const matchesCapCollateralOrLink = (e: any) => {
+        if (!e) return false;
+        const cid = ctx.collateral?.id;
+        const ccode = ctx.collateral?.code;
+        const lid = ctx.activeLink?.id || task.entityId;
+        return Boolean(
+          (lid && (e.entityId === lid)) ||
+          (cid && (e.collateralId === cid || (e.entityType === 'Collateral' && e.entityId === cid))) ||
+          (ccode && (e.collateralId === ccode || (e.entityType === 'Collateral' && e.entityId === ccode)))
+        );
+      };
+      const approvedStatusesCap = new Set(['approved', 'resolved', 'authorized', 'completed', 'cleared']);
+      const hasApprovedCapOverride =
+        (ctx.exception && approvedStatusesCap.has(String(ctx.exception.status || '').trim().toLowerCase()) && isCapExcToken(ctx.exception)) ||
+        exceptions.some(
+          (e) =>
+            approvedStatusesCap.has(String(e.status || '').trim().toLowerCase()) &&
+            isCapExcToken(e) &&
+            matchesCapCollateralOrLink(e)
+        );
+      const isReviewingCapException =
+        (task.workflowKind === 'EXCEPTION' || task.entityType === 'CimsException' || task.actionType === 'APPROVE_EXCEPTION') &&
+        isCapExcToken(ctx.exception || ctx.payload);
+      const hasPendingCapOverride =
+        isReviewingCapException ||
+        exceptions.some(
+          (e) =>
+            /pending|open|escalated/i.test(String(e.status || '')) &&
+            isCapExcToken(e) &&
+            matchesCapCollateralOrLink(e)
+        );
 
       if (isOverflow) {
+        const excessAmt = totalProposed - colNsv;
+        const pct = colNsv > 0 ? ((totalProposed / colNsv) * 100).toFixed(1) : '0.0';
         checks.push({
           title: 'Collateral Allocation & Capacity Check',
           category: 'Allocation',
-          checked: 'Verification that total allocated security does not exceed Net Collateral Value (NSV).',
-          found: `Total allocations (ETB ${formatEtbNumber(totalProposed)}) exceed Net Security Value (ETB ${formatEtbNumber(colNsv)}) by ETB ${formatEtbNumber((totalProposed - colNsv))}.`,
-          result: 'FAILED',
-          nextStep: 'Hard-Stop: Proposed allocation exceeds collateral available unallocated capacity. Re-balance allocations or link supplementary collateral.',
+          checked: 'Verification that total allocated security stays within Net Collateral Value (100% NSV) or holds an authorized Capacity Overflow exception (RM / BRMGR).',
+          found: `Total allocations (ETB ${formatEtbNumber(totalProposed)}, ${pct}% of NSV) exceed Net Security Value (ETB ${formatEtbNumber(colNsv)}) by ETB ${formatEtbNumber(excessAmt)}.`,
+          result: hasApprovedCapOverride ? 'PASSED' : hasPendingCapOverride ? 'WARNING' : 'FAILED',
+          nextStep: hasApprovedCapOverride
+            ? 'Authorized Over-100% Capacity Overflow Exception approved — RM / Branch Manager waiver permits activation.'
+            : isReviewingCapException
+              ? 'You are reviewing a Capacity Overflow (>100% Allocation) Exception. Approving grants the exception (authorized for RM or BRMGR).'
+              : hasPendingCapOverride
+                ? 'A Capacity Overflow Exception request is pending RM or BRMGR approval before normal link authorization can proceed.'
+                : 'Hard-Stop: Proposed allocation exceeds 100% NSV capacity without a Capacity Overflow Exception. Return to maker to reduce allocation or submit via RM/BRMGR Exception Path.',
         });
       } else {
         checks.push({
