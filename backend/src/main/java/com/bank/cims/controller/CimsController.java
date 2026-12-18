@@ -144,6 +144,9 @@ public class CimsController {
                         return new PagedScope(effSeg, effBt, true, upperBranches);
                     }
                 }
+                if (authScope.isRestricted()) {
+                    return new PagedScope(effSeg, effBt, true, List.of("__NONE__"));
+                }
             }
             if (scope.isBankWide()) {
                 return new PagedScope(effSeg, effBt, false, List.of("__NONE__"));
@@ -284,9 +287,10 @@ public class CimsController {
         Page<Collateral> res = collateralRepository.findPaged(
                 q, pScope.segment(), pScope.bankingType(), orig, pScope.applyBranchFilter(), pScope.branches(), false, true,
                 PageRequest.of(Math.max(page, 0), safeSize));
-        if (pScope.applyBranchFilter()) {
-            List<Collateral> strict = filterStrictCollateralBranch(res.getContent(), pScope, branchOnly);
-            return ResponseEntity.ok(new org.springframework.data.domain.PageImpl<>(strict, res.getPageable(), strict.size()));
+        List<Collateral> strict = filterStrictCollateralBranch(res.getContent(), pScope, branchOnly);
+        if (pScope.applyBranchFilter() || strict.size() != res.getContent().size()) {
+            long total = strict.size() == res.getContent().size() ? res.getTotalElements() : strict.size();
+            return ResponseEntity.ok(new org.springframework.data.domain.PageImpl<>(strict, res.getPageable(), total));
         }
         return ResponseEntity.ok(res);
     }
@@ -296,7 +300,7 @@ public class CimsController {
     }
 
     private List<Collateral> filterStrictCollateralBranch(List<Collateral> candidates, PagedScope pScope, boolean requireBranchOnly) {
-        if (candidates == null || candidates.isEmpty() || !pScope.applyBranchFilter() || authorizationScopeService == null) {
+        if (candidates == null || candidates.isEmpty() || authorizationScopeService == null) {
             return candidates != null ? candidates : List.of();
         }
         User actor = authorizationScopeService.currentUser();

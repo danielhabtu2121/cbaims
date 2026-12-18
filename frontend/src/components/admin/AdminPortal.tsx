@@ -239,7 +239,18 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
     setLoadingCoverageRules(true);
     try {
       const list = await cimsApi.getInsuranceCoverageRules();
-      setCoverageRules(list || []);
+      const normalized = (list || []).map((r: any) => ({
+        ...r,
+        ruleCode: r.ruleCode || r.id,
+        businessSegment: r.businessSegment || r.customerSegment || 'All',
+        customerSegment: r.businessSegment || r.customerSegment || 'All',
+        requiredCoveragePercentage: r.requiredCoveragePercentage ?? r.requiredCoveragePct ?? 100,
+        requiredCoveragePct: r.requiredCoveragePercentage ?? r.requiredCoveragePct ?? 100,
+        overInsuranceTolerancePct: r.overInsuranceTolerancePct ?? 10,
+        active: r.status ? r.status.toLowerCase() === 'active' : r.active !== false,
+        approvalStatus: r.creditPolicyApproved ? 'Approved' : (r.status === 'Pending Approval' ? 'Pending Approval' : (r.approvalStatus || 'Pending Approval')),
+      }));
+      setCoverageRules(normalized);
     } catch (err) {
       console.warn('Failed to load coverage rules:', err);
     } finally {
@@ -258,30 +269,57 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
         return;
       }
       const covPct = editingCoverageRule.requiredCoveragePercentage ?? editingCoverageRule.requiredCoveragePct;
-      if (covPct === undefined || covPct < 0 || covPct > 200) {
-        setModalError('Required coverage percentage must be between 0% and 200%.');
+      if (covPct === undefined || covPct === '' as any || Number(covPct) <= 0 || Number(covPct) > 200) {
+        setModalError('Required coverage percentage must be greater than 0% and at most 200%.');
         setCoverageRuleSaving(false);
         return;
       }
-      const isNew = !editingCoverageRule.id;
+      const rawTol = editingCoverageRule.overInsuranceTolerancePct;
+      const tolPct = rawTol === undefined || rawTol === null || rawTol === '' as any ? 10 : Number(rawTol);
+      if (Number.isNaN(tolPct) || tolPct < 0 || tolPct > 200) {
+        setModalError('Over-insurance tolerance percentage must be between 0% and 200%.');
+        setCoverageRuleSaving(false);
+        return;
+      }
+      const wantActive = editingCoverageRule.active !== false;
+      const segVal = (editingCoverageRule.businessSegment || editingCoverageRule.customerSegment || 'All').trim();
+      const normalizedSeg = segVal.toUpperCase() === 'ALL' ? 'All' : segVal;
+      const requestedStatus = wantActive
+        ? (editingCoverageRule.approvalStatus === 'Pending Approval' ? 'Pending Approval' : 'Active')
+        : 'Inactive';
+
       const ruleToSave = {
         ...editingCoverageRule,
-        id: editingCoverageRule.id || editingCoverageRule.ruleCode || `cov-rule-${Date.now().toString().slice(-6)}`,
-        businessSegment: editingCoverageRule.businessSegment || editingCoverageRule.customerSegment || 'ALL',
-        requiredCoveragePercentage: covPct,
-        requiredCoveragePct: covPct,
-        status: isNew ? 'Pending Approval' : (editingCoverageRule.active !== false ? (editingCoverageRule.status || 'Active') : 'Inactive'),
-        creditPolicyApproved: isNew ? false : (editingCoverageRule.creditPolicyApproved === true),
+        id: editingCoverageRule.id || editingCoverageRule.ruleCode || undefined,
+        collateralType: editingCoverageRule.collateralType.trim(),
+        businessSegment: normalizedSeg,
+        customerSegment: normalizedSeg,
+        requiredCoveragePercentage: Number(covPct),
+        requiredCoveragePct: Number(covPct),
+        overInsuranceTolerancePct: tolPct,
+        status: requestedStatus,
+        creditPolicyApproved: requestedStatus === 'Active',
+        effectiveTo: editingCoverageRule.effectiveTo?.trim() || '',
       };
       await cimsApi.saveInsuranceCoverageRule(ruleToSave);
       await loadCoverageRules();
       setShowCoverageRuleModal(false);
       setEditingCoverageRule(null);
-      showToast('Credit Policy Insurance Coverage Rule saved successfully!');
+      showToast('Credit Policy Insurance Coverage Rule saved and activated.');
     } catch (err: any) {
       setModalError(err?.message || 'Failed to save coverage rule');
     } finally {
       setCoverageRuleSaving(false);
+    }
+  };
+
+  const handleApproveCoverageRule = async (ruleId: string) => {
+    try {
+      await cimsApi.approveInsuranceCoverageRule(ruleId);
+      await loadCoverageRules();
+      showToast('Coverage rule approved and activated.');
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to approve coverage rule');
     }
   };
 
@@ -3022,12 +3060,16 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 setModalError(null);
                 setEditingCoverageRule({
                   ruleCode: `ICR-${Date.now().toString().slice(-4)}`,
-                  collateralType: 'Buildings',
-                  customerSegment: 'ALL',
+                  collateralType: 'Commercial Building',
+                  businessSegment: 'All',
+                  customerSegment: 'All',
+                  requiredCoveragePercentage: 100,
                   requiredCoveragePct: 100,
-                  overInsuranceTolerancePct: 20,
+                  overInsuranceTolerancePct: 10,
                   effectiveFrom: new Date().toISOString().substring(0, 10),
                   active: true,
+                  status: 'Active',
+                  creditPolicyApproved: true,
                   approvalStatus: 'Approved',
                 });
                 setShowCoverageRuleModal(true);
@@ -3043,10 +3085,10 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
             <Info className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
             <div>
               <strong className="block text-[11px] text-amber-900">
-                Credit Policy Mandate &amp; Non-Assumed Defaults
+                Credit Policy Mandate &amp; Over-Insurance Tolerance Controls
               </strong>
               <p className="text-[11px] text-amber-800 mt-0.5">
-                Coverage thresholds must be explicitly configured according to Bank Credit Policy. Proposed default of 100% is tentative pending Credit Committee confirmation. Over-insurance tolerance is informational and does not block facility processing. Recalculation is triggered automatically upon rule changes.
+                Coverage thresholds and over-insurance tolerances configured here are actively enforced on policy registration, amendment, renewal, and checker approval. Policies exceeding Required Coverage + Configured Over-Insurance Tolerance are automatically blocked.
               </p>
             </div>
           </div>
@@ -3080,32 +3122,55 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#E2E8F0]">
-                  {coverageRules.map((rule) => (
+                  {coverageRules.map((rule: any) => {
+                    const reqPctVal = rule.requiredCoveragePercentage ?? rule.requiredCoveragePct;
+                    const segLabel = rule.businessSegment || rule.customerSegment || 'All';
+                    const isRuleActive = rule.status ? rule.status.toLowerCase() === 'active' : rule.active !== false;
+                    const isApproved = rule.creditPolicyApproved !== false && rule.status !== 'Pending Approval';
+                    return (
                     <tr key={rule.id} className="hover:bg-[#EFF5FB]">
-                      <td className="p-3 font-mono font-bold text-[#00205B]">{rule.ruleCode}</td>
+                      <td className="p-3 font-mono font-bold text-[#00205B]">{rule.ruleCode || rule.id}</td>
                       <td className="p-3 font-semibold text-[#00205B]">{rule.collateralType}</td>
-                      <td className="p-3">{rule.customerSegment || 'ALL'}</td>
+                      <td className="p-3">{segLabel}</td>
                       <td className="p-3 font-bold text-slate-800">
-                        {rule.requiredCoveragePct != null ? `${rule.requiredCoveragePct}%` : 'Unconfigured'}
+                        {reqPctVal != null ? `${reqPctVal}%` : 'Unconfigured'}
                       </td>
                       <td className="p-3 font-medium text-slate-600">
-                        {rule.overInsuranceTolerancePct != null ? `+${rule.overInsuranceTolerancePct}%` : 'Not Set'}
+                        {rule.overInsuranceTolerancePct != null ? `+${rule.overInsuranceTolerancePct}%` : '+10% (Default)'}
                       </td>
                       <td className="p-3 text-[11px] text-[#5B6472]">
                         {rule.effectiveFrom || 'Immediate'}
                         {rule.effectiveTo ? ` to ${rule.effectiveTo}` : ' (Indefinite)'}
                       </td>
                       <td className="p-3">
-                        <StatusChip label={rule.active !== false ? 'Active' : 'Disabled'} />
+                        <StatusChip label={rule.status || (isRuleActive ? 'Active' : 'Inactive')} />
                       </td>
                       <td className="p-3">
-                        <StatusChip label={rule.approvalStatus || 'Approved'} />
+                        <StatusChip label={isApproved ? 'Approved' : (rule.approvalStatus || 'Pending Approval')} />
                       </td>
                       <td className="p-3 text-right space-x-2">
+                        {!isApproved && (
+                          <button
+                            onClick={() => handleApproveCoverageRule(rule.id)}
+                            className="text-emerald-700 hover:underline font-semibold"
+                          >
+                            Approve
+                          </button>
+                        )}
                         <button
                           onClick={() => {
                             setModalError(null);
-                            setEditingCoverageRule(rule);
+                            setEditingCoverageRule({
+                              ...rule,
+                              ruleCode: rule.ruleCode || rule.id,
+                              businessSegment: segLabel,
+                              customerSegment: segLabel,
+                              requiredCoveragePercentage: reqPctVal ?? 100,
+                              requiredCoveragePct: reqPctVal ?? 100,
+                              overInsuranceTolerancePct: rule.overInsuranceTolerancePct ?? 10,
+                              active: isRuleActive,
+                              approvalStatus: isApproved ? 'Approved' : 'Pending Approval',
+                            });
                             setShowCoverageRuleModal(true);
                           }}
                           className="text-[#00205B] hover:underline font-semibold"
@@ -3114,13 +3179,14 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                         </button>
                         <button
                           onClick={() => handleToggleCoverageRule(rule.id)}
-                          className={`hover:underline font-semibold ${rule.active !== false ? 'text-amber-700' : 'text-emerald-700'}`}
+                          className={`hover:underline font-semibold ${isRuleActive ? 'text-amber-700' : 'text-emerald-700'}`}
                         >
-                          {rule.active !== false ? 'Disable' : 'Enable'}
+                          {isRuleActive ? 'Disable' : 'Enable'}
                         </button>
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             )}
@@ -5046,11 +5112,15 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 <div>
                   <label className="font-semibold text-[#5B6472] block mb-1">Customer / Business Segment</label>
                   <select
-                    value={editingCoverageRule.customerSegment || 'ALL'}
-                    onChange={(e) => setEditingCoverageRule({ ...editingCoverageRule, customerSegment: e.target.value })}
+                    value={editingCoverageRule.businessSegment || editingCoverageRule.customerSegment || 'All'}
+                    onChange={(e) => setEditingCoverageRule({
+                      ...editingCoverageRule,
+                      businessSegment: e.target.value,
+                      customerSegment: e.target.value,
+                    })}
                     className="input-field w-full"
                   >
-                    <option value="ALL">ALL — Universal Application</option>
+                    <option value="All">All — Universal Application</option>
                     {segments.map((s) => (
                       <option key={s.id} value={s.name}>
                         {s.name}
@@ -5066,8 +5136,15 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                     max="200"
                     step="1"
                     placeholder="e.g. 100"
-                    value={editingCoverageRule.requiredCoveragePct ?? ''}
-                    onChange={(e) => setEditingCoverageRule({ ...editingCoverageRule, requiredCoveragePct: e.target.value === '' ? ('' as any) : Number(e.target.value) })}
+                    value={editingCoverageRule.requiredCoveragePercentage ?? editingCoverageRule.requiredCoveragePct ?? ''}
+                    onChange={(e) => {
+                      const val = e.target.value === '' ? ('' as any) : Number(e.target.value);
+                      setEditingCoverageRule({
+                        ...editingCoverageRule,
+                        requiredCoveragePercentage: val,
+                        requiredCoveragePct: val,
+                      });
+                    }}
                     className="input-field w-full font-bold"
                   />
                   <span className="text-[10px] text-amber-700 italic">Per Credit Policy (e.g. 100% of structure value)</span>
@@ -5080,14 +5157,14 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                   <input
                     type="number"
                     min="0"
-                    max="100"
+                    max="200"
                     step="1"
-                    placeholder="e.g. 20"
+                    placeholder="e.g. 10"
                     value={editingCoverageRule.overInsuranceTolerancePct ?? ''}
                     onChange={(e) => setEditingCoverageRule({ ...editingCoverageRule, overInsuranceTolerancePct: e.target.value === '' ? ('' as any) : Number(e.target.value) })}
                     className="input-field w-full"
                   />
-                  <span className="text-[10px] text-[#5B6472]">Informational threshold; non-blocking</span>
+                  <span className="text-[10px] text-[#5B6472]">Hard cap above required coverage; blocks excess over-insurance</span>
                 </div>
                 <div>
                   <label className="font-semibold text-[#5B6472] block mb-1">Approval Status</label>

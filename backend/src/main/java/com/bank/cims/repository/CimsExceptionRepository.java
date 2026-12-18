@@ -27,6 +27,7 @@ public interface CimsExceptionRepository extends JpaRepository<CimsException, St
     List<CimsException> findByExceptionType(String exceptionType);
     List<CimsException> findByCollateralId(String collateralId);
     List<CimsException> findByCollateralIdAndStatusIn(String collateralId, Collection<String> statuses);
+    List<CimsException> findByPolicyId(String policyId);
 
     Optional<CimsException> findFirstByEntityTypeAndEntityIdAndExceptionType(String entityType, String entityId, String exceptionType);
     Optional<CimsException> findFirstByEntityTypeAndEntityIdAndExceptionTypeAndStatusIn(String entityType, String entityId, String exceptionType, Collection<String> statuses);

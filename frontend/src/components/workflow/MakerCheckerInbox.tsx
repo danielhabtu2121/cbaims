@@ -585,17 +585,55 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
       const shortfallOrSurplus = sumInsured - benchmarkValue;
       const coverageRatio = benchmarkValue > 0 ? Math.round((sumInsured / benchmarkValue) * 100) : 100;
 
+      const approvedStatuses = new Set(['approved', 'resolved', 'authorized', 'completed', 'cleared']);
+      const isUnderinsuredExceptionToken = (e: any) =>
+        /under[-_\s]?insur|coverage|adequacy|shortfall|deficit|sum[-_\s]?insured/i.test(
+          `${e?.exceptionType || ''} ${e?.failedRequirement || ''} ${e?.description || ''}`
+        );
+      const matchesPolicyOrCollateralException = (e: any) => {
+        if (!e) return false;
+        const pid = ctx.policy?.id || (task.entityType?.toLowerCase().includes('policy') ? task.entityId : undefined);
+        const pnum = ctx.policy?.policyNumber;
+        const cid = ctx.collateral?.id || ctx.policy?.collateralId;
+        const ccode = ctx.collateral?.code;
+        return Boolean(
+          (pid && ((e as any).policyId === pid || e.entityId === pid)) ||
+          (pnum && ((e as any).policyId === pnum || e.entityId === pnum)) ||
+          (cid && (e.collateralId === cid || (e.entityType === 'Collateral' && e.entityId === cid))) ||
+          (ccode && (e.collateralId === ccode || (e.entityType === 'Collateral' && e.entityId === ccode)))
+        );
+      };
+      const hasApprovedUnderinsuredOverride =
+        (ctx.exception && approvedStatuses.has(String(ctx.exception.status || '').trim().toLowerCase()) && isUnderinsuredExceptionToken(ctx.exception)) ||
+        exceptions.some(
+          (e) =>
+            approvedStatuses.has(String(e.status || '').trim().toLowerCase()) &&
+            isUnderinsuredExceptionToken(e) &&
+            matchesPolicyOrCollateralException(e)
+        );
+      const hasPendingUnderinsuredOverride =
+        !hasApprovedUnderinsuredOverride &&
+        exceptions.some(
+          (e) =>
+            /pending/i.test(String(e.status || '')) &&
+            isUnderinsuredExceptionToken(e) &&
+            matchesPolicyOrCollateralException(e)
+        );
+
       if (shortfallOrSurplus < 0) {
         checks.push({
           title: 'Insurance Coverage Sufficiency Check',
           category: 'Coverage',
           checked: 'Policy Sum Insured evaluated against the collateral valuation / outstanding credit requirement.',
           found: `Sum Insured: ETB ${formatEtbNumber(sumInsured)} vs Benchmark Requirement: ETB ${formatEtbNumber(benchmarkValue)}. Shortfall: ETB ${formatEtbNumber(Math.abs(shortfallOrSurplus))} (Coverage: ${coverageRatio}%).`,
-          result: coverageRatio < 80 ? 'FAILED' : 'WARNING',
-          nextStep:
-            coverageRatio < 80
-              ? 'Hard-Stop: Severe collateral under-insurance detected (<80%). Return to maker to obtain an insurance endorsement increasing the sum insured, or attach a Board/Credit Committee approved exception memo.'
-              : 'Warning: Policy coverage is below 100% of collateral value. Review risk acceptance rationale or confirm if approved second-loss co-insurance is in place before approving.',
+          result: hasApprovedUnderinsuredOverride ? 'PASSED' : hasPendingUnderinsuredOverride || coverageRatio >= 80 ? 'WARNING' : 'FAILED',
+          nextStep: hasApprovedUnderinsuredOverride
+            ? 'Authorized under-insurance exception approved — management override permits policy authorization to proceed.'
+            : hasPendingUnderinsuredOverride
+              ? 'An under-insurance exception request is linked to this policy and must be approved first before normal policy authorization.'
+              : coverageRatio < 80
+                ? 'Hard-Stop: Severe collateral under-insurance detected (<80%). Return to maker to obtain an insurance endorsement increasing the sum insured, or attach a Board/Credit Committee approved exception memo.'
+                : 'Warning: Policy coverage is below 100% of collateral value. Review risk acceptance rationale or confirm if approved second-loss co-insurance is in place before approving.',
         });
       } else {
         checks.push({
@@ -951,7 +989,9 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
   const assignedTasks = useMemo(() => {
     const actorRole = canonicalRoleClient(currentUser?.role);
     return allDeduplicatedTasks.filter((t) => {
-      if (t.status !== 'Pending' && t.status !== 'Pending Exception') return false;
+      // Only tasks actively ready at the current approver stage appear in 'Assigned to You'.
+      // Parent tasks paused in 'Pending Exception' remain tracked in Exceptions / Submitted until the exception clears.
+      if (t.status !== 'Pending') return false;
       if (isMakerSelfTask(t)) return false;
       const directMatch = isCurrentUserActor(t.candidateUserId);
       const roleMatch = roleMatchesCandidateClient(actorRole, t.candidateRole);

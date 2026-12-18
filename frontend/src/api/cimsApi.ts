@@ -2329,6 +2329,12 @@ export const cimsApi = {
     });
   },
 
+  async approveInsuranceCoverageRule(ruleId: string): Promise<any> {
+    return requestJson<any>(`${API_BASE}/insurance-adequacy/rules/${encodeURIComponent(ruleId)}/approve`, {
+      method: 'POST',
+    });
+  },
+
   async submitInsuranceException(exception: any): Promise<any> {
     return requestJson<any>(`${API_BASE}/insurance-adequacy/exceptions`, {
       method: 'POST',

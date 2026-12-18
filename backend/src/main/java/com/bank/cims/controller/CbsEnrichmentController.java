@@ -107,9 +107,11 @@ public class CbsEnrichmentController {
                 if (scope.getBankingType() != null && !"ALL".equalsIgnoreCase(scope.getBankingType())) {
                     btFilter = scope.getBankingType().trim().toUpperCase(Locale.ROOT);
                 }
-                if (!scope.isBankWide() && scope.isRestricted() && !scope.getAllowedBranches().isEmpty()) {
+                if (!scope.isBankWide() && scope.isRestricted()) {
                     applyBranchFilter = true;
-                    branchesFilter = scope.getAllowedBranches().stream().map(b -> b.trim().toUpperCase(Locale.ROOT)).distinct().toList();
+                    branchesFilter = scope.getAllowedBranches().isEmpty()
+                            ? List.of("__NONE__")
+                            : scope.getAllowedBranches().stream().map(b -> b.trim().toUpperCase(Locale.ROOT)).distinct().toList();
                 }
             }
             Page<Collateral> paged = collateralRepository.findPaged(
@@ -196,9 +198,11 @@ public class CbsEnrichmentController {
                 if (scope.getBankingType() != null && !"ALL".equalsIgnoreCase(scope.getBankingType())) {
                     btFilter = scope.getBankingType().trim().toUpperCase(Locale.ROOT);
                 }
-                if (!scope.isBankWide() && scope.isRestricted() && !scope.getAllowedBranches().isEmpty()) {
+                if (!scope.isBankWide() && scope.isRestricted()) {
                     applyBranchFilter = true;
-                    branchesFilter = scope.getAllowedBranches().stream().map(b -> b.trim().toUpperCase(Locale.ROOT)).distinct().toList();
+                    branchesFilter = scope.getAllowedBranches().isEmpty()
+                            ? List.of("__NONE__")
+                            : scope.getAllowedBranches().stream().map(b -> b.trim().toUpperCase(Locale.ROOT)).distinct().toList();
                 }
             }
             Page<Collateral> paged = collateralRepository.findPaged(

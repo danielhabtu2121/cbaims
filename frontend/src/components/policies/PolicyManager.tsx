@@ -1078,6 +1078,17 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
   // =========================================================================
   const [preValidationResult, setPreValidationResult] = useState<PolicyPreValidationResultDto | null>(null);
   const [isValidating, setIsValidating] = useState<boolean>(false);
+  const effectiveOverInsuranceTolPct =
+    wizardAdequacy?.overInsuranceTolerancePct !== undefined && wizardAdequacy?.overInsuranceTolerancePct !== null
+      ? Number(wizardAdequacy.overInsuranceTolerancePct)
+      : 10;
+  const maxAllowedCoverageWithTolerance =
+    requiredInsuranceAmount > 0 && effectiveOverInsuranceTolPct >= 0
+      ? requiredInsuranceAmount * (1 + effectiveOverInsuranceTolPct / 100)
+      : 0;
+  const isOverInsuredByTolerance =
+    Boolean(preValidationResult?.checks?.some((c) => c.code === 'OVER_INSURANCE_TOLERANCE_EXCEEDED' && !c.passed)) ||
+    (maxAllowedCoverageWithTolerance > 0 && totalActiveCoverage > maxAllowedCoverageWithTolerance + 1e-6);
   const [showExceptionModal, setShowExceptionModal] = useState<boolean>(false);
   const [exceptionSubmitting, setExceptionSubmitting] = useState<boolean>(false);
   const [selectedExceptionChecks, setSelectedExceptionChecks] = useState<string[]>([]);
@@ -1151,7 +1162,8 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
       const res = await cimsApi.preValidatePolicy(draftPol, docsPayload);
       setPreValidationResult(res);
 
-      const firstOverrideable = res.checks?.find((c) => !c.passed && c.overrideable);
+      const underinsuredChk = res.checks?.find((c) => c.code === 'COVERAGE_ADEQUACY' && !c.passed);
+      const firstOverrideable = underinsuredChk || res.checks?.find((c) => !c.passed && c.overrideable);
       if (firstOverrideable) {
         setExceptionForm((prev) => ({
           ...prev,
@@ -1167,17 +1179,20 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
   };
 
   useEffect(() => {
-    if (wizardStep === 3 && showWizardModal && wizardColId) {
+    if (wizardStep === 3 && showWizardModal && (wizardColId || Object.keys(wizardCollateralAllocations).length > 0)) {
       runPreValidation();
     }
   }, [
     wizardStep,
     showWizardModal,
     wizardColId,
+    wizardPolicy.collateralId,
+    wizardPolicy.coverageType,
     wizardPolicy.insuredAmount,
     wizardPolicy.insurerName,
     wizardPolicy.effectiveDate,
     wizardPolicy.expiryDate,
+    JSON.stringify(wizardCollateralAllocations),
     wizardDocuments,
   ]);
 
@@ -1185,20 +1200,46 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
     String(check.ruleName || check.failedRequirement || check.exceptionType || '');
 
   const handleOpenExceptionModal = (overrideCheck?: ValidationCheckItemDto) => {
+    if (isOverInsuredByTolerance) {
+      alert(
+        `Over-insurance tolerance exceeded.\n\nTotal insured value (ETB ${formatEtbNumber(totalActiveCoverage)}) exceeds the permitted maximum (ETB ${formatEtbNumber(maxAllowedCoverageWithTolerance)} = Required coverage + ${effectiveOverInsuranceTolPct}% tolerance). Over-insurance beyond configured tolerance cannot be submitted as an exception.`
+      );
+      return;
+    }
     const failedOverrideable = (preValidationResult?.checks || []).filter((c) => !c.passed && c.overrideable);
-    const selectedItems = overrideCheck
-      ? [overrideCheck]
-      : failedOverrideable.length > 0
-        ? failedOverrideable
+    const hasUnderinsuredPrecheck = failedOverrideable.some(
+      (c) => c.code === 'COVERAGE_ADEQUACY' || /underinsur/i.test(c.exceptionType || '')
+    );
+    const syntheticUnderinsured: ValidationCheckItemDto[] =
+      isUnderinsured && !hasUnderinsuredPrecheck
+        ? [
+            {
+              category: 'Coverage',
+              ruleName: 'Coverage Adequacy Threshold',
+              passed: false,
+              message: 'Policy insured amount is below the required collateral coverage threshold.',
+              overrideable: true,
+              exceptionType: 'Underinsured Collateral',
+              failedRequirement: 'Coverage Adequacy Deficit',
+              code: 'COVERAGE_ADEQUACY',
+            },
+          ]
         : [];
-    const targetCheck = selectedItems[0] || overrideCheck || failedOverrideable[0];
+    const combinedFailed = [...failedOverrideable, ...syntheticUnderinsured];
+    const selectedItems = overrideCheck
+      ? [...new Map([overrideCheck, ...syntheticUnderinsured].map((c) => [getValidationCheckKey(c), c])).values()]
+      : combinedFailed;
+    const targetCheck =
+      selectedItems.find((c) => c.code === 'COVERAGE_ADEQUACY' || /underinsur/i.test(c.exceptionType || '')) ||
+      selectedItems[0] ||
+      overrideCheck;
     setSelectedExceptionChecks(selectedItems.map(getValidationCheckKey).filter(Boolean));
     setExceptionForm({
-      exceptionType: targetCheck?.exceptionType || 'Missing Mandatory Document',
+      exceptionType: targetCheck?.exceptionType || (isUnderinsured ? 'Underinsured Collateral' : 'Missing Mandatory Document'),
       failedRequirement:
         selectedItems.length > 1
           ? selectedItems.map((c) => c.failedRequirement || c.ruleName).filter(Boolean).join('; ')
-          : targetCheck?.failedRequirement || targetCheck?.ruleName || 'Validation Rule Exception',
+          : targetCheck?.failedRequirement || targetCheck?.ruleName || (isUnderinsured ? 'Coverage Adequacy Deficit' : 'Validation Rule Exception'),
       reason: '',
       comments: '',
       evidenceDocument: '',
@@ -1245,8 +1286,17 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
           }))
         : [{ collateralId: selectedCol.id, allocatedInsuredAmount: Number(wizardPolicy.insuredAmount) || 0 }];
 
+      if (isOverInsuredByTolerance) {
+        alert(
+          `Over-insurance tolerance exceeded.\n\nTotal insured value (ETB ${formatEtbNumber(totalActiveCoverage)}) exceeds the permitted maximum (ETB ${formatEtbNumber(maxAllowedCoverageWithTolerance)} = Required coverage + ${effectiveOverInsuranceTolPct}% configured tolerance). Reduce Sum Insured before submitting.`
+        );
+        setExceptionSubmitting(false);
+        return;
+      }
+
       const draftPol: Partial<InsurancePolicy> = {
         ...wizardPolicy,
+        id: editingDraftPolicyId || wizardPolicy.id || undefined,
         coverageType: coverage,
         collateralId: selectedCol.id,
         collateralAllocations: allocPayload as any,
@@ -1289,15 +1339,31 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
         failedRequirement: chk?.failedRequirement || chk?.ruleName || exceptionForm.failedRequirement,
         collateralId: selectedCol.id,
       }));
+      const underinsuredDetected =
+        isUnderinsured ||
+        failedOverrideable.some((c) => c.code === 'COVERAGE_ADEQUACY' || /underinsur/i.test(c.exceptionType || ''));
+      const alreadyHasUnderinsuredItem = exceptionsPayload.some((item) =>
+        /underinsur|coverage/i.test(`${item.exceptionType || ''} ${item.failedRequirement || ''}`)
+      );
+      if (underinsuredDetected && !alreadyHasUnderinsuredItem) {
+        exceptionsPayload.unshift({
+          exceptionType: 'Underinsured Collateral',
+          failedRequirement: 'Coverage Adequacy Deficit',
+          collateralId: selectedCol.id,
+        });
+      }
+      const primaryExcItem =
+        exceptionsPayload.find((item) => /underinsur/i.test(item.exceptionType || '')) ||
+        exceptionsPayload[0];
 
       const reqPayload: EntryTimeExceptionRequest = {
         policy: draftPol,
         collateralId: selectedCol.id,
-        exceptionType: exceptionsPayload[0]?.exceptionType || exceptionForm.exceptionType,
+        exceptionType: primaryExcItem?.exceptionType || exceptionForm.exceptionType,
         failedRequirement:
           exceptionsPayload.length > 1
             ? exceptionsPayload.map((e) => e.failedRequirement).filter(Boolean).join('; ')
-            : exceptionsPayload[0]?.failedRequirement || exceptionForm.failedRequirement,
+            : primaryExcItem?.failedRequirement || exceptionForm.failedRequirement,
         reason: exceptionForm.reason.trim(),
         comments: exceptionForm.comments.trim(),
         evidenceDocument: exceptionForm.evidenceDocument,
@@ -1782,9 +1848,12 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
   const getStep5Errors = (): string[] => {
     const errors: string[] = [];
     const totalActive = existingActiveInsurance + wizardAllocatedInsuredAmount;
-    const configuredTol = wizardAdequacy?.overInsuranceTolerancePct;
+    const configuredTol =
+      wizardAdequacy?.overInsuranceTolerancePct !== undefined && wizardAdequacy?.overInsuranceTolerancePct !== null
+        ? Number(wizardAdequacy.overInsuranceTolerancePct)
+        : 10;
     const maxAllowedCoverage =
-      requiredInsuranceAmount > 0 && configuredTol !== undefined && configuredTol !== null && configuredTol >= 0
+      requiredInsuranceAmount > 0 && configuredTol >= 0
         ? requiredInsuranceAmount * (1 + configuredTol / 100)
         : 0;
     if (requiredInsuranceAmount > 0 && totalActive + 1e-6 < requiredInsuranceAmount) {
@@ -1879,6 +1948,17 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
     const insAmt = Number(wizardPolicy.insuredAmount || 0);
     if (insAmt <= 0) {
       alert('Insured amount must be greater than zero.');
+      setWizardStep(2);
+      return;
+    }
+    const overInsuredPrecheck = preValidationResult?.checks?.find(
+      (c) => c.code === 'OVER_INSURANCE_TOLERANCE_EXCEEDED' && !c.passed
+    );
+    if (overInsuredPrecheck || isOverInsuredByTolerance) {
+      alert(
+        overInsuredPrecheck?.message ||
+          `Over-insurance tolerance exceeded.\n\nTotal insured value (${defaultCurrency}${formatEtbNumber(totalActiveCoverage)}) exceeds the permitted maximum (${defaultCurrency}${formatEtbNumber(maxAllowedCoverageWithTolerance)} = Required coverage + ${effectiveOverInsuranceTolPct}% configured over-insurance tolerance).`
+      );
       setWizardStep(2);
       return;
     }
@@ -4189,7 +4269,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                   </button>
                 ) : (
                   <div className="flex items-center gap-2">
-                    {preValidationResult && preValidationResult.canSubmitAsException && (
+                    {!isOverInsuredByTolerance && ((preValidationResult && preValidationResult.canSubmitAsException) || isUnderinsured) && (
                       <button
                         type="button"
                         disabled={exceptionSubmitting}
@@ -4206,6 +4286,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                       type="button"
                       disabled={
                         wizardSubmitting ||
+                        isOverInsuredByTolerance ||
                         (preValidationResult
                           ? !preValidationResult.valid
                           : (isUnderinsured || missingPolicyDocs.length > 0))
@@ -4213,10 +4294,12 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                       onClick={handleFinishWizard}
                       className="btn-primary bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 flex items-center gap-1.5"
                       title={
-                        preValidationResult && !preValidationResult.valid
+                        isOverInsuredByTolerance
+                          ? `Submission blocked: Insured amount exceeds permitted over-insurance tolerance (+${effectiveOverInsuranceTolPct}%).`
+                          : preValidationResult && !preValidationResult.valid
                           ? 'Submission blocked: Mandatory requirements not satisfied. Either upload missing documents or submit as an exception.'
                           : isUnderinsured
-                            ? 'Submission blocked: Under-insurance is strictly prohibited.'
+                            ? 'Submission blocked: Under-insurance is strictly prohibited unless submitted via Authorized Exception.'
                             : missingPolicyDocs.length > 0
                               ? 'Submission blocked: Attach digital files for all mandatory documents.'
                               : 'Submit for Checker Authorization'

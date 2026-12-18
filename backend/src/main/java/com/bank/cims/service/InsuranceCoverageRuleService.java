@@ -77,12 +77,16 @@ public class InsuranceCoverageRuleService {
      *    e. Global fallback: ('All', 'All')
      */
     public Optional<InsuranceCoverageRule> resolveApplicableRule(String collateralType, String businessSegment) {
-        if (collateralType == null) collateralType = "All";
-        if (businessSegment == null) businessSegment = "All";
+        return resolveApplicableRule(collateralType, null, businessSegment);
+    }
 
-        final String type = collateralType.trim();
+    public Optional<InsuranceCoverageRule> resolveApplicableRule(String collateralType, String collateralCategory, String businessSegment) {
+        final String type = collateralType != null && !collateralType.isBlank() ? collateralType.trim() : "All";
+        final String subType = specificCollateralSubType(type);
         final String canonicalType = canonicalCollateralType(type);
-        final String segment = businessSegment.trim();
+        final String canonicalCategory = collateralCategory != null && !collateralCategory.isBlank()
+                ? canonicalCollateralType(collateralCategory.trim()) : null;
+        final String segment = businessSegment != null && !businessSegment.isBlank() ? businessSegment.trim() : "All";
         final String canonicalSeg = canonicalBusinessSegment(segment);
         final LocalDate today = LocalDate.now();
 
@@ -92,36 +96,75 @@ public class InsuranceCoverageRuleService {
                 .filter(r -> isWithinEffectiveDates(r, today))
                 .collect(Collectors.toList());
 
-        // 1. Exact match on both type and segment
+        // 1. Exact type + matching segment
         Optional<InsuranceCoverageRule> exact = rules.stream()
-                .filter(r -> r.getCollateralType().equalsIgnoreCase(type) && isSegmentMatch(r.getBusinessSegment(), canonicalSeg, segment))
+                .filter(r -> r.getCollateralType() != null && r.getCollateralType().equalsIgnoreCase(type)
+                        && isSegmentMatch(r.getBusinessSegment(), canonicalSeg, segment))
                 .findFirst();
         if (exact.isPresent()) return exact;
 
-        // 2. Canonical type match on exact/canonical segment
+        // 2. Specific collateral sub-bucket (e.g. Commercial vs Residential Building, Commercial vs Private Vehicle) + matching segment
+        if (subType != null) {
+            Optional<InsuranceCoverageRule> subMatch = rules.stream()
+                    .filter(r -> isSpecificSubTypeMatch(r.getCollateralType(), subType)
+                            && isSegmentMatch(r.getBusinessSegment(), canonicalSeg, segment))
+                    .findFirst();
+            if (subMatch.isPresent()) return subMatch;
+        }
+
+        // 3. Broad canonical type family + matching segment
         Optional<InsuranceCoverageRule> canonicalMatch = rules.stream()
-                .filter(r -> isTypeMatch(r.getCollateralType(), canonicalType, type) && isSegmentMatch(r.getBusinessSegment(), canonicalSeg, segment))
+                .filter(r -> isTypeMatch(r.getCollateralType(), canonicalType, type)
+                        && isSegmentMatch(r.getBusinessSegment(), canonicalSeg, segment))
                 .findFirst();
         if (canonicalMatch.isPresent()) return canonicalMatch;
 
-        // 3. Collateral type match with 'All' segment (exact then canonical)
+        // 4. Exact type + 'All' segment
         Optional<InsuranceCoverageRule> typeAllSeg = rules.stream()
-                .filter(r -> r.getCollateralType().equalsIgnoreCase(type) && "All".equalsIgnoreCase(r.getBusinessSegment()))
+                .filter(r -> r.getCollateralType() != null && r.getCollateralType().equalsIgnoreCase(type)
+                        && "All".equalsIgnoreCase(r.getBusinessSegment()))
                 .findFirst();
         if (typeAllSeg.isPresent()) return typeAllSeg;
 
+        // 5. Specific sub-bucket + 'All' segment
+        if (subType != null) {
+            Optional<InsuranceCoverageRule> subAllSeg = rules.stream()
+                    .filter(r -> isSpecificSubTypeMatch(r.getCollateralType(), subType)
+                            && "All".equalsIgnoreCase(r.getBusinessSegment()))
+                    .findFirst();
+            if (subAllSeg.isPresent()) return subAllSeg;
+        }
+
+        // 6. Broad canonical type family + 'All' segment
         Optional<InsuranceCoverageRule> canonicalTypeAllSeg = rules.stream()
-                .filter(r -> isTypeMatch(r.getCollateralType(), canonicalType, type) && "All".equalsIgnoreCase(r.getBusinessSegment()))
+                .filter(r -> isTypeMatch(r.getCollateralType(), canonicalType, type)
+                        && "All".equalsIgnoreCase(r.getBusinessSegment()))
                 .findFirst();
         if (canonicalTypeAllSeg.isPresent()) return canonicalTypeAllSeg;
 
-        // 4. 'All' type with specific segment match
+        // 7. Category-level fallback match (matching segment, then 'All' segment)
+        if (canonicalCategory != null && !canonicalCategory.equalsIgnoreCase(canonicalType)) {
+            Optional<InsuranceCoverageRule> catSeg = rules.stream()
+                    .filter(r -> isTypeMatch(r.getCollateralType(), canonicalCategory, collateralCategory)
+                            && isSegmentMatch(r.getBusinessSegment(), canonicalSeg, segment))
+                    .findFirst();
+            if (catSeg.isPresent()) return catSeg;
+
+            Optional<InsuranceCoverageRule> catAllSeg = rules.stream()
+                    .filter(r -> isTypeMatch(r.getCollateralType(), canonicalCategory, collateralCategory)
+                            && "All".equalsIgnoreCase(r.getBusinessSegment()))
+                    .findFirst();
+            if (catAllSeg.isPresent()) return catAllSeg;
+        }
+
+        // 8. 'All' type with specific segment match
         Optional<InsuranceCoverageRule> allTypeSeg = rules.stream()
-                .filter(r -> "All".equalsIgnoreCase(r.getCollateralType()) && isSegmentMatch(r.getBusinessSegment(), canonicalSeg, segment))
+                .filter(r -> "All".equalsIgnoreCase(r.getCollateralType())
+                        && isSegmentMatch(r.getBusinessSegment(), canonicalSeg, segment))
                 .findFirst();
         if (allTypeSeg.isPresent()) return allTypeSeg;
 
-        // 5. Global fallback ('All', 'All')
+        // 9. Global fallback ('All', 'All')
         return rules.stream()
                 .filter(r -> "All".equalsIgnoreCase(r.getCollateralType()) && "All".equalsIgnoreCase(r.getBusinessSegment()))
                 .findFirst();
@@ -130,14 +173,19 @@ public class InsuranceCoverageRuleService {
     public static String canonicalBusinessSegment(String segment) {
         if (segment == null || segment.isBlank() || segment.equalsIgnoreCase("All")) return "All";
         String s = segment.trim();
-        if (s.equalsIgnoreCase("Corporate") || s.equalsIgnoreCase("Corporate Banking")) {
+        String lower = s.toLowerCase(Locale.ROOT);
+        if (lower.equals("corporate") || lower.equals("corporate banking") || lower.equals("corporate banking customers")) {
             return "Corporate Banking";
         }
-        if (s.equalsIgnoreCase("Retail") || s.equalsIgnoreCase("Retail Banking")) {
+        if (lower.equals("retail") || lower.equals("retail banking") || lower.equals("retail banking customers")) {
             return "Retail Banking";
         }
-        if (s.equalsIgnoreCase("SME") || s.equalsIgnoreCase("SME Banking")) {
+        if (lower.equals("sme") || lower.equals("sme banking") || lower.equals("msme") || lower.equals("msme banking")
+                || lower.equals("msme banking customers")) {
             return "SME Banking";
+        }
+        if (lower.equals("ifb") || lower.contains("interest-free") || lower.contains("interest free")) {
+            return "IFB";
         }
         return s;
     }
@@ -166,16 +214,53 @@ public class InsuranceCoverageRuleService {
         return true;
     }
 
-    public static String canonicalCollateralType(String type) {
-        if (type == null) return "All";
+    private static String specificCollateralSubType(String type) {
+        if (type == null || type.isBlank()) return null;
         String t = type.trim().toLowerCase(Locale.ROOT);
-        if (t.contains("vehicle") || t.contains("motor") || t.contains("automobile") || t.contains("car") || t.contains("truck")) {
-            return "Vehicles";
+        if (t.contains("residential") || t.contains("villa") || t.contains("apartment") || t.contains("condominium") || t.contains("dwelling")) {
+            return "Residential Building";
+        }
+        if (t.contains("commercial") && (t.contains("building") || t.contains("warehouse") || t.contains("office") || t.contains("factory") || t.contains("mall") || t.contains("hotel") || t.contains("property"))) {
+            return "Commercial Building";
+        }
+        if (t.contains("warehouse") || t.contains("factory") || t.contains("industrial building") || t.contains("office building")) {
+            return "Commercial Building";
+        }
+        if ((t.contains("vehicle") || t.contains("motor") || t.contains("truck") || t.contains("bus") || t.contains("trailer") || t.contains("van") || t.contains("pickup"))
+                && (t.contains("commercial") || t.contains("truck") || t.contains("trailer") || t.contains("bus") || t.contains("heavy") || t.contains("cargo") || t.contains("van") || t.contains("pickup"))) {
+            return "Commercial Vehicle";
+        }
+        if ((t.contains("vehicle") || t.contains("motor") || t.contains("automobile") || t.contains("car")) && t.contains("private")) {
+            return "Private Vehicle";
         }
         if (t.contains("machin") || t.contains("equipment") || t.contains("plant")) {
+            return "Industrial Machinery";
+        }
+        if (t.contains("merchandise") || t.contains("inventory") || t.contains("stock") || t.contains("goods")) {
+            return "Merchandise";
+        }
+        return null;
+    }
+
+    private boolean isSpecificSubTypeMatch(String ruleType, String targetSubType) {
+        if (ruleType == null || targetSubType == null) return false;
+        String rSub = specificCollateralSubType(ruleType);
+        return rSub != null && rSub.equalsIgnoreCase(targetSubType);
+    }
+
+    public static String canonicalCollateralType(String type) {
+        if (type == null || type.isBlank()) return "All";
+        String t = type.trim().toLowerCase(Locale.ROOT);
+        if (t.equals("all")) return "All";
+        if (t.contains("vehicle") || t.contains("motor") || t.contains("automobile") || t.contains("car")
+                || t.contains("truck") || t.contains("trailer") || t.contains("bus") || t.contains("pickup") || t.contains("van") || t.contains("forklift")) {
+            return "Vehicles";
+        }
+        if (t.contains("machin") || t.contains("equipment") || t.contains("plant") || t.contains("crane") || t.contains("loader") || t.contains("excavator") || t.contains("generator")) {
             return "Construction Machineries";
         }
-        if (t.contains("building") || t.contains("property") || t.contains("real estate") || t.contains("immovable")) {
+        if (t.contains("building") || t.contains("property") || t.contains("real estate") || t.contains("immovable")
+                || t.contains("warehouse") || t.contains("factory") || t.contains("villa") || t.contains("apartment") || t.contains("condominium") || t.contains("premises") || t.contains("mortgage")) {
             return "Buildings";
         }
         if (t.contains("merchandise") || t.contains("inventory") || t.contains("stock") || t.contains("goods")) {
@@ -203,27 +288,68 @@ public class InsuranceCoverageRuleService {
         if (rule.getRequiredCoveragePercentage() <= 0) {
             throw new IllegalArgumentException("Required coverage percentage must be greater than 0%.");
         }
+        if (rule.getOverInsuranceTolerancePct() < 0) {
+            throw new IllegalArgumentException("Over-insurance tolerance percentage cannot be negative.");
+        }
+        if (rule.getCollateralType() == null || rule.getCollateralType().isBlank()) {
+            throw new IllegalArgumentException("Collateral type is mandatory for coverage rules.");
+        }
+        rule.setCollateralType(rule.getCollateralType().trim());
+        if (rule.getBusinessSegment() == null || rule.getBusinessSegment().isBlank() || "ALL".equalsIgnoreCase(rule.getBusinessSegment().trim())) {
+            rule.setBusinessSegment("All");
+        } else {
+            rule.setBusinessSegment(rule.getBusinessSegment().trim());
+        }
+        if (rule.getEffectiveTo() != null && rule.getEffectiveTo().isBlank()) {
+            rule.setEffectiveTo(null);
+        }
 
         String now = LocalDateTime.now().toString();
-        boolean isNew = rule.getId() == null || rule.getId().isBlank();
+        InsuranceCoverageRule existing = (rule.getId() != null && !rule.getId().isBlank())
+                ? insuranceCoverageRuleRepository.findById(rule.getId().trim()).orElse(null)
+                : null;
+        boolean isNew = (existing == null);
+        String oldStatus = isNew ? "None" : existing.getStatus();
+
+        boolean isSysAdmin = "SYSADMIN".equalsIgnoreCase(effectiveRole);
+        boolean adminDirectActivate = isSysAdmin
+                && !"Pending Approval".equalsIgnoreCase(rule.getStatus());
+        String targetStatus;
+        boolean targetApproved;
+        if (adminDirectActivate) {
+            targetStatus = "Inactive".equalsIgnoreCase(rule.getStatus()) ? "Inactive" : "Active";
+            targetApproved = "Active".equalsIgnoreCase(targetStatus);
+        } else {
+            targetStatus = "Pending Approval";
+            targetApproved = false;
+        }
 
         if (isNew) {
-            rule.setId("cov-rule-" + UUID.randomUUID().toString().substring(0, 8));
+            if (rule.getId() == null || rule.getId().isBlank()) {
+                rule.setId("cov-rule-" + UUID.randomUUID().toString().substring(0, 8));
+            } else {
+                rule.setId(rule.getId().trim());
+            }
             rule.setCreatedAt(now);
             rule.setMakerId(effectiveUser);
-            rule.setStatus("Pending Approval");
-            rule.setCreditPolicyApproved(false);
             if (rule.getEffectiveFrom() == null || rule.getEffectiveFrom().isBlank()) {
                 rule.setEffectiveFrom(LocalDate.now().toString());
             }
         } else {
-            InsuranceCoverageRule existing = insuranceCoverageRuleRepository.findById(rule.getId())
-                    .orElseThrow(() -> new IllegalArgumentException("Coverage rule not found: " + rule.getId()));
+            rule.setId(existing.getId());
             rule.setCreatedAt(existing.getCreatedAt());
-            rule.setMakerId(existing.getMakerId());
-            // An edit by maker resets status to Pending Approval
-            rule.setStatus("Pending Approval");
-            rule.setCreditPolicyApproved(false);
+            rule.setMakerId(existing.getMakerId() != null ? existing.getMakerId() : effectiveUser);
+            if (rule.getEffectiveFrom() == null || rule.getEffectiveFrom().isBlank()) {
+                rule.setEffectiveFrom(existing.getEffectiveFrom());
+            }
+        }
+        rule.setStatus(targetStatus);
+        rule.setCreditPolicyApproved(targetApproved);
+        if (targetApproved) {
+            rule.setCheckerId(effectiveUser);
+            rule.setApprovedBy(effectiveUser);
+            rule.setApprovedAt(now);
+        } else {
             rule.setCheckerId(null);
             rule.setApprovedBy(null);
             rule.setApprovedAt(null);
@@ -231,22 +357,26 @@ public class InsuranceCoverageRuleService {
         rule.setUpdatedAt(now);
 
         InsuranceCoverageRule saved = insuranceCoverageRuleRepository.save(rule);
-        cimsService.logAudit(effectiveUser, effectiveRole, "SUBMIT_COVERAGE_RULE",
-                "InsuranceCoverageRule", saved.getId(), "Status", isNew ? "None" : "Active", "Pending Approval",
-                String.format("Submitted Credit Policy coverage rule: %s / %s (%.1f%%) for checker authorization.",
-                        saved.getCollateralType(), saved.getBusinessSegment(), saved.getRequiredCoveragePercentage()));
+        cimsService.logAudit(effectiveUser, effectiveRole, isSysAdmin ? "SAVE_COVERAGE_RULE" : "SUBMIT_COVERAGE_RULE",
+                "InsuranceCoverageRule", saved.getId(), "Status", oldStatus, saved.getStatus(),
+                String.format("Saved Credit Policy coverage rule: %s / %s (Required %.1f%%, Over-Insurance Tolerance +%.1f%%) [%s].",
+                        saved.getCollateralType(), saved.getBusinessSegment(), saved.getRequiredCoveragePercentage(),
+                        saved.getOverInsuranceTolerancePct(), saved.getStatus()));
         return saved;
     }
 
     @Transactional
     public InsuranceCoverageRule approveCoverageRule(String ruleId, String checkerId, String checkerRole) {
         User actor = requireActor();
-        assertConfiguredApprover(actor);
+        boolean isSysAdmin = "SYSADMIN".equalsIgnoreCase(actor.getRole());
+        if (!isSysAdmin) {
+            assertConfiguredApprover(actor);
+        }
         final String effectiveChecker = actor.getUsername();
         InsuranceCoverageRule rule = insuranceCoverageRuleRepository.findById(ruleId)
                 .orElseThrow(() -> new IllegalArgumentException("Coverage rule not found: " + ruleId));
 
-        if (effectiveChecker.equalsIgnoreCase(rule.getMakerId())) {
+        if (!isSysAdmin && effectiveChecker.equalsIgnoreCase(rule.getMakerId())) {
             throw new IllegalStateException("Dual Control Violation: Maker (" + rule.getMakerId() + ") cannot approve their own Credit Policy coverage rule.");
         }
 
@@ -300,9 +430,12 @@ public class InsuranceCoverageRuleService {
         String oldStatus = rule.getStatus();
         String newStatus = "Active".equalsIgnoreCase(oldStatus) ? "Inactive" : "Active";
         if ("Active".equalsIgnoreCase(newStatus)) {
-            assertConfiguredApprover(actor);
-            if (effectiveUser.equalsIgnoreCase(rule.getMakerId())) {
-                throw new IllegalStateException("Dual Control Violation: Maker cannot activate their own Credit Policy coverage rule.");
+            boolean isSysAdmin = "SYSADMIN".equalsIgnoreCase(actor.getRole());
+            if (!isSysAdmin) {
+                assertConfiguredApprover(actor);
+                if (effectiveUser.equalsIgnoreCase(rule.getMakerId())) {
+                    throw new IllegalStateException("Dual Control Violation: Maker cannot activate their own Credit Policy coverage rule.");
+                }
             }
             rule.setCreditPolicyApproved(true);
             rule.setCheckerId(effectiveUser);

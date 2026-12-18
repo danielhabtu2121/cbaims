@@ -921,6 +921,9 @@ public class CimsService {
                 .filter(c -> {
                     boolean branchOk = !applyBranchFilter || c.getBranch() == null || c.getBranch().isBlank() || scope.branchAllowed(c.getBranch());
                     if (!branchOk) return false;
+                    if (scope.isDistrictScoped()) {
+                        return scope.allowsCollateral(c, customerIds);
+                    }
                     return scope.allowsCollateral(c, customerIds)
                             || (c.getId() != null && facilityLinkedCollateralKeys.contains(c.getId().trim().toUpperCase(Locale.ROOT)))
                             || (c.getCode() != null && facilityLinkedCollateralKeys.contains(c.getCode().trim().toUpperCase(Locale.ROOT)))
@@ -5373,6 +5376,18 @@ public class CimsService {
                 throw new IllegalArgumentException("Collateral branch is mandatory and cannot be determined from customer.");
             }
         }
+        if ((collateral.getDistrict() == null || collateral.getDistrict().isBlank())
+                && collateral.getBranch() != null && !collateral.getBranch().isBlank()) {
+            String resolvedDist = resolveDistrictForBranch(collateral.getBranch());
+            if (resolvedDist != null && !resolvedDist.isBlank()) {
+                collateral.setDistrict(resolvedDist);
+            } else {
+                User actor = resolveCurrentUser();
+                if (actor != null && actor.getDistrict() != null && !actor.getDistrict().isBlank()) {
+                    collateral.setDistrict(actor.getDistrict());
+                }
+            }
+        }
         if (!isDraft && (collateral.getCollateralRank() == null || collateral.getCollateralRank().isBlank())) {
             throw new IllegalArgumentException("Collateral charge ranking (1st degree, 2nd degree, etc.) is mandatory.");
         }
@@ -6729,6 +6744,7 @@ public class CimsService {
             if (policy.getCustomerId() == null || policy.getCustomerId().isBlank()) {
                 policy.setCustomerId(col.getCustomerId());
             }
+            validationService.validateOverInsuranceToleranceForPolicy(policy);
             if (policy.getId() == null || policy.getId().isBlank()) {
                 policy.setId("pol-" + UUID.randomUUID().toString().substring(0, 8));
             }

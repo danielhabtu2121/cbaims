@@ -44,6 +44,7 @@ public class WorkflowExecutionService {
     @Autowired(required = false) private UserRepository userRepository;
     @Autowired(required = false) private UserOrgAssignmentRepository userOrgAssignmentRepository;
     @Autowired(required = false) private PolicyCollateralLinkRepository policyCollateralLinkRepository;
+    @Autowired(required = false) @org.springframework.context.annotation.Lazy private PolicyCollateralAllocationService policyCollateralAllocationService;
 
     @Autowired(required = false)
     @org.springframework.context.annotation.Lazy
@@ -642,6 +643,9 @@ public class WorkflowExecutionService {
             InsurancePolicy pol = findInsurancePolicy(entityId);
             if (pol != null) {
                 if ("POLICY_RENEWAL".equalsIgnoreCase(task.getActionType())) {
+                    if (policyCollateralAllocationService != null) {
+                        policyCollateralAllocationService.populateAllocations(List.of(pol));
+                    }
                     validationService.validatePolicyForActivation(pol);
                     pol.setAuthStat("A"); pol.setRecordStat("O"); pol.setCheckerId(checkerId); pol.setCheckerDtStamp(now); pol.setStatus("Active");
                     pol.setRenewalCaseStatus("ACTIVE");
@@ -667,6 +671,9 @@ public class WorkflowExecutionService {
                     }
                     recalculatePolicyCollateralExposures(pol);
                 } else if ("POLICY_REPLACEMENT".equalsIgnoreCase(task.getActionType())) {
+                    if (policyCollateralAllocationService != null) {
+                        policyCollateralAllocationService.populateAllocations(List.of(pol));
+                    }
                     validationService.validatePolicyForActivation(pol);
                     pol.setAuthStat("A"); pol.setRecordStat("O"); pol.setCheckerId(checkerId); pol.setCheckerDtStamp(now); pol.setStatus("Active");
                     pol.setRenewalCaseStatus("ACTIVE");
@@ -735,6 +742,9 @@ public class WorkflowExecutionService {
                             (pol.getRenewalActionType() != null ? pol.getRenewalActionType() + ": " : "") + (pol.getResolutionNotes() != null ? pol.getResolutionNotes() : comments), task.getId(), null);
                     finalEntityStatus = prevStatus;
                 } else if ("POLICY_REOPEN".equalsIgnoreCase(task.getActionType())) {
+                    if (policyCollateralAllocationService != null) {
+                        policyCollateralAllocationService.populateAllocations(List.of(pol));
+                    }
                     validationService.validatePolicyForActivation(pol);
                     pol.setAuthStat("A"); pol.setRecordStat("O"); pol.setCheckerId(checkerId); pol.setCheckerDtStamp(now); pol.setStatus("Active");
                     appendPolicyHistory(pol, String.format(Locale.ROOT, "{\"event\":\"REOPEN_APPROVED\",\"reason\":\"%s\",\"checkerId\":\"%s\",\"comments\":\"%s\",\"timestamp\":\"%s\"}", safe(pol.getReopeningReason()), safe(checkerId), safe(comments), now));
@@ -766,6 +776,9 @@ public class WorkflowExecutionService {
                     finalEntityStatus = resolvedStatus;
                 } else if ("POLICY_AMENDMENT".equalsIgnoreCase(task.getActionType())) {
                     applyProposedAmendmentFields(pol, task);
+                    if (policyCollateralAllocationService != null) {
+                        policyCollateralAllocationService.populateAllocations(List.of(pol));
+                    }
                     validationService.validatePolicyForActivation(pol);
                     pol.setAuthStat("A"); pol.setRecordStat("O"); pol.setCheckerId(checkerId); pol.setCheckerDtStamp(now); pol.setStatus("Active");
                     pol.setDraftPayloadJson(null);
@@ -776,6 +789,9 @@ public class WorkflowExecutionService {
                     recordStructuredPolicyHistory(pol.getId(), "AMENDMENT_APPROVED", "Pending Approval", "Active", pol.getVersion(), checkerId, pol.getAmendmentReason() != null ? pol.getAmendmentReason() : comments, task.getId(), null);
                     recalculatePolicyCollateralExposures(pol);
                 } else {
+                    if (policyCollateralAllocationService != null) {
+                        policyCollateralAllocationService.populateAllocations(List.of(pol));
+                    }
                     validationService.validatePolicyForActivation(pol);
                     pol.setAuthStat("A"); pol.setRecordStat("O"); pol.setCheckerId(checkerId); pol.setCheckerDtStamp(now); pol.setStatus("Active");
                     pol.setDraftPayloadJson(null);

@@ -65,6 +65,7 @@ public class AuthorizationScopeService {
         private final Set<String> allowedBranches = new LinkedHashSet<>();
         private final Set<String> allowedDistricts = new LinkedHashSet<>();
         private final Set<String> allowedEntityIds = new LinkedHashSet<>();
+        private final Set<String> knownBankBranches = new LinkedHashSet<>();
 
         public String getUserId() { return userId; }
         public String getUsername() { return username; }
@@ -166,7 +167,11 @@ public class AuthorizationScopeService {
             if (!bankingTypeAllowed(c.getBankingType(), c.getCustomerId())) return false;
             if (bankWide) return true;
             if (districtScoped) {
-                boolean branchInDistrict = !isBlank(c.getBranch()) && !allowedBranches.isEmpty() && branchAllowed(c.getBranch());
+                boolean hasBranch = !isBlank(c.getBranch());
+                boolean branchInDistrict = hasBranch && !allowedBranches.isEmpty() && branchAllowed(c.getBranch());
+                if (hasBranch && !branchInDistrict && knownBankBranches.contains(norm(c.getBranch()))) {
+                    return false;
+                }
                 boolean explicitDistrictMatch = !isBlank(c.getDistrict()) && districtAllowed(c.getDistrict());
                 if (!branchInDistrict && !explicitDistrictMatch) return false;
             } else if (!allowedBranches.isEmpty()) {
@@ -383,31 +388,50 @@ public class AuthorizationScopeService {
                     else if (!isBlank(b.getParentDistrictId())) districtRefs.add(b.getParentDistrictId());
                 }
             }
+            Set<String> districtRefsNormalized = districtRefs.stream()
+                    .map(AuthorizationScopeService::norm)
+                    .filter(s -> !isBlank(s) && !isHeadOfficeRef(s))
+                    .collect(Collectors.toCollection(LinkedHashSet::new));
             Set<OrganizationalUnit> districts = new LinkedHashSet<>();
             for (String ref : districtRefs) {
+                if (isHeadOfficeRef(norm(ref))) continue;
                 resolveDistrict(ref).ifPresent(districts::add);
                 scope.allowedDistricts.add(norm(ref));
             }
             List<Branch> allBranches = branchRepository.findAll();
-            for (OrganizationalUnit d : districts) {
-                scope.allowedDistricts.add(norm(d.getName()));
-                scope.allowedDistricts.add(norm(d.getCode()));
-                scope.allowedDistricts.add(norm(d.getId()));
+            for (Branch b : allBranches) {
+                if (!"DistrictOffice".equalsIgnoreCase(b.getType())) {
+                    if (!isBlank(b.getId())) scope.knownBankBranches.add(norm(b.getId()));
+                    if (!isBlank(b.getCode())) scope.knownBankBranches.add(norm(b.getCode()));
+                    if (!isBlank(b.getName())) scope.knownBankBranches.add(norm(b.getName()));
+                    if (!isBlank(b.getCbsBranchCode())) scope.knownBankBranches.add(norm(b.getCbsBranchCode()));
+                }
             }
+            for (OrganizationalUnit d : districts) {
+                if (!"HEAD_OFFICE".equalsIgnoreCase(d.getUnitType())) {
+                    scope.allowedDistricts.add(norm(d.getName()));
+                    scope.allowedDistricts.add(norm(d.getCode()));
+                    scope.allowedDistricts.add(norm(d.getId()));
+                }
+            }
+            scope.allowedDistricts.removeIf(AuthorizationScopeService::isHeadOfficeRef);
             for (Branch b : allBranches) {
                 String normId = norm(b.getId());
                 String normName = norm(b.getName());
                 String normCode = norm(b.getCode());
                 String normCanon = norm(b.getCanonicalDistrictId());
                 String normParent = norm(b.getParentDistrictId());
-                if (scope.allowedDistricts.contains(normCanon)
-                        || scope.allowedDistricts.contains(normParent)
-                        || ("DistrictOffice".equalsIgnoreCase(b.getType()) && (
-                                scope.allowedDistricts.contains(normId)
-                                || scope.allowedDistricts.contains(normName)
-                                || scope.allowedDistricts.contains(normCode)))) {
-                    if (!isBlank(normCanon)) scope.allowedDistricts.add(normCanon);
-                    if (!isBlank(normParent)) scope.allowedDistricts.add(normParent);
+                boolean matchedCanon = !isBlank(normCanon) && !isHeadOfficeRef(normCanon) && scope.allowedDistricts.contains(normCanon);
+                boolean matchedParent = !isBlank(normParent) && !isHeadOfficeRef(normParent) && scope.allowedDistricts.contains(normParent);
+                boolean matchedDistOffice = "DistrictOffice".equalsIgnoreCase(b.getType()) && (
+                        scope.allowedDistricts.contains(normId)
+                        || scope.allowedDistricts.contains(normName)
+                        || scope.allowedDistricts.contains(normCode));
+                if (matchedCanon || matchedParent || matchedDistOffice) {
+                    if (!isBlank(normCanon) && !isHeadOfficeRef(normCanon)) {
+                        scope.allowedDistricts.add(normCanon);
+                    }
+                    // Never escalate upward from a child branch / deactivated DistrictOffice to its parent_district_id (e.g. 'org-ho').
                     if ("DistrictOffice".equalsIgnoreCase(b.getType())) {
                         if (!isBlank(normId)) scope.allowedDistricts.add(normId);
                         if (!isBlank(normName)) scope.allowedDistricts.add(normName);
@@ -416,11 +440,14 @@ public class AuthorizationScopeService {
                 }
             }
             for (Branch b : allBranches) {
-                if (scope.allowedDistricts.contains(norm(b.getCanonicalDistrictId()))
-                        || scope.allowedDistricts.contains(norm(b.getParentDistrictId()))
+                String normCanon = norm(b.getCanonicalDistrictId());
+                String normParent = norm(b.getParentDistrictId());
+                boolean matchesDistrict = (!isBlank(normCanon) && scope.allowedDistricts.contains(normCanon))
+                        || (!isBlank(normParent) && !isHeadOfficeRef(normParent) && scope.allowedDistricts.contains(normParent))
                         || scope.allowedDistricts.contains(norm(b.getId()))
                         || scope.allowedDistricts.contains(norm(b.getName()))
-                        || scope.allowedDistricts.contains(norm(b.getCode()))) {
+                        || scope.allowedDistricts.contains(norm(b.getCode()));
+                if (matchesDistrict) {
                     addBranch(scope, b);
                 }
             }
@@ -503,7 +530,20 @@ public class AuthorizationScopeService {
         if (!isBlank(b.getCode())) scope.allowedBranches.add(norm(b.getCode()));
         if (!isBlank(b.getName())) scope.allowedBranches.add(norm(b.getName()));
         if (!isBlank(b.getCbsBranchCode())) scope.allowedBranches.add(norm(b.getCbsBranchCode()));
-        if (!isBlank(b.getCanonicalDistrictId())) scope.allowedDistricts.add(norm(b.getCanonicalDistrictId()));
+        String normCanon = norm(b.getCanonicalDistrictId());
+        if (!isBlank(normCanon) && !isHeadOfficeRef(normCanon) && !scope.districtScoped) {
+            scope.allowedDistricts.add(normCanon);
+        }
+    }
+
+    private static boolean isHeadOfficeRef(String normVal) {
+        if (normVal == null || normVal.isBlank()) return false;
+        return "org-ho".equals(normVal)
+                || "head office".equals(normVal)
+                || "headoffice".equals(normVal)
+                || "head_office".equals(normVal)
+                || "ho".equals(normVal)
+                || "000".equals(normVal);
     }
 
     private Optional<Branch> resolveBranch(String reference) {
@@ -525,15 +565,16 @@ public class AuthorizationScopeService {
         if (isBlank(reference)) return Optional.empty();
         String ref = reference.trim();
         String refNorm = normDistrict(ref);
+        if (isHeadOfficeRef(norm(ref))) return Optional.empty();
         return organizationalUnitRepository.findById(ref)
-                .or(() -> organizationalUnitRepository.findByCodeIgnoreCase(ref))
+                .filter(u -> !"HEAD_OFFICE".equalsIgnoreCase(u.getUnitType()))
+                .or(() -> organizationalUnitRepository.findByCodeIgnoreCase(ref)
+                        .filter(u -> !"HEAD_OFFICE".equalsIgnoreCase(u.getUnitType())))
                 .or(() -> organizationalUnitRepository.findAll().stream()
                         .filter(u -> "DISTRICT".equalsIgnoreCase(u.getUnitType()))
                         .filter(u -> ref.equalsIgnoreCase(u.getName())
                                 || ref.equalsIgnoreCase(u.getCode())
-                                || normDistrict(u.getName()).equals(refNorm)
-                                || normDistrict(u.getName()).contains(refNorm)
-                                || refNorm.contains(normDistrict(u.getName())))
+                                || (!refNorm.isEmpty() && normDistrict(u.getName()).equals(refNorm)))
                         .findFirst());
     }
 
