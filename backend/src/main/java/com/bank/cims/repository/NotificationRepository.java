@@ -22,6 +22,8 @@ public interface NotificationRepository extends JpaRepository<Notification, Stri
     List<Notification> findByChannelOrderBySentAtDesc(String channel);
     List<Notification> findByStatusOrderBySentAtDesc(String status);
     List<Notification> findByReadStatusOrderBySentAtDesc(String readStatus);
+    @org.springframework.data.jpa.repository.Query("SELECT n FROM Notification n WHERE n.policyId = :policyId OR n.entityId = :policyId ORDER BY n.sentAt DESC")
+    List<Notification> findByPolicyIdOrEntityIdOrderBySentAtDesc(@org.springframework.data.repository.query.Param("policyId") String policyId);
     long countByReadStatus(String readStatus);
     long countByStatus(String status);
     long countByChannel(String channel);

@@ -8067,23 +8067,43 @@ public class CimsService {
 
         List<OwnershipDocument> preservedDocuments = ownershipDocumentRepository.findByEntityIdIn(chainPolicyIds);
 
-        List<Notification> policyNotifications = notificationRepository.findAllByOrderBySentAtDesc().stream()
-                .filter(n -> policy.getId().equals(n.getPolicyId()) || policy.getId().equals(n.getEntityId()))
+        List<Notification> policyNotifications = notificationRepository.findByPolicyIdOrEntityIdOrderBySentAtDesc(policy.getId());
+
+        Map<String, WorkflowTask> taskById = new LinkedHashMap<>();
+        for (WorkflowTask t : workflowTaskRepository.findByEntityId(policy.getId())) {
+            if (t.getId() != null) taskById.put(t.getId(), t);
+        }
+        if (policy.getPolicyNumber() != null && !policy.getPolicyNumber().isBlank()
+                && !policy.getPolicyNumber().equalsIgnoreCase(policy.getId())) {
+            for (WorkflowTask t : workflowTaskRepository.findByEntityId(policy.getPolicyNumber())) {
+                if (t.getId() != null) taskById.put(t.getId(), t);
+            }
+        }
+        List<WorkflowTask> workflowTasks = taskById.values().stream()
+                .filter(t -> "Insurance Policy".equalsIgnoreCase(t.getEntityType())
+                        || "Policy".equalsIgnoreCase(t.getEntityType())
+                        || "Insurance".equalsIgnoreCase(t.getEntityType()))
                 .toList();
 
-        List<WorkflowTask> workflowTasks = workflowTaskRepository.findAll().stream()
-                .filter(t -> ("Insurance Policy".equalsIgnoreCase(t.getEntityType()) || "Policy".equalsIgnoreCase(t.getEntityType())) &&
-                        (policy.getId().equalsIgnoreCase(t.getEntityId()) || (policy.getPolicyNumber() != null && policy.getPolicyNumber().equalsIgnoreCase(t.getEntityId()))))
-                .toList();
+        List<String> taskIds = workflowTasks.stream().map(WorkflowTask::getId).filter(Objects::nonNull).toList();
+        List<ApprovalHistory> approvalHistory = taskIds.isEmpty()
+                ? Collections.emptyList()
+                : approvalHistoryRepository.findByWorkflowTaskIdInOrderByDecidedAtDesc(taskIds);
 
-        List<String> taskIds = workflowTasks.stream().map(WorkflowTask::getId).toList();
-        List<ApprovalHistory> approvalHistory = approvalHistoryRepository.findAll().stream()
-                .filter(h -> taskIds.contains(h.getWorkflowTaskId()))
-                .toList();
-
-        List<AuditLog> auditLogs = auditLogRepository.findAll().stream()
-                .filter(a -> ("Insurance Policy".equalsIgnoreCase(a.getEntityType()) || "InsurancePolicy".equalsIgnoreCase(a.getEntityType())) &&
-                        (policy.getId().equalsIgnoreCase(a.getEntityId()) || (policy.getPolicyNumber() != null && policy.getPolicyNumber().equalsIgnoreCase(a.getEntityId()))))
+        Map<String, AuditLog> auditById = new LinkedHashMap<>();
+        for (AuditLog a : auditLogRepository.findByEntityIdOrderByTimestampDesc(policy.getId())) {
+            if (a.getId() != null) auditById.put(a.getId(), a);
+        }
+        if (policy.getPolicyNumber() != null && !policy.getPolicyNumber().isBlank()
+                && !policy.getPolicyNumber().equalsIgnoreCase(policy.getId())) {
+            for (AuditLog a : auditLogRepository.findByEntityIdOrderByTimestampDesc(policy.getPolicyNumber())) {
+                if (a.getId() != null) auditById.put(a.getId(), a);
+            }
+        }
+        List<AuditLog> auditLogs = auditById.values().stream()
+                .filter(a -> "Insurance Policy".equalsIgnoreCase(a.getEntityType())
+                        || "InsurancePolicy".equalsIgnoreCase(a.getEntityType())
+                        || "Policy".equalsIgnoreCase(a.getEntityType()))
                 .toList();
 
         Map<String, Object> result = new LinkedHashMap<>();

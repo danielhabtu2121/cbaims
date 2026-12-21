@@ -196,7 +196,7 @@ public class InsuranceAdequacyService {
             } else if (totalInsured + 1e-6 < requiredCoverageAmt) {
                 dto.setPrimaryTestStatus("Underinsured");
                 dto.setPrimaryTestPassed(false);
-            } else if (totalInsured > requiredCoverageAmt * (1.0 + tolerancePct / 100.0)) {
+            } else if (totalInsured > requiredCoverageAmt * (1.0 + tolerancePct / 100.0) + 1e-6) {
                 dto.setPrimaryTestStatus("Over insured");
                 dto.setPrimaryTestPassed(true);
             } else {

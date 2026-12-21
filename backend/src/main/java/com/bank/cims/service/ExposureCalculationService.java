@@ -159,7 +159,7 @@ public class ExposureCalculationService {
         // Required Insurance Rule: Tested against combined exposure for second-degree collateral
         boolean isMandatory = effectiveInsuranceService.isInsuranceMandatory(collateral.getCategory(), collateral.getType());
         double thresholdPct = configurationService.getMinimumCoverageAdequacyPct();
-        double tolerancePct = 10.0;
+        Double tolerancePct = null;
         if (insuranceCoverageRuleService != null) {
             Optional<InsuranceCoverageRule> ruleOpt = insuranceCoverageRuleService.resolveApplicableRule(
                     collateral.getType(), collateral.getCategory(), collateral.getOwningSegment());
@@ -196,7 +196,10 @@ public class ExposureCalculationService {
         String todayStr = LocalDate.now().toString();
 
         for (InsurancePolicy policy : policies) {
-            if ("Active".equalsIgnoreCase(policy.getStatus()) || "Approved".equalsIgnoreCase(policy.getStatus()) || "Expiring Soon".equalsIgnoreCase(policy.getStatus())) {
+            if ("Active".equalsIgnoreCase(policy.getStatus())
+                    || "Approved".equalsIgnoreCase(policy.getStatus())
+                    || "Expiring Soon".equalsIgnoreCase(policy.getStatus())
+                    || "Expiring".equalsIgnoreCase(policy.getStatus())) {
                 if (policy.getExpiryDate() != null && policy.getExpiryDate().compareTo(todayStr) < 0) {
                     hasExpiredPolicy = true;
                 } else {
@@ -222,7 +225,7 @@ public class ExposureCalculationService {
             // Insured amount is tested directly against combined exposure
             status = "UNDERINSURED";
         } else if (currentInsured + 1e-6 >= reqAmount && reqAmount > 0) {
-            if (currentInsured > reqAmount * (1.0 + tolerancePct / 100.0) + 1e-6) {
+            if (tolerancePct != null && tolerancePct >= 0 && currentInsured > reqAmount * (1.0 + tolerancePct / 100.0) + 1e-6) {
                 status = "EXCESS";
             } else {
                 status = "ADEQUATE";

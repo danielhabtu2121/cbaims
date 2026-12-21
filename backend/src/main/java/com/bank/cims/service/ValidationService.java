@@ -907,14 +907,18 @@ public class ValidationService {
     }
 
     private void validateDuplicatePolicy(InsurancePolicy policy) {
-        List<InsurancePolicy> existing = insurancePolicyRepository.findAll();
         String incomingNumber = policy.getPolicyNumber() != null ? policy.getPolicyNumber().trim() : "";
-        for (InsurancePolicy p : existing) {
-            if (policy.getId() != null && policy.getId().equalsIgnoreCase(p.getId())) continue;
-            if (!incomingNumber.isBlank() && p.getPolicyNumber() != null
-                    && incomingNumber.equalsIgnoreCase(p.getPolicyNumber().trim())) {
+        if (!incomingNumber.isBlank()) {
+            for (InsurancePolicy p : insurancePolicyRepository.findAllByPolicyNumberTrimmedIgnoreCase(incomingNumber)) {
+                if (policy.getId() != null && policy.getId().equalsIgnoreCase(p.getId())) continue;
                 throw new IllegalArgumentException("Duplicate insurance policy number: " + policy.getPolicyNumber());
             }
+        }
+        String polColId = policy.getCollateralId() != null ? policy.getCollateralId().trim() : "";
+        if (polColId.isBlank()) return;
+        List<InsurancePolicy> existing = insurancePolicyRepository.findByCollateralId(polColId);
+        for (InsurancePolicy p : existing) {
+            if (policy.getId() != null && policy.getId().equalsIgnoreCase(p.getId())) continue;
             // If this is a renewal or replacement of policy 'p' (or vice versa), skip duplicate check with p
             if (policy.getRenewedFromPolicyId() != null && (policy.getRenewedFromPolicyId().equalsIgnoreCase(p.getId()) || policy.getRenewedFromPolicyId().equalsIgnoreCase(p.getPolicyNumber()))) {
                 continue;
@@ -938,7 +942,6 @@ public class ValidationService {
             // assets, insurers, or layered insurance arrangements; only block exact identical
             // accidental submissions when collateral, insurer, coverage, term, and insured sum all match.
             String pColId = p.getCollateralId() != null ? p.getCollateralId().trim() : "";
-            String polColId = policy.getCollateralId() != null ? policy.getCollateralId().trim() : "";
             String pInsurer = p.getInsurerName() != null ? p.getInsurerName().trim() : "";
             String polInsurer = policy.getInsurerName() != null ? policy.getInsurerName().trim() : "";
             String pCoverage = p.getCoverageType() != null ? p.getCoverageType().trim() : "";
@@ -2496,7 +2499,8 @@ public class ValidationService {
                     Double tolerancePct = resolveConfiguredOverInsuranceTolerancePct(collateral);
                     double requiredWithThreshold = insurableVal * (reqPct / 100.0);
                     double effectiveInsuredAmt = resolvePolicyCoverageForCollateral(policy, collateral);
-                    double cumulativeInsuredAmt = resolveMaxCumulativeCoverageForCollateral(policy, collateral);
+                    CoverageBreakdown breakdown = resolveCoverageBreakdown(policy, collateral, true);
+                    double cumulativeInsuredAmt = breakdown.total();
 
                     if (effectiveInsuredAmt + 1e-6 < requiredWithThreshold) {
                         double deficit = requiredWithThreshold - effectiveInsuredAmt;
@@ -2508,11 +2512,21 @@ public class ValidationService {
                     } else if (requiredWithThreshold > 0 && tolerancePct != null && tolerancePct >= 0
                             && cumulativeInsuredAmt > requiredWithThreshold * (1.0 + tolerancePct / 100.0) + 1e-6) {
                         double maxAllowedWithTolerance = requiredWithThreshold * (1.0 + tolerancePct / 100.0);
+                        double remainingHeadroom = Math.max(0.0, maxAllowedWithTolerance - breakdown.otherPoliciesAmount);
+                        String detailMsg = breakdown.otherPoliciesAmount > 0.01
+                                ? String.format(Locale.ROOT,
+                                        "Cumulative insured value ETB %,.2f (this policy ETB %,.2f + overlapping policy/policies ETB %,.2f [%s]) exceeds permitted maximum ETB %,.2f (Required coverage ETB %,.2f + %.1f%% tolerance). %s",
+                                        cumulativeInsuredAmt, breakdown.thisPolicyAmount, breakdown.otherPoliciesAmount,
+                                        String.join(", ", breakdown.otherPolicyDescriptions), maxAllowedWithTolerance, requiredWithThreshold, tolerancePct,
+                                        remainingHeadroom > 0.01
+                                                ? String.format(Locale.ROOT, "Enter up to ETB %,.2f for this policy.", remainingHeadroom)
+                                                : "No headroom remains; cancel/replace the overlapping policy first.")
+                                : String.format(Locale.ROOT,
+                                        "Policy insured value ETB %,.2f exceeds permitted maximum ETB %,.2f (Required coverage ETB %,.2f + %.1f%% tolerance). Enter an insured amount between ETB %,.2f and ETB %,.2f.",
+                                        breakdown.thisPolicyAmount, maxAllowedWithTolerance, requiredWithThreshold, tolerancePct,
+                                        requiredWithThreshold, maxAllowedWithTolerance);
                         result.addCheck(new ValidationCheckItemDto("Coverage", "Over-Insurance Tolerance Check", false,
-                                "Policy insured value ETB " + String.format(Locale.ROOT, "%,.2f", cumulativeInsuredAmt) +
-                                " exceeds permitted maximum ETB " + String.format(Locale.ROOT, "%,.2f", maxAllowedWithTolerance) +
-                                " (Required coverage ETB " + String.format(Locale.ROOT, "%,.2f", requiredWithThreshold) + " + " + tolerancePct + "% tolerance).",
-                                false, null, null, "OVER_INSURANCE_TOLERANCE_EXCEEDED"));
+                                detailMsg, false, null, null, "OVER_INSURANCE_TOLERANCE_EXCEEDED"));
                     } else {
                         String tolNote = tolerancePct != null ? (" with " + tolerancePct + "% over-insurance tolerance") : "";
                         result.addCheck(new ValidationCheckItemDto("Coverage", "Coverage Adequacy Threshold", true,
