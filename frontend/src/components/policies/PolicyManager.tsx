@@ -426,6 +426,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
   const [wizardCollateralAllocations, setWizardCollateralAllocations] = useState<Record<string, number>>({});
   const [wizardExposure, setWizardExposure] = useState<ExposureAdequacySummary | null>(null);
   const [wizardAdequacy, setWizardAdequacy] = useState<any | null>(null);
+  const [modalAdequacy, setModalAdequacy] = useState<any | null>(null);
   const [loadingWizardExposure, setLoadingWizardExposure] = useState(false);
   const [wizardCompliance, setWizardCompliance] = useState<InsuranceComplianceDto | null>(null);
   const [loadingCompliance, setLoadingCompliance] = useState(false);
@@ -844,6 +845,58 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
     return Array.from(list);
   };
 
+  const loadModalAdequacy = async (colId?: string) => {
+    setModalAdequacy(null);
+    if (!colId) return;
+    try {
+      const adeq = await cimsApi.getInsuranceAdequacy(colId);
+      if (adeq) setModalAdequacy(adeq);
+    } catch {
+      // Fall back to collateral value display below
+    }
+  };
+
+  const renderInsuredRangeHint = (enteredAmount?: number, policy?: InsurancePolicy | null) => {
+    const col = policy?.collateralId ? findCollateralById(policy.collateralId) : null;
+    const minAmt =
+      modalAdequacy?.requiredCoverageAmount && Number(modalAdequacy.requiredCoverageAmount) > 0
+        ? Number(modalAdequacy.requiredCoverageAmount)
+        : Number(col?.insurableValue || col?.valuationAmount || 0);
+    if (!minAmt || minAmt <= 0) return null;
+    const tolPct =
+      modalAdequacy?.overInsuranceTolerancePct !== undefined && modalAdequacy?.overInsuranceTolerancePct !== null
+        ? Number(modalAdequacy.overInsuranceTolerancePct)
+        : 10;
+    const maxAmt = minAmt * (1 + tolPct / 100);
+    const val = Number(enteredAmount ?? policy?.insuredAmount ?? 0);
+    const isBelow = val > 0 && val + 1e-6 < minAmt;
+    const isAbove = val > maxAmt + 1e-6;
+    const toneClass = isAbove
+      ? 'text-red-700 bg-red-50 border-red-200'
+      : isBelow
+        ? 'text-amber-800 bg-amber-50 border-amber-200'
+        : 'text-emerald-800 bg-emerald-50 border-emerald-200';
+    return (
+      <div className={`mt-1 px-2 py-1 rounded border text-[10px] leading-snug ${toneClass}`}>
+        <span className="font-semibold">Allowed range:</span>{' '}
+        <span className="font-bold tabular-nums">Min {defaultCurrency} {formatEtbNumber(minAmt)}</span>
+        {' — '}
+        <span className="font-bold tabular-nums">Max {defaultCurrency} {formatEtbNumber(maxAmt)}</span>
+        <span className="opacity-80"> (+{tolPct}% tolerance)</span>
+        {isAbove && (
+          <div className="font-semibold mt-0.5">
+            Too high by {defaultCurrency} {formatEtbNumber(val - maxAmt)}. Enter at most {defaultCurrency} {formatEtbNumber(maxAmt)}.
+          </div>
+        )}
+        {isBelow && (
+          <div className="font-semibold mt-0.5">
+            Short by {defaultCurrency} {formatEtbNumber(minAmt - val)}. Minimum is {defaultCurrency} {formatEtbNumber(minAmt)} (unless submitting an exception).
+          </div>
+        )}
+      </div>
+    );
+  };
+
   const openAmendModal = (pol: InsurancePolicy) => {
     setSelectedPolicy(pol);
     const matchedInsurer = activeApprovedInsurers.find(
@@ -860,6 +913,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
     });
     setAmendReason('Policy coverage adjustment');
     setAmendDocuments([]);
+    void loadModalAdequacy(pol.collateralId);
     setShowAmendModal(true);
   };
 
@@ -885,6 +939,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
     setRenewEffectiveDate(useContinuousTerm ? String(pol.expiryDate).slice(0, 10) : defaultEffectiveDate);
     setRenewExpiryDate(useContinuousTerm ? nextYearFromOld : nextYearFromEff);
     setRenewDocuments([]);
+    void loadModalAdequacy(pol.collateralId);
     setShowRenewModal(true);
   };
 
@@ -915,6 +970,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
     });
     setReplacementReason('Change of Insurer');
     setReplaceDocuments([]);
+    void loadModalAdequacy(pol.collateralId);
     setShowReplaceModal(true);
   };
 
@@ -1192,7 +1248,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
   const handleOpenExceptionModal = (overrideCheck?: ValidationCheckItemDto) => {
     if (isOverInsuredByTolerance) {
       alert(
-        `Over-insurance tolerance exceeded.\n\nTotal insured value (ETB ${formatEtbNumber(totalActiveCoverage)}) exceeds the permitted maximum (ETB ${formatEtbNumber(maxAllowedCoverageWithTolerance)} = Required coverage + ${effectiveOverInsuranceTolPct}% tolerance). Over-insurance beyond configured tolerance cannot be submitted as an exception.`
+        `Over-insurance: Please enter an amount between Min ETB ${formatEtbNumber(requiredInsuranceAmount)} and Max ETB ${formatEtbNumber(maxAllowedCoverageWithTolerance)}.\n\nCurrent total: ETB ${formatEtbNumber(totalActiveCoverage)} (max includes ${effectiveOverInsuranceTolPct}% tolerance). Over-insurance cannot be submitted as an exception.`
       );
       return;
     }
@@ -1278,7 +1334,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
 
       if (isOverInsuredByTolerance) {
         alert(
-          `Over-insurance tolerance exceeded.\n\nTotal insured value (ETB ${formatEtbNumber(totalActiveCoverage)}) exceeds the permitted maximum (ETB ${formatEtbNumber(maxAllowedCoverageWithTolerance)} = Required coverage + ${effectiveOverInsuranceTolPct}% configured tolerance). Reduce Sum Insured before submitting.`
+          `Over-insurance: Please enter an amount between Min ETB ${formatEtbNumber(requiredInsuranceAmount)} and Max ETB ${formatEtbNumber(maxAllowedCoverageWithTolerance)}.\n\nCurrent total: ETB ${formatEtbNumber(totalActiveCoverage)} (max includes ${effectiveOverInsuranceTolPct}% tolerance). Reduce Sum Insured before submitting.`
         );
         setExceptionSubmitting(false);
         return;
@@ -1852,12 +1908,12 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
       const hasActiveException = wizardAdequacy?.hasActiveException;
       if (!hasActiveException) {
         errors.push(
-          `Under-insurance is prohibited. Combined active insurance (${defaultCurrency}${formatEtbNumber(totalActive)}) does not meet required coverage (${defaultCurrency}${formatEtbNumber(requiredInsuranceAmount)}). Remaining deficit: ${defaultCurrency}${formatEtbNumber((requiredInsuranceAmount - totalActive))}. Please adjust policy sum insured or request an authorized insurance exception.`
+          `Underinsured: Allowed range is Min ${defaultCurrency} ${formatEtbNumber(requiredInsuranceAmount)}${maxAllowedCoverage > 0 ? ` — Max ${defaultCurrency} ${formatEtbNumber(maxAllowedCoverage)}` : ''}. Current total is ${defaultCurrency} ${formatEtbNumber(totalActive)} (short by ${defaultCurrency} ${formatEtbNumber(requiredInsuranceAmount - totalActive)}). Increase the amount or submit as an exception.`
         );
       }
     } else if (maxAllowedCoverage > 0 && totalActive > maxAllowedCoverage + 1e-6) {
       errors.push(
-        `Over-insurance tolerance exceeded. Total insured value (${defaultCurrency}${formatEtbNumber(totalActive)}) exceeds permitted maximum (${defaultCurrency}${formatEtbNumber(maxAllowedCoverage)} = required ${defaultCurrency}${formatEtbNumber(requiredInsuranceAmount)} + ${configuredTol}% configured tolerance).`
+        `Over-insurance: Please enter between Min ${defaultCurrency} ${formatEtbNumber(requiredInsuranceAmount)} and Max ${defaultCurrency} ${formatEtbNumber(maxAllowedCoverage)}. Current total is ${defaultCurrency} ${formatEtbNumber(totalActive)} (max includes ${configuredTol}% tolerance).`
       );
     }
     if (missingPolicyDocs.length > 0) {
@@ -1949,7 +2005,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
     if (overInsuredPrecheck || isOverInsuredByTolerance) {
       alert(
         overInsuredPrecheck?.message ||
-          `Over-insurance tolerance exceeded.\n\nTotal insured value (${defaultCurrency}${formatEtbNumber(totalActiveCoverage)}) exceeds the permitted maximum (${defaultCurrency}${formatEtbNumber(maxAllowedCoverageWithTolerance)} = Required coverage + ${effectiveOverInsuranceTolPct}% configured over-insurance tolerance).`
+          `Over-insurance: Please enter between Min ${defaultCurrency} ${formatEtbNumber(requiredInsuranceAmount)} and Max ${defaultCurrency} ${formatEtbNumber(maxAllowedCoverageWithTolerance)}.\n\nCurrent total: ${defaultCurrency} ${formatEtbNumber(totalActiveCoverage)} (max includes ${effectiveOverInsuranceTolPct}% tolerance).`
       );
       setWizardStep(2);
       return;
@@ -4327,7 +4383,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                       className="btn-primary bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 flex items-center gap-1.5"
                       title={
                         isOverInsuredByTolerance
-                          ? `Submission blocked: Insured amount exceeds permitted over-insurance tolerance (+${effectiveOverInsuranceTolPct}%).`
+                          ? `Submission blocked: Enter between Min ${defaultCurrency} ${formatEtbNumber(requiredInsuranceAmount)} and Max ${defaultCurrency} ${formatEtbNumber(maxAllowedCoverageWithTolerance)}.`
                           : preValidationResult && !preValidationResult.valid
                           ? 'Submission blocked: Mandatory requirements not satisfied. Either upload missing documents or submit as an exception.'
                           : isUnderinsured
@@ -4834,6 +4890,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                       onChange={(e) => setAmendData({ ...amendData, insuredAmount: e.target.value === '' ? undefined : Number(e.target.value) })}
                       className="w-full p-1.5 border border-[#E2E8F0] rounded font-bold tabular-nums text-xs"
                     />
+                    {renderInsuredRangeHint(amendData.insuredAmount !== undefined ? amendData.insuredAmount : selectedPolicy.insuredAmount, selectedPolicy)}
                   </div>
                 </div>
 
@@ -5024,6 +5081,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                   placeholder="Enter renewed insured amount"
                   required
                 />
+                {renderInsuredRangeHint(typeof renewAmount === 'number' ? renewAmount : selectedPolicy.insuredAmount, selectedPolicy)}
               </div>
               <div>
                 <label className="block font-semibold text-[#101828] mb-1">Renewed Annual Premium ({defaultCurrency}) <span className="text-red-600">*</span></label>
@@ -5321,6 +5379,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                     placeholder="Enter insured amount"
                     required
                   />
+                  {renderInsuredRangeHint(replacementPolicy.insuredAmount !== undefined ? replacementPolicy.insuredAmount : selectedPolicy.insuredAmount, selectedPolicy)}
                 </div>
                 <div>
                   <label className="block font-semibold text-[#101828] mb-1">New Premium ({defaultCurrency})</label>

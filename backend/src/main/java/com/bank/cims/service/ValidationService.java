@@ -1015,9 +1015,16 @@ public class ValidationService {
         double cumulativeInsuredAmt = resolveMaxCumulativeCoverageForCollateral(policy, collateral);
 
         if (effectiveInsuredAmt + 1e-6 < requiredCoverageAmt && !hasApprovedUnderinsuredException(policy, collateral)) {
+            double deficit = Math.max(0.0, requiredCoverageAmt - effectiveInsuredAmt);
+            String maxPart = (tolerancePct != null && tolerancePct >= 0)
+                    ? String.format(Locale.ROOT, " and ETB %,.2f", requiredCoverageAmt * (1.0 + tolerancePct / 100.0))
+                    : "";
+            String rangeMsg = maxPart.isEmpty()
+                    ? String.format(Locale.ROOT, "Minimum allowed is ETB %,.2f.", requiredCoverageAmt)
+                    : String.format(Locale.ROOT, "Allowed range: Min ETB %,.2f — Max ETB %,.2f.", requiredCoverageAmt, requiredCoverageAmt * (1.0 + tolerancePct / 100.0));
             throw new IllegalArgumentException(String.format(Locale.ROOT,
-                "Underinsured: Insured amount ETB %,.2f is below the configured coverage requirement of ETB %,.2f (Insurable structure value ETB %,.2f, required coverage %.1f%%, aggregate facility exposure ETB %,.2f).",
-                effectiveInsuredAmt, requiredCoverageAmt, insurableVal, reqPct, aggregateExposure));
+                "Underinsured: %s You entered ETB %,.2f (short by ETB %,.2f).",
+                rangeMsg, effectiveInsuredAmt, deficit));
         }
 
         enforceOverInsuranceTolerance(
@@ -1086,18 +1093,16 @@ public class ValidationService {
                 String othersList = breakdown.otherPolicyDescriptions.isEmpty()
                         ? "existing active policy"
                         : String.join(", ", breakdown.otherPolicyDescriptions);
-                String guidance = remainingHeadroom > 0.01
-                        ? String.format(Locale.ROOT, "Enter up to ETB %,.2f for this policy (or cancel/replace the overlapping policy first).", remainingHeadroom)
-                        : String.format(Locale.ROOT, "No additional headroom remains (ETB 0.00) because existing overlapping policy/policies already reach or exceed the maximum of ETB %,.2f. Cancel/replace the overlapping policy first.", maxAllowedAmt);
+                String actionHint = remainingHeadroom > 0.01
+                        ? String.format(Locale.ROOT, "You can enter up to ETB %,.2f for this policy — or cancel/replace the existing policy, or set start date after it expires.", remainingHeadroom)
+                        : String.format(Locale.ROOT, "You can enter ETB 0.00 because existing policy coverage already fills the maximum. Cancel/replace the existing policy, or set start date after it expires.");
                 throw new IllegalArgumentException(String.format(Locale.ROOT,
-                        "Over-insurance tolerance exceeded: Cumulative insured value ETB %,.2f (this policy ETB %,.2f + overlapping policy/policies ETB %,.2f [%s]) exceeds the permitted maximum of ETB %,.2f (Insurable base ETB %,.2f, required coverage ETB %,.2f + %.1f%% configured over-insurance tolerance). %s",
-                        totalAmt, breakdown.thisPolicyAmount, breakdown.otherPoliciesAmount, othersList,
-                        maxAllowedAmt, insurableVal, requiredCoverageAmt, tolerancePct, guidance));
+                        "Over-insurance: Max total allowed is ETB %,.2f (Min ETB %,.2f). Another active policy already covers ETB %,.2f (%s). %s",
+                        maxAllowedAmt, requiredCoverageAmt, breakdown.otherPoliciesAmount, othersList, actionHint));
             }
             throw new IllegalArgumentException(String.format(Locale.ROOT,
-                    "Over-insurance tolerance exceeded: Policy insured value ETB %,.2f exceeds the permitted maximum of ETB %,.2f (Insurable base ETB %,.2f, required coverage ETB %,.2f + %.1f%% configured over-insurance tolerance). Enter an insured amount between ETB %,.2f and ETB %,.2f.",
-                    breakdown.thisPolicyAmount, maxAllowedAmt, insurableVal, requiredCoverageAmt, tolerancePct,
-                    requiredCoverageAmt, maxAllowedAmt));
+                    "Over-insurance: Please enter an insured amount between Min ETB %,.2f and Max ETB %,.2f. You entered ETB %,.2f (max includes %.1f%% tolerance).",
+                    requiredCoverageAmt, maxAllowedAmt, breakdown.thisPolicyAmount, tolerancePct));
         }
     }
 
@@ -2504,10 +2509,12 @@ public class ValidationService {
 
                     if (effectiveInsuredAmt + 1e-6 < requiredWithThreshold) {
                         double deficit = requiredWithThreshold - effectiveInsuredAmt;
+                        String rangeLabel = (requiredWithThreshold > 0 && tolerancePct != null && tolerancePct >= 0)
+                                ? String.format(Locale.ROOT, "Allowed range: Min ETB %,.2f — Max ETB %,.2f.", requiredWithThreshold, requiredWithThreshold * (1.0 + tolerancePct / 100.0))
+                                : String.format(Locale.ROOT, "Minimum allowed: ETB %,.2f.", requiredWithThreshold);
                         result.addCheck(new ValidationCheckItemDto("Coverage", "Coverage Adequacy Threshold", false,
-                                "Insured amount ETB " + String.format(Locale.ROOT, "%,.2f", effectiveInsuredAmt) +
-                                " is below required ETB " + String.format(Locale.ROOT, "%,.2f", requiredWithThreshold) +
-                                " (Insurable structure value ETB " + String.format(Locale.ROOT, "%,.2f", insurableVal) + ", required " + reqPct + "%, deficit: ETB " + String.format(Locale.ROOT, "%,.2f", deficit) + ").",
+                                String.format(Locale.ROOT, "Underinsured: %s You entered ETB %,.2f (short by ETB %,.2f).",
+                                        rangeLabel, effectiveInsuredAmt, deficit),
                                 true, "Underinsured Collateral", "Coverage Adequacy Deficit", "COVERAGE_ADEQUACY"));
                     } else if (requiredWithThreshold > 0 && tolerancePct != null && tolerancePct >= 0
                             && cumulativeInsuredAmt > requiredWithThreshold * (1.0 + tolerancePct / 100.0) + 1e-6) {
@@ -2515,16 +2522,15 @@ public class ValidationService {
                         double remainingHeadroom = Math.max(0.0, maxAllowedWithTolerance - breakdown.otherPoliciesAmount);
                         String detailMsg = breakdown.otherPoliciesAmount > 0.01
                                 ? String.format(Locale.ROOT,
-                                        "Cumulative insured value ETB %,.2f (this policy ETB %,.2f + overlapping policy/policies ETB %,.2f [%s]) exceeds permitted maximum ETB %,.2f (Required coverage ETB %,.2f + %.1f%% tolerance). %s",
-                                        cumulativeInsuredAmt, breakdown.thisPolicyAmount, breakdown.otherPoliciesAmount,
-                                        String.join(", ", breakdown.otherPolicyDescriptions), maxAllowedWithTolerance, requiredWithThreshold, tolerancePct,
+                                        "Over-insurance: Max total allowed is ETB %,.2f (Min ETB %,.2f). Another active policy already covers ETB %,.2f (%s). %s",
+                                        maxAllowedWithTolerance, requiredWithThreshold, breakdown.otherPoliciesAmount,
+                                        String.join(", ", breakdown.otherPolicyDescriptions),
                                         remainingHeadroom > 0.01
-                                                ? String.format(Locale.ROOT, "Enter up to ETB %,.2f for this policy.", remainingHeadroom)
-                                                : "No headroom remains; cancel/replace the overlapping policy first.")
+                                                ? String.format(Locale.ROOT, "You can enter up to ETB %,.2f for this policy — or cancel/replace the existing policy, or set start date after it expires.", remainingHeadroom)
+                                                : "You can enter ETB 0.00 because existing policy coverage already fills the maximum. Cancel/replace the existing policy, or set start date after it expires.")
                                 : String.format(Locale.ROOT,
-                                        "Policy insured value ETB %,.2f exceeds permitted maximum ETB %,.2f (Required coverage ETB %,.2f + %.1f%% tolerance). Enter an insured amount between ETB %,.2f and ETB %,.2f.",
-                                        breakdown.thisPolicyAmount, maxAllowedWithTolerance, requiredWithThreshold, tolerancePct,
-                                        requiredWithThreshold, maxAllowedWithTolerance);
+                                        "Over-insurance: Please enter an insured amount between Min ETB %,.2f and Max ETB %,.2f. You entered ETB %,.2f (max includes %.1f%% tolerance).",
+                                        requiredWithThreshold, maxAllowedWithTolerance, breakdown.thisPolicyAmount, tolerancePct);
                         result.addCheck(new ValidationCheckItemDto("Coverage", "Over-Insurance Tolerance Check", false,
                                 detailMsg, false, null, null, "OVER_INSURANCE_TOLERANCE_EXCEEDED"));
                     } else {
@@ -2554,11 +2560,11 @@ public class ValidationService {
                                 double lCumAmt = resolveMaxCumulativeCoverageForCollateral(policy, linkedCol);
                                 if (lReqAmt > 0 && lTol != null && lTol >= 0 && lCumAmt > lReqAmt * (1.0 + lTol / 100.0) + 1e-6) {
                                     double lMax = lReqAmt * (1.0 + lTol / 100.0);
-                                    result.addCheck(new ValidationCheckItemDto("Coverage", "Over-Insurance Tolerance Check (" + (linkedCol.getCode() != null ? linkedCol.getCode() : linkedCol.getId()) + ")", false,
-                                            "Allocated insured value ETB " + String.format(Locale.ROOT, "%,.2f", lCumAmt) +
-                                            " exceeds permitted maximum ETB " + String.format(Locale.ROOT, "%,.2f", lMax) +
-                                            " for collateral " + (linkedCol.getCode() != null ? linkedCol.getCode() : linkedCol.getId()) +
-                                            " (Required coverage ETB " + String.format(Locale.ROOT, "%,.2f", lReqAmt) + " + " + lTol + "% tolerance).",
+                                    String lCode = linkedCol.getCode() != null ? linkedCol.getCode() : linkedCol.getId();
+                                    result.addCheck(new ValidationCheckItemDto("Coverage", "Over-Insurance Tolerance Check (" + lCode + ")", false,
+                                            String.format(Locale.ROOT,
+                                                    "Over-insurance on collateral %s: Please enter between Min ETB %,.2f and Max ETB %,.2f. Current total is ETB %,.2f (max includes %.1f%% tolerance).",
+                                                    lCode, lReqAmt, lMax, lCumAmt, lTol),
                                             false, null, null, "OVER_INSURANCE_TOLERANCE_EXCEEDED"));
                                 }
                             }

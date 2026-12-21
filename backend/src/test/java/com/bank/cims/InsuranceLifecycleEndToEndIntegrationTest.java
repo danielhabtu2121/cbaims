@@ -508,7 +508,8 @@ public class InsuranceLifecycleEndToEndIntegrationTest {
                 .andReturn();
         assertEquals(400, overlapRes.getResponse().getStatus());
         String overlapMsg = objectMapper.readTree(overlapRes.getResponse().getContentAsString()).path("message").asText();
-        assertTrue(overlapMsg.contains("Cumulative insured value"), "Expected cumulative wording: " + overlapMsg);
+        assertTrue(overlapMsg.contains("Max total allowed is ETB 6,600,000.00"), "Expected max allowed wording: " + overlapMsg);
+        assertTrue(overlapMsg.contains("Min ETB 6,000,000.00"), "Expected min allowed wording: " + overlapMsg);
         assertTrue(overlapMsg.contains(existingActive.getPolicyNumber()), "Expected overlapping policy number: " + overlapMsg);
         assertTrue(overlapMsg.contains("600,000.00"), "Expected remaining headroom ETB 600,000.00: " + overlapMsg);
 
@@ -543,6 +544,7 @@ public class InsuranceLifecycleEndToEndIntegrationTest {
                 .andReturn();
         assertEquals(400, rangeRes.getResponse().getStatus());
         String rangeMsg = objectMapper.readTree(rangeRes.getResponse().getContentAsString()).path("message").asText();
-        assertTrue(rangeMsg.contains("overlapping policy/policies"), "Expected explicit overlap breakdown: " + rangeMsg);
+        assertTrue(rangeMsg.contains("Max total allowed is ETB 6,600,000.00"), "Expected clear max allowed wording: " + rangeMsg);
+        assertTrue(rangeMsg.contains("Min ETB 6,000,000.00"), "Expected clear min allowed wording: " + rangeMsg);
     }
 }
