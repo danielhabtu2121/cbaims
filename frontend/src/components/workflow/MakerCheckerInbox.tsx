@@ -648,9 +648,18 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
       }
     }
 
-    // 3. Policy Tenor & Expiry Validity Check
-    const expiryDateStr = ctx.policy?.expiryDate || ctx.payload?.expiryDate || ctx.payload?.newExpiryDate;
-    if (expiryDateStr) {
+    // 3. Policy Tenor & Expiry Validity Check (Skip expired hard-stop for Cancellation/Closure/Overdue Case Resolution)
+    const isTerminationOrResolution =
+      task.actionType?.includes('CANCEL') ||
+      task.actionType?.includes('CLOSE') ||
+      task.actionType?.includes('CASE_RESOLUTION');
+    const expiryDateStr =
+      (task.actionType?.includes('AMEND') ? ctx.payload?.proposedAmendment?.expiryDate : undefined) ||
+      ctx.payload?.newExpiry ||
+      ctx.payload?.newExpiryDate ||
+      ctx.payload?.expiryDate ||
+      ctx.policy?.expiryDate;
+    if (expiryDateStr && !isTerminationOrResolution) {
       const expiry = new Date(expiryDateStr);
       const now = new Date();
       const daysUntilExpiry = Math.ceil((expiry.getTime() - now.getTime()) / (1000 * 3600 * 24));
@@ -2818,7 +2827,22 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
 
                 {/* Case B: Policy Amendment (Before vs After Diff) */}
                 {(selectedTask.actionType?.includes('AMEND') || selectedTask.actionType?.includes('DIFF')) &&
-                  !selectedTask.actionType?.includes('COLLATERAL') && (
+                  !selectedTask.actionType?.includes('COLLATERAL') && (() => {
+                    const prevSnap = selectedContext.payload?.previousPolicy || {};
+                    const nextSnap = selectedContext.payload?.proposedAmendment || {};
+                    const oldAmt = Number(selectedContext.payload?.oldSumInsured ?? prevSnap.insuredAmount ?? selectedContext.policy?.insuredAmount ?? 0);
+                    const newAmt = Number(selectedContext.payload?.newSumInsured ?? nextSnap.insuredAmount ?? selectedContext.payload?.sumInsured ?? selectedContext.policy?.insuredAmount ?? 0);
+                    const oldIns = selectedContext.payload?.oldInsurer || prevSnap.insurerName || selectedContext.policy?.insurerName || 'N/A';
+                    const newIns = selectedContext.payload?.newInsurer || nextSnap.insurerName || selectedContext.policy?.insurerName || 'N/A';
+                    const oldCov = selectedContext.payload?.oldCoverageType || prevSnap.coverageType || selectedContext.policy?.coverageType || 'N/A';
+                    const newCov = selectedContext.payload?.newCoverageType || nextSnap.coverageType || selectedContext.policy?.coverageType || 'N/A';
+                    const oldPrem = Number(selectedContext.payload?.oldPremium ?? prevSnap.premium ?? selectedContext.policy?.premium ?? 0);
+                    const newPrem = Number(selectedContext.payload?.newPremium ?? nextSnap.premium ?? selectedContext.payload?.premium ?? selectedContext.policy?.premium ?? 0);
+                    const oldExp = selectedContext.payload?.oldExpiry || prevSnap.expiryDate || selectedContext.policy?.expiryDate || 'N/A';
+                    const newExp = selectedContext.payload?.newExpiry || nextSnap.expiryDate || selectedContext.policy?.expiryDate || 'N/A';
+                    const baseVer = Number(prevSnap.version ?? selectedContext.policy?.version ?? 1);
+                    const nextVer = Number(nextSnap.version ?? (baseVer + 1));
+                    return (
                     <div className="space-y-3">
                       <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-900 flex items-center justify-between">
                         <div className="flex items-center gap-2">
@@ -2828,7 +2852,7 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
                           </span>
                         </div>
                         <span className="font-bold bg-amber-200 text-amber-900 px-2 py-0.5 rounded text-[10px]">
-                          Version v{(selectedContext.policy?.version || 2) - 1} &rarr; v{selectedContext.policy?.version || 2}
+                          Version v{baseVer} &rarr; v{nextVer}
                         </span>
                       </div>
 
@@ -2846,68 +2870,57 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
                             <tr>
                               <td className="p-2.5 font-semibold text-slate-600">Sum Insured</td>
                               <td className="p-2.5 font-mono text-slate-700">
-                                ETB {formatEtbNumber(Number(selectedContext.payload?.oldSumInsured || selectedContext.policy?.insuredAmount || 0))}
+                                ETB {formatEtbNumber(oldAmt)}
                               </td>
                               <td className="p-2.5 font-mono font-bold text-emerald-700">
-                                ETB {formatEtbNumber(Number(selectedContext.payload?.newSumInsured || selectedContext.payload?.sumInsured || selectedContext.policy?.insuredAmount || 0))}
+                                ETB {formatEtbNumber(newAmt)}
                               </td>
                               <td className="p-2.5 text-slate-700 font-semibold">
-                                {Number(selectedContext.payload?.newSumInsured || selectedContext.policy?.insuredAmount || 0) !== Number(selectedContext.payload?.oldSumInsured || selectedContext.policy?.insuredAmount || 0) ? 'Modified' : 'Unchanged'}
+                                {Math.abs(newAmt - oldAmt) > 0.01 ? 'Modified' : 'Unchanged'}
                               </td>
                             </tr>
                             <tr>
                               <td className="p-2.5 font-semibold text-slate-600">Underwriting Insurer</td>
+                              <td className="p-2.5 text-slate-700">{oldIns}</td>
+                              <td className="p-2.5 font-bold text-[#00205B]">{newIns}</td>
                               <td className="p-2.5 text-slate-700">
-                                {selectedContext.payload?.oldInsurer || selectedContext.policy?.insurerName || 'N/A'}
-                              </td>
-                              <td className="p-2.5 font-bold text-[#00205B]">
-                                {selectedContext.payload?.newInsurer || selectedContext.policy?.insurerName || 'N/A'}
-                              </td>
-                              <td className="p-2.5 text-slate-700">
-                                {selectedContext.payload?.newInsurer && selectedContext.payload?.oldInsurer && selectedContext.payload?.newInsurer !== selectedContext.payload?.oldInsurer ? 'Insurer Changed' : 'Unchanged'}
+                                {newIns !== oldIns ? 'Insurer Changed' : 'Unchanged'}
                               </td>
                             </tr>
                             <tr>
                               <td className="p-2.5 font-semibold text-slate-600">Coverage Type</td>
+                              <td className="p-2.5 text-slate-700">{oldCov}</td>
+                              <td className="p-2.5 font-bold text-[#00205B]">{newCov}</td>
                               <td className="p-2.5 text-slate-700">
-                                {selectedContext.payload?.oldCoverageType || selectedContext.policy?.coverageType || 'N/A'}
-                              </td>
-                              <td className="p-2.5 font-bold text-[#00205B]">
-                                {selectedContext.payload?.newCoverageType || selectedContext.policy?.coverageType || 'N/A'}
-                              </td>
-                              <td className="p-2.5 text-slate-700">
-                                {selectedContext.payload?.newCoverageType && selectedContext.payload?.oldCoverageType && selectedContext.payload?.newCoverageType !== selectedContext.payload?.oldCoverageType ? 'Scope Amended' : 'Unchanged'}
+                                {newCov !== oldCov ? 'Scope Amended' : 'Unchanged'}
                               </td>
                             </tr>
                             <tr>
                               <td className="p-2.5 font-semibold text-slate-600">Annual Premium</td>
                               <td className="p-2.5 font-mono text-slate-700">
-                                ETB {formatEtbNumber(Number(selectedContext.payload?.oldPremium || selectedContext.policy?.premium || 0))}
+                                ETB {formatEtbNumber(oldPrem)}
                               </td>
                               <td className="p-2.5 font-mono font-bold text-emerald-700">
-                                ETB {formatEtbNumber(Number(selectedContext.payload?.newPremium || selectedContext.payload?.premium || 0))}
+                                ETB {formatEtbNumber(newPrem)}
                               </td>
                               <td className="p-2.5 text-slate-700">
-                                {Number(selectedContext.payload?.newPremium || selectedContext.payload?.premium || 0) !== Number(selectedContext.payload?.oldPremium || selectedContext.policy?.premium || 0) ? 'Premium Adjusted' : 'Unchanged'}
+                                {Math.abs(newPrem - oldPrem) > 0.01 ? 'Premium Adjusted' : 'Unchanged'}
                               </td>
                             </tr>
                             <tr>
                               <td className="p-2.5 font-semibold text-slate-600">Policy Expiration</td>
-                              <td className="p-2.5 font-mono text-slate-700">
-                                {selectedContext.payload?.oldExpiry || selectedContext.policy?.expiryDate || 'N/A'}
-                              </td>
-                              <td className="p-2.5 font-mono font-bold text-emerald-700">
-                                {selectedContext.payload?.newExpiry || selectedContext.policy?.expiryDate || 'N/A'}
-                              </td>
+                              <td className="p-2.5 font-mono text-slate-700">{oldExp}</td>
+                              <td className="p-2.5 font-mono font-bold text-emerald-700">{newExp}</td>
                               <td className="p-2.5 text-slate-700">
-                                {selectedContext.payload?.newExpiry && selectedContext.payload?.oldExpiry && selectedContext.payload?.newExpiry !== selectedContext.payload?.oldExpiry ? 'Horizon Adjusted' : 'Unchanged'}
+                                {newExp !== oldExp ? 'Horizon Adjusted' : 'Unchanged'}
                               </td>
                             </tr>
                           </tbody>
                         </table>
                       </div>
                     </div>
-                  )}
+                    );
+                  })()}
 
                 {/* Case C: Exception Override Request */}
                 {selectedTask.actionType === 'APPROVE_EXCEPTION' && (

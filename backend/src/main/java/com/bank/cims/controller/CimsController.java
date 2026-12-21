@@ -1204,11 +1204,20 @@ public class CimsController {
                 effectiveReason = "Policy terms amended by maker";
             }
             return ResponseEntity.ok(cimsService.amendPolicy(id, policy, documents, effectiveReason, userId));
-        } catch (IllegalArgumentException | IllegalStateException e) {
-            return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage() != null ? e.getMessage() : "Policy amendment validation failed"));
         } catch (Exception e) {
-            return ResponseEntity.internalServerError().body(Map.of("success", false, "message", e.getMessage() != null ? e.getMessage() : "Policy amendment failed"));
+            return GlobalExceptionHandler.toReadableErrorResponse(
+                    e, null, "Policy amendment validation failed", "POLICY_AMENDMENT_ERROR");
         }
+    }
+
+    public ResponseEntity<Map<String, Object>> renewPolicyPath(
+            String id,
+            Map<String, Object> payload,
+            Double newAmount,
+            Double newPremium,
+            String newExpiryDate,
+            String userId) {
+        return renewPolicyPath(id, payload, newAmount, newPremium, newExpiryDate, null, null, userId);
     }
 
     @PostMapping("/policies/{id}/renew")
@@ -1218,6 +1227,8 @@ public class CimsController {
             @RequestParam(required = false) Double newAmount,
             @RequestParam(required = false) Double newPremium,
             @RequestParam(required = false) String newExpiryDate,
+            @RequestParam(required = false) String newEffectiveDate,
+            @RequestParam(required = false) String policyNumber,
             @RequestParam(required = false) String userId) {
         userId = currentActorUsername();
         try {
@@ -1244,16 +1255,25 @@ public class CimsController {
                 if (payload.get("newExpiryDate") != null) {
                     policyToRenew.setExpiryDate(String.valueOf(payload.get("newExpiryDate")));
                 }
+                if ((policyToRenew.getEffectiveDate() == null || policyToRenew.getEffectiveDate().isBlank())
+                        && payload.get("newEffectiveDate") != null) {
+                    policyToRenew.setEffectiveDate(String.valueOf(payload.get("newEffectiveDate")));
+                }
+                if ((policyToRenew.getPolicyNumber() == null || policyToRenew.getPolicyNumber().isBlank())
+                        && payload.get("newPolicyNumber") != null) {
+                    policyToRenew.setPolicyNumber(String.valueOf(payload.get("newPolicyNumber")));
+                }
             }
 
             if (newAmount != null && newAmount > 0) policyToRenew.setInsuredAmount(newAmount);
             if (newPremium != null && newPremium > 0) policyToRenew.setPremium(newPremium);
             if (newExpiryDate != null && !newExpiryDate.isBlank()) policyToRenew.setExpiryDate(newExpiryDate);
+            if (newEffectiveDate != null && !newEffectiveDate.isBlank()) policyToRenew.setEffectiveDate(newEffectiveDate);
+            if (policyNumber != null && !policyNumber.isBlank()) policyToRenew.setPolicyNumber(policyNumber.trim());
             return ResponseEntity.ok(cimsService.renewPolicy(id, policyToRenew, documents, userId));
-        } catch (IllegalArgumentException | IllegalStateException e) {
-            return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage() != null ? e.getMessage() : "Policy renewal validation failed"));
         } catch (Exception e) {
-            return ResponseEntity.internalServerError().body(Map.of("success", false, "message", e.getMessage() != null ? e.getMessage() : "Policy renewal failed"));
+            return GlobalExceptionHandler.toReadableErrorResponse(
+                    e, null, "Policy renewal failed", "POLICY_RENEWAL_ERROR");
         }
     }
 
@@ -1283,10 +1303,9 @@ public class CimsController {
             }
 
             return ResponseEntity.ok(cimsService.endorsePolicy(id, effNo, effDesc, effDate, effDocId, documents, userId));
-        } catch (IllegalArgumentException | IllegalStateException e) {
-            return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage() != null ? e.getMessage() : "Policy endorsement validation failed"));
         } catch (Exception e) {
-            return ResponseEntity.internalServerError().body(Map.of("success", false, "message", e.getMessage() != null ? e.getMessage() : "Policy endorsement failed"));
+            return GlobalExceptionHandler.toReadableErrorResponse(
+                    e, null, "Policy endorsement failed", "POLICY_ENDORSEMENT_ERROR");
         }
     }
 
@@ -1316,10 +1335,9 @@ public class CimsController {
             }
             if (effReason == null || effReason.isBlank()) effReason = "Policy replacement";
             return ResponseEntity.ok(cimsService.replacePolicy(id, replacement, documents, effReason, userId));
-        } catch (IllegalArgumentException | IllegalStateException e) {
-            return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage() != null ? e.getMessage() : "Policy replacement validation failed"));
         } catch (Exception e) {
-            return ResponseEntity.internalServerError().body(Map.of("success", false, "message", e.getMessage() != null ? e.getMessage() : "Policy replacement failed"));
+            return GlobalExceptionHandler.toReadableErrorResponse(
+                    e, null, "Policy replacement failed", "POLICY_REPLACEMENT_ERROR");
         }
     }
 
@@ -1343,10 +1361,9 @@ public class CimsController {
             }
             if (effReason == null || effReason.isBlank()) effReason = "Borrower requested cancellation";
             return ResponseEntity.ok(cimsService.cancelPolicy(id, documents, effReason, userId));
-        } catch (IllegalArgumentException | IllegalStateException e) {
-            return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage() != null ? e.getMessage() : "Policy cancellation validation failed"));
         } catch (Exception e) {
-            return ResponseEntity.internalServerError().body(Map.of("success", false, "message", e.getMessage() != null ? e.getMessage() : "Policy cancellation failed"));
+            return GlobalExceptionHandler.toReadableErrorResponse(
+                    e, org.springframework.http.HttpStatus.BAD_REQUEST, "Policy cancellation failed", "POLICY_CANCELLATION_ERROR");
         }
     }
 
@@ -1362,8 +1379,9 @@ public class CimsController {
             @SuppressWarnings("unchecked")
             List<Map<String, Object>> documents = payload != null ? (List<Map<String, Object>>) payload.get("documents") : null;
             return ResponseEntity.ok(cimsService.resolveOverdueRenewalCase(id, resolutionType, notes, documents, userId));
-        } catch (IllegalArgumentException | IllegalStateException e) {
-            return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage()));
+        } catch (Exception e) {
+            return GlobalExceptionHandler.toReadableErrorResponse(
+                    e, null, "Overdue renewal case resolution failed", "POLICY_CASE_RESOLUTION_ERROR");
         }
     }
 
@@ -1392,10 +1410,9 @@ public class CimsController {
             }
             if (effReason == null || effReason.isBlank()) effReason = "Facility matured without claim";
             return ResponseEntity.ok(cimsService.closePolicy(id, documents, effReason, userId));
-        } catch (IllegalArgumentException | IllegalStateException e) {
-            return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage() != null ? e.getMessage() : "Policy closure failed"));
         } catch (Exception e) {
-            return ResponseEntity.internalServerError().body(Map.of("success", false, "message", e.getMessage() != null ? e.getMessage() : "Policy closure failed"));
+            return GlobalExceptionHandler.toReadableErrorResponse(
+                    e, null, "Policy closure failed", "POLICY_CLOSURE_ERROR");
         }
     }
 
@@ -1419,10 +1436,9 @@ public class CimsController {
             }
             if (effReason == null || effReason.isBlank()) effReason = "Reopened for active facility coverage";
             return ResponseEntity.ok(cimsService.reopenPolicy(id, documents, effReason, userId));
-        } catch (IllegalArgumentException | IllegalStateException e) {
-            return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage() != null ? e.getMessage() : "Policy reopening failed"));
         } catch (Exception e) {
-            return ResponseEntity.internalServerError().body(Map.of("success", false, "message", e.getMessage() != null ? e.getMessage() : "Policy reopening failed"));
+            return GlobalExceptionHandler.toReadableErrorResponse(
+                    e, null, "Policy reopening failed", "POLICY_REOPEN_ERROR");
         }
     }
 

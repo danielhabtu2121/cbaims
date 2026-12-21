@@ -881,8 +881,9 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
     const nextYearFromOld = isValidOldExp
       ? isoDate(new Date(parsedOldExp.getFullYear() + 1, parsedOldExp.getMonth(), parsedOldExp.getDate()))
       : defaultExpiryDate;
-    setRenewEffectiveDate(isValidOldExp ? String(pol.expiryDate).slice(0, 10) : defaultEffectiveDate);
-    setRenewExpiryDate(nextYearFromOld >= defaultEffectiveDate ? nextYearFromOld : nextYearFromEff);
+    const useContinuousTerm = Boolean(isValidOldExp && nextYearFromOld >= defaultEffectiveDate);
+    setRenewEffectiveDate(useContinuousTerm ? String(pol.expiryDate).slice(0, 10) : defaultEffectiveDate);
+    setRenewExpiryDate(useContinuousTerm ? nextYearFromOld : nextYearFromEff);
     setRenewDocuments([]);
     setShowRenewModal(true);
   };
@@ -2179,8 +2180,8 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
       header: 'Actions',
       cell: (p) => {
         const stLower = (p.status || '').trim().toLowerCase();
-        const canAmendRow = isMaker && ['active', 'expiring', 'approved'].includes(stLower);
-        const canRenewRow = isMaker && ['active', 'expiring', 'expired', 'lapsed', 'pending renewal', 'approved'].includes(stLower);
+        const canAmendRow = isMaker && ['active', 'expiring', 'expiring soon', 'approved', 'underinsured'].includes(stLower);
+        const canRenewRow = isMaker && ['active', 'expiring', 'expiring soon', 'expired', 'lapsed', 'overdue', 'pending renewal', 'underinsured', 'approved'].includes(stLower);
         const canSubmitRow = isMaker && (p.status === 'Draft' || p.status === 'Returned');
         return (
           <div className="flex items-center gap-1.5 flex-wrap">
@@ -2403,9 +2404,9 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                       </button>
                     )}
 
-                    {['active', 'expiring', 'expired', 'lapsed', 'pending renewal', 'approved', 'cancelled'].includes((selectedPolicy.status || '').trim().toLowerCase()) && (
+                    {['active', 'expiring', 'expiring soon', 'expired', 'lapsed', 'overdue', 'pending renewal', 'underinsured', 'approved', 'cancelled'].includes((selectedPolicy.status || '').trim().toLowerCase()) && (
                       <>
-                        {['active', 'expiring', 'approved'].includes((selectedPolicy.status || '').trim().toLowerCase()) && (
+                        {['active', 'expiring', 'expiring soon', 'approved', 'underinsured'].includes((selectedPolicy.status || '').trim().toLowerCase()) && (
                         <>
                         <button
                           onClick={() => openAmendModal(selectedPolicy)}
@@ -2423,7 +2424,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                         </button>
                         </>
                         )}
-                        {['active', 'expiring', 'expired', 'lapsed', 'pending renewal', 'approved'].includes((selectedPolicy.status || '').trim().toLowerCase()) && (
+                        {['active', 'expiring', 'expiring soon', 'expired', 'lapsed', 'overdue', 'pending renewal', 'underinsured', 'approved'].includes((selectedPolicy.status || '').trim().toLowerCase()) && (
                         <>
                         <button
                           onClick={() => openRenewModal(selectedPolicy)}
@@ -2432,7 +2433,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                           <RotateCw className="w-3.5 h-3.5" />
                           Renew
                         </button>
-                        {['active', 'expiring', 'expired', 'lapsed', 'pending renewal'].includes((selectedPolicy.status || '').trim().toLowerCase()) && selectedPolicy.renewalCaseStatus !== 'RESOLVED' && selectedPolicy.renewalCaseStatus !== 'RESOLUTION_PENDING' && (
+                        {['active', 'expiring', 'expiring soon', 'expired', 'lapsed', 'overdue', 'pending renewal', 'underinsured'].includes((selectedPolicy.status || '').trim().toLowerCase()) && selectedPolicy.renewalCaseStatus !== 'RESOLVED' && selectedPolicy.renewalCaseStatus !== 'RESOLUTION_PENDING' && (
                           <button
                             onClick={() => openResolveCaseModal(selectedPolicy)}
                             className="py-1 px-2.5 text-xs text-teal-100 hover:text-white font-semibold bg-teal-500/20 hover:bg-teal-500/30 border border-teal-400/40 rounded flex items-center gap-1.5 transition-colors cursor-pointer"
@@ -4935,6 +4936,10 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                       alert('Amended expiry date must be strictly after the effective date.');
                       return;
                     }
+                    if (nextExp < defaultEffectiveDate) {
+                      alert('Amended policy expiry date cannot be in the past.');
+                      return;
+                    }
                     setAmendSubmitting(true);
                     try {
                       await onAmendPolicy(
@@ -5091,6 +5096,13 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                     }
                     if (!renewEffectiveDate || !renewExpiryDate) {
                       alert('New effective date and expiry date are required.');
+                      return;
+                    }
+                    if (
+                      renewPolicyNumber.trim().toLowerCase() ===
+                      (selectedPolicy.policyNumber || '').trim().toLowerCase()
+                    ) {
+                      alert('Renewal policy number must be distinct from the predecessor policy number.');
                       return;
                     }
                     if (renewExpiryDate <= renewEffectiveDate) {

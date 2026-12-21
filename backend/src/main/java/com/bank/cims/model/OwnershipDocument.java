@@ -1,7 +1,11 @@
 package com.bank.cims.model;
 
+import com.fasterxml.jackson.annotation.JsonSetter;
 import jakarta.persistence.*;
 import java.time.LocalDateTime;
+import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 @Entity
 @Table(name = "cims_ownership_documents")
@@ -148,6 +152,47 @@ public class OwnershipDocument {
     public void setLatest(boolean latest) { isLatest = latest; }
     public long getFileSize() { return fileSize != null ? fileSize : 0L; }
     public void setFileSize(long fileSize) { this.fileSize = fileSize; }
+    public void setFileSize(Long fileSize) { this.fileSize = fileSize; }
+
+    @JsonSetter("fileSize")
+    public void setFileSizeFromJson(Object rawSize) {
+        this.fileSize = parseFlexibleFileSize(rawSize);
+    }
+
+    /**
+     * Parses numeric byte counts or human-formatted size labels (e.g. "0.37 MB", "512 KB", "102,400")
+     * without failing Jackson deserialization.
+     */
+    public static long parseFlexibleFileSize(Object raw) {
+        if (raw == null) return 0L;
+        if (raw instanceof Number n) {
+            return Math.max(0L, n.longValue());
+        }
+        String text = raw.toString().trim();
+        if (text.isEmpty()) return 0L;
+        String clean = text.replace(",", "");
+        Matcher m = Pattern.compile("^(\\d+(?:\\.\\d+)?)\\s*(gb|g|mb|m|kb|k|bytes|byte|b)?$", Pattern.CASE_INSENSITIVE).matcher(clean);
+        if (m.find()) {
+            try {
+                double val = Double.parseDouble(m.group(1));
+                String unit = m.group(2) != null ? m.group(2).toLowerCase(Locale.ROOT) : "";
+                double bytes = switch (unit) {
+                    case "gb", "g" -> val * 1024.0 * 1024.0 * 1024.0;
+                    case "mb", "m" -> val * 1024.0 * 1024.0;
+                    case "kb", "k" -> val * 1024.0;
+                    default -> val;
+                };
+                return Math.max(0L, Math.round(bytes));
+            } catch (NumberFormatException ignored) {
+                return 0L;
+            }
+        }
+        try {
+            return Math.max(0L, Math.round(Double.parseDouble(clean)));
+        } catch (NumberFormatException ignored) {
+            return 0L;
+        }
+    }
     public String getContentType() { return contentType; }
     public void setContentType(String contentType) { this.contentType = contentType; }
     public String getFileUrl() { return fileUrl; }

@@ -4137,8 +4137,9 @@ public class CimsService {
     private boolean isLifecycleActionablePolicyStatus(String status) {
         if (status == null || status.isBlank()) return false;
         String s = status.trim().toLowerCase(Locale.ROOT);
-        return s.equals("active") || s.equals("expiring") || s.equals("expired")
-                || s.equals("lapsed") || s.equals("pending renewal") || s.equals("approved");
+        return s.equals("active") || s.equals("expiring") || s.equals("expiring soon")
+                || s.equals("expired") || s.equals("lapsed") || s.equals("overdue")
+                || s.equals("pending renewal") || s.equals("underinsured") || s.equals("approved");
     }
 
     private boolean isEligibleReminderStatus(String status) {

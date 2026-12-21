@@ -1,5 +1,8 @@
 package com.bank.cims.dto;
 
+import com.bank.cims.model.OwnershipDocument;
+import com.fasterxml.jackson.annotation.JsonSetter;
+
 public class OwnershipDocumentSummaryDto {
     private String id;
     private String entityType;
@@ -106,6 +109,11 @@ public class OwnershipDocumentSummaryDto {
 
     public long getFileSize() { return fileSize; }
     public void setFileSize(long fileSize) { this.fileSize = fileSize; }
+
+    @JsonSetter("fileSize")
+    public void setFileSizeFromJson(Object rawSize) {
+        this.fileSize = OwnershipDocument.parseFlexibleFileSize(rawSize);
+    }
 
     public String getContentType() { return contentType; }
     public void setContentType(String contentType) { this.contentType = contentType; }

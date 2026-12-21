@@ -647,7 +647,7 @@ public class WorkflowExecutionService {
                         policyCollateralAllocationService.populateAllocations(List.of(pol));
                     }
                     validationService.validatePolicyForActivation(pol);
-                    pol.setAuthStat("A"); pol.setRecordStat("O"); pol.setCheckerId(checkerId); pol.setCheckerDtStamp(now); pol.setStatus("Active");
+                    pol.setAuthStat("A"); pol.setRecordStat("O"); pol.setCheckerId(checkerId); pol.setCheckerDtStamp(now); pol.setOnceAuth("Y"); pol.setStatus("Active");
                     pol.setRenewalCaseStatus("ACTIVE");
                     appendPolicyHistory(pol, String.format(Locale.ROOT, "{\"event\":\"RENEWAL_APPROVED\",\"status\":\"Active\",\"checkerId\":\"%s\",\"comments\":\"%s\",\"timestamp\":\"%s\"}", safe(checkerId), safe(comments), now));
                     insurancePolicyRepository.save(pol);
@@ -675,7 +675,7 @@ public class WorkflowExecutionService {
                         policyCollateralAllocationService.populateAllocations(List.of(pol));
                     }
                     validationService.validatePolicyForActivation(pol);
-                    pol.setAuthStat("A"); pol.setRecordStat("O"); pol.setCheckerId(checkerId); pol.setCheckerDtStamp(now); pol.setStatus("Active");
+                    pol.setAuthStat("A"); pol.setRecordStat("O"); pol.setCheckerId(checkerId); pol.setCheckerDtStamp(now); pol.setOnceAuth("Y"); pol.setStatus("Active");
                     pol.setRenewalCaseStatus("ACTIVE");
                     appendPolicyHistory(pol, String.format(Locale.ROOT, "{\"event\":\"REPLACEMENT_APPROVED\",\"status\":\"Active\",\"checkerId\":\"%s\",\"comments\":\"%s\",\"timestamp\":\"%s\"}", safe(checkerId), safe(comments), now));
                     insurancePolicyRepository.save(pol);
@@ -746,7 +746,7 @@ public class WorkflowExecutionService {
                         policyCollateralAllocationService.populateAllocations(List.of(pol));
                     }
                     validationService.validatePolicyForActivation(pol);
-                    pol.setAuthStat("A"); pol.setRecordStat("O"); pol.setCheckerId(checkerId); pol.setCheckerDtStamp(now); pol.setStatus("Active");
+                    pol.setAuthStat("A"); pol.setRecordStat("O"); pol.setCheckerId(checkerId); pol.setCheckerDtStamp(now); pol.setOnceAuth("Y"); pol.setStatus("Active");
                     appendPolicyHistory(pol, String.format(Locale.ROOT, "{\"event\":\"REOPEN_APPROVED\",\"reason\":\"%s\",\"checkerId\":\"%s\",\"comments\":\"%s\",\"timestamp\":\"%s\"}", safe(pol.getReopeningReason()), safe(checkerId), safe(comments), now));
                     insurancePolicyRepository.save(pol);
                     recordStructuredPolicyHistory(pol.getId(), "REOPEN_APPROVED", "Reopen Pending", "Active", pol.getVersion(), checkerId, pol.getReopeningReason(), task.getId(), null);
@@ -775,12 +775,14 @@ public class WorkflowExecutionService {
                     recordStructuredPolicyHistory(pol.getId(), "ENDORSEMENT_APPROVED", resolvedStatus, resolvedStatus, pol.getVersion(), checkerId, comments, task.getId(), null);
                     finalEntityStatus = resolvedStatus;
                 } else if ("POLICY_AMENDMENT".equalsIgnoreCase(task.getActionType())) {
+                    double prevInsuredAmount = pol.getInsuredAmount();
                     applyProposedAmendmentFields(pol, task);
+                    syncPolicyAllocationsAfterAmendment(pol, prevInsuredAmount, now);
                     if (policyCollateralAllocationService != null) {
                         policyCollateralAllocationService.populateAllocations(List.of(pol));
                     }
-                    validationService.validatePolicyForActivation(pol);
-                    pol.setAuthStat("A"); pol.setRecordStat("O"); pol.setCheckerId(checkerId); pol.setCheckerDtStamp(now); pol.setStatus("Active");
+                    validationService.validatePolicyForActivation(pol, true);
+                    pol.setAuthStat("A"); pol.setRecordStat("O"); pol.setCheckerId(checkerId); pol.setCheckerDtStamp(now); pol.setOnceAuth("Y"); pol.setStatus("Active");
                     pol.setDraftPayloadJson(null);
                     pol.setRenewalCaseStatus("NONE");
                     pol.setRenewalActionType(null);
@@ -793,7 +795,7 @@ public class WorkflowExecutionService {
                         policyCollateralAllocationService.populateAllocations(List.of(pol));
                     }
                     validationService.validatePolicyForActivation(pol);
-                    pol.setAuthStat("A"); pol.setRecordStat("O"); pol.setCheckerId(checkerId); pol.setCheckerDtStamp(now); pol.setStatus("Active");
+                    pol.setAuthStat("A"); pol.setRecordStat("O"); pol.setCheckerId(checkerId); pol.setCheckerDtStamp(now); pol.setOnceAuth("Y"); pol.setStatus("Active");
                     pol.setDraftPayloadJson(null);
                     appendPolicyHistory(pol, String.format(Locale.ROOT, "{\"event\":\"REGISTRATION_APPROVED\",\"status\":\"Active\",\"checkerId\":\"%s\",\"comments\":\"%s\",\"timestamp\":\"%s\"}", safe(checkerId), safe(comments), now));
                     insurancePolicyRepository.save(pol);
@@ -812,7 +814,9 @@ public class WorkflowExecutionService {
                     }
                 }
                 for (String cid : affectedCollateralIds) {
-                    exposureCalculationService.calculateExposureAndAdequacy(cid);
+                    try {
+                        exposureCalculationService.calculateExposureAndAdequacy(cid);
+                    } catch (Exception ignored) {}
                 }
             }
         } else if ("Customer".equalsIgnoreCase(entityType)) {
@@ -2026,6 +2030,41 @@ public class WorkflowExecutionService {
         }
     }
 
+    private void syncPolicyAllocationsAfterAmendment(InsurancePolicy pol, double previousInsuredAmount, String now) {
+        if (pol == null || pol.getId() == null || policyCollateralLinkRepository == null) return;
+        double newInsuredAmount = pol.getInsuredAmount();
+        if (newInsuredAmount <= 0 || Math.abs(newInsuredAmount - previousInsuredAmount) < 0.01) return;
+        List<PolicyCollateralLink> activeLinks = policyCollateralLinkRepository.findByPolicyId(pol.getId()).stream()
+                .filter(l -> !"Released".equalsIgnoreCase(l.getStatus()) && !"Cancelled".equalsIgnoreCase(l.getStatus()))
+                .toList();
+        if (activeLinks.isEmpty()) return;
+
+        if (activeLinks.size() == 1) {
+            PolicyCollateralLink link = activeLinks.get(0);
+            link.setAllocatedInsuredAmount(newInsuredAmount);
+            link.setAllocationPct(100.0);
+            link.setUpdatedAt(now);
+            policyCollateralLinkRepository.save(link);
+            return;
+        }
+
+        double oldAllocatedTotal = activeLinks.stream().mapToDouble(PolicyCollateralLink::getAllocatedInsuredAmount).sum();
+        if (oldAllocatedTotal <= 0) return;
+        // Preserve full-allocation ratio when scaling multi-collateral policy sum insured
+        double remaining = newInsuredAmount;
+        for (int i = 0; i < activeLinks.size(); i++) {
+            PolicyCollateralLink link = activeLinks.get(i);
+            double updatedAlloc = (i == activeLinks.size() - 1)
+                    ? Math.max(0.01, Math.round(remaining * 100.0) / 100.0)
+                    : Math.max(0.01, Math.round((newInsuredAmount * (link.getAllocatedInsuredAmount() / oldAllocatedTotal)) * 100.0) / 100.0);
+            remaining -= updatedAlloc;
+            link.setAllocatedInsuredAmount(updatedAlloc);
+            link.setAllocationPct(Math.round((updatedAlloc / newInsuredAmount) * 10000.0) / 100.0);
+            link.setUpdatedAt(now);
+        }
+        policyCollateralLinkRepository.saveAll(activeLinks);
+    }
+
     private void applyProposedAmendmentFields(InsurancePolicy pol, WorkflowTask task) {
         String rawJson = (task != null && task.getPayloadDiffJson() != null && !task.getPayloadDiffJson().isBlank())
                 ? task.getPayloadDiffJson()
@@ -2035,23 +2074,36 @@ public class WorkflowExecutionService {
             com.fasterxml.jackson.databind.JsonNode root = new com.fasterxml.jackson.databind.ObjectMapper().readTree(rawJson);
             com.fasterxml.jackson.databind.JsonNode proposed = root.path("proposedAmendment");
             if (proposed.isMissingNode() || !proposed.isObject()) return;
-            if (proposed.hasNonNull("insurerId")) pol.setInsurerId(proposed.get("insurerId").asText());
-            if (proposed.hasNonNull("insurerName")) pol.setInsurerName(proposed.get("insurerName").asText());
-            if (proposed.hasNonNull("coverageType")) pol.setCoverageType(proposed.get("coverageType").asText());
+            if (proposed.hasNonNull("insurerId") && !proposed.get("insurerId").asText().isBlank()) {
+                pol.setInsurerId(proposed.get("insurerId").asText().trim());
+            }
+            if (proposed.hasNonNull("insurerName") && !proposed.get("insurerName").asText().isBlank()) {
+                pol.setInsurerName(proposed.get("insurerName").asText().trim());
+            }
+            if (proposed.hasNonNull("coverageType") && !proposed.get("coverageType").asText().isBlank()) {
+                pol.setCoverageType(proposed.get("coverageType").asText().trim());
+            }
             if (proposed.hasNonNull("insuredAmount") && proposed.get("insuredAmount").asDouble() > 0) {
                 pol.setInsuredAmount(proposed.get("insuredAmount").asDouble());
             }
             if (proposed.hasNonNull("premium") && proposed.get("premium").asDouble() > 0) {
                 pol.setPremium(proposed.get("premium").asDouble());
             }
-            if (proposed.hasNonNull("effectiveDate")) pol.setEffectiveDate(proposed.get("effectiveDate").asText());
-            if (proposed.hasNonNull("expiryDate")) pol.setExpiryDate(proposed.get("expiryDate").asText());
+            if (proposed.hasNonNull("effectiveDate") && !proposed.get("effectiveDate").asText().isBlank()) {
+                pol.setEffectiveDate(proposed.get("effectiveDate").asText().trim());
+            }
+            if (proposed.hasNonNull("expiryDate") && !proposed.get("expiryDate").asText().isBlank()) {
+                pol.setExpiryDate(proposed.get("expiryDate").asText().trim());
+            }
             if (proposed.hasNonNull("version") && proposed.get("version").asInt() > pol.getVersion()) {
                 pol.setVersion(proposed.get("version").asInt());
             } else {
                 pol.setVersion(pol.getVersion() + 1);
             }
-        } catch (Exception ignored) {}
+        } catch (Exception e) {
+            throw new IllegalStateException("Unable to read proposed policy amendment details from workflow payload: "
+                    + (e.getMessage() != null ? e.getMessage() : "invalid amendment JSON"), e);
+        }
     }
 
     private String extractPreviousPolicyStatus(InsurancePolicy pol, WorkflowTask task, String fallback) {

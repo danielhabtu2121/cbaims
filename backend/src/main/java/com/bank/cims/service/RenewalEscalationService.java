@@ -255,8 +255,9 @@ public class RenewalEscalationService {
         String rcs = p.getRenewalCaseStatus() != null ? p.getRenewalCaseStatus().trim().toUpperCase(Locale.ROOT) : "";
         if (Set.of("RENEWED", "REPLACED", "CANCELLED", "RESOLVED").contains(rcs)) return false;
         String s = p.getStatus() != null ? p.getStatus().trim().toLowerCase(Locale.ROOT) : "";
-        return s.equals("active") || s.equals("expiring") || s.equals("expired")
-                || s.equals("lapsed") || s.equals("pending renewal") || s.equals("approved");
+        return s.equals("active") || s.equals("expiring") || s.equals("expiring soon")
+                || s.equals("expired") || s.equals("lapsed") || s.equals("overdue")
+                || s.equals("pending renewal") || s.equals("underinsured") || s.equals("approved");
     }
 
     private boolean isTerminalStatus(String status) {

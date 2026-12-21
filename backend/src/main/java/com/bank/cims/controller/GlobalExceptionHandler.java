@@ -145,7 +145,8 @@ public class GlobalExceptionHandler {
                 "Please review the rule details above or refresh the page and retry.");
     }
 
-    private ResponseEntity<Map<String, Object>> build(HttpStatus status, String message, String ruleCode, String remediation) {
+    public static ResponseEntity<Map<String, Object>> buildErrorResponse(
+            HttpStatus status, String message, String ruleCode, String remediation) {
         String safeMessage = hasText(message) ? message.trim() : status.getReasonPhrase();
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("timestamp", LocalDateTime.now().toString());
@@ -158,10 +159,58 @@ public class GlobalExceptionHandler {
         return ResponseEntity.status(status).body(m);
     }
 
-    private String translateTechnicalMessage(Throwable t) {
+    public static ResponseEntity<Map<String, Object>> toReadableErrorResponse(
+            Throwable e, HttpStatus defaultStatus, String defaultMessage, String ruleCode) {
+        if (e instanceof IllegalArgumentException iae) {
+            if (iae.getMessage() != null && iae.getMessage().toLowerCase(Locale.ROOT).contains("access denied")) {
+                return buildErrorResponse(HttpStatus.FORBIDDEN, iae.getMessage(), "ACCESS_DENIED",
+                        "Verify your branch, district, segment, or banking-type organizational scope.");
+            }
+            return buildErrorResponse(HttpStatus.BAD_REQUEST,
+                    hasText(iae.getMessage()) ? iae.getMessage() : defaultMessage,
+                    hasText(ruleCode) ? ruleCode : "VALIDATION_RULE_VIOLATION", null);
+        }
+        if (e instanceof IllegalStateException ise) {
+            HttpStatus st = defaultStatus != null ? defaultStatus : HttpStatus.CONFLICT;
+            return buildErrorResponse(st,
+                    hasText(ise.getMessage()) ? ise.getMessage() : defaultMessage,
+                    hasText(ruleCode) ? ruleCode : "STATE_OR_AUTHORIZATION_RULE", null);
+        }
+        if (e instanceof org.springframework.security.access.AccessDeniedException ade) {
+            return buildErrorResponse(HttpStatus.FORBIDDEN,
+                    hasText(ade.getMessage()) ? ade.getMessage() : "Access Denied: Your role or organizational scope is not permitted to perform this action.",
+                    "ACCESS_DENIED", null);
+        }
+        if (e instanceof OptimisticLockingFailureException) {
+            return buildErrorResponse(HttpStatus.CONFLICT,
+                    "Concurrent Modification Conflict: Another transaction updated this record while your changes were being saved. Refresh and retry.",
+                    "CONCURRENT_UPDATE_CONFLICT", null);
+        }
+        if (e instanceof DataIntegrityViolationException || e instanceof TransactionSystemException) {
+            String translated = resolveReadableMessage(e);
+            return buildErrorResponse(HttpStatus.BAD_REQUEST,
+                    hasText(translated) ? translated : defaultMessage,
+                    "DATA_INTEGRITY_RULE", null);
+        }
+        String translated = resolveReadableMessage(e);
+        return buildErrorResponse(
+                defaultStatus != null ? defaultStatus : HttpStatus.INTERNAL_SERVER_ERROR,
+                hasText(translated) ? translated : defaultMessage,
+                hasText(ruleCode) ? ruleCode : "SYSTEM_RULE_ERROR", null);
+    }
+
+    private ResponseEntity<Map<String, Object>> build(HttpStatus status, String message, String ruleCode, String remediation) {
+        return buildErrorResponse(status, message, ruleCode, remediation);
+    }
+
+    public static String resolveReadableMessage(Throwable t) {
+        if (t == null) return "";
         Throwable root = t;
         while (root.getCause() != null && root.getCause() != root) {
             root = root.getCause();
+        }
+        if (root instanceof IllegalArgumentException || root instanceof IllegalStateException) {
+            if (hasText(root.getMessage())) return root.getMessage().trim();
         }
         String raw = hasText(root.getMessage()) ? root.getMessage() : (t.getMessage() != null ? t.getMessage() : "");
         String low = raw.toLowerCase(Locale.ROOT);
@@ -190,7 +239,11 @@ public class GlobalExceptionHandler {
         return raw;
     }
 
-    private boolean hasText(String s) {
+    private String translateTechnicalMessage(Throwable t) {
+        return resolveReadableMessage(t);
+    }
+
+    private static boolean hasText(String s) {
         return s != null && !s.isBlank();
     }
 }
