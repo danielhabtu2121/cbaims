@@ -477,4 +477,72 @@ public class InsuranceLifecycleEndToEndIntegrationTest {
         assertEquals(409, ol.getStatusCode().value());
         assertTrue(ol.getBody().get("message").toString().contains("Concurrent Modification Conflict"));
     }
+
+    @Test
+    @DisplayName("7. Over-insurance tolerance explains overlapping policies, remaining headroom, and ignores non-overlapping forward renewals")
+    void testOverInsuranceToleranceBreakdownAndNonOverlappingForwardRenewal() throws Exception {
+        InsuranceCoverageRule rule = new InsuranceCoverageRule();
+        rule.setId("ICR-TOL-" + tag);
+        rule.setCollateralType("Commercial/Residential/Mixed-use Buildings");
+        rule.setBusinessSegment("Corporate Banking");
+        rule.setRequiredCoveragePercentage(100.0);
+        rule.setOverInsuranceTolerancePct(10.0);
+        rule.setStatus("Active");
+        coverageRuleRepository.save(rule);
+
+        // Collateral insurable base is 6,000,000 -> required 6,000,000, max allowed 6,600,000 (+10%)
+        InsurancePolicy existingActive = createPolicy("OV1", "Active", LocalDate.now().minusMonths(6), LocalDate.now().plusDays(15), 6_000_000.0);
+
+        // Overlapping policy pushes cumulative over 6,600,000 -> message must name existingActive and show headroom
+        InsurancePolicy expired = createPolicy("OVEXP", "Expired", LocalDate.now().minusYears(1), LocalDate.now().minusDays(2), 6_000_000.0);
+        MvcResult overlapRes = mockMvc.perform(post("/api/policies/" + expired.getId() + "/renew")
+                        .header("Authorization", "Bearer " + makerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "policyNumber", "PN-OVLAP-" + tag,
+                                "newAmount", 6_000_000.0,
+                                "newPremium", 25_000.0,
+                                "newEffectiveDate", LocalDate.now().toString(),
+                                "newExpiryDate", LocalDate.now().plusYears(1).toString()
+                        ))))
+                .andReturn();
+        assertEquals(400, overlapRes.getResponse().getStatus());
+        String overlapMsg = objectMapper.readTree(overlapRes.getResponse().getContentAsString()).path("message").asText();
+        assertTrue(overlapMsg.contains("Cumulative insured value"), "Expected cumulative wording: " + overlapMsg);
+        assertTrue(overlapMsg.contains(existingActive.getPolicyNumber()), "Expected overlapping policy number: " + overlapMsg);
+        assertTrue(overlapMsg.contains("600,000.00"), "Expected remaining headroom ETB 600,000.00: " + overlapMsg);
+
+        // Non-overlapping forward renewal starting AFTER existingActive expires must NOT double-count
+        MvcResult forwardRes = mockMvc.perform(post("/api/policies/" + existingActive.getId() + "/renew")
+                        .header("Authorization", "Bearer " + makerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "policyNumber", "PN-FWD-" + tag,
+                                "newAmount", 6_300_000.0,
+                                "newPremium", 26_000.0,
+                                "newEffectiveDate", LocalDate.now().plusDays(16).toString(),
+                                "newExpiryDate", LocalDate.now().plusYears(1).plusDays(16).toString()
+                        ))))
+                .andReturn();
+        assertEquals(200, forwardRes.getResponse().getStatus(), forwardRes.getResponse().getContentAsString());
+
+        // Single standalone amount above 6,600,000 gives explicit allowed range
+        InsurancePolicy standalone = createPolicy("OVSTD", "Active", LocalDate.now().minusMonths(1), LocalDate.now().plusMonths(11), 6_000_000.0);
+        MvcResult rangeRes = mockMvc.perform(post("/api/policies/" + standalone.getId() + "/amend")
+                        .header("Authorization", "Bearer " + makerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "reason", "Testing tolerance message",
+                                "policy", Map.of(
+                                        "insuredAmount", 7_000_000.0,
+                                        "premium", 30_000.0,
+                                        "effectiveDate", standalone.getEffectiveDate(),
+                                        "expiryDate", standalone.getExpiryDate()
+                                )
+                        ))))
+                .andReturn();
+        assertEquals(400, rangeRes.getResponse().getStatus());
+        String rangeMsg = objectMapper.readTree(rangeRes.getResponse().getContentAsString()).path("message").asText();
+        assertTrue(rangeMsg.contains("overlapping policy/policies"), "Expected explicit overlap breakdown: " + rangeMsg);
+    }
 }

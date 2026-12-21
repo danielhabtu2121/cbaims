@@ -1017,7 +1017,9 @@ public class ValidationService {
                 effectiveInsuredAmt, requiredCoverageAmt, insurableVal, reqPct, aggregateExposure));
         }
 
-        enforceOverInsuranceTolerance(cumulativeInsuredAmt, requiredCoverageAmt, insurableVal, tolerancePct);
+        enforceOverInsuranceTolerance(
+                resolveCoverageBreakdown(policy, collateral, true),
+                requiredCoverageAmt, insurableVal, tolerancePct);
     }
 
     private double resolveInsurableBaseValue(Collateral collateral) {
@@ -1055,13 +1057,44 @@ public class ValidationService {
         return configurationService != null ? configurationService.getMinimumCoverageAdequacyPct() : 100.0;
     }
 
-    private void enforceOverInsuranceTolerance(double effectiveInsuredAmt, double requiredCoverageAmt, double insurableVal, Double tolerancePct) {
-        if (requiredCoverageAmt <= 0 || tolerancePct == null || tolerancePct < 0) return;
+    private static final class CoverageBreakdown {
+        final double thisPolicyAmount;
+        final double otherPoliciesAmount;
+        final List<String> otherPolicyDescriptions;
+
+        CoverageBreakdown(double thisPolicyAmount, double otherPoliciesAmount, List<String> otherPolicyDescriptions) {
+            this.thisPolicyAmount = thisPolicyAmount;
+            this.otherPoliciesAmount = otherPoliciesAmount;
+            this.otherPolicyDescriptions = otherPolicyDescriptions;
+        }
+
+        double total() {
+            return thisPolicyAmount + otherPoliciesAmount;
+        }
+    }
+
+    private void enforceOverInsuranceTolerance(CoverageBreakdown breakdown, double requiredCoverageAmt, double insurableVal, Double tolerancePct) {
+        if (breakdown == null || requiredCoverageAmt <= 0 || tolerancePct == null || tolerancePct < 0) return;
         double maxAllowedAmt = requiredCoverageAmt * (1.0 + tolerancePct / 100.0);
-        if (effectiveInsuredAmt > maxAllowedAmt + 1e-6) {
+        double totalAmt = breakdown.total();
+        if (totalAmt > maxAllowedAmt + 1e-6) {
+            double remainingHeadroom = Math.max(0.0, maxAllowedAmt - breakdown.otherPoliciesAmount);
+            if (breakdown.otherPoliciesAmount > 0.01) {
+                String othersList = breakdown.otherPolicyDescriptions.isEmpty()
+                        ? "existing active policy"
+                        : String.join(", ", breakdown.otherPolicyDescriptions);
+                String guidance = remainingHeadroom > 0.01
+                        ? String.format(Locale.ROOT, "Enter up to ETB %,.2f for this policy (or cancel/replace the overlapping policy first).", remainingHeadroom)
+                        : String.format(Locale.ROOT, "No additional headroom remains (ETB 0.00) because existing overlapping policy/policies already reach or exceed the maximum of ETB %,.2f. Cancel/replace the overlapping policy first.", maxAllowedAmt);
+                throw new IllegalArgumentException(String.format(Locale.ROOT,
+                        "Over-insurance tolerance exceeded: Cumulative insured value ETB %,.2f (this policy ETB %,.2f + overlapping policy/policies ETB %,.2f [%s]) exceeds the permitted maximum of ETB %,.2f (Insurable base ETB %,.2f, required coverage ETB %,.2f + %.1f%% configured over-insurance tolerance). %s",
+                        totalAmt, breakdown.thisPolicyAmount, breakdown.otherPoliciesAmount, othersList,
+                        maxAllowedAmt, insurableVal, requiredCoverageAmt, tolerancePct, guidance));
+            }
             throw new IllegalArgumentException(String.format(Locale.ROOT,
-                    "Over-insurance tolerance exceeded: Policy insured value ETB %,.2f exceeds the permitted maximum of ETB %,.2f (Insurable base ETB %,.2f, required coverage ETB %,.2f + %.1f%% configured over-insurance tolerance).",
-                    effectiveInsuredAmt, maxAllowedAmt, insurableVal, requiredCoverageAmt, tolerancePct));
+                    "Over-insurance tolerance exceeded: Policy insured value ETB %,.2f exceeds the permitted maximum of ETB %,.2f (Insurable base ETB %,.2f, required coverage ETB %,.2f + %.1f%% configured over-insurance tolerance). Enter an insured amount between ETB %,.2f and ETB %,.2f.",
+                    breakdown.thisPolicyAmount, maxAllowedAmt, insurableVal, requiredCoverageAmt, tolerancePct,
+                    requiredCoverageAmt, maxAllowedAmt));
         }
     }
 
@@ -1078,8 +1111,8 @@ public class ValidationService {
                 Double tolerancePct = resolveConfiguredOverInsuranceTolerancePct(primaryCol);
                 double insurableVal = resolveInsurableBaseValue(primaryCol);
                 double requiredCoverageAmt = insurableVal * (reqPct / 100.0);
-                double cumulativeInsuredAmt = resolveMaxCumulativeCoverageForCollateral(policy, primaryCol);
-                enforceOverInsuranceTolerance(cumulativeInsuredAmt, requiredCoverageAmt, insurableVal, tolerancePct);
+                CoverageBreakdown breakdown = resolveCoverageBreakdown(policy, primaryCol, true);
+                enforceOverInsuranceTolerance(breakdown, requiredCoverageAmt, insurableVal, tolerancePct);
             }
         }
         if (policy.getCollateralAllocations() != null) {
@@ -1097,8 +1130,8 @@ public class ValidationService {
                     Double tolerancePct = resolveConfiguredOverInsuranceTolerancePct(linkedCol);
                     double insurableVal = resolveInsurableBaseValue(linkedCol);
                     double requiredCoverageAmt = insurableVal * (reqPct / 100.0);
-                    double cumulativeInsuredAmt = resolveMaxCumulativeCoverageForCollateral(policy, linkedCol);
-                    enforceOverInsuranceTolerance(cumulativeInsuredAmt, requiredCoverageAmt, insurableVal, tolerancePct);
+                    CoverageBreakdown breakdown = resolveCoverageBreakdown(policy, linkedCol, true);
+                    enforceOverInsuranceTolerance(breakdown, requiredCoverageAmt, insurableVal, tolerancePct);
                 }
             }
         }
@@ -1261,26 +1294,31 @@ public class ValidationService {
     }
 
     private double resolvePolicyCoverageForCollateral(InsurancePolicy policy, Collateral collateral) {
-        return resolvePolicyCoverageForCollateral(policy, collateral, false);
+        return resolveCoverageBreakdown(policy, collateral, false).total();
     }
 
     private double resolveMaxCumulativeCoverageForCollateral(InsurancePolicy policy, Collateral collateral) {
-        return resolvePolicyCoverageForCollateral(policy, collateral, true);
+        return resolveCoverageBreakdown(policy, collateral, true).total();
     }
 
-    private double resolvePolicyCoverageForCollateral(InsurancePolicy policy, Collateral collateral, boolean includePendingInFlight) {
-        double insuredAmt = policy.getInsuredAmount();
+    private CoverageBreakdown resolveCoverageBreakdown(InsurancePolicy policy, Collateral collateral, boolean includePendingInFlight) {
+        double thisPolicyAmt = policy.getInsuredAmount();
         if (policy.getCollateralAllocations() != null && !policy.getCollateralAllocations().isEmpty()) {
             for (PolicyCollateralLink alloc : policy.getCollateralAllocations()) {
                 if (alloc.getCollateralId() != null && (alloc.getCollateralId().equalsIgnoreCase(collateral.getId())
                         || (collateral.getCode() != null && alloc.getCollateralId().equalsIgnoreCase(collateral.getCode())))) {
-                    insuredAmt = alloc.getAllocatedInsuredAmount();
+                    thisPolicyAmt = alloc.getAllocatedInsuredAmount();
                     break;
                 }
             }
         }
+        double otherTotal = 0.0;
+        List<String> otherDescriptions = new ArrayList<>();
         boolean isCandidateRenewalOrReplacement = (policy.getRenewedFromPolicyId() != null && !policy.getRenewedFromPolicyId().isBlank())
                 || (policy.getReplacesPolicyId() != null && !policy.getReplacesPolicyId().isBlank());
+        LocalDate polEff = tryParseDateSilently(policy.getEffectiveDate());
+        LocalDate polExp = tryParseDateSilently(policy.getExpiryDate());
+
         if (policyCollateralAllocationService != null) {
             PolicyCollateralAllocationService.ResolvedCollateralPolicies resolved =
                     policyCollateralAllocationService.getPoliciesForCollateral(collateral.getId(), collateral.getCode());
@@ -1288,9 +1326,11 @@ public class ValidationService {
             for (InsurancePolicy other : resolved.policies) {
                 if (policy.getId() != null && policy.getId().equalsIgnoreCase(other.getId())) continue;
                 if (policy.getPolicyNumber() != null && policy.getPolicyNumber().equalsIgnoreCase(other.getPolicyNumber())) continue;
-                if (policy.getPreviousPolicyId() != null && policy.getPreviousPolicyId().equalsIgnoreCase(other.getId())) continue;
-                if (policy.getRenewedFromPolicyId() != null && policy.getRenewedFromPolicyId().equalsIgnoreCase(other.getId())) continue;
-                if (policy.getReplacesPolicyId() != null && policy.getReplacesPolicyId().equalsIgnoreCase(other.getId())) continue;
+                if (matchesPolicyRef(policy.getPreviousPolicyId(), other)) continue;
+                if (matchesPolicyRef(policy.getRenewedFromPolicyId(), other)) continue;
+                if (matchesPolicyRef(policy.getReplacesPolicyId(), other)) continue;
+                if (policy.getId() != null && other.getReplacedByPolicyId() != null
+                        && policy.getId().equalsIgnoreCase(other.getReplacedByPolicyId())) continue;
                 String st = other.getStatus() != null ? other.getStatus().trim() : "";
                 boolean isActiveLike = "Active".equalsIgnoreCase(st)
                         || "Approved".equalsIgnoreCase(st)
@@ -1303,10 +1343,43 @@ public class ValidationService {
                             || "Pending Exception".equalsIgnoreCase(st));
                 if (!isActiveLike && !isPendingInFlight) continue;
                 if (other.getExpiryDate() != null && other.getExpiryDate().compareTo(today) < 0) continue;
-                insuredAmt += resolved.allocatedAmountByPolicyId.getOrDefault(other.getId(), other.getInsuredAmount());
+
+                // Do not sum non-overlapping forward policies (e.g. renewal starting after an existing policy expires)
+                LocalDate otherEff = tryParseDateSilently(other.getEffectiveDate());
+                LocalDate otherExp = tryParseDateSilently(other.getExpiryDate());
+                if (polEff != null && polExp != null && otherEff != null && otherExp != null) {
+                    if (polEff.isAfter(otherExp) || polExp.isBefore(otherEff)) {
+                        continue;
+                    }
+                }
+
+                double otherAmt = resolved.allocatedAmountByPolicyId.getOrDefault(other.getId(), other.getInsuredAmount());
+                otherTotal += otherAmt;
+                String label = (other.getPolicyNumber() != null && !other.getPolicyNumber().isBlank())
+                        ? other.getPolicyNumber()
+                        : other.getId();
+                otherDescriptions.add(String.format(Locale.ROOT, "%s: ETB %,.2f", label, otherAmt));
             }
         }
-        return insuredAmt;
+        return new CoverageBreakdown(thisPolicyAmt, otherTotal, otherDescriptions);
+    }
+
+    private boolean matchesPolicyRef(String ref, InsurancePolicy candidate) {
+        if (ref == null || ref.isBlank() || candidate == null) return false;
+        String trimmed = ref.trim();
+        return (candidate.getId() != null && trimmed.equalsIgnoreCase(candidate.getId().trim()))
+                || (candidate.getPolicyNumber() != null && trimmed.equalsIgnoreCase(candidate.getPolicyNumber().trim()));
+    }
+
+    private LocalDate tryParseDateSilently(String raw) {
+        if (raw == null || raw.isBlank()) return null;
+        try {
+            String s = raw.trim();
+            if (s.length() >= 10) s = s.substring(0, 10);
+            return LocalDate.parse(s);
+        } catch (Exception ignored) {
+            return null;
+        }
     }
 
     private void validatePolicyTerm(InsurancePolicy policy, Collateral collateral) {
