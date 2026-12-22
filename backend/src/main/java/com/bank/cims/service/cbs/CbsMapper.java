@@ -637,7 +637,16 @@ public class CbsMapper {
             la.setSegment("Corporate Banking");
         }
         String cifForType = matchedCustomer != null ? matchedCustomer.getCif() : cf.getCustomerCif();
-        la.setBankingType(resolveBankingTypeFromCif(cifForType, cf.getBusinessSegment()));
+        if (cf.getBankingType() != null && !cf.getBankingType().isBlank()) {
+            la.setBankingType(cf.getBankingType().trim().toUpperCase(Locale.ROOT));
+        } else {
+            la.setBankingType(resolveBankingTypeFromCif(cifForType, cf.getBusinessSegment()));
+        }
+        if (cf.getProcessingCenter() != null && !cf.getProcessingCenter().isBlank()) {
+            la.setProcessingCenter(cf.getProcessingCenter().trim().toUpperCase(Locale.ROOT));
+        } else {
+            la.setProcessingCenter(resolveCorporateProcessingCenter(null, la.getBankingType(), la.getSegment()));
+        }
 
         String branch = resolveBranchName(cf.getBranch());
         if (branch != null && !branch.isBlank()) {

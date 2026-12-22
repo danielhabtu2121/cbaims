@@ -1007,7 +1007,12 @@ public class CbsThreeViewImportService {
             recordUnresolvedOrg("FACILITY", fac.getLoanReference(), "Unmapped Branch Code: " + brCode, batchId);
         }
 
-        fac.setBankingType(CbsMapper.resolveBankingTypeFromCif(row.getCustomerId(), row.getBusinessSegment()));
+        // Preserve explicit IFB source view tagging; only derive from CIF for Conventional view rows
+        if (fac.getSource() == null || !fac.getSource().toUpperCase(Locale.ROOT).contains("IFB")) {
+            fac.setBankingType(CbsMapper.resolveBankingTypeFromCif(row.getCustomerId(), row.getBusinessSegment()));
+        } else {
+            fac.setBankingType("IFB");
+        }
 
         String segCode = row.getBusinessSegment() != null ? row.getBusinessSegment().trim().toUpperCase() : null;
         if (segCode != null) {

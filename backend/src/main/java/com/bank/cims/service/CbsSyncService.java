@@ -468,6 +468,9 @@ public class CbsSyncService {
                     if (linkedLoan != null && "IFB".equalsIgnoreCase(linkedLoan.getBankingType())) {
                         mapped.setBankingType("IFB");
                     }
+                    if (linkedLoan != null && linkedLoan.getProcessingCenter() != null && !linkedLoan.getProcessingCenter().isBlank()) {
+                        mapped.setProcessingCenter(linkedLoan.getProcessingCenter());
+                    }
                     String rawColSeg = CbsMapper.resolveBusinessSegment(ccol.getBusinessSegment());
                     if (CbsMapper.isPlaceholderSegment(rawColSeg) || CbsMapper.isPlaceholderSegment(mapped.getOwningSegment())) {
                         if (linkedLoan != null && !CbsMapper.isPlaceholderSegment(linkedLoan.getSegment())) {

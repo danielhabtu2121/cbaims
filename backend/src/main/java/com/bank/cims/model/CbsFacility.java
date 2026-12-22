@@ -72,6 +72,12 @@ public class CbsFacility {
     @Column(name = "created_at")
     private String createdAt = LocalDateTime.now().toString();
 
+    @Transient
+    private String processingCenter;
+
+    @Transient
+    private String bankingType;
+
     public CbsFacility() {}
 
     public String getId() { return id; }
@@ -118,4 +124,8 @@ public class CbsFacility {
     public void setSyncStatus(String syncStatus) { this.syncStatus = syncStatus; }
     public String getCreatedAt() { return createdAt; }
     public void setCreatedAt(String createdAt) { this.createdAt = createdAt; }
+    public String getProcessingCenter() { return processingCenter; }
+    public void setProcessingCenter(String processingCenter) { this.processingCenter = processingCenter; }
+    public String getBankingType() { return bankingType; }
+    public void setBankingType(String bankingType) { this.bankingType = bankingType; }
 }

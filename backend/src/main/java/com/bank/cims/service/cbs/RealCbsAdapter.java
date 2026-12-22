@@ -651,6 +651,10 @@ public class RealCbsAdapter implements CbsAdapter {
     }
 
     private CbsFacility mapToCbsFacility(CbsFacilityViewRow r) {
+        return mapToCbsFacility(r, null);
+    }
+
+    private CbsFacility mapToCbsFacility(CbsFacilityViewRow r, String explicitBankingType) {
         CbsFacility f = new CbsFacility();
         String loanRef = (r.getAccountNumber() != null && !r.getAccountNumber().isBlank())
                 ? r.getAccountNumber().trim()
@@ -668,6 +672,11 @@ public class RealCbsAdapter implements CbsAdapter {
         f.setBranch(r.getBranchCode() != null ? r.getBranchCode() : "");
         String resolvedSeg = CbsMapper.resolveBusinessSegment(r.getBusinessSegment());
         f.setBusinessSegment(resolvedSeg != null ? resolvedSeg : "");
+        String effectiveBt = (explicitBankingType != null && !explicitBankingType.isBlank())
+                ? explicitBankingType
+                : CbsMapper.resolveBankingTypeFromCif(r.getCustomerId(), r.getBusinessSegment());
+        f.setBankingType(effectiveBt);
+        f.setProcessingCenter(CbsMapper.resolveCorporateProcessingCenter(r.getProcessingCenter(), effectiveBt, resolvedSeg));
         f.setApprovedLimit(r.getSancationAmount() != null ? r.getSancationAmount().doubleValue() : 0.0);
         f.setOutstandingAmount(r.getOutstandingBalance() != null ? r.getOutstandingBalance().doubleValue() : 0.0);
         f.setAvailableAmount(0.0);
@@ -1063,7 +1072,7 @@ public class RealCbsAdapter implements CbsAdapter {
     public Optional<CbsCustomer> fetchCustomerByCif(String cif) {
         if (cif == null || cif.isBlank()) return Optional.empty();
         String sql = "SELECT CUSTOMER_NO, CUSTOMER_NAME1, CUSTOMER_TYPE, P_NATIONAL_ID, PASSPORT_NO, " +
-                "MOBILE_NUMBER, E_MAIL, TAXID_NO, ADDRESS, CUSTOMER_STATUS, BUSINESS_SEGMENT, RM_CODE, " +
+                "MOBILE_NUMBER, E_MAIL, TAXID_NO, ADDRESS, CUSTOMER_STATUS, RM_CODE, " +
                 "BRANCH_CODE, MAKER_DATE, RECORD_STAT, AUTH_STAT FROM " + customerView +
                 " WHERE UPPER(TRIM(CUSTOMER_NO)) = UPPER(TRIM(?))";
 
@@ -1085,12 +1094,20 @@ public class RealCbsAdapter implements CbsAdapter {
 
     @Override
     public List<CbsFacility> fetchFacilities() {
-        List<CbsFacilityViewRow> rows = fetchFacilityViewRows();
-        List<CbsFacility> list = new ArrayList<>(rows.size());
-        for (CbsFacilityViewRow r : rows) {
-            list.add(mapToCbsFacility(r));
+        List<CbsFacilityViewRow> convRows = fetchFacilityViewRows();
+        List<CbsFacilityViewRow> ifbRows = fetchIfbFacilityViewRows();
+        Map<String, CbsFacility> merged = new LinkedHashMap<>();
+        for (CbsFacilityViewRow r : convRows) {
+            CbsFacility f = mapToCbsFacility(r, "CONVENTIONAL");
+            String k = f.getLoanRefNo() != null ? f.getLoanRefNo().trim().toUpperCase(Locale.ROOT) : UUID.randomUUID().toString();
+            merged.put(k, f);
         }
-        return list;
+        for (CbsFacilityViewRow r : ifbRows) {
+            CbsFacility f = mapToCbsFacility(r, "IFB");
+            String k = f.getLoanRefNo() != null ? f.getLoanRefNo().trim().toUpperCase(Locale.ROOT) : UUID.randomUUID().toString();
+            merged.put(k, f); // IFB view takes precedence on the 1 overlapping account
+        }
+        return new ArrayList<>(merged.values());
     }
 
     @Override
@@ -1098,7 +1115,7 @@ public class RealCbsAdapter implements CbsAdapter {
         if (customerCif == null || customerCif.isBlank()) return List.of();
         String sql = "SELECT ACCOUNT_NUMBER, CUSTOMER_ID, CUSTOMER_TYPE, FACILTY_ID, BRANCH_CODE, " +
                 "PRODUCT_CODE, BUSINESS_SEGMENT, SANCATION_AMOUNT, OUTSTANDING_BALANCE, MATURITY_DATE, " +
-                "ACCOUNT_STATUS, VALUE_DATE, LOAN_STATUS, BOOK_DATE, AUTH_STAT FROM " + facilityView +
+                "ACCOUNT_STATUS, VALUE_DATE, LOAN_STATUS, PROCESSING_CENTER, BOOK_DATE, AUTH_STAT FROM " + facilityView +
                 " WHERE UPPER(TRIM(CUSTOMER_ID)) = UPPER(TRIM(?))";
 
         List<CbsFacility> list = new ArrayList<>();
@@ -1123,7 +1140,7 @@ public class RealCbsAdapter implements CbsAdapter {
         if (loanReference == null || loanReference.isBlank()) return Optional.empty();
         String sql = "SELECT ACCOUNT_NUMBER, CUSTOMER_ID, CUSTOMER_TYPE, FACILTY_ID, BRANCH_CODE, " +
                 "PRODUCT_CODE, BUSINESS_SEGMENT, SANCATION_AMOUNT, OUTSTANDING_BALANCE, MATURITY_DATE, " +
-                "ACCOUNT_STATUS, VALUE_DATE, LOAN_STATUS, BOOK_DATE, AUTH_STAT FROM " + facilityView +
+                "ACCOUNT_STATUS, VALUE_DATE, LOAN_STATUS, PROCESSING_CENTER, BOOK_DATE, AUTH_STAT FROM " + facilityView +
                 " WHERE UPPER(TRIM(ACCOUNT_NUMBER)) = UPPER(TRIM(?))";
 
         try (Connection conn = getReadOnlyConnection();
@@ -1147,7 +1164,7 @@ public class RealCbsAdapter implements CbsAdapter {
         if (lineCode == null || lineCode.isBlank()) return Optional.empty();
         String sql = "SELECT ACCOUNT_NUMBER, CUSTOMER_ID, CUSTOMER_TYPE, FACILTY_ID, BRANCH_CODE, " +
                 "PRODUCT_CODE, BUSINESS_SEGMENT, SANCATION_AMOUNT, OUTSTANDING_BALANCE, MATURITY_DATE, " +
-                "ACCOUNT_STATUS, VALUE_DATE, LOAN_STATUS, BOOK_DATE, AUTH_STAT FROM " + facilityView +
+                "ACCOUNT_STATUS, VALUE_DATE, LOAN_STATUS, PROCESSING_CENTER, BOOK_DATE, AUTH_STAT FROM " + facilityView +
                 " WHERE UPPER(TRIM(ACCOUNT_NUMBER)) = UPPER(TRIM(?))";
 
         try (Connection conn = getReadOnlyConnection();
