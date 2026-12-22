@@ -51,6 +51,9 @@ public class CbsFacilityViewRow implements Serializable {
     @JsonProperty("LOAN_STATUS")
     private String loanStatus; // VARCHAR2(1)
 
+    @JsonProperty("PROCESSING_CENTER")
+    private String processingCenter; // VARCHAR2
+
     @JsonProperty("BOOK_DATE")
     private LocalDate bookDate; // DATE(7)
 
@@ -97,6 +100,9 @@ public class CbsFacilityViewRow implements Serializable {
 
     public String getLoanStatus() { return loanStatus; }
     public void setLoanStatus(String loanStatus) { this.loanStatus = loanStatus; }
+
+    public String getProcessingCenter() { return processingCenter; }
+    public void setProcessingCenter(String processingCenter) { this.processingCenter = processingCenter; }
 
     public LocalDate getBookDate() { return bookDate; }
     public void setBookDate(LocalDate bookDate) { this.bookDate = bookDate; }

@@ -57,6 +57,8 @@ public class AuthorizationScopeService {
         private String segment;
         private String district;
         private String bankingType;
+        private String processingCenter;
+        private boolean processingCenterScoped;
         private boolean bankWide;
         private boolean readOnly;
         private boolean restricted;
@@ -74,6 +76,8 @@ public class AuthorizationScopeService {
         public String getSegment() { return segment; }
         public String getDistrict() { return district; }
         public String getBankingType() { return bankingType; }
+        public String getProcessingCenter() { return processingCenter; }
+        public boolean isProcessingCenterScoped() { return processingCenterScoped; }
         public boolean isBankWide() { return bankWide; }
         public boolean isReadOnly() { return readOnly; }
         public boolean isRestricted() { return restricted; }
@@ -162,10 +166,37 @@ public class AuthorizationScopeService {
             return true;
         }
 
+        public boolean processingCenterAllowed(String value) {
+            if (!processingCenterScoped || isBlank(processingCenter)) return true;
+            if (isBlank(value)) return false;
+            return canonicalProcessingCenter(processingCenter).equals(canonicalProcessingCenter(value));
+        }
+
+        public static String canonicalProcessingCenter(String value) {
+            if (value == null || value.isBlank()) return "";
+            String v = value.trim().toUpperCase(Locale.ROOT);
+            return switch (v) {
+                case "01", "DMTS", "DOMESTIC TRADE & SERVICES", "DOMESTIC TRADE & SERVICES SECTOR" -> "DMTS";
+                case "02", "MFG_AGR", "MFG AND AGR", "MANUFACTURING & AGRICULTURE", "MANUFACTURING & AGRICULTURE SECTOR" -> "MFG_AGR";
+                case "03", "INTL_TRADE", "INTERNATIONAL TRADE", "IMPORT & EXPORT", "IMPORT & EXPORT SECTOR" -> "INTL_TRADE";
+                case "17", "INSTITUTIONAL", "INSTITUTIONAL BANKING", "INSTITUTIONAL BANKING SECTOR" -> "INSTITUTIONAL";
+                case "18", "CORPORATE_CENTER", "CORPORATE CENTER" -> "CORPORATE_CENTER";
+                case "IFB_CORPORATE", "IFB CORPORATE", "IFB CORPORATE BANKING" -> "IFB_CORPORATE";
+                default -> v;
+            };
+        }
+
         public boolean allowsCollateral(Collateral c, Set<String> visibleCustomerIds) {
             if (c == null) return true;
             if (!bankingTypeAllowed(c.getBankingType(), c.getCustomerId())) return false;
             if (bankWide) return true;
+            if (processingCenterScoped) {
+                if (processingCenterAllowed(c.getProcessingCenter())) return true;
+                if (c.getCustomerId() != null && visibleCustomerIds != null && visibleCustomerIds.contains(c.getCustomerId())) {
+                    return true;
+                }
+                return false;
+            }
             if (districtScoped) {
                 boolean hasBranch = !isBlank(c.getBranch());
                 boolean branchInDistrict = hasBranch && !allowedBranches.isEmpty() && branchAllowed(c.getBranch());
@@ -192,6 +223,9 @@ public class AuthorizationScopeService {
             if (f == null) return true;
             if (!bankingTypeAllowed(f.getBankingType(), f.getCustomerId())) return false;
             if (bankWide) return true;
+            if (processingCenterScoped) {
+                return processingCenterAllowed(f.getProcessingCenter());
+            }
             if (districtScoped) {
                 boolean branchInDistrict = !isBlank(f.getBranch()) && !allowedBranches.isEmpty() && branchAllowed(f.getBranch());
                 boolean explicitDistrictMatch = !isBlank(f.getDistrict()) && districtAllowed(f.getDistrict());
@@ -286,6 +320,9 @@ public class AuthorizationScopeService {
         scope.branch = user.getBranch();
         scope.segment = user.getSegment();
         scope.district = user.getDistrictId() != null && !user.getDistrictId().isBlank() ? user.getDistrictId() : user.getDistrict();
+        if (!isBlank(user.getProcessingCenter())) {
+            scope.processingCenter = Scope.canonicalProcessingCenter(user.getProcessingCenter());
+        }
         String userBt = user.getBankingType() != null ? user.getBankingType().trim().toUpperCase(Locale.ROOT) : "ALL";
         if ("CONVENTIONAL".equals(userBt) || "IFB".equals(userBt)) {
             scope.bankingType = userBt;
@@ -326,6 +363,19 @@ public class AuthorizationScopeService {
             addSegments(scope, parseSegments(user.getSegmentIds()));
             if (scope.allowedSegments.isEmpty() && !isBlank(user.getSegment())) {
                 scope.allowedSegments.add(norm(user.getSegment()));
+            }
+            return scope;
+        }
+
+        // Head Office Corporate Sectors (01/02/03/17), Corporate Center (18), and IFB Corporate:
+        // Scoped by processingCenter instead of geographic branch/district (zero impact when unset).
+        if (!isBlank(scope.processingCenter)) {
+            scope.processingCenterScoped = true;
+            scope.districtScoped = false;
+            scope.restricted = true;
+            scope.allowedSegments.add(norm("Corporate Banking"));
+            if ("IFB_CORPORATE".equals(scope.processingCenter)) {
+                scope.bankingType = "IFB";
             }
             return scope;
         }

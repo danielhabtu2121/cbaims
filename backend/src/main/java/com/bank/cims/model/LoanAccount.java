@@ -124,6 +124,9 @@ public class LoanAccount {
 
     private String district;
 
+    @Column(name = "processing_center")
+    private String processingCenter;
+
     @Column(name = "customer_match_status")
     private String customerMatchStatus = "MATCHED";
 
@@ -234,4 +237,7 @@ public class LoanAccount {
 
     public String getBankingType() { return bankingType != null && !bankingType.isBlank() ? bankingType : "CONVENTIONAL"; }
     public void setBankingType(String bankingType) { this.bankingType = bankingType; }
+
+    public String getProcessingCenter() { return processingCenter; }
+    public void setProcessingCenter(String processingCenter) { this.processingCenter = processingCenter; }
 }

@@ -252,6 +252,9 @@ public class InsurancePolicy {
     @Transient
     private String customerCif;
 
+    @Column(name = "processing_center")
+    private String processingCenter;
+
     public java.util.List<OwnershipDocument> getDocuments() { return documents; }
     public void setDocuments(java.util.List<OwnershipDocument> documents) { this.documents = documents; }
 
@@ -263,4 +266,7 @@ public class InsurancePolicy {
 
     public String getCustomerCif() { return customerCif; }
     public void setCustomerCif(String customerCif) { this.customerCif = customerCif; }
+
+    public String getProcessingCenter() { return processingCenter; }
+    public void setProcessingCenter(String processingCenter) { this.processingCenter = processingCenter; }
 }

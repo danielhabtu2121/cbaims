@@ -58,6 +58,10 @@ public interface CbsAdapter {
 
     List<com.bank.cims.dto.cbs.CbsFacilityViewRow> fetchFacilityViewRows();
 
+    default List<com.bank.cims.dto.cbs.CbsFacilityViewRow> fetchIfbFacilityViewRows() {
+        return java.util.Collections.emptyList();
+    }
+
     List<com.bank.cims.dto.cbs.CbsCollateralViewRow> fetchCollateralViewRows();
 
     default void streamCustomerViewRows(java.util.function.Consumer<com.bank.cims.dto.cbs.CbsCustomerViewRow> consumer, int maxRows) {

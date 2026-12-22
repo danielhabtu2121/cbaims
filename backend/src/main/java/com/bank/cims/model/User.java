@@ -78,6 +78,9 @@ public class User {
     @Column(name = "banking_type")
     private String bankingType = "ALL"; // ALL, CONVENTIONAL, IFB
 
+    @Column(name = "processing_center")
+    private String processingCenter;
+
     public User() {}
 
     public User(String id, String username, String password, String fullName, String email, String role, String branch, String segment) {
@@ -154,4 +157,7 @@ public class User {
 
     public String getBankingType() { return bankingType != null && !bankingType.isBlank() ? bankingType : "ALL"; }
     public void setBankingType(String bankingType) { this.bankingType = bankingType; }
+
+    public String getProcessingCenter() { return processingCenter; }
+    public void setProcessingCenter(String processingCenter) { this.processingCenter = processingCenter; }
 }

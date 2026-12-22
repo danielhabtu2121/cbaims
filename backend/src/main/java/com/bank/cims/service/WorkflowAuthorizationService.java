@@ -266,6 +266,26 @@ public class WorkflowAuthorizationService {
 
     public void assertOrganizationalScope(User actor, WorkflowTask task) {
         if (actor == null || task == null) return;
+
+        // Corporate Sector / Corporate Center / IFB Corporate scoping (only active when actor has processingCenter set).
+        // Any RM in the same Sector/Center/BankingType may approve any RO in that same scope (no 1-to-1 pairing).
+        if (actor.getProcessingCenter() != null && !actor.getProcessingCenter().isBlank()) {
+            String actorCpc = AuthorizationScopeService.Scope.canonicalProcessingCenter(actor.getProcessingCenter());
+            String taskCpc = resolveTaskProcessingCenter(task);
+            if (taskCpc == null || taskCpc.isBlank()) {
+                // Fall back to maker's processing center when entity predates processing_center tagging
+                User maker = findUser(task.getMakerId());
+                if (maker != null && maker.getProcessingCenter() != null && !maker.getProcessingCenter().isBlank()) {
+                    taskCpc = AuthorizationScopeService.Scope.canonicalProcessingCenter(maker.getProcessingCenter());
+                }
+            }
+            if (taskCpc == null || taskCpc.isBlank() || !actorCpc.equals(AuthorizationScopeService.Scope.canonicalProcessingCenter(taskCpc))) {
+                throw new IllegalStateException("Organizational Scope Violation: Officer '" + actor.getUsername()
+                        + "' (processing center '" + actorCpc + "') cannot authorize a task outside their assigned Corporate Sector / Center.");
+            }
+            return;
+        }
+
         String stageRole = task.getCandidateRole() != null ? task.getCandidateRole() : actor.getRole();
         List<String> stageRoles = RoleHierarchyService.parseRoles(stageRole);
         String orgLevel = stageRoles.size() > 1
@@ -325,6 +345,44 @@ public class WorkflowAuthorizationService {
                         + "' is not authorized for segment '" + task.getOriginSegment() + "'.");
             }
         }
+    }
+
+    public String resolveTaskProcessingCenter(WorkflowTask task) {
+        if (task == null || task.getEntityId() == null || task.getEntityId().isBlank()) return null;
+        String eid = task.getEntityId().trim();
+        String et = task.getEntityType() == null ? "" : task.getEntityType().toUpperCase(Locale.ROOT);
+        if (et.contains("POLICY") || et.contains("INSURANCE")) {
+            if (insurancePolicyRepository != null) {
+                var polOpt = insurancePolicyRepository.findById(eid);
+                if (polOpt.isPresent()) {
+                    String pc = polOpt.get().getProcessingCenter();
+                    if (pc != null && !pc.isBlank()) return pc;
+                    if (polOpt.get().getCollateralId() != null && collateralRepository != null) {
+                        return collateralRepository.findById(polOpt.get().getCollateralId())
+                                .map(Collateral::getProcessingCenter).orElse(null);
+                    }
+                }
+            }
+        }
+        if (et.contains("COLLATERAL") && collateralRepository != null) {
+            return collateralRepository.findById(eid)
+                    .or(() -> collateralRepository.findByCode(eid))
+                    .map(Collateral::getProcessingCenter).orElse(null);
+        }
+        if ((et.contains("LOAN") || et.contains("FACILITY")) && loanAccountRepository != null) {
+            return loanAccountRepository.findById(eid)
+                    .map(LoanAccount::getProcessingCenter).orElse(null);
+        }
+        if (et.contains("EXCEPTION") && cimsExceptionRepository != null) {
+            return cimsExceptionRepository.findById(eid).map(ex -> {
+                if (ex.getCollateralId() != null && collateralRepository != null) {
+                    return collateralRepository.findById(ex.getCollateralId())
+                            .map(Collateral::getProcessingCenter).orElse(null);
+                }
+                return null;
+            }).orElse(null);
+        }
+        return null;
     }
 
     public String resolveTaskBranch(WorkflowTask task) {

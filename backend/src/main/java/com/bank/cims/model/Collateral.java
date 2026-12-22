@@ -534,6 +534,9 @@ public class Collateral {
     @Column(name = "district", length = 100)
     private String district;
 
+    @Column(name = "processing_center")
+    private String processingCenter;
+
     @Column(name = "cbs_collateral_ref", length = 100)
     private String cbsCollateralRef;
 
@@ -999,6 +1002,9 @@ public class Collateral {
 
     public String getDistrict() { return district; }
     public void setDistrict(String district) { this.district = district; }
+
+    public String getProcessingCenter() { return processingCenter; }
+    public void setProcessingCenter(String processingCenter) { this.processingCenter = processingCenter; }
 
     public String getCbsCollateralRef() { return cbsCollateralRef; }
     public void setCbsCollateralRef(String cbsCollateralRef) { this.cbsCollateralRef = cbsCollateralRef; }

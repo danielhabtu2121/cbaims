@@ -58,6 +58,9 @@ public class RealCbsAdapter implements CbsAdapter {
     @Value("${cims.cbs.oracle.facility-view:FCUBSLIVE.STVWCBS_CBAIMS_FACILITY}")
     private String facilityView;
 
+    @Value("${cims.cbs.oracle.ifb-facility-view:FCUBSLIVE.STVWCBS_IFBMS_FACILITY}")
+    private String ifbFacilityView;
+
     @Value("${cims.cbs.oracle.collateral-view:FCUBSLIVE.STVWCBS_CBAIMS_COLLATERAL}")
     private String collateralView;
 
@@ -411,7 +414,7 @@ public class RealCbsAdapter implements CbsAdapter {
         List<String> expectedCustomerCols = List.of(
                 "CUSTOMER_NO", "CUSTOMER_NAME1", "CUSTOMER_TYPE", "P_NATIONAL_ID",
                 "PASSPORT_NO", "MOBILE_NUMBER", "E_MAIL", "TAXID_NO", "ADDRESS",
-                "CUSTOMER_STATUS", "BUSINESS_SEGMENT", "RM_CODE", "BRANCH_CODE",
+                "CUSTOMER_STATUS", "RM_CODE", "BRANCH_CODE",
                 "MAKER_DATE", "RECORD_STAT", "AUTH_STAT"
         );
 
@@ -419,7 +422,7 @@ public class RealCbsAdapter implements CbsAdapter {
                 "ACCOUNT_NUMBER", "CUSTOMER_ID", "CUSTOMER_TYPE", "FACILTY_ID",
                 "BRANCH_CODE", "PRODUCT_CODE", "BUSINESS_SEGMENT", "SANCATION_AMOUNT",
                 "OUTSTANDING_BALANCE", "MATURITY_DATE", "ACCOUNT_STATUS", "VALUE_DATE",
-                "LOAN_STATUS", "BOOK_DATE", "AUTH_STAT"
+                "LOAN_STATUS", "PROCESSING_CENTER", "BOOK_DATE", "AUTH_STAT"
         );
 
         List<String> expectedCollateralCols = List.of(
@@ -442,15 +445,21 @@ public class RealCbsAdapter implements CbsAdapter {
 
             validateViewColumns(meta, customerView, expectedCustomerCols, missingColsByView, verifiedColsByView);
             validateViewColumns(meta, facilityView, expectedFacilityCols, missingColsByView, verifiedColsByView);
+            boolean checkIfbView = ifbFacilityView != null && !ifbFacilityView.isBlank();
+            if (checkIfbView) {
+                validateViewColumns(meta, ifbFacilityView, expectedFacilityCols, missingColsByView, verifiedColsByView);
+            }
             validateViewColumns(meta, collateralView, expectedCollateralCols, missingColsByView, verifiedColsByView);
 
             for (List<String> verified : verifiedColsByView.values()) {
                 totalColsVerified += verified.size();
             }
 
-            if (missingColsByView.isEmpty() && totalColsVerified == 62) {
+            int expectedTotal = expectedCustomerCols.size() + expectedFacilityCols.size()
+                    + (checkIfbView ? expectedFacilityCols.size() : 0) + expectedCollateralCols.size();
+            if (missingColsByView.isEmpty() && totalColsVerified == expectedTotal) {
                 result.put("status", "AVAILABLE");
-                result.put("message", "All 3 Oracle views and all 62 columns validated successfully against " + schema);
+                result.put("message", "All " + (checkIfbView ? "4" : "3") + " Oracle views and all " + totalColsVerified + " columns validated successfully against " + schema);
                 result.put("totalColumnsVerified", totalColsVerified);
                 result.put("views", verifiedColsByView);
             } else {
@@ -523,7 +532,8 @@ public class RealCbsAdapter implements CbsAdapter {
         row.setTaxidNo(rs.getString("TAXID_NO"));
         row.setAddress(rs.getString("ADDRESS"));
         row.setCustomerStatus(rs.getString("CUSTOMER_STATUS"));
-        row.setBusinessSegment(rs.getString("BUSINESS_SEGMENT"));
+        // BUSINESS_SEGMENT removed from STVWCBS_CBAIMS_CUSTOMER (now 15 columns); derived from linked loans
+        row.setBusinessSegment(null);
         row.setRmCode(rs.getString("RM_CODE"));
         row.setBranchCode(rs.getString("BRANCH_CODE"));
         row.setMakerDate(rs.getString("MAKER_DATE")); // String preserved per spec
@@ -553,6 +563,7 @@ public class RealCbsAdapter implements CbsAdapter {
         if (valDate != null) row.setValueDate(valDate.toLocalDate());
 
         row.setLoanStatus(rs.getString("LOAN_STATUS"));
+        row.setProcessingCenter(rs.getString("PROCESSING_CENTER"));
 
         java.sql.Date bookDate = rs.getDate("BOOK_DATE");
         if (bookDate != null) row.setBookDate(bookDate.toLocalDate());
@@ -718,15 +729,19 @@ public class RealCbsAdapter implements CbsAdapter {
         } else {
             // Intelligent domain scoping: Only query customers associated with credit facilities and collaterals
             // This prevents scanning 10.9 million retail/deposit accounts with zero collateral.
+            String ifbUnion = (ifbFacilityView != null && !ifbFacilityView.isBlank())
+                    ? "UNION SELECT CUSTOMER_ID FROM " + ifbFacilityView + " WHERE CUSTOMER_ID IS NOT NULL "
+                    : "";
             filterClause = " WHERE CUSTOMER_NO IN (" +
                     "SELECT CUSTOMER_ID FROM " + facilityView + " WHERE CUSTOMER_ID IS NOT NULL " +
+                    ifbUnion +
                     "UNION " +
                     "SELECT COLLATERAL_OWNER_CIF FROM " + collateralView + " WHERE COLLATERAL_OWNER_CIF IS NOT NULL " +
                     "UNION " +
                     "SELECT BORROWER_CIF FROM " + collateralView + " WHERE BORROWER_CIF IS NOT NULL)";
         }
         String sql = "SELECT CUSTOMER_NO, CUSTOMER_NAME1, CUSTOMER_TYPE, P_NATIONAL_ID, PASSPORT_NO, " +
-                "MOBILE_NUMBER, E_MAIL, TAXID_NO, ADDRESS, CUSTOMER_STATUS, BUSINESS_SEGMENT, RM_CODE, " +
+                "MOBILE_NUMBER, E_MAIL, TAXID_NO, ADDRESS, CUSTOMER_STATUS, RM_CODE, " +
                 "BRANCH_CODE, MAKER_DATE, RECORD_STAT, AUTH_STAT FROM " + customerView + filterClause;
 
         try (Connection conn = getReadOnlyConnection();
@@ -815,7 +830,7 @@ public class RealCbsAdapter implements CbsAdapter {
         if (chunk.isEmpty()) return Collections.emptyList();
         String inPlaceholders = String.join(",", Collections.nCopies(chunk.size(), "?"));
         String sql = "SELECT CUSTOMER_NO, CUSTOMER_NAME1, CUSTOMER_TYPE, P_NATIONAL_ID, PASSPORT_NO, " +
-                "MOBILE_NUMBER, E_MAIL, TAXID_NO, ADDRESS, CUSTOMER_STATUS, BUSINESS_SEGMENT, RM_CODE, " +
+                "MOBILE_NUMBER, E_MAIL, TAXID_NO, ADDRESS, CUSTOMER_STATUS, RM_CODE, " +
                 "BRANCH_CODE, MAKER_DATE, RECORD_STAT, AUTH_STAT FROM " + customerView +
                 " WHERE CUSTOMER_NO IN (" + inPlaceholders + ")";
 
@@ -843,11 +858,23 @@ public class RealCbsAdapter implements CbsAdapter {
 
     @Override
     public void streamFacilityViewRows(java.util.function.Consumer<CbsFacilityViewRow> consumer, int maxRows) {
-        log.info("Querying CBS Facility view: {} (timeout: {}ms, fetchSize: {})", facilityView, readTimeoutMs, fetchSize);
+        streamFacilityViewRowsFrom(facilityView, consumer, maxRows);
+    }
+
+    public void streamIfbFacilityViewRows(java.util.function.Consumer<CbsFacilityViewRow> consumer, int maxRows) {
+        if (ifbFacilityView == null || ifbFacilityView.isBlank()) {
+            log.info("IFB facility view not configured; skipping IFB facility query.");
+            return;
+        }
+        streamFacilityViewRowsFrom(ifbFacilityView, consumer, maxRows);
+    }
+
+    private void streamFacilityViewRowsFrom(String viewName, java.util.function.Consumer<CbsFacilityViewRow> consumer, int maxRows) {
+        log.info("Querying CBS Facility view: {} (timeout: {}ms, fetchSize: {})", viewName, readTimeoutMs, fetchSize);
         long startMs = System.currentTimeMillis();
         String sql = "SELECT ACCOUNT_NUMBER, CUSTOMER_ID, CUSTOMER_TYPE, FACILTY_ID, BRANCH_CODE, " +
                 "PRODUCT_CODE, BUSINESS_SEGMENT, SANCATION_AMOUNT, OUTSTANDING_BALANCE, MATURITY_DATE, " +
-                "ACCOUNT_STATUS, VALUE_DATE, LOAN_STATUS, BOOK_DATE, AUTH_STAT FROM " + facilityView;
+                "ACCOUNT_STATUS, VALUE_DATE, LOAN_STATUS, PROCESSING_CENTER, BOOK_DATE, AUTH_STAT FROM " + viewName;
 
         try (Connection conn = getReadOnlyConnection();
              PreparedStatement ps = conn.prepareStatement(sql, ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY)) {
@@ -860,15 +887,15 @@ public class RealCbsAdapter implements CbsAdapter {
                     consumer.accept(mapFacilityRow(rs));
                     count++;
                     if (count % 25000 == 0) {
-                        log.info("Loaded {} rows from {}...", count, facilityView);
+                        log.info("Loaded {} rows from {}...", count, viewName);
                     }
                     if (maxRows > 0 && count >= maxRows) break;
                 }
-                log.info("Completed query on {} in {}ms (total rows: {})", facilityView, (System.currentTimeMillis() - startMs), count);
+                log.info("Completed query on {} in {}ms (total rows: {})", viewName, (System.currentTimeMillis() - startMs), count);
             }
         } catch (SQLException e) {
-            log.error("Failed to stream CBS Facility view: {} after {}ms", facilityView, (System.currentTimeMillis() - startMs), e);
-            throw classifyQueryException(facilityView, e);
+            log.error("Failed to stream CBS Facility view: {} after {}ms", viewName, (System.currentTimeMillis() - startMs), e);
+            throw classifyQueryException(viewName, e);
         }
     }
 
@@ -876,6 +903,16 @@ public class RealCbsAdapter implements CbsAdapter {
     public List<CbsFacilityViewRow> fetchFacilityViewRows() {
         List<CbsFacilityViewRow> rows = new ArrayList<>();
         streamFacilityViewRows(rows::add, -1);
+        return rows;
+    }
+
+    @Override
+    public List<CbsFacilityViewRow> fetchIfbFacilityViewRows() {
+        if (ifbFacilityView == null || ifbFacilityView.isBlank()) {
+            return Collections.emptyList();
+        }
+        List<CbsFacilityViewRow> rows = new ArrayList<>();
+        streamIfbFacilityViewRows(rows::add, -1);
         return rows;
     }
 
@@ -996,7 +1033,7 @@ public class RealCbsAdapter implements CbsAdapter {
         if (chunk.isEmpty()) return Collections.emptyList();
         String inPlaceholders = String.join(",", Collections.nCopies(chunk.size(), "?"));
         String sql = "SELECT CUSTOMER_NO, CUSTOMER_NAME1, CUSTOMER_TYPE, P_NATIONAL_ID, PASSPORT_NO, " +
-                "MOBILE_NUMBER, E_MAIL, TAXID_NO, ADDRESS, CUSTOMER_STATUS, BUSINESS_SEGMENT, RM_CODE, " +
+                "MOBILE_NUMBER, E_MAIL, TAXID_NO, ADDRESS, CUSTOMER_STATUS, RM_CODE, " +
                 "BRANCH_CODE, MAKER_DATE, RECORD_STAT, AUTH_STAT FROM " + customerView +
                 " WHERE CUSTOMER_NO IN (" + inPlaceholders + ")";
 

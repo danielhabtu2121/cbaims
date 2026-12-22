@@ -9,6 +9,7 @@ import org.springframework.stereotype.Component;
 import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -914,6 +915,38 @@ public class CbsMapper {
      * Stores external FACILTY_ID separately from internal CBAIMS ID and account number.
      * Preserves exact sanction amount and balance without fabricating zeros.
      */
+    public static String resolveCorporateProcessingCenter(String rawCode, String bankingType, String businessSegment) {
+        if ("IFB".equalsIgnoreCase(bankingType)) {
+            String seg = businessSegment == null ? "" : businessSegment.trim().toUpperCase(Locale.ROOT);
+            if (seg.contains("CORPORATE")) {
+                return "IFB_CORPORATE";
+            }
+            return null;
+        }
+        if (rawCode == null || rawCode.isBlank()) return null;
+        return switch (rawCode.trim()) {
+            case "01" -> "DMTS";
+            case "02" -> "MFG_AGR";
+            case "03" -> "INTL_TRADE";
+            case "17" -> "INSTITUTIONAL";
+            case "18" -> "CORPORATE_CENTER";
+            default -> null;
+        };
+    }
+
+    public static String resolveProcessingCenterLabel(String code) {
+        if (code == null || code.isBlank()) return "";
+        return switch (code.trim().toUpperCase(Locale.ROOT)) {
+            case "01", "DMTS" -> "Domestic Trade & Services Sector";
+            case "02", "MFG_AGR" -> "Manufacturing & Agriculture Sector";
+            case "03", "INTL_TRADE" -> "Import & Export Sector";
+            case "17", "INSTITUTIONAL" -> "Institutional Banking Sector";
+            case "18", "CORPORATE_CENTER" -> "Corporate Center";
+            case "IFB_CORPORATE" -> "IFB Corporate Banking";
+            default -> code.trim();
+        };
+    }
+
     public LoanAccount mapFacilityViewRow(com.bank.cims.dto.cbs.CbsFacilityViewRow row, LoanAccount existing, Customer matchedCustomer, String sourceSystem) {
         LoanAccount la = existing != null ? existing : new LoanAccount();
         if (la.getId() == null || la.getId().isBlank()) {
@@ -945,7 +978,9 @@ public class CbsMapper {
         la.setFacilityType(resolveFacilityType(row.getProductCode()));
         la.setSegment(resolveBusinessSegment(row.getBusinessSegment()));
         String facCif = matchedCustomer != null ? matchedCustomer.getCif() : row.getCustomerId();
-        la.setBankingType(resolveBankingTypeFromCif(facCif, row.getBusinessSegment()));
+        boolean isIfbSource = sourceSystem != null && sourceSystem.toUpperCase(Locale.ROOT).contains("IFB");
+        la.setBankingType(isIfbSource ? "IFB" : resolveBankingTypeFromCif(facCif, row.getBusinessSegment()));
+        la.setProcessingCenter(resolveCorporateProcessingCenter(row.getProcessingCenter(), la.getBankingType(), la.getSegment()));
         la.setBranch(resolveBranchName(row.getBranchCode()));
         la.setDistrict(pickDistrict(
                 la.getBranch(),

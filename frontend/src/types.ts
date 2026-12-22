@@ -31,6 +31,7 @@ export interface UserSession {
   branch: string;
   branchCode?: string;
   district?: string;
+  processingCenter?: string;
   segment: string;
   segmentIds: string[];
   bankingType?: BankingType | string;

@@ -141,7 +141,20 @@ public class CbsThreeViewImportService {
         Map<String, Object> schemaCheck = cbsGateway.validateSchema();
         preview.setSchemaStatus(String.valueOf(schemaCheck.get("status")));
 
-        List<CbsFacilityViewRow> facilities = cbsGateway.fetchFacilityViewRows();
+        List<CbsFacilityViewRow> convFacilities = cbsGateway.fetchFacilityViewRows();
+        List<CbsFacilityViewRow> ifbFacilities = cbsGateway.fetchIfbFacilityViewRows();
+        List<CbsFacilityViewRow> facilities = new ArrayList<>(convFacilities.size() + ifbFacilities.size());
+        Set<String> seenPreviewAccounts = new HashSet<>();
+        for (CbsFacilityViewRow f : convFacilities) {
+            if (f.getAccountNumber() != null) seenPreviewAccounts.add(f.getAccountNumber().trim().toUpperCase());
+            facilities.add(f);
+        }
+        for (CbsFacilityViewRow f : ifbFacilities) {
+            String key = f.getAccountNumber() != null ? f.getAccountNumber().trim().toUpperCase() : null;
+            if (key == null || !seenPreviewAccounts.contains(key)) {
+                facilities.add(f);
+            }
+        }
         List<CbsCollateralViewRow> collaterals = cbsGateway.fetchCollateralViewRows();
 
         Set<String> neededPreviewCifs = new HashSet<>();
@@ -355,11 +368,26 @@ public class CbsThreeViewImportService {
         // Step 1: Bulk Fetch from Adapter (Oracle CBS views) OUTSIDE any PostgreSQL transaction
         // so slow Oracle queries never hold a HikariCP database connection.
         final List<CbsFacilityViewRow> facilityRows;
+        final Set<String> ifbAccountNumbers = new HashSet<>();
         final List<CbsCollateralViewRow> collateralRows;
         final List<CbsCustomerViewRow> customerRows;
         final Map<String, CbsFacilityViewRow> latestFacilityByCif = new HashMap<>();
         try {
-            facilityRows = cbsGateway.fetchFacilityViewRows();
+            List<CbsFacilityViewRow> convRows = cbsGateway.fetchFacilityViewRows();
+            List<CbsFacilityViewRow> ifbRows = cbsGateway.fetchIfbFacilityViewRows();
+            Map<String, CbsFacilityViewRow> mergedFacilities = new LinkedHashMap<>();
+            for (CbsFacilityViewRow r : convRows) {
+                String k = r.getAccountNumber() != null ? r.getAccountNumber().trim().toUpperCase() : UUID.randomUUID().toString();
+                mergedFacilities.put(k, r);
+            }
+            for (CbsFacilityViewRow r : ifbRows) {
+                String k = r.getAccountNumber() != null ? r.getAccountNumber().trim().toUpperCase() : UUID.randomUUID().toString();
+                mergedFacilities.put(k, r); // IFB view takes precedence on the 1 overlapping account
+                if (r.getAccountNumber() != null && !r.getAccountNumber().isBlank()) {
+                    ifbAccountNumbers.add(r.getAccountNumber().trim().toUpperCase());
+                }
+            }
+            facilityRows = new ArrayList<>(mergedFacilities.values());
             collateralRows = cbsGateway.fetchCollateralViewRows();
 
             Set<String> neededImportCifs = new HashSet<>();
@@ -390,7 +418,7 @@ public class CbsThreeViewImportService {
 
         return executeInTransaction(() -> persistThreeViewsImport(
                 batch, result, effectiveChunkSize, startTime, batchId, finalBatchRef,
-                facilityRows, collateralRows, customerRows, latestFacilityByCif));
+                facilityRows, ifbAccountNumbers, collateralRows, customerRows, latestFacilityByCif));
     }
 
     private CbsThreeViewImportResultDto persistThreeViewsImport(
@@ -401,6 +429,7 @@ public class CbsThreeViewImportService {
             String batchId,
             String finalBatchRef,
             List<CbsFacilityViewRow> facilityRows,
+            Set<String> ifbAccountNumbers,
             List<CbsCollateralViewRow> collateralRows,
             List<CbsCustomerViewRow> customerRows,
             Map<String, CbsFacilityViewRow> latestFacilityByCif) {
@@ -579,9 +608,10 @@ public class CbsThreeViewImportService {
                     matchedCust = customersByCif.get(frow.getCustomerId().trim().toUpperCase());
                 }
 
+                String facSource = ifbAccountNumbers.contains(accKey) ? (sourceSystem + "_IFB") : sourceSystem;
                 // Idempotency: Update CBS-owned financial/status fields while retaining local enrichment
                 if (existing != null && "CBS_IMPORTED".equalsIgnoreCase(existing.getOriginType())) {
-                    LoanAccount updatedFac = cbsMapper.mapFacilityViewRow(frow, existing, matchedCust, sourceSystem);
+                    LoanAccount updatedFac = cbsMapper.mapFacilityViewRow(frow, existing, matchedCust, facSource);
                     updatedFac.setImportBatchId(batchId);
                     updatedFac.setImportDate(startTime);
                     resolveFacilityOrg(updatedFac, frow, branchMap, segmentMap, districtByBranch, activeCros, customCodeMap, batchId);
@@ -596,7 +626,7 @@ public class CbsThreeViewImportService {
                     continue;
                 }
 
-                LoanAccount fac = cbsMapper.mapFacilityViewRow(frow, null, matchedCust, sourceSystem);
+                LoanAccount fac = cbsMapper.mapFacilityViewRow(frow, null, matchedCust, facSource);
                 fac.setImportBatchId(batchId);
                 fac.setImportDate(startTime);
 
@@ -999,6 +1029,13 @@ public class CbsThreeViewImportService {
             }
         }
 
+        // Re-evaluate IFB_CORPORATE / Corporate processing center with finalized segment & banking type
+        String resolvedCpc = CbsMapper.resolveCorporateProcessingCenter(
+                fac.getProcessingCenter(), fac.getBankingType(), fac.getSegment());
+        if (resolvedCpc != null) {
+            fac.setProcessingCenter(resolvedCpc);
+        }
+
         // RO/CRO Assignment
         User assignedCro = findMatchingCro(fac.getBranch(), fac.getDistrict(), fac.getBankingType(), fac.getSegment(), activeCros);
         if (assignedCro != null) {
@@ -1023,9 +1060,10 @@ public class CbsThreeViewImportService {
             recordUnresolvedOrg("COLLATERAL", col.getCode(), "Unmapped Branch Code: " + brCode, batchId);
         }
 
-        // 2. Owning Segment & Banking Type resolution from linked facilities (Section 13.5)
+        // 2. Owning Segment, Banking Type & Processing Center resolution from linked facilities (Section 13.5)
         Set<String> linkedSegments = new HashSet<>();
         Set<String> linkedBankingTypes = new HashSet<>();
+        Set<String> linkedProcessingCenters = new LinkedHashSet<>();
         for (CbsCollateralViewRow r : groupRows) {
             if (r.getAccountNumber() != null) {
                 LoanAccount fac = loanByRef.get(r.getAccountNumber().trim().toUpperCase());
@@ -1036,8 +1074,14 @@ public class CbsThreeViewImportService {
                     if (fac.getBankingType() != null && !fac.getBankingType().isBlank()) {
                         linkedBankingTypes.add(fac.getBankingType());
                     }
+                    if (fac.getProcessingCenter() != null && !fac.getProcessingCenter().isBlank()) {
+                        linkedProcessingCenters.add(fac.getProcessingCenter().trim().toUpperCase(Locale.ROOT));
+                    }
                 }
             }
+        }
+        if (!linkedProcessingCenters.isEmpty()) {
+            col.setProcessingCenter(linkedProcessingCenters.iterator().next());
         }
 
         if (linkedBankingTypes.size() == 1) {

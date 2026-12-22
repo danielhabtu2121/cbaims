@@ -128,6 +128,10 @@ public class CbsGateway implements CbsAdapter {
         return getActiveAdapter().fetchFacilityViewRows();
     }
 
+    public List<com.bank.cims.dto.cbs.CbsFacilityViewRow> fetchIfbFacilityViewRows() {
+        return getActiveAdapter().fetchIfbFacilityViewRows();
+    }
+
     public List<com.bank.cims.dto.cbs.CbsCollateralViewRow> fetchCollateralViewRows() {
         return getActiveAdapter().fetchCollateralViewRows();
     }
