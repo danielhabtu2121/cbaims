@@ -57,7 +57,7 @@ public class Collateral {
     
     private String status = "Draft";
     
-    @Column(name = "owner_type")
+    @Column(name = "owner_type", columnDefinition = "TEXT")
     private String ownerType = "Borrower-owned";
     
     private boolean tangible = true;
