@@ -65,7 +65,50 @@ import {
   inferFieldProfile,
 } from '../../utils/collateralFieldProfiles';
 
+export type AdminTabId =
+  | 'overview'
+  | 'runtime'
+  | 'org-hierarchy'
+  | 'segments'
+  | 'users'
+  | 'permissions'
+  | 'branches'
+  | 'cbs-mappings'
+  | 'portfolio-matrix'
+  | 'approval-configs'
+  | 'reminders'
+  | 'insurers'
+  | 'taxonomy'
+  | 'doc-rules'
+  | 'parameters'
+  | 'holidays'
+  | 'templates'
+  | 'coverage-rules';
+
+export const ADMIN_TAB_META: Record<AdminTabId, { group: string; title: string; description: string }> = {
+  overview: { group: 'Overview', title: 'Control Center', description: 'System health, scheduled jobs, and configuration summary' },
+  runtime: { group: 'Overview', title: 'Runtime Configuration', description: 'Active integration mode, runtime diagnostics, and live switches' },
+  users: { group: 'Identity & Access', title: 'Users & Roles', description: 'Manage user accounts, branch and Corporate Sector assignments, and access status' },
+  permissions: { group: 'Identity & Access', title: 'Role Permissions Matrix', description: 'Control view, create, edit, delete, and approval privileges per role and module' },
+  'org-hierarchy': { group: 'Organization', title: 'Districts & Areas', description: 'Maintain district offices, Corporate Center grouping, and area hierarchies' },
+  branches: { group: 'Organization', title: 'Branch Hierarchy', description: 'Configure operating branches, CBS codes, banking mode, and parent districts' },
+  segments: { group: 'Organization', title: 'Business Segments', description: 'Define active business segments enforced across the platform' },
+  'portfolio-matrix': { group: 'Organization', title: 'Portfolio Matrix', description: 'Inspect and reassign customer, facility, and collateral ownership' },
+  'approval-configs': { group: 'Rules & Workflows', title: 'Approval Workflows', description: 'Configure single and multi-stage maker-checker and exception approval paths' },
+  taxonomy: { group: 'Rules & Workflows', title: 'Collateral Taxonomy', description: 'Manage collateral types, categories, field profiles, and insurance requirements' },
+  'doc-rules': { group: 'Rules & Workflows', title: 'Document Rules', description: 'Set mandatory document checklists by collateral type and transaction stage' },
+  'coverage-rules': { group: 'Rules & Workflows', title: 'Insurance Coverage Rules', description: 'Define minimum coverage percentages and over-insurance tolerance limits' },
+  insurers: { group: 'Rules & Workflows', title: 'Approved Insurers', description: 'Maintain the whitelist of approved insurance providers' },
+  reminders: { group: 'Communications', title: 'Reminder Schedules', description: 'Configure automated expiry, renewal, and overdue escalation reminders' },
+  templates: { group: 'Communications', title: 'Email Templates', description: 'Manage email and notification message templates and test dispatch' },
+  'cbs-mappings': { group: 'Integration & System', title: 'CBS Mappings', description: 'Map Core Banking branch and segment codes to CBAIMS master records' },
+  parameters: { group: 'Integration & System', title: 'System Parameters', description: 'Global operational thresholds, security policies, and feature flags' },
+  holidays: { group: 'Integration & System', title: 'Holiday Calendar', description: 'Manage banking holidays used in SLA and escalation calculations' },
+};
+
 interface AdminPortalProps {
+  activeTab?: AdminTabId;
+  onTabChange?: (tab: AdminTabId) => void;
   segments: BusinessSegment[];
   branches: Branch[];
   permissions: RolePermission[];
@@ -142,6 +185,8 @@ const inferOrgLevelFromRole = (role: string): 'BRANCH' | 'DISTRICT' | 'HEAD_OFFI
 };
 
 export const AdminPortal: React.FC<AdminPortalProps> = ({
+  activeTab: controlledActiveTab,
+  onTabChange,
   segments = [],
   branches = [],
   permissions = [],
@@ -173,26 +218,12 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   onSaveHoliday,
   onDeleteHoliday,
 }) => {
-  const [activeTab, setActiveTab] = useState<
-    | 'overview'
-    | 'runtime'
-    | 'org-hierarchy'
-    | 'segments'
-    | 'users'
-    | 'permissions'
-    | 'branches'
-    | 'cbs-mappings'
-    | 'portfolio-matrix'
-    | 'approval-configs'
-    | 'reminders'
-    | 'insurers'
-    | 'taxonomy'
-    | 'doc-rules'
-    | 'parameters'
-    | 'holidays'
-    | 'templates'
-    | 'coverage-rules'
-  >('overview');
+  const [internalActiveTab, setInternalActiveTab] = useState<AdminTabId>(controlledActiveTab || 'overview');
+  const activeTab: AdminTabId = controlledActiveTab ?? internalActiveTab;
+  const setActiveTab = (tab: AdminTabId) => {
+    setInternalActiveTab(tab);
+    if (onTabChange) onTabChange(tab);
+  };
 
   // Organizational Hierarchy, CBS Mappings, Portfolio Matrix State
   const [orgUnits, setOrgUnits] = useState<OrganizationalUnit[]>([]);
@@ -267,6 +298,12 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
       setLoadingCoverageRules(false);
     }
   };
+
+  useEffect(() => {
+    if (activeTab === 'coverage-rules') {
+      void loadCoverageRules();
+    }
+  }, [activeTab]);
 
   const handleSaveCoverageRule = async () => {
     if (!editingCoverageRule) return;
@@ -633,151 +670,95 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
         </div>
       )}
 
-      {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-xl font-extrabold text-[#00205B] flex items-center gap-2">
-            <Settings className="w-5 h-5 text-[#00205B]" />
-            System Administration & Governance
-          </h1>
-          <p className="text-xs text-[#5B6472] mt-0.5">
-            Configure business segments, users, role permissions, branch hierarchies, approval workflows, and bank reference data
-          </p>
-        </div>
-      </div>
-
-      {/* Sub-navigation Tabs */}
-      <div className="flex border-b border-[#E2E8F0] bg-white px-4 pt-3 rounded-t-lg gap-2 overflow-x-auto">
-        <button
-          onClick={() => setActiveTab('overview')}
-          className={`pb-3 px-3 text-xs font-semibold border-b-2 whitespace-nowrap ${activeTab === 'overview' ? 'border-[#00205B] text-[#00205B]' : 'border-transparent text-[#5B6472] hover:text-[#101828]'
-            }`}
-        >
-          ⚡ Control Center
-        </button>
-        <button
-          onClick={() => setActiveTab('runtime')}
-          className={`pb-3 px-3 text-xs font-semibold border-b-2 whitespace-nowrap ${activeTab === 'runtime' ? 'border-[#00205B] text-[#00205B]' : 'border-transparent text-[#5B6472] hover:text-[#101828]'
-            }`}
-        >
-          Runtime Configuration
-        </button>
-        <button
-          onClick={() => setActiveTab('org-hierarchy')}
-          className={`pb-3 px-3 text-xs font-semibold border-b-2 whitespace-nowrap ${activeTab === 'org-hierarchy' ? 'border-[#00205B] text-[#00205B]' : 'border-transparent text-[#5B6472] hover:text-[#101828]'
-            }`}
-        >
-          🏛️ 14 Districts & Areas ({orgUnits.length})
-        </button>
-        <button
-          onClick={() => setActiveTab('cbs-mappings')}
-          className={`pb-3 px-3 text-xs font-semibold border-b-2 whitespace-nowrap ${activeTab === 'cbs-mappings' ? 'border-[#00205B] text-[#00205B]' : 'border-transparent text-[#5B6472] hover:text-[#101828]'
-            }`}
-        >
-          🔗 CBS Mappings ({cbsBranchMappings.length})
-        </button>
-        <button
-          onClick={() => setActiveTab('portfolio-matrix')}
-          className={`pb-3 px-3 text-xs font-semibold border-b-2 whitespace-nowrap ${activeTab === 'portfolio-matrix' ? 'border-[#00205B] text-[#00205B]' : 'border-transparent text-[#5B6472] hover:text-[#101828]'
-            }`}
-        >
-          📊 Portfolio Matrix ({portfolioAssignments.length})
-        </button>
-        <button
-          onClick={() => setActiveTab('segments')}
-          className={`pb-3 px-3 text-xs font-semibold border-b-2 whitespace-nowrap ${activeTab === 'segments' ? 'border-[#00205B] text-[#00205B]' : 'border-transparent text-[#5B6472] hover:text-[#101828]'
-            }`}
-        >
-          1. Business Segments ({segments.length})
-        </button>
-        <button
-          onClick={() => setActiveTab('users')}
-          className={`pb-3 px-3 text-xs font-semibold border-b-2 whitespace-nowrap ${activeTab === 'users' ? 'border-[#00205B] text-[#00205B]' : 'border-transparent text-[#5B6472] hover:text-[#101828]'
-            }`}
-        >
-          2. Users ({allUsers.length})
-        </button>
-        <button
-          onClick={() => setActiveTab('permissions')}
-          className={`pb-3 px-3 text-xs font-semibold border-b-2 whitespace-nowrap ${activeTab === 'permissions' ? 'border-[#00205B] text-[#00205B]' : 'border-transparent text-[#5B6472] hover:text-[#101828]'
-            }`}
-        >
-          3. Role Permissions Matrix ({localPermissions.length})
-        </button>
-        <button
-          onClick={() => setActiveTab('branches')}
-          className={`pb-3 px-3 text-xs font-semibold border-b-2 whitespace-nowrap ${activeTab === 'branches' ? 'border-[#00205B] text-[#00205B]' : 'border-transparent text-[#5B6472] hover:text-[#101828]'
-            }`}
-        >
-          4. Branch Hierarchy ({branches.length})
-        </button>
-        <button
-          onClick={() => setActiveTab('approval-configs')}
-          className={`pb-3 px-3 text-xs font-semibold border-b-2 whitespace-nowrap ${activeTab === 'approval-configs' ? 'border-[#00205B] text-[#00205B]' : 'border-transparent text-[#5B6472] hover:text-[#101828]'
-            }`}
-        >
-          5. Approval Workflows ({approvalConfigs.length})
-        </button>
-        <button
-          onClick={() => setActiveTab('reminders')}
-          className={`pb-3 px-3 text-xs font-semibold border-b-2 whitespace-nowrap ${activeTab === 'reminders' ? 'border-[#00205B] text-[#00205B]' : 'border-transparent text-[#5B6472] hover:text-[#101828]'
-            }`}
-        >
-          6. Reminder Schedules ({reminderSchedules.length})
-        </button>
-        <button
-          onClick={() => setActiveTab('insurers')}
-          className={`pb-3 px-3 text-xs font-semibold border-b-2 whitespace-nowrap ${activeTab === 'insurers' ? 'border-[#00205B] text-[#00205B]' : 'border-transparent text-[#5B6472] hover:text-[#101828]'
-            }`}
-        >
-          7. Approved Insurers ({insurers.length})
-        </button>
-        <button
-          onClick={() => setActiveTab('taxonomy')}
-          className={`pb-3 px-3 text-xs font-semibold border-b-2 whitespace-nowrap ${activeTab === 'taxonomy' ? 'border-[#00205B] text-[#00205B]' : 'border-transparent text-[#5B6472] hover:text-[#101828]'
-            }`}
-        >
-          8. Collateral Taxonomy ({taxonomies.length})
-        </button>
-        <button
-          onClick={() => setActiveTab('doc-rules')}
-          className={`pb-3 px-3 text-xs font-semibold border-b-2 whitespace-nowrap ${activeTab === 'doc-rules' ? 'border-[#00205B] text-[#00205B]' : 'border-transparent text-[#5B6472] hover:text-[#101828]'
-            }`}
-        >
-          9. Document Rules ({mandatoryDocRules.length})
-        </button>
-        <button
-          onClick={() => setActiveTab('templates')}
-          className={`pb-3 px-3 text-xs font-semibold border-b-2 whitespace-nowrap ${activeTab === 'templates' ? 'border-[#00205B] text-[#00205B]' : 'border-transparent text-[#5B6472] hover:text-[#101828]'
-            }`}
-        >
-          Notification Templates ({templates.length})
-        </button>
-        <button
-          onClick={() => setActiveTab('parameters')}
-          className={`pb-3 px-3 text-xs font-semibold border-b-2 whitespace-nowrap ${activeTab === 'parameters' ? 'border-[#00205B] text-[#00205B]' : 'border-transparent text-[#5B6472] hover:text-[#101828]'
-            }`}
-        >
-          10. System Parameters ({systemParameters.length})
-        </button>
-        <button
-          onClick={() => setActiveTab('holidays')}
-          className={`pb-3 px-3 text-xs font-semibold border-b-2 whitespace-nowrap ${activeTab === 'holidays' ? 'border-[#00205B] text-[#00205B]' : 'border-transparent text-[#5B6472] hover:text-[#101828]'
-            }`}
-        >
-          11. Holiday Calendar ({holidayCalendars.length})
-        </button>
-        <button
-          onClick={() => {
-            setActiveTab('coverage-rules');
-            loadCoverageRules();
-          }}
-          className={`pb-3 px-3 text-xs font-semibold border-b-2 whitespace-nowrap ${activeTab === 'coverage-rules' ? 'border-[#00205B] text-[#00205B]' : 'border-transparent text-[#5B6472] hover:text-[#101828]'
-            }`}
-        >
-          12. Insurance Coverage Rules (BR-18) ({coverageRules.length})
-        </button>
-      </div>
+      {/* Enterprise Admin Section Header */}
+      {(() => {
+        const meta = ADMIN_TAB_META[activeTab] || ADMIN_TAB_META.overview;
+        const countByTab: Partial<Record<AdminTabId, number>> = {
+          'org-hierarchy': orgUnits.length,
+          'cbs-mappings': cbsBranchMappings.length,
+          'portfolio-matrix': portfolioAssignments.length,
+          segments: segments.length,
+          users: allUsers.length,
+          permissions: localPermissions.length,
+          branches: branches.length,
+          'approval-configs': approvalConfigs.length,
+          reminders: reminderSchedules.length,
+          insurers: insurers.length,
+          taxonomy: taxonomies.length,
+          'doc-rules': mandatoryDocRules.length,
+          templates: templates.length,
+          parameters: systemParameters.length,
+          holidays: holidayCalendars.length,
+          'coverage-rules': coverageRules.length,
+        };
+        const siblingTabs = (Object.keys(ADMIN_TAB_META) as AdminTabId[]).filter(
+          (id) => ADMIN_TAB_META[id].group === meta.group
+        );
+        const currentCount = countByTab[activeTab];
+        return (
+          <div className="bg-white rounded-xl border border-slate-200/90 shadow-xs overflow-hidden">
+            <div className="px-5 py-4 flex flex-col md:flex-row md:items-center justify-between gap-4">
+              <div className="flex items-start gap-3.5 min-w-0">
+                <div className="w-10 h-10 rounded-xl bg-[#0B1220] text-[#D48806] flex items-center justify-center shrink-0 shadow-xs">
+                  <Settings className="w-5 h-5" />
+                </div>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                    <span>Admin Console</span>
+                    <span className="text-slate-300">/</span>
+                    <span className="text-[#00205B]">{meta.group}</span>
+                  </div>
+                  <div className="flex items-center gap-2.5 mt-0.5 flex-wrap">
+                    <h1 className="text-lg font-extrabold text-slate-900 tracking-tight">
+                      {meta.title}
+                    </h1>
+                    {currentCount !== undefined && (
+                      <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-slate-100 text-slate-700 border border-slate-200 tabular-nums">
+                        {currentCount}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    {meta.description}
+                  </p>
+                </div>
+              </div>
+              {siblingTabs.length > 1 && (
+                <div className="flex items-center gap-1.5 flex-wrap bg-slate-50 p-1 rounded-lg border border-slate-200/80 shrink-0">
+                  {siblingTabs.map((tid) => {
+                    const isCurrent = tid === activeTab;
+                    const c = countByTab[tid];
+                    return (
+                      <button
+                        key={tid}
+                        type="button"
+                        onClick={() => {
+                          setActiveTab(tid);
+                          if (tid === 'coverage-rules') loadCoverageRules();
+                        }}
+                        className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-all whitespace-nowrap flex items-center gap-1.5 cursor-pointer ${
+                          isCurrent
+                            ? 'bg-[#0B1220] text-white shadow-xs'
+                            : 'text-slate-600 hover:text-slate-900 hover:bg-white'
+                        }`}
+                      >
+                        <span>{ADMIN_TAB_META[tid].title.replace(' Matrix', '').replace(' Hierarchy', '')}</span>
+                        {c !== undefined && (
+                          <span className={`text-[10px] font-mono px-1.5 py-0 rounded-full tabular-nums ${
+                            isCurrent ? 'bg-white/20 text-white' : 'bg-slate-200/80 text-slate-600'
+                          }`}>
+                            {c}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      })()}
 
       {/* --- Tab 0: Overview / Governance Control Center --- */}
       {activeTab === 'overview' && (

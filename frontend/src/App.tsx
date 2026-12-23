@@ -56,7 +56,7 @@ import { PolicyManager } from './components/policies/PolicyManager';
 import { MakerCheckerInbox } from './components/workflow/MakerCheckerInbox';
 import { DocumentRepository } from './components/documents/DocumentRepository';
 import { ReportCatalog } from './components/reports/ReportCatalog';
-import { AdminPortal } from './components/admin/AdminPortal';
+import { AdminPortal, ADMIN_TAB_META, type AdminTabId } from './components/admin/AdminPortal';
 import { AuditTrailViewer } from './components/audit/AuditTrailViewer';
 import { NotificationManager } from './components/notifications/NotificationManager';
 import { CbsSimulator } from './components/cbs/CbsSimulator';
@@ -109,6 +109,7 @@ function AppContent() {
   });
   const [sessionVerified, setSessionVerified] = useState(() => !currentUser);
   const [activePage, setActivePage] = useState<NavPageId>(() => getPageFromUrl());
+  const [activeAdminTab, setActiveAdminTab] = useState<AdminTabId>('overview');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [selectedSegment, setSelectedSegment] = useState(() => defaultSegmentFor(currentUser));
   const authoritativeScopeRef = useRef<string>(scopeSignature(currentUser));
@@ -530,7 +531,12 @@ function AppContent() {
         setCurrentUser(session);
         cimsApi.setCurrentUser(session);
         setLoginNotice(null);
-        setActivePage('dashboard');
+        const landingPage: NavPageId = (session.isAdmin && /\bSYSADMIN\b/i.test(session.role || '')) ? 'admin' : 'dashboard';
+        setActivePage(landingPage);
+        if (landingPage === 'admin') {
+          setActiveAdminTab('overview');
+          updateUrlForPage('admin');
+        }
         setTargetFacilityId(null);
         setTargetCollateralId(null);
         setTargetPolicyId(null);
@@ -963,7 +969,19 @@ function AppContent() {
     }
   }, [currentUser, canViewActivePage, activePage]);
 
-  const visiblePage: NavPageId = canViewActivePage ? activePage : 'dashboard';
+  const isSysAdminConsole = Boolean(currentUser?.isAdmin && /\bSYSADMIN\b/i.test(currentUser?.role || ''));
+
+  // Keep SYSADMIN inside the dedicated Admin Console when opening root "/".
+  useEffect(() => {
+    if (isSysAdminConsole && activePage === 'dashboard') {
+      setActivePage('admin');
+      updateUrlForPage('admin');
+    }
+  }, [isSysAdminConsole, activePage]);
+
+  const visiblePage: NavPageId = canViewActivePage
+    ? (isSysAdminConsole && activePage === 'dashboard' ? 'admin' : activePage)
+    : (isSysAdminConsole ? 'admin' : 'dashboard');
 
   const activeScreenPermission = useMemo(
     () => findScreenPermission(permissionSource, currentUser?.role || '', visiblePage),
@@ -1186,12 +1204,26 @@ function AppContent() {
           openExceptionCount={openExceptions}
           collapsed={sidebarCollapsed}
           onToggleCollapse={() => setSidebarCollapsed(!sidebarCollapsed)}
+          activeAdminTab={activeAdminTab}
+          onSelectAdminTab={setActiveAdminTab}
         />
 
         {/* Content Area */}
-        <main className="flex-1 flex flex-col overflow-y-auto overflow-x-hidden min-w-0 bg-[#EFF5FB]">
+        <main className={`flex-1 flex flex-col overflow-y-auto overflow-x-hidden min-w-0 ${isSysAdminConsole ? 'bg-[#F4F6FA]' : 'bg-[#EFF5FB]'}`}>
           <div className="sticky top-0 z-20 shrink-0">
-            <Breadcrumbs activePage={visiblePage} onNavigateHome={() => setActivePage('dashboard')} />
+            <Breadcrumbs
+              activePage={visiblePage}
+              homeLabel={isSysAdminConsole ? 'Admin Console' : 'Home'}
+              detailItemName={visiblePage === 'admin' ? ADMIN_TAB_META[activeAdminTab]?.title : undefined}
+              onNavigateHome={() => {
+                if (isSysAdminConsole) {
+                  setActiveAdminTab('overview');
+                  handleNavigate('admin');
+                } else {
+                  setActivePage('dashboard');
+                }
+              }}
+            />
           </div>
 
           {/* Data Load Error Banner (Audit Finding 68) */}
@@ -1478,6 +1510,8 @@ function AppContent() {
 
             {visiblePage === 'admin' && (
               <AdminPortal
+                activeTab={activeAdminTab}
+                onTabChange={setActiveAdminTab}
                 segments={segments}
                 branches={branches}
                 permissions={permissions}

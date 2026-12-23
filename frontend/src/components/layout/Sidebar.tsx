@@ -14,9 +14,23 @@ import {
   Cpu,
   ChevronLeft,
   ChevronRight,
+  Shield,
+  GitMerge,
+  Network,
+  Layers,
+  Grid,
+  Sliders,
+  Calendar,
+  Mail,
+  Clock,
+  FileText,
+  Database,
+  Activity,
+  Gauge,
 } from 'lucide-react';
 import { RolePermission } from '../../types';
 import { findScreenPermission } from '../../auth/session';
+import type { AdminTabId } from '../admin/AdminPortal';
 
 export type NavPageId =
   | 'dashboard'
@@ -42,6 +56,15 @@ interface NavItemDef {
   badgeCount?: number;
 }
 
+interface AdminNavItemDef {
+  id: string;
+  label: string;
+  icon: React.ElementType;
+  section: string;
+  page: NavPageId;
+  adminTab?: AdminTabId;
+}
+
 interface SidebarProps {
   activePage: NavPageId;
   onNavigate: (page: NavPageId) => void;
@@ -52,6 +75,8 @@ interface SidebarProps {
   openExceptionCount?: number;
   collapsed: boolean;
   onToggleCollapse: () => void;
+  activeAdminTab?: AdminTabId;
+  onSelectAdminTab?: (tab: AdminTabId) => void;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -64,7 +89,139 @@ export const Sidebar: React.FC<SidebarProps> = ({
   openExceptionCount = 0,
   collapsed,
   onToggleCollapse,
+  activeAdminTab = 'overview',
+  onSelectAdminTab,
 }) => {
+  const isSysAdminConsole = isAdmin && /\bSYSADMIN\b/i.test(userRole || '');
+
+  // Dedicated enterprise Admin Console sidebar (no customer/loan/collateral/policy portfolios)
+  if (isSysAdminConsole) {
+    const adminNavItems: AdminNavItemDef[] = [
+      { id: 'overview', label: 'Control Center', icon: Gauge, section: 'Overview', page: 'admin', adminTab: 'overview' },
+      { id: 'runtime', label: 'Runtime Config', icon: Activity, section: 'Overview', page: 'admin', adminTab: 'runtime' },
+
+      { id: 'users', label: 'Users & Roles', icon: Users, section: 'Identity & Access', page: 'admin', adminTab: 'users' },
+      { id: 'permissions', label: 'Role Permissions', icon: Shield, section: 'Identity & Access', page: 'admin', adminTab: 'permissions' },
+
+      { id: 'org-hierarchy', label: 'Districts & Areas', icon: Network, section: 'Organization', page: 'admin', adminTab: 'org-hierarchy' },
+      { id: 'branches', label: 'Branch Hierarchy', icon: Building2, section: 'Organization', page: 'admin', adminTab: 'branches' },
+      { id: 'segments', label: 'Business Segments', icon: Layers, section: 'Organization', page: 'admin', adminTab: 'segments' },
+      { id: 'portfolio-matrix', label: 'Portfolio Matrix', icon: Grid, section: 'Organization', page: 'admin', adminTab: 'portfolio-matrix' },
+
+      { id: 'approval-configs', label: 'Approval Workflows', icon: GitMerge, section: 'Rules & Workflows', page: 'admin', adminTab: 'approval-configs' },
+      { id: 'taxonomy', label: 'Collateral Taxonomy', icon: Layers, section: 'Rules & Workflows', page: 'admin', adminTab: 'taxonomy' },
+      { id: 'doc-rules', label: 'Document Rules', icon: FileText, section: 'Rules & Workflows', page: 'admin', adminTab: 'doc-rules' },
+      { id: 'coverage-rules', label: 'Coverage Rules', icon: FileCheck, section: 'Rules & Workflows', page: 'admin', adminTab: 'coverage-rules' },
+      { id: 'insurers', label: 'Approved Insurers', icon: Shield, section: 'Rules & Workflows', page: 'admin', adminTab: 'insurers' },
+
+      { id: 'reminders', label: 'Reminder Schedules', icon: Clock, section: 'Communications', page: 'admin', adminTab: 'reminders' },
+      { id: 'templates', label: 'Email Templates', icon: Mail, section: 'Communications', page: 'admin', adminTab: 'templates' },
+      { id: 'notifications', label: 'Notifications', icon: Bell, section: 'Communications', page: 'notifications' },
+
+      { id: 'cbs-sim', label: 'CBS Sync & Console', icon: Cpu, section: 'Integration & System', page: 'cbs-sim' },
+      { id: 'cbs-mappings', label: 'CBS Mappings', icon: Database, section: 'Integration & System', page: 'admin', adminTab: 'cbs-mappings' },
+      { id: 'parameters', label: 'System Parameters', icon: Sliders, section: 'Integration & System', page: 'admin', adminTab: 'parameters' },
+      { id: 'holidays', label: 'Holiday Calendar', icon: Calendar, section: 'Integration & System', page: 'admin', adminTab: 'holidays' },
+      { id: 'audit', label: 'Audit Trail', icon: History, section: 'Integration & System', page: 'audit' },
+    ];
+
+    const adminSections = Array.from(new Set(adminNavItems.map((i) => i.section)));
+
+    return (
+      <aside
+        className={`h-full flex flex-col justify-between shrink-0 select-none bg-[#0B1220] text-slate-100 border-r border-slate-800/90 transition-all duration-200 z-30 shadow-lg ${
+          collapsed ? 'w-16' : 'w-64'
+        }`}
+      >
+        {/* Admin Brand Header */}
+        <div className="h-14 flex items-center px-3.5 border-b border-slate-800/90 bg-[#070C16] shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-lg bg-white p-1 flex items-center justify-center shrink-0 shadow-xs">
+              <img src="/dashen-logo.png" alt="Dashen Bank Logo" className="w-full h-full object-contain" />
+            </div>
+            {!collapsed && (
+              <div className="min-w-0">
+                <span className="text-[12px] font-extrabold tracking-wider text-white uppercase block leading-tight">
+                  DASHEN BANK
+                </span>
+                <span className="text-[10px] text-[#F59E0B] font-bold tracking-widest uppercase block truncate">
+                  ADMIN CONSOLE
+                </span>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Grouped Admin Navigation */}
+        <div className="flex-1 overflow-y-auto overflow-x-hidden custom-scrollbar-dark py-3 px-2.5 space-y-4">
+          {adminSections.map((sec) => {
+            const items = adminNavItems.filter((i) => i.section === sec);
+            return (
+              <div key={sec} className="space-y-0.5">
+                {!collapsed && (
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 px-2.5 pb-1 select-none">
+                    {sec}
+                  </div>
+                )}
+                {items.map((item) => {
+                  const Icon = item.icon;
+                  const isActive = item.adminTab
+                    ? activePage === 'admin' && activeAdminTab === item.adminTab
+                    : activePage === item.page;
+                  return (
+                    <button
+                      key={item.id}
+                      onClick={() => {
+                        if (item.adminTab && onSelectAdminTab) {
+                          onSelectAdminTab(item.adminTab);
+                        }
+                        onNavigate(item.page);
+                      }}
+                      className={`w-full flex items-center gap-2.5 py-2 px-2.5 rounded-lg text-[12.5px] font-medium transition-all group cursor-pointer ${
+                        isActive
+                          ? 'bg-slate-800/95 text-white font-semibold border-l-2 border-[#D48806] shadow-xs'
+                          : 'text-slate-300 hover:bg-slate-800/50 hover:text-white border-l-2 border-transparent'
+                      } ${collapsed ? 'justify-center px-0' : ''}`}
+                      title={collapsed ? item.label : undefined}
+                    >
+                      <Icon
+                        className={`w-4 h-4 shrink-0 transition-colors ${
+                          isActive ? 'text-[#F59E0B]' : 'text-slate-400 group-hover:text-slate-200'
+                        }`}
+                      />
+                      {!collapsed && <span className="truncate tracking-tight">{item.label}</span>}
+                    </button>
+                  );
+                })}
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Footer */}
+        <div className="shrink-0 p-2.5 border-t border-slate-800/90 bg-[#070C16] flex items-center justify-between">
+          {!collapsed && (
+            <div className="flex items-center gap-2 text-[10.5px] text-slate-400 font-medium pl-1">
+              <span className="w-2 h-2 rounded-full bg-emerald-400 inline-block" />
+              <span>Admin Mode Active</span>
+            </div>
+          )}
+          <button
+            onClick={onToggleCollapse}
+            className={`flex items-center gap-1.5 text-slate-400 hover:text-white hover:bg-slate-800 rounded-md p-1.5 transition-colors text-xs cursor-pointer ${
+              collapsed ? 'w-full justify-center' : ''
+            }`}
+            title={collapsed ? 'Expand Sidebar' : 'Collapse Sidebar'}
+            aria-label={collapsed ? 'Expand Sidebar' : 'Collapse Sidebar'}
+          >
+            {collapsed ? <ChevronRight className="w-4 h-4" /> : <ChevronLeft className="w-4 h-4" />}
+            {!collapsed && <span className="text-[11px] font-medium">Collapse</span>}
+          </button>
+        </div>
+      </aside>
+    );
+  }
+
   // Navigation comes exclusively from the backend role/screen permission matrix.
   // The Administration module additionally requires the backend-authoritative isAdmin flag.
   const navItems: NavItemDef[] = [
