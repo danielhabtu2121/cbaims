@@ -79,7 +79,11 @@ public class CimsController {
     @Autowired(required = false)
     private com.bank.cims.service.DashboardService dashboardService;
 
-    private record PagedScope(String segment, String bankingType, boolean applyBranchFilter, List<String> branches) {}
+    private record PagedScope(String segment, String bankingType, boolean applyBranchFilter, List<String> branches, String processingCenter) {
+        PagedScope(String segment, String bankingType, boolean applyBranchFilter, List<String> branches) {
+            this(segment, bankingType, applyBranchFilter, branches, null);
+        }
+    }
 
     private PagedScope resolvePagedScope(jakarta.servlet.http.HttpServletRequest request, String requestedSegment) {
         String seg = (requestedSegment != null && !"ALL".equalsIgnoreCase(requestedSegment.trim()) && !requestedSegment.isBlank())
@@ -134,6 +138,9 @@ public class CimsController {
                 if (authScope.isBankWide()) {
                     return new PagedScope(effSeg, effBt, false, List.of("__NONE__"));
                 }
+                if (authScope.isProcessingCenterScoped()) {
+                    return new PagedScope(null, effBt, false, List.of("__NONE__"), authScope.getProcessingCenter());
+                }
                 if (authScope.getAllowedBranches() != null && !authScope.getAllowedBranches().isEmpty()) {
                     List<String> upperBranches = authScope.getAllowedBranches().stream()
                             .filter(b -> b != null && !b.isBlank())
@@ -186,6 +193,7 @@ public class CimsController {
         int safeSize = Math.min(Math.max(size, 1), 200);
         Page<Customer> result = customerRepository.findPaged(
                 q, pScope.segment(), pScope.bankingType(), pScope.applyBranchFilter(), pScope.branches(),
+                pScope.processingCenter(),
                 PageRequest.of(Math.max(page, 0), safeSize));
         List<Customer> items = result.getContent();
         if (!items.isEmpty()) {
@@ -241,6 +249,7 @@ public class CimsController {
         int safeSize = Math.min(Math.max(size, 1), 200);
         Page<LoanAccount> result = loanAccountRepository.findPaged(
                 q, pScope.segment(), pScope.bankingType(), pScope.applyBranchFilter(), pScope.branches(),
+                pScope.processingCenter(),
                 PageRequest.of(Math.max(page, 0), safeSize));
         List<LoanAccount> items = result.getContent();
         if (!items.isEmpty()) {
@@ -285,7 +294,8 @@ public class CimsController {
         String q = (search != null && !search.isBlank()) ? search.trim() : null;
         int safeSize = Math.min(Math.max(size, 1), 200);
         Page<Collateral> res = collateralRepository.findPaged(
-                q, pScope.segment(), pScope.bankingType(), orig, pScope.applyBranchFilter(), pScope.branches(), false, true,
+                q, pScope.segment(), pScope.bankingType(), orig, pScope.applyBranchFilter(), pScope.branches(),
+                pScope.processingCenter(), false, true,
                 PageRequest.of(Math.max(page, 0), safeSize));
         List<Collateral> strict = filterStrictCollateralBranch(res.getContent(), pScope, branchOnly);
         if (pScope.applyBranchFilter() || strict.size() != res.getContent().size()) {
@@ -309,6 +319,10 @@ public class CimsController {
         }
         com.bank.cims.service.AuthorizationScopeService.Scope authScope = authorizationScopeService.resolve(actor);
         if (authScope.isBankWide() || !authScope.isRestricted()) {
+            return candidates;
+        }
+        if (authScope.isProcessingCenterScoped()) {
+            // SQL findPaged already enforces exact processingCenter match (direct or via active LoanCollateralLink).
             return candidates;
         }
         return candidates.stream()
@@ -602,7 +616,7 @@ public class CimsController {
                 : null;
         List<Collateral> collaterals = collateralRepository.findPaged(
                 null, pScope.segment(), pScope.bankingType(), orig,
-                pScope.applyBranchFilter(), pScope.branches(), approvedOnly, true,
+                pScope.applyBranchFilter(), pScope.branches(), pScope.processingCenter(), approvedOnly, true,
                 PageRequest.of(0, 500)).getContent();
         return ResponseEntity.ok(filterStrictCollateralBranch(collaterals, pScope, false));
     }
@@ -615,7 +629,7 @@ public class CimsController {
         String q = (search != null && !search.isBlank()) ? search.trim() : null;
         List<Collateral> candidates = collateralRepository.findPaged(
                 q, pScope.segment(), pScope.bankingType(), null,
-                pScope.applyBranchFilter(), pScope.branches(), true, true,
+                pScope.applyBranchFilter(), pScope.branches(), pScope.processingCenter(), true, true,
                 PageRequest.of(0, 500)).getContent().stream()
                 .filter(c -> !"Released".equalsIgnoreCase(c.getStatus()))
                 .toList();

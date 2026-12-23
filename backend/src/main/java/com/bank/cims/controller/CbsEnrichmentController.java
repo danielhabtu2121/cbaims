@@ -58,6 +58,9 @@ public class CbsEnrichmentController {
         if (authorizationScopeService == null || authorizationScopeService.currentUser() == null) return true;
         com.bank.cims.service.AuthorizationScopeService.Scope scope = authorizationScopeService.currentScope();
         if (scope.isBankWide() || !scope.isRestricted()) return true;
+        if (scope.isProcessingCenterScoped()) {
+            return scope.processingCenterAllowed(c.getProcessingCenter());
+        }
         if (!scope.getAllowedBranches().isEmpty() && c.getBranch() != null && !c.getBranch().isBlank()
                 && !scope.branchAllowed(c.getBranch())) {
             return false;
@@ -102,12 +105,16 @@ public class CbsEnrichmentController {
             boolean applyBranchFilter = false;
             List<String> branchesFilter = List.of("__NONE__");
             String btFilter = null;
+            String pcFilter = null;
             if (authorizationScopeService != null && authorizationScopeService.currentUser() != null) {
                 com.bank.cims.service.AuthorizationScopeService.Scope scope = authorizationScopeService.currentScope();
                 if (scope.getBankingType() != null && !"ALL".equalsIgnoreCase(scope.getBankingType())) {
                     btFilter = scope.getBankingType().trim().toUpperCase(Locale.ROOT);
                 }
-                if (!scope.isBankWide() && scope.isRestricted()) {
+                if (scope.isProcessingCenterScoped()) {
+                    pcFilter = scope.getProcessingCenter();
+                    seg = null;
+                } else if (!scope.isBankWide() && scope.isRestricted()) {
                     applyBranchFilter = true;
                     branchesFilter = scope.getAllowedBranches().isEmpty()
                             ? List.of("__NONE__")
@@ -115,7 +122,7 @@ public class CbsEnrichmentController {
                 }
             }
             Page<Collateral> paged = collateralRepository.findPaged(
-                    q, seg, btFilter, "CBS_IMPORTED", applyBranchFilter, branchesFilter,
+                    q, seg, btFilter, "CBS_IMPORTED", applyBranchFilter, branchesFilter, pcFilter, false, false,
                     PageRequest.of(Math.max(page, 0), Math.min(Math.max(size, 1), 200)));
             Map<String, Object> response = new HashMap<>();
             response.put("content", paged.getContent());
@@ -193,12 +200,16 @@ public class CbsEnrichmentController {
             boolean applyBranchFilter = false;
             List<String> branchesFilter = List.of("__NONE__");
             String btFilter = null;
+            String pcFilter = null;
             if (authorizationScopeService != null && authorizationScopeService.currentUser() != null) {
                 com.bank.cims.service.AuthorizationScopeService.Scope scope = authorizationScopeService.currentScope();
                 if (scope.getBankingType() != null && !"ALL".equalsIgnoreCase(scope.getBankingType())) {
                     btFilter = scope.getBankingType().trim().toUpperCase(Locale.ROOT);
                 }
-                if (!scope.isBankWide() && scope.isRestricted()) {
+                if (scope.isProcessingCenterScoped()) {
+                    pcFilter = scope.getProcessingCenter();
+                    seg = null;
+                } else if (!scope.isBankWide() && scope.isRestricted()) {
                     applyBranchFilter = true;
                     branchesFilter = scope.getAllowedBranches().isEmpty()
                             ? List.of("__NONE__")
@@ -206,7 +217,7 @@ public class CbsEnrichmentController {
                 }
             }
             Page<Collateral> paged = collateralRepository.findPaged(
-                    q, seg, btFilter, orig, applyBranchFilter, branchesFilter,
+                    q, seg, btFilter, orig, applyBranchFilter, branchesFilter, pcFilter, false, false,
                     PageRequest.of(Math.max(page, 0), Math.min(Math.max(size, 1), 200)));
             Map<String, Object> response = new HashMap<>();
             response.put("content", paged.getContent());

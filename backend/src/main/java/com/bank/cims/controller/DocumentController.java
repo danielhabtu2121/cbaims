@@ -96,25 +96,48 @@ public class DocumentController {
         if (scope == null || scope.isBankWide()) {
             return doc -> doc != null;
         }
-        Set<String> customerIds = customerRepository.findAll().stream()
-                .filter(scope::allowsCustomer)
-                .flatMap(c -> java.util.stream.Stream.of(c.getId(), c.getCif()))
-                .filter(Objects::nonNull)
-                .collect(java.util.stream.Collectors.toSet());
-        Set<String> collateralIds = collateralRepository.findAll().stream()
-                .filter(c -> scope.allowsCollateral(c, customerIds))
-                .flatMap(c -> java.util.stream.Stream.of(c.getId(), c.getCode()))
-                .filter(Objects::nonNull)
-                .collect(java.util.stream.Collectors.toSet());
+        Set<String> customerIds;
+        Set<String> collateralIds;
+        Set<String> facilityIds;
+        if (scope.isProcessingCenterScoped()) {
+            String btPc = (scope.getBankingType() == null || "ALL".equalsIgnoreCase(scope.getBankingType()))
+                    ? null : scope.getBankingType().trim().toUpperCase(Locale.ROOT);
+            customerIds = customerRepository.findScopedSlice(null, btPc, false, List.of("_NONE_"),
+                    scope.getProcessingCenter(), org.springframework.data.domain.PageRequest.of(0, 5000)).getContent().stream()
+                    .flatMap(c -> java.util.stream.Stream.of(c.getId(), c.getCif()))
+                    .filter(Objects::nonNull)
+                    .collect(java.util.stream.Collectors.toSet());
+            collateralIds = collateralRepository.findScopedSlice(null, btPc, null, false, List.of("_NONE_"),
+                    scope.getProcessingCenter(), org.springframework.data.domain.PageRequest.of(0, 5000)).getContent().stream()
+                    .flatMap(c -> java.util.stream.Stream.of(c.getId(), c.getCode()))
+                    .filter(Objects::nonNull)
+                    .collect(java.util.stream.Collectors.toSet());
+            facilityIds = loanAccountRepository.findScopedSlice(null, btPc, false, List.of("_NONE_"),
+                    scope.getProcessingCenter(), org.springframework.data.domain.PageRequest.of(0, 5000)).getContent().stream()
+                    .map(LoanAccount::getId)
+                    .filter(Objects::nonNull)
+                    .collect(java.util.stream.Collectors.toSet());
+        } else {
+            customerIds = customerRepository.findAll().stream()
+                    .filter(scope::allowsCustomer)
+                    .flatMap(c -> java.util.stream.Stream.of(c.getId(), c.getCif()))
+                    .filter(Objects::nonNull)
+                    .collect(java.util.stream.Collectors.toSet());
+            collateralIds = collateralRepository.findAll().stream()
+                    .filter(c -> scope.allowsCollateral(c, customerIds))
+                    .flatMap(c -> java.util.stream.Stream.of(c.getId(), c.getCode()))
+                    .filter(Objects::nonNull)
+                    .collect(java.util.stream.Collectors.toSet());
+            facilityIds = loanAccountRepository.findAll().stream()
+                    .filter(f -> scope.allowsFacility(f, customerIds))
+                    .map(LoanAccount::getId)
+                    .filter(Objects::nonNull)
+                    .collect(java.util.stream.Collectors.toSet());
+        }
         Set<String> policyIds = insurancePolicyRepository.findAll().stream()
                 .filter(p -> (p.getCollateralId() != null && collateralIds.contains(p.getCollateralId()))
                         || (p.getCustomerId() != null && customerIds.contains(p.getCustomerId())))
                 .map(InsurancePolicy::getId)
-                .filter(Objects::nonNull)
-                .collect(java.util.stream.Collectors.toSet());
-        Set<String> facilityIds = loanAccountRepository.findAll().stream()
-                .filter(f -> scope.allowsFacility(f, customerIds))
-                .map(LoanAccount::getId)
                 .filter(Objects::nonNull)
                 .collect(java.util.stream.Collectors.toSet());
         Set<String> linkIds = new HashSet<>();
@@ -173,6 +196,11 @@ public class DocumentController {
                         isStageChecker = true;
                     } else if ("HODEPT".equalsIgnoreCase(canonicalRole)) {
                         isStageChecker = t.getOriginSegment() == null || t.getOriginSegment().isBlank() || scope.segmentAllowed(t.getOriginSegment());
+                    } else if (scope.isProcessingCenterScoped()) {
+                        try {
+                            workflowAuthorizationService.assertOrganizationalScope(actor, t);
+                            isStageChecker = true;
+                        } catch (IllegalStateException ignored) {}
                     } else if (com.bank.cims.service.RoleHierarchyService.isDistrictScopedRole(canonicalRole)) {
                         String td = workflowAuthorizationService.resolveTaskDistrict(t);
                         Set<String> ud = workflowAuthorizationService.resolveUserDistrictTokens(actor);

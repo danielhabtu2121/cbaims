@@ -96,22 +96,41 @@ public class AuditController {
                 }
             }
             Set<String> visibleCustIds = new HashSet<>();
-            if (customerRepository != null) {
-                for (Customer c : customerRepository.findAll()) {
-                    if (scope.allowsCustomer(c)) {
-                        if (c.getId() != null) visibleCustIds.add(c.getId());
-                        if (c.getCif() != null) visibleCustIds.add(c.getCif());
-                        visibleEntityIds.add(c.getId());
-                        if (c.getCif() != null) visibleEntityIds.add(c.getCif());
+            Set<String> visibleColIds = new HashSet<>();
+            if (scope.isProcessingCenterScoped()) {
+                String btPc = (scope.getBankingType() == null || "ALL".equalsIgnoreCase(scope.getBankingType()))
+                        ? null : scope.getBankingType().trim().toUpperCase(Locale.ROOT);
+                if (customerRepository != null) {
+                    for (Customer c : customerRepository.findScopedSlice(null, btPc, false, List.of("_NONE_"),
+                            scope.getProcessingCenter(), org.springframework.data.domain.PageRequest.of(0, 5000)).getContent()) {
+                        if (c.getId() != null) { visibleCustIds.add(c.getId()); visibleEntityIds.add(c.getId()); }
+                        if (c.getCif() != null) { visibleCustIds.add(c.getCif()); visibleEntityIds.add(c.getCif()); }
                     }
                 }
-            }
-            Set<String> visibleColIds = new HashSet<>();
-            if (collateralRepository != null) {
-                for (Collateral c : collateralRepository.findAll()) {
-                    if (scope.allowsCollateral(c, visibleCustIds)) {
+                if (collateralRepository != null) {
+                    for (Collateral c : collateralRepository.findScopedSlice(null, btPc, null, false, List.of("_NONE_"),
+                            scope.getProcessingCenter(), org.springframework.data.domain.PageRequest.of(0, 5000)).getContent()) {
                         if (c.getId() != null) { visibleColIds.add(c.getId()); visibleEntityIds.add(c.getId()); }
                         if (c.getCode() != null) { visibleColIds.add(c.getCode()); visibleEntityIds.add(c.getCode()); }
+                    }
+                }
+            } else {
+                if (customerRepository != null) {
+                    for (Customer c : customerRepository.findAll()) {
+                        if (scope.allowsCustomer(c)) {
+                            if (c.getId() != null) visibleCustIds.add(c.getId());
+                            if (c.getCif() != null) visibleCustIds.add(c.getCif());
+                            visibleEntityIds.add(c.getId());
+                            if (c.getCif() != null) visibleEntityIds.add(c.getCif());
+                        }
+                    }
+                }
+                if (collateralRepository != null) {
+                    for (Collateral c : collateralRepository.findAll()) {
+                        if (scope.allowsCollateral(c, visibleCustIds)) {
+                            if (c.getId() != null) { visibleColIds.add(c.getId()); visibleEntityIds.add(c.getId()); }
+                            if (c.getCode() != null) { visibleColIds.add(c.getCode()); visibleEntityIds.add(c.getCode()); }
+                        }
                     }
                 }
             }
@@ -177,6 +196,10 @@ public class AuditController {
 
     private boolean isUserWithinScope(User u, AuthorizationScopeService.Scope scope) {
         if (u == null || scope == null) return false;
+        if (scope.isProcessingCenterScoped()) {
+            return u.getProcessingCenter() != null && !u.getProcessingCenter().isBlank()
+                    && scope.processingCenterAllowed(u.getProcessingCenter());
+        }
         if (!scope.getAllowedDistricts().isEmpty()) {
             if (u.getDistrictId() != null && scope.districtAllowed(u.getDistrictId())) return true;
             if (u.getDistrict() != null && scope.districtAllowed(u.getDistrict())) return true;

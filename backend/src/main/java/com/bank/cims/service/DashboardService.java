@@ -245,10 +245,12 @@ public class DashboardService {
         public List<String> allowedBranches = new ArrayList<>();
         public String effectiveDistrict;
         public String effectiveBranch;
+        public String effectiveProcessingCenter;
         public String portfolioOwner;
         public boolean lockedSegment;
         public boolean lockedDistrict;
         public boolean lockedBranch;
+        public boolean lockedProcessingCenter;
         public boolean isBankWide;
         public String effectiveBankingType; // null = ALL, "CONVENTIONAL", or "IFB"
         public List<String> allowedBankingTypes = List.of("CONVENTIONAL", "IFB");
@@ -381,6 +383,45 @@ public class DashboardService {
                 ? reqBankingType.trim().toUpperCase()
                 : null;
         applyUserBankingTypeScope(scope, user, normalizedReqBankingType);
+
+        // Corporate Sectors (DMTS / MFG_AGR / INTL_TRADE / INSTITUTIONAL), Corporate Center, and IFB Corporate:
+        // Scoped by processingCenter instead of geographic district/branch (zero impact when unset or for bank-wide roles).
+        boolean isBankWideGovernanceRole = "EXEC".equals(role) || "SYSADMIN".equals(role) || "RDONLY".equals(role)
+                || (("AUDITOR".equals(role) || "AUDIT".equals(role) || "RISK".equals(role) || "COMPLIANCE".equals(role))
+                    && resolveExplicitUserDistrict(user) == null);
+        if (!isBankWideGovernanceRole && user.getProcessingCenter() != null && !user.getProcessingCenter().isBlank()) {
+            String cpc = AuthorizationScopeService.Scope.canonicalProcessingCenter(user.getProcessingCenter());
+            String cpcLabel = AuthorizationScopeService.Scope.processingCenterDisplayName(cpc);
+            if ("IFB_CORPORATE".equals(cpc)) {
+                scope.allowedBankingTypes = List.of("IFB");
+                scope.lockedBankingType = true;
+                scope.effectiveBankingType = "IFB";
+            }
+            scope.scopeLevel = "PROCESSING_CENTER";
+            scope.isBankWide = false;
+            scope.effectiveProcessingCenter = cpc;
+            scope.lockedProcessingCenter = true;
+            scope.allowedSegments = List.of("Corporate Banking");
+            scope.effectiveSegment = null;
+            scope.effectiveDistrict = null;
+            scope.effectiveBranch = null;
+            scope.lockedSegment = false;
+            scope.lockedDistrict = false;
+            scope.lockedBranch = false;
+
+            auth.setRootLevel("PROCESSING_CENTER");
+            auth.setRootEntity(cpcLabel);
+            auth.setBankWide(false);
+            auth.setAllowedSegments(List.of("Corporate Banking"));
+            auth.setAllowedDistricts(Collections.emptyList());
+            auth.setAllowedBranches(Collections.emptyList());
+            auth.setPermittedDrillLevels(Set.of("CUSTOMER", "FACILITY", "COLLATERAL", "POLICY"));
+
+            scope.authScope = auth;
+            scope.allowedDistricts = Collections.emptyList();
+            scope.allowedBranches = Collections.emptyList();
+            return scope;
+        }
 
         switch (role) {
             case "EXEC":
@@ -982,6 +1023,9 @@ public class DashboardService {
     }
 
     public void checkLeafEntityAccess(ResolvedScope scope, String branch, String segment) {
+        if (scope.lockedProcessingCenter) {
+            return;
+        }
         if (scope.lockedBranch) {
             if (branch == null || branch.isBlank() || !isSameBranch(branch, scope.effectiveBranch)) {
                 throw new IllegalArgumentException("Access Denied: Record belongs to branch '" + branch + "' outside user authorized branch: " + scope.effectiveBranch);
@@ -1055,6 +1099,7 @@ public class DashboardService {
                 scope.effectiveSegment != null ? scope.effectiveSegment : "ALL",
                 scope.effectiveDistrict != null ? scope.effectiveDistrict : "ALL",
                 scope.effectiveBranch != null ? scope.effectiveBranch : "ALL",
+                scope.effectiveProcessingCenter != null ? scope.effectiveProcessingCenter : "ALL",
                 scope.portfolioOwner != null ? scope.portfolioOwner : "",
                 categoryFilter != null ? categoryFilter : "ALL",
                 statusFilter != null ? statusFilter : "ALL",
@@ -1102,6 +1147,108 @@ public class DashboardService {
             }
         });
 
+        final String scopeCpc = (scope.effectiveProcessingCenter != null && !scope.effectiveProcessingCenter.isBlank())
+                ? AuthorizationScopeService.Scope.canonicalProcessingCenter(scope.effectiveProcessingCenter)
+                : null;
+        Map<String, String> colIdentifierToId = new HashMap<>();
+        Set<String> scopedCollateralIdentifiers = new HashSet<>();
+        Set<String> scopedCustomerIdentifiers = new HashSet<>();
+        if (scopeCpc != null) {
+            ds.facilities = allFacilities.stream().filter(f -> {
+                String fBt = (f.getBankingType() != null && !f.getBankingType().isBlank())
+                        ? f.getBankingType().trim()
+                        : com.bank.cims.service.cbs.CbsMapper.resolveBankingTypeFromCif(f.getCustomerId());
+                if (scope.effectiveBankingType != null && !scope.effectiveBankingType.equalsIgnoreCase("ALL")) {
+                    if (!scope.effectiveBankingType.equalsIgnoreCase(fBt)) return false;
+                } else if (scope.allowedBankingTypes != null && !scope.allowedBankingTypes.isEmpty()) {
+                    if (scope.allowedBankingTypes.stream().noneMatch(bt -> bt.equalsIgnoreCase(fBt))) return false;
+                }
+                return f.getProcessingCenter() != null && !f.getProcessingCenter().isBlank()
+                        && scopeCpc.equals(AuthorizationScopeService.Scope.canonicalProcessingCenter(f.getProcessingCenter()));
+            }).collect(Collectors.toList());
+
+            Set<String> pcFacilityLookupKeys = new HashSet<>();
+            Set<String> pcFacilityCustomerKeys = new HashSet<>();
+            for (LoanAccount f : ds.facilities) {
+                if (f.getId() != null) pcFacilityLookupKeys.add(f.getId().trim().toUpperCase(Locale.ROOT));
+                if (f.getLoanReference() != null) pcFacilityLookupKeys.add(f.getLoanReference().trim().toUpperCase(Locale.ROOT));
+                if (f.getLineCode() != null) pcFacilityLookupKeys.add(f.getLineCode().trim().toUpperCase(Locale.ROOT));
+                if (f.getCustomerId() != null && !f.getCustomerId().isBlank()) {
+                    pcFacilityCustomerKeys.add(f.getCustomerId().trim().toUpperCase(Locale.ROOT));
+                    Customer cust = ds.customerByCif.get(f.getCustomerId());
+                    if (cust != null) {
+                        if (cust.getId() != null) pcFacilityCustomerKeys.add(cust.getId().trim().toUpperCase(Locale.ROOT));
+                        if (cust.getCif() != null) pcFacilityCustomerKeys.add(cust.getCif().trim().toUpperCase(Locale.ROOT));
+                    }
+                }
+            }
+            Set<String> pcLinkedColKeys = new HashSet<>();
+            for (LoanCollateralLink link : allLinks) {
+                if (link.getStatus() != null && "RELEASED".equalsIgnoreCase(link.getStatus().trim())) continue;
+                boolean facMatch = (link.getLoanAccountId() != null && pcFacilityLookupKeys.contains(link.getLoanAccountId().trim().toUpperCase(Locale.ROOT)))
+                        || (link.getFacilityId() != null && pcFacilityLookupKeys.contains(link.getFacilityId().trim().toUpperCase(Locale.ROOT)));
+                if (facMatch && link.getCollateralId() != null && !link.getCollateralId().isBlank()) {
+                    pcLinkedColKeys.add(link.getCollateralId().trim().toUpperCase(Locale.ROOT));
+                }
+            }
+            ds.collaterals = allCollaterals.stream().filter(c -> {
+                String cBt = (c.getBankingType() != null && !c.getBankingType().isBlank())
+                        ? c.getBankingType().trim()
+                        : com.bank.cims.service.cbs.CbsMapper.resolveBankingTypeFromCif(c.getCustomerId());
+                if (scope.effectiveBankingType != null && !scope.effectiveBankingType.equalsIgnoreCase("ALL")) {
+                    if (!scope.effectiveBankingType.equalsIgnoreCase(cBt)) return false;
+                } else if (scope.allowedBankingTypes != null && !scope.allowedBankingTypes.isEmpty()) {
+                    if (scope.allowedBankingTypes.stream().noneMatch(bt -> bt.equalsIgnoreCase(cBt))) return false;
+                }
+                if (categoryFilter != null && !categoryFilter.equalsIgnoreCase("ALL")) {
+                    boolean matchesCat = c.getCategory() != null && c.getCategory().equalsIgnoreCase(categoryFilter);
+                    boolean matchesType = c.getType() != null && c.getType().equalsIgnoreCase(categoryFilter);
+                    if (!matchesCat && !matchesType) return false;
+                }
+                boolean directMatch = c.getProcessingCenter() != null && !c.getProcessingCenter().isBlank()
+                        && scopeCpc.equals(AuthorizationScopeService.Scope.canonicalProcessingCenter(c.getProcessingCenter()));
+                boolean linkMatch = (c.getId() != null && pcLinkedColKeys.contains(c.getId().trim().toUpperCase(Locale.ROOT)))
+                        || (c.getCode() != null && pcLinkedColKeys.contains(c.getCode().trim().toUpperCase(Locale.ROOT)));
+                return directMatch || linkMatch;
+            }).collect(Collectors.toList());
+
+            for (Collateral c : ds.collaterals) {
+                if (c.getId() != null) {
+                    colIdentifierToId.put(c.getId(), c.getId());
+                    scopedCollateralIdentifiers.add(c.getId());
+                }
+                if (c.getCode() != null) {
+                    colIdentifierToId.put(c.getCode(), c.getId());
+                    scopedCollateralIdentifiers.add(c.getCode());
+                }
+                if (c.getCustomerId() != null) {
+                    scopedCustomerIdentifiers.add(c.getCustomerId());
+                    Customer cust = ds.customerByCif.get(c.getCustomerId());
+                    if (cust != null) {
+                        if (cust.getId() != null) scopedCustomerIdentifiers.add(cust.getId());
+                        if (cust.getCif() != null) scopedCustomerIdentifiers.add(cust.getCif());
+                    }
+                }
+            }
+            for (LoanCollateralLink link : allLinks) {
+                String canonColId = colIdentifierToId.get(link.getCollateralId());
+                if (canonColId != null) {
+                    ds.linksByCollateralId.computeIfAbsent(canonColId, k -> new ArrayList<>()).add(link);
+                }
+                if (link.getFacilityId() != null) {
+                    ds.linksByFacilityId.computeIfAbsent(link.getFacilityId(), k -> new ArrayList<>()).add(link);
+                }
+                if (link.getLoanAccountId() != null) {
+                    ds.linksByFacilityId.computeIfAbsent(link.getLoanAccountId(), k -> new ArrayList<>()).add(link);
+                }
+            }
+            ds.links = allLinks.stream().filter(l -> l.getCollateralId() != null && colIdentifierToId.containsKey(l.getCollateralId())).collect(Collectors.toList());
+
+            ds.customers = allCustomers.stream().filter(c ->
+                    (c.getId() != null && pcFacilityCustomerKeys.contains(c.getId().trim().toUpperCase(Locale.ROOT)))
+                    || (c.getCif() != null && pcFacilityCustomerKeys.contains(c.getCif().trim().toUpperCase(Locale.ROOT)))
+            ).collect(Collectors.toList());
+        } else {
         ds.collaterals = allCollaterals.stream().filter(c -> {
             String cBt = (c.getBankingType() != null && !c.getBankingType().isBlank())
                     ? c.getBankingType().trim()
@@ -1175,8 +1322,6 @@ public class DashboardService {
             return true;
         }).collect(Collectors.toList());
 
-        Map<String, String> colIdentifierToId = new HashMap<>();
-        Set<String> scopedCollateralIdentifiers = new HashSet<>();
         for (Collateral c : ds.collaterals) {
             if (c.getId() != null) {
                 colIdentifierToId.put(c.getId(), c.getId());
@@ -1188,7 +1333,6 @@ public class DashboardService {
             }
         }
 
-        Set<String> scopedCustomerIdentifiers = new HashSet<>();
         for (Collateral c : ds.collaterals) {
             if (c.getCustomerId() != null) {
                 scopedCustomerIdentifiers.add(c.getCustomerId());
@@ -1421,6 +1565,7 @@ public class DashboardService {
 
             return true;
         }).collect(Collectors.toList());
+        } // end else (!processingCenterScoped)
 
         Set<String> scopedFacilityIds = ds.facilities.stream().map(LoanAccount::getId).filter(Objects::nonNull).collect(Collectors.toSet());
         ds.facilities.stream().map(LoanAccount::getLoanReference).filter(Objects::nonNull).forEach(scopedFacilityIds::add);
@@ -1499,6 +1644,9 @@ public class DashboardService {
                 if (scopedFacilityIds.contains(t.getEntityId())) return true;
                 if (allScopedCustomerIds.contains(t.getEntityId())) return true;
             }
+            if (scope.effectiveProcessingCenter != null && !scope.effectiveProcessingCenter.isBlank()) {
+                return false;
+            }
             if (scope.effectiveBranch != null) {
                 // If the user is branch-scoped, only tasks whose entity belongs to their branch are permitted
                 return false;
@@ -1568,7 +1716,14 @@ public class DashboardService {
         b.setCbsFreshnessMessage(freshness.getOrDefault("message", "No successful CBS synchronization recorded"));
 
         // Scope boundary description
-        if ("BRMGR".equalsIgnoreCase(scope.role)) {
+        if (scope.effectiveProcessingCenter != null && !scope.effectiveProcessingCenter.isBlank()) {
+            String cpcLabel = AuthorizationScopeService.Scope.processingCenterDisplayName(scope.effectiveProcessingCenter);
+            b.setSegment(cpcLabel);
+            b.setDisplayScope(cpcLabel);
+            b.setScopeBoundaryDescription(scope.role + " | " + cpcLabel);
+            b.setScopedBranchesCount(1);
+            b.setAuthorizedBranchesCount(1);
+        } else if ("BRMGR".equalsIgnoreCase(scope.role)) {
             b.setScopeBoundaryDescription("Branch Manager | " + scope.effectiveBranch + " | All Operating Segments");
             b.setScopedBranchesCount(1);
             b.setAuthorizedBranchesCount(1);
@@ -1742,6 +1897,14 @@ public class DashboardService {
         long totalBranches;
         if (scope.isBankWide()) {
             totalBranches = branchRepository.count();
+        } else if (scope.effectiveProcessingCenter != null && !scope.effectiveProcessingCenter.isBlank()) {
+            long distinctBranches = ds.facilities.stream()
+                    .map(LoanAccount::getBranch)
+                    .filter(br -> br != null && !br.isBlank())
+                    .map(br -> br.trim().toUpperCase(Locale.ROOT))
+                    .distinct()
+                    .count();
+            totalBranches = Math.max(distinctBranches, 1);
         } else if (scope.effectiveDistrict != null) {
             totalBranches = branchRepository.findAll().stream()
                     .filter(b -> isBranchInDistrict(b.getName(), scope.effectiveDistrict) && !"DistrictOffice".equalsIgnoreCase(b.getType()))

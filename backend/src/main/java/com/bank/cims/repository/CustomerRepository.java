@@ -52,17 +52,29 @@ public interface CustomerRepository extends JpaRepository<Customer, String> {
             boolean applyBranchFilter,
             Collection<String> branches,
             Pageable pageable) {
+        return findPaged(query, segment, bankingType, applyBranchFilter, branches, null, pageable);
+    }
+
+    default org.springframework.data.domain.Page<Customer> findPaged(
+            String query,
+            String segment,
+            String bankingType,
+            boolean applyBranchFilter,
+            Collection<String> branches,
+            String processingCenter,
+            Pageable pageable) {
         if (applyBranchFilter && (branches == null || branches.isEmpty())) {
             return org.springframework.data.domain.Page.empty(pageable);
         }
         String q = query != null ? query.trim() : "";
         String seg = segment != null ? segment.trim() : "";
         String bt = bankingType != null ? bankingType.trim() : "";
+        String pc = processingCenter != null ? processingCenter.trim() : "";
         Collection<String> safeBranches = (branches != null && !branches.isEmpty()) ? branches : java.util.List.of("_NONE_");
         if (q.isEmpty()) {
-            return findPagedNoSearch(seg, bt, applyBranchFilter, safeBranches, pageable);
+            return findPagedNoSearch(seg, bt, applyBranchFilter, safeBranches, pc, pageable);
         }
-        return findPagedWithSearch(q, seg, bt, applyBranchFilter, safeBranches, pageable);
+        return findPagedWithSearch(q, seg, bt, applyBranchFilter, safeBranches, pc, pageable);
     }
 
     default org.springframework.data.domain.Slice<Customer> findScopedSlice(
@@ -71,13 +83,24 @@ public interface CustomerRepository extends JpaRepository<Customer, String> {
             boolean applyBranchFilter,
             Collection<String> branches,
             Pageable pageable) {
+        return findScopedSlice(segment, bankingType, applyBranchFilter, branches, null, pageable);
+    }
+
+    default org.springframework.data.domain.Slice<Customer> findScopedSlice(
+            String segment,
+            String bankingType,
+            boolean applyBranchFilter,
+            Collection<String> branches,
+            String processingCenter,
+            Pageable pageable) {
         if (applyBranchFilter && (branches == null || branches.isEmpty())) {
             return new org.springframework.data.domain.SliceImpl<>(java.util.List.of(), pageable, false);
         }
         String seg = segment != null ? segment.trim() : "";
         String bt = bankingType != null ? bankingType.trim() : "";
+        String pc = processingCenter != null ? processingCenter.trim() : "";
         Collection<String> safeBranches = (branches != null && !branches.isEmpty()) ? branches : java.util.List.of("_NONE_");
-        return findScopedSliceRaw(seg, bt, applyBranchFilter, safeBranches, pageable);
+        return findScopedSliceRaw(seg, bt, applyBranchFilter, safeBranches, pc, pageable);
     }
 
     @Query("SELECT c FROM Customer c WHERE ( " +
@@ -87,6 +110,7 @@ public interface CustomerRepository extends JpaRepository<Customer, String> {
            "      AND (:segment = '' OR UPPER(l.segment) = UPPER(:segment)) " +
            "      AND (:bankingType = '' OR UPPER(COALESCE(l.bankingType, 'CONVENTIONAL')) = UPPER(:bankingType)) " +
            "      AND (:applyBranchFilter = false OR (l.branch IS NOT NULL AND UPPER(TRIM(l.branch)) IN :branches)) " +
+           "      AND (:processingCenter = '' OR (l.processingCenter IS NOT NULL AND UPPER(TRIM(l.processingCenter)) = UPPER(:processingCenter))) " +
            "  ) " +
            "  OR (c.cif IS NOT NULL AND EXISTS ( " +
            "    SELECT 1 FROM LoanAccount l " +
@@ -94,9 +118,11 @@ public interface CustomerRepository extends JpaRepository<Customer, String> {
            "      AND (:segment = '' OR UPPER(l.segment) = UPPER(:segment)) " +
            "      AND (:bankingType = '' OR UPPER(COALESCE(l.bankingType, 'CONVENTIONAL')) = UPPER(:bankingType)) " +
            "      AND (:applyBranchFilter = false OR (l.branch IS NOT NULL AND UPPER(TRIM(l.branch)) IN :branches)) " +
+           "      AND (:processingCenter = '' OR (l.processingCenter IS NOT NULL AND UPPER(TRIM(l.processingCenter)) = UPPER(:processingCenter))) " +
            "  )) " +
            "  OR ( " +
-           "    NOT EXISTS (SELECT 1 FROM LoanAccount l2 WHERE l2.customerId = c.id) " +
+           "    :processingCenter = '' " +
+           "    AND NOT EXISTS (SELECT 1 FROM LoanAccount l2 WHERE l2.customerId = c.id) " +
            "    AND (c.cif IS NULL OR NOT EXISTS (SELECT 1 FROM LoanAccount l3 WHERE l3.customerId = c.cif)) " +
            "    AND (:segment = '' OR UPPER(c.segment) = UPPER(:segment)) " +
            "    AND (:bankingType = '' OR UPPER(COALESCE(c.bankingType, 'CONVENTIONAL')) = UPPER(:bankingType)) " +
@@ -108,6 +134,7 @@ public interface CustomerRepository extends JpaRepository<Customer, String> {
             @Param("bankingType") String bankingType,
             @Param("applyBranchFilter") boolean applyBranchFilter,
             @Param("branches") Collection<String> branches,
+            @Param("processingCenter") String processingCenter,
             Pageable pageable);
 
     @Query("SELECT c FROM Customer c WHERE ( " +
@@ -117,6 +144,7 @@ public interface CustomerRepository extends JpaRepository<Customer, String> {
            "      AND (:segment = '' OR UPPER(l.segment) = UPPER(:segment)) " +
            "      AND (:bankingType = '' OR UPPER(COALESCE(l.bankingType, 'CONVENTIONAL')) = UPPER(:bankingType)) " +
            "      AND (:applyBranchFilter = false OR (l.branch IS NOT NULL AND UPPER(TRIM(l.branch)) IN :branches)) " +
+           "      AND (:processingCenter = '' OR (l.processingCenter IS NOT NULL AND UPPER(TRIM(l.processingCenter)) = UPPER(:processingCenter))) " +
            "  ) " +
            "  OR (c.cif IS NOT NULL AND EXISTS ( " +
            "    SELECT 1 FROM LoanAccount l " +
@@ -124,9 +152,11 @@ public interface CustomerRepository extends JpaRepository<Customer, String> {
            "      AND (:segment = '' OR UPPER(l.segment) = UPPER(:segment)) " +
            "      AND (:bankingType = '' OR UPPER(COALESCE(l.bankingType, 'CONVENTIONAL')) = UPPER(:bankingType)) " +
            "      AND (:applyBranchFilter = false OR (l.branch IS NOT NULL AND UPPER(TRIM(l.branch)) IN :branches)) " +
+           "      AND (:processingCenter = '' OR (l.processingCenter IS NOT NULL AND UPPER(TRIM(l.processingCenter)) = UPPER(:processingCenter))) " +
            "  )) " +
            "  OR ( " +
-           "    NOT EXISTS (SELECT 1 FROM LoanAccount l2 WHERE l2.customerId = c.id) " +
+           "    :processingCenter = '' " +
+           "    AND NOT EXISTS (SELECT 1 FROM LoanAccount l2 WHERE l2.customerId = c.id) " +
            "    AND (c.cif IS NULL OR NOT EXISTS (SELECT 1 FROM LoanAccount l3 WHERE l3.customerId = c.cif)) " +
            "    AND (:segment = '' OR UPPER(c.segment) = UPPER(:segment)) " +
            "    AND (:bankingType = '' OR UPPER(COALESCE(c.bankingType, 'CONVENTIONAL')) = UPPER(:bankingType)) " +
@@ -138,6 +168,7 @@ public interface CustomerRepository extends JpaRepository<Customer, String> {
             @Param("bankingType") String bankingType,
             @Param("applyBranchFilter") boolean applyBranchFilter,
             @Param("branches") Collection<String> branches,
+            @Param("processingCenter") String processingCenter,
             Pageable pageable);
 
     @Query("SELECT c FROM Customer c WHERE ( " +
@@ -147,6 +178,7 @@ public interface CustomerRepository extends JpaRepository<Customer, String> {
            "      AND (:segment = '' OR UPPER(l.segment) = UPPER(:segment)) " +
            "      AND (:bankingType = '' OR UPPER(COALESCE(l.bankingType, 'CONVENTIONAL')) = UPPER(:bankingType)) " +
            "      AND (:applyBranchFilter = false OR (l.branch IS NOT NULL AND UPPER(TRIM(l.branch)) IN :branches)) " +
+           "      AND (:processingCenter = '' OR (l.processingCenter IS NOT NULL AND UPPER(TRIM(l.processingCenter)) = UPPER(:processingCenter))) " +
            "  ) " +
            "  OR (c.cif IS NOT NULL AND EXISTS ( " +
            "    SELECT 1 FROM LoanAccount l " +
@@ -154,9 +186,11 @@ public interface CustomerRepository extends JpaRepository<Customer, String> {
            "      AND (:segment = '' OR UPPER(l.segment) = UPPER(:segment)) " +
            "      AND (:bankingType = '' OR UPPER(COALESCE(l.bankingType, 'CONVENTIONAL')) = UPPER(:bankingType)) " +
            "      AND (:applyBranchFilter = false OR (l.branch IS NOT NULL AND UPPER(TRIM(l.branch)) IN :branches)) " +
+           "      AND (:processingCenter = '' OR (l.processingCenter IS NOT NULL AND UPPER(TRIM(l.processingCenter)) = UPPER(:processingCenter))) " +
            "  )) " +
            "  OR ( " +
-           "    NOT EXISTS (SELECT 1 FROM LoanAccount l2 WHERE l2.customerId = c.id) " +
+           "    :processingCenter = '' " +
+           "    AND NOT EXISTS (SELECT 1 FROM LoanAccount l2 WHERE l2.customerId = c.id) " +
            "    AND (c.cif IS NULL OR NOT EXISTS (SELECT 1 FROM LoanAccount l3 WHERE l3.customerId = c.cif)) " +
            "    AND (:segment = '' OR UPPER(c.segment) = UPPER(:segment)) " +
            "    AND (:bankingType = '' OR UPPER(COALESCE(c.bankingType, 'CONVENTIONAL')) = UPPER(:bankingType)) " +
@@ -173,5 +207,6 @@ public interface CustomerRepository extends JpaRepository<Customer, String> {
             @Param("bankingType") String bankingType,
             @Param("applyBranchFilter") boolean applyBranchFilter,
             @Param("branches") Collection<String> branches,
+            @Param("processingCenter") String processingCenter,
             Pageable pageable);
 }

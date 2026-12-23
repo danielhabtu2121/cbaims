@@ -51,17 +51,29 @@ public interface LoanAccountRepository extends JpaRepository<LoanAccount, String
             boolean applyBranchFilter,
             Collection<String> branches,
             Pageable pageable) {
+        return findPaged(query, segment, bankingType, applyBranchFilter, branches, null, pageable);
+    }
+
+    default org.springframework.data.domain.Page<LoanAccount> findPaged(
+            String query,
+            String segment,
+            String bankingType,
+            boolean applyBranchFilter,
+            Collection<String> branches,
+            String processingCenter,
+            Pageable pageable) {
         if (applyBranchFilter && (branches == null || branches.isEmpty())) {
             return org.springframework.data.domain.Page.empty(pageable);
         }
         String q = query != null ? query.trim() : "";
         String seg = segment != null ? segment.trim() : "";
         String bt = bankingType != null ? bankingType.trim() : "";
+        String pc = processingCenter != null ? processingCenter.trim() : "";
         Collection<String> safeBranches = (branches != null && !branches.isEmpty()) ? branches : java.util.List.of("_NONE_");
         if (q.isEmpty()) {
-            return findPagedNoSearch(seg, bt, applyBranchFilter, safeBranches, pageable);
+            return findPagedNoSearch(seg, bt, applyBranchFilter, safeBranches, pc, pageable);
         }
-        return findPagedWithSearch(q, seg, bt, applyBranchFilter, safeBranches, pageable);
+        return findPagedWithSearch(q, seg, bt, applyBranchFilter, safeBranches, pc, pageable);
     }
 
     default org.springframework.data.domain.Slice<LoanAccount> findScopedSlice(
@@ -70,38 +82,54 @@ public interface LoanAccountRepository extends JpaRepository<LoanAccount, String
             boolean applyBranchFilter,
             Collection<String> branches,
             Pageable pageable) {
+        return findScopedSlice(segment, bankingType, applyBranchFilter, branches, null, pageable);
+    }
+
+    default org.springframework.data.domain.Slice<LoanAccount> findScopedSlice(
+            String segment,
+            String bankingType,
+            boolean applyBranchFilter,
+            Collection<String> branches,
+            String processingCenter,
+            Pageable pageable) {
         if (applyBranchFilter && (branches == null || branches.isEmpty())) {
             return new org.springframework.data.domain.SliceImpl<>(java.util.List.of(), pageable, false);
         }
         String seg = segment != null ? segment.trim() : "";
         String bt = bankingType != null ? bankingType.trim() : "";
+        String pc = processingCenter != null ? processingCenter.trim() : "";
         Collection<String> safeBranches = (branches != null && !branches.isEmpty()) ? branches : java.util.List.of("_NONE_");
-        return findScopedSliceRaw(seg, bt, applyBranchFilter, safeBranches, pageable);
+        return findScopedSliceRaw(seg, bt, applyBranchFilter, safeBranches, pc, pageable);
     }
 
     @Query("SELECT l FROM LoanAccount l WHERE (:segment = '' OR UPPER(l.segment) = UPPER(:segment)) " +
            "AND (:bankingType = '' OR UPPER(COALESCE(l.bankingType, 'CONVENTIONAL')) = UPPER(:bankingType)) " +
-           "AND (:applyBranchFilter = false OR (l.branch IS NOT NULL AND UPPER(TRIM(l.branch)) IN :branches))")
+           "AND (:applyBranchFilter = false OR (l.branch IS NOT NULL AND UPPER(TRIM(l.branch)) IN :branches)) " +
+           "AND (:processingCenter = '' OR (l.processingCenter IS NOT NULL AND UPPER(TRIM(l.processingCenter)) = UPPER(:processingCenter)))")
     org.springframework.data.domain.Page<LoanAccount> findPagedNoSearch(
             @Param("segment") String segment,
             @Param("bankingType") String bankingType,
             @Param("applyBranchFilter") boolean applyBranchFilter,
             @Param("branches") Collection<String> branches,
-            Pageable pageable);
-
-    @Query("SELECT l FROM LoanAccount l WHERE (:segment = '' OR UPPER(l.segment) = UPPER(:segment)) " +
-           "AND (:bankingType = '' OR UPPER(COALESCE(l.bankingType, 'CONVENTIONAL')) = UPPER(:bankingType)) " +
-           "AND (:applyBranchFilter = false OR (l.branch IS NOT NULL AND UPPER(TRIM(l.branch)) IN :branches))")
-    org.springframework.data.domain.Slice<LoanAccount> findScopedSliceRaw(
-            @Param("segment") String segment,
-            @Param("bankingType") String bankingType,
-            @Param("applyBranchFilter") boolean applyBranchFilter,
-            @Param("branches") Collection<String> branches,
+            @Param("processingCenter") String processingCenter,
             Pageable pageable);
 
     @Query("SELECT l FROM LoanAccount l WHERE (:segment = '' OR UPPER(l.segment) = UPPER(:segment)) " +
            "AND (:bankingType = '' OR UPPER(COALESCE(l.bankingType, 'CONVENTIONAL')) = UPPER(:bankingType)) " +
            "AND (:applyBranchFilter = false OR (l.branch IS NOT NULL AND UPPER(TRIM(l.branch)) IN :branches)) " +
+           "AND (:processingCenter = '' OR (l.processingCenter IS NOT NULL AND UPPER(TRIM(l.processingCenter)) = UPPER(:processingCenter)))")
+    org.springframework.data.domain.Slice<LoanAccount> findScopedSliceRaw(
+            @Param("segment") String segment,
+            @Param("bankingType") String bankingType,
+            @Param("applyBranchFilter") boolean applyBranchFilter,
+            @Param("branches") Collection<String> branches,
+            @Param("processingCenter") String processingCenter,
+            Pageable pageable);
+
+    @Query("SELECT l FROM LoanAccount l WHERE (:segment = '' OR UPPER(l.segment) = UPPER(:segment)) " +
+           "AND (:bankingType = '' OR UPPER(COALESCE(l.bankingType, 'CONVENTIONAL')) = UPPER(:bankingType)) " +
+           "AND (:applyBranchFilter = false OR (l.branch IS NOT NULL AND UPPER(TRIM(l.branch)) IN :branches)) " +
+           "AND (:processingCenter = '' OR (l.processingCenter IS NOT NULL AND UPPER(TRIM(l.processingCenter)) = UPPER(:processingCenter))) " +
            "AND (LOWER(l.id) = LOWER(:query) OR LOWER(l.loanReference) LIKE LOWER(CONCAT('%', :query, '%')) " +
            "OR (l.lineCode IS NOT NULL AND LOWER(l.lineCode) LIKE LOWER(CONCAT('%', :query, '%'))) " +
            "OR (l.accountNumber IS NOT NULL AND LOWER(l.accountNumber) LIKE LOWER(CONCAT('%', :query, '%'))) " +
@@ -113,6 +141,7 @@ public interface LoanAccountRepository extends JpaRepository<LoanAccount, String
             @Param("bankingType") String bankingType,
             @Param("applyBranchFilter") boolean applyBranchFilter,
             @Param("branches") Collection<String> branches,
+            @Param("processingCenter") String processingCenter,
             Pageable pageable);
 
     @Query("SELECT UPPER(TRIM(l.customerId)), COUNT(l) FROM LoanAccount l WHERE l.customerId IS NOT NULL AND UPPER(TRIM(l.customerId)) IN :custKeys GROUP BY UPPER(TRIM(l.customerId))")

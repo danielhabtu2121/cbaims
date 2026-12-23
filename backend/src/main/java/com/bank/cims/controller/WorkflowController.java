@@ -414,6 +414,15 @@ public class WorkflowController {
             }
             if (scope.segmentAllowed(t.getOriginSegment())) return true;
         }
+        // 4b. Corporate Sector / Corporate Center / IFB Corporate scoping (before geographic DISTDIR check)
+        if (actor.getProcessingCenter() != null && !actor.getProcessingCenter().isBlank()) {
+            try {
+                workflowAuthorizationService.assertOrganizationalScope(actor, t);
+                return true;
+            } catch (IllegalStateException outOfScope) {
+                return false;
+            }
+        }
         // 5. District-level (DISTDIR, SRMGMT or district-assigned RISK/COMPLIANCE/AUDITOR): scoped to assigned district
         if (RoleHierarchyService.isDistrictScopedRole(canonicalActorRole)
                 || parsedActorRoles.stream().anyMatch(RoleHierarchyService::isDistrictScopedRole)

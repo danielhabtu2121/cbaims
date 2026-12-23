@@ -94,6 +94,20 @@ public interface CollateralRepository extends JpaRepository<Collateral, String> 
             boolean approvedOnly,
             boolean excludeDrafts,
             Pageable pageable) {
+        return findPaged(query, segment, bankingType, origin, applyBranchFilter, branches, null, approvedOnly, excludeDrafts, pageable);
+    }
+
+    default org.springframework.data.domain.Page<Collateral> findPaged(
+            String query,
+            String segment,
+            String bankingType,
+            String origin,
+            boolean applyBranchFilter,
+            Collection<String> branches,
+            String processingCenter,
+            boolean approvedOnly,
+            boolean excludeDrafts,
+            Pageable pageable) {
         if (applyBranchFilter && (branches == null || branches.isEmpty())) {
             return org.springframework.data.domain.Page.empty(pageable);
         }
@@ -101,11 +115,12 @@ public interface CollateralRepository extends JpaRepository<Collateral, String> 
         String seg = segment != null ? segment.trim() : "";
         String bt = bankingType != null ? bankingType.trim() : "";
         String orig = origin != null ? origin.trim() : "";
+        String pc = processingCenter != null ? processingCenter.trim() : "";
         Collection<String> safeBranches = (branches != null && !branches.isEmpty()) ? branches : java.util.List.of("_NONE_");
         if (q.isEmpty()) {
-            return findPagedNoSearch(seg, bt, orig, applyBranchFilter, safeBranches, approvedOnly, excludeDrafts, pageable);
+            return findPagedNoSearch(seg, bt, orig, applyBranchFilter, safeBranches, pc, approvedOnly, excludeDrafts, pageable);
         }
-        return findPagedWithSearch(q, seg, bt, orig, applyBranchFilter, safeBranches, approvedOnly, excludeDrafts, pageable);
+        return findPagedWithSearch(q, seg, bt, orig, applyBranchFilter, safeBranches, pc, approvedOnly, excludeDrafts, pageable);
     }
 
     default org.springframework.data.domain.Slice<Collateral> findScopedSlice(
@@ -115,14 +130,26 @@ public interface CollateralRepository extends JpaRepository<Collateral, String> 
             boolean applyBranchFilter,
             Collection<String> branches,
             Pageable pageable) {
+        return findScopedSlice(segment, bankingType, origin, applyBranchFilter, branches, null, pageable);
+    }
+
+    default org.springframework.data.domain.Slice<Collateral> findScopedSlice(
+            String segment,
+            String bankingType,
+            String origin,
+            boolean applyBranchFilter,
+            Collection<String> branches,
+            String processingCenter,
+            Pageable pageable) {
         if (applyBranchFilter && (branches == null || branches.isEmpty())) {
             return new org.springframework.data.domain.SliceImpl<>(java.util.List.of(), pageable, false);
         }
         String seg = segment != null ? segment.trim() : "";
         String bt = bankingType != null ? bankingType.trim() : "";
         String orig = origin != null ? origin.trim() : "";
+        String pc = processingCenter != null ? processingCenter.trim() : "";
         Collection<String> safeBranches = (branches != null && !branches.isEmpty()) ? branches : java.util.List.of("_NONE_");
-        return findScopedSliceRaw(seg, bt, orig, applyBranchFilter, safeBranches, pageable);
+        return findScopedSliceRaw(seg, bt, orig, applyBranchFilter, safeBranches, pc, pageable);
     }
 
     @Query("SELECT c FROM Collateral c WHERE (:origin = '' OR UPPER(c.originType) = UPPER(:origin)) " +
@@ -134,7 +161,9 @@ public interface CollateralRepository extends JpaRepository<Collateral, String> 
            "    OR (c.customerId IS NOT NULL AND EXISTS (SELECT 1 FROM LoanAccount l WHERE l.customerId = c.customerId AND l.branch IS NOT NULL AND UPPER(TRIM(l.branch)) IN :branches)) " +
            "  ))) " +
            "AND ( " +
-           "  EXISTS ( " +
+           "  (:processingCenter <> '' AND c.processingCenter IS NOT NULL AND UPPER(TRIM(c.processingCenter)) = UPPER(:processingCenter) " +
+           "    AND (:bankingType = '' OR UPPER(COALESCE(c.bankingType, 'CONVENTIONAL')) = UPPER(:bankingType))) " +
+           "  OR EXISTS ( " +
            "    SELECT 1 FROM LoanCollateralLink lnk, LoanAccount l " +
            "    WHERE lnk.loanAccountId = l.id " +
            "      AND (lnk.status IS NULL OR UPPER(lnk.status) <> 'RELEASED') " +
@@ -142,6 +171,7 @@ public interface CollateralRepository extends JpaRepository<Collateral, String> 
            "      AND (:segment = '' OR UPPER(l.segment) = UPPER(:segment)) " +
            "      AND (:bankingType = '' OR UPPER(COALESCE(l.bankingType, 'CONVENTIONAL')) = UPPER(:bankingType)) " +
            "      AND (:applyBranchFilter = false OR (l.branch IS NOT NULL AND UPPER(TRIM(l.branch)) IN :branches)) " +
+           "      AND (:processingCenter = '' OR (l.processingCenter IS NOT NULL AND UPPER(TRIM(l.processingCenter)) = UPPER(:processingCenter))) " +
            "  ) " +
            "  OR (c.code IS NOT NULL AND EXISTS ( " +
            "    SELECT 1 FROM LoanCollateralLink lnk, LoanAccount l " +
@@ -151,6 +181,7 @@ public interface CollateralRepository extends JpaRepository<Collateral, String> 
            "      AND (:segment = '' OR UPPER(l.segment) = UPPER(:segment)) " +
            "      AND (:bankingType = '' OR UPPER(COALESCE(l.bankingType, 'CONVENTIONAL')) = UPPER(:bankingType)) " +
            "      AND (:applyBranchFilter = false OR (l.branch IS NOT NULL AND UPPER(TRIM(l.branch)) IN :branches)) " +
+           "      AND (:processingCenter = '' OR (l.processingCenter IS NOT NULL AND UPPER(TRIM(l.processingCenter)) = UPPER(:processingCenter))) " +
            "  )) " +
            "  OR ( " +
            "    NOT EXISTS (SELECT 1 FROM LoanCollateralLink lnk2 WHERE lnk2.collateralId = c.id AND (lnk2.status IS NULL OR UPPER(lnk2.status) <> 'RELEASED')) " +
@@ -158,6 +189,7 @@ public interface CollateralRepository extends JpaRepository<Collateral, String> 
            "    AND ( " +
            "      (:segment = '' OR UPPER(c.owningSegment) = UPPER(:segment)) " +
            "      AND (:bankingType = '' OR UPPER(COALESCE(c.bankingType, 'CONVENTIONAL')) = UPPER(:bankingType)) " +
+           "      AND (:processingCenter = '' OR (c.processingCenter IS NOT NULL AND UPPER(TRIM(c.processingCenter)) = UPPER(:processingCenter))) " +
            "      AND (:applyBranchFilter = false OR (c.branch IS NOT NULL AND UPPER(TRIM(c.branch)) IN :branches) " +
            "        OR ((c.branch IS NULL OR TRIM(c.branch) = '') AND c.customerId IS NOT NULL AND EXISTS (SELECT 1 FROM LoanAccount l WHERE l.customerId = c.customerId AND l.branch IS NOT NULL AND UPPER(TRIM(l.branch)) IN :branches))) " +
            "    ) " +
@@ -172,6 +204,7 @@ public interface CollateralRepository extends JpaRepository<Collateral, String> 
             @Param("origin") String origin,
             @Param("applyBranchFilter") boolean applyBranchFilter,
             @Param("branches") Collection<String> branches,
+            @Param("processingCenter") String processingCenter,
             @Param("approvedOnly") boolean approvedOnly,
             @Param("excludeDrafts") boolean excludeDrafts,
             Pageable pageable);
@@ -185,7 +218,9 @@ public interface CollateralRepository extends JpaRepository<Collateral, String> 
            "    OR (c.customerId IS NOT NULL AND EXISTS (SELECT 1 FROM LoanAccount l WHERE l.customerId = c.customerId AND l.branch IS NOT NULL AND UPPER(TRIM(l.branch)) IN :branches)) " +
            "  ))) " +
            "AND ( " +
-           "  EXISTS ( " +
+           "  (:processingCenter <> '' AND c.processingCenter IS NOT NULL AND UPPER(TRIM(c.processingCenter)) = UPPER(:processingCenter) " +
+           "    AND (:bankingType = '' OR UPPER(COALESCE(c.bankingType, 'CONVENTIONAL')) = UPPER(:bankingType))) " +
+           "  OR EXISTS ( " +
            "    SELECT 1 FROM LoanCollateralLink lnk, LoanAccount l " +
            "    WHERE lnk.loanAccountId = l.id " +
            "      AND (lnk.status IS NULL OR UPPER(lnk.status) <> 'RELEASED') " +
@@ -193,6 +228,7 @@ public interface CollateralRepository extends JpaRepository<Collateral, String> 
            "      AND (:segment = '' OR UPPER(l.segment) = UPPER(:segment)) " +
            "      AND (:bankingType = '' OR UPPER(COALESCE(l.bankingType, 'CONVENTIONAL')) = UPPER(:bankingType)) " +
            "      AND (:applyBranchFilter = false OR (l.branch IS NOT NULL AND UPPER(TRIM(l.branch)) IN :branches)) " +
+           "      AND (:processingCenter = '' OR (l.processingCenter IS NOT NULL AND UPPER(TRIM(l.processingCenter)) = UPPER(:processingCenter))) " +
            "  ) " +
            "  OR (c.code IS NOT NULL AND EXISTS ( " +
            "    SELECT 1 FROM LoanCollateralLink lnk, LoanAccount l " +
@@ -202,6 +238,7 @@ public interface CollateralRepository extends JpaRepository<Collateral, String> 
            "      AND (:segment = '' OR UPPER(l.segment) = UPPER(:segment)) " +
            "      AND (:bankingType = '' OR UPPER(COALESCE(l.bankingType, 'CONVENTIONAL')) = UPPER(:bankingType)) " +
            "      AND (:applyBranchFilter = false OR (l.branch IS NOT NULL AND UPPER(TRIM(l.branch)) IN :branches)) " +
+           "      AND (:processingCenter = '' OR (l.processingCenter IS NOT NULL AND UPPER(TRIM(l.processingCenter)) = UPPER(:processingCenter))) " +
            "  )) " +
            "  OR ( " +
            "    NOT EXISTS (SELECT 1 FROM LoanCollateralLink lnk2 WHERE lnk2.collateralId = c.id AND (lnk2.status IS NULL OR UPPER(lnk2.status) <> 'RELEASED')) " +
@@ -209,6 +246,7 @@ public interface CollateralRepository extends JpaRepository<Collateral, String> 
            "    AND ( " +
            "      (:segment = '' OR UPPER(c.owningSegment) = UPPER(:segment)) " +
            "      AND (:bankingType = '' OR UPPER(COALESCE(c.bankingType, 'CONVENTIONAL')) = UPPER(:bankingType)) " +
+           "      AND (:processingCenter = '' OR (c.processingCenter IS NOT NULL AND UPPER(TRIM(c.processingCenter)) = UPPER(:processingCenter))) " +
            "      AND (:applyBranchFilter = false OR (c.branch IS NOT NULL AND UPPER(TRIM(c.branch)) IN :branches) " +
            "        OR ((c.branch IS NULL OR TRIM(c.branch) = '') AND c.customerId IS NOT NULL AND EXISTS (SELECT 1 FROM LoanAccount l WHERE l.customerId = c.customerId AND l.branch IS NOT NULL AND UPPER(TRIM(l.branch)) IN :branches))) " +
            "    ) " +
@@ -220,6 +258,7 @@ public interface CollateralRepository extends JpaRepository<Collateral, String> 
             @Param("origin") String origin,
             @Param("applyBranchFilter") boolean applyBranchFilter,
             @Param("branches") Collection<String> branches,
+            @Param("processingCenter") String processingCenter,
             Pageable pageable);
 
     @Query("SELECT c FROM Collateral c WHERE (:origin = '' OR UPPER(c.originType) = UPPER(:origin)) " +
@@ -231,7 +270,9 @@ public interface CollateralRepository extends JpaRepository<Collateral, String> 
            "    OR (c.customerId IS NOT NULL AND EXISTS (SELECT 1 FROM LoanAccount l WHERE l.customerId = c.customerId AND l.branch IS NOT NULL AND UPPER(TRIM(l.branch)) IN :branches)) " +
            "  ))) " +
            "AND ( " +
-           "  EXISTS ( " +
+           "  (:processingCenter <> '' AND c.processingCenter IS NOT NULL AND UPPER(TRIM(c.processingCenter)) = UPPER(:processingCenter) " +
+           "    AND (:bankingType = '' OR UPPER(COALESCE(c.bankingType, 'CONVENTIONAL')) = UPPER(:bankingType))) " +
+           "  OR EXISTS ( " +
            "    SELECT 1 FROM LoanCollateralLink lnk, LoanAccount l " +
            "    WHERE lnk.loanAccountId = l.id " +
            "      AND (lnk.status IS NULL OR UPPER(lnk.status) <> 'RELEASED') " +
@@ -239,6 +280,7 @@ public interface CollateralRepository extends JpaRepository<Collateral, String> 
            "      AND (:segment = '' OR UPPER(l.segment) = UPPER(:segment)) " +
            "      AND (:bankingType = '' OR UPPER(COALESCE(l.bankingType, 'CONVENTIONAL')) = UPPER(:bankingType)) " +
            "      AND (:applyBranchFilter = false OR (l.branch IS NOT NULL AND UPPER(TRIM(l.branch)) IN :branches)) " +
+           "      AND (:processingCenter = '' OR (l.processingCenter IS NOT NULL AND UPPER(TRIM(l.processingCenter)) = UPPER(:processingCenter))) " +
            "  ) " +
            "  OR (c.code IS NOT NULL AND EXISTS ( " +
            "    SELECT 1 FROM LoanCollateralLink lnk, LoanAccount l " +
@@ -248,6 +290,7 @@ public interface CollateralRepository extends JpaRepository<Collateral, String> 
            "      AND (:segment = '' OR UPPER(l.segment) = UPPER(:segment)) " +
            "      AND (:bankingType = '' OR UPPER(COALESCE(l.bankingType, 'CONVENTIONAL')) = UPPER(:bankingType)) " +
            "      AND (:applyBranchFilter = false OR (l.branch IS NOT NULL AND UPPER(TRIM(l.branch)) IN :branches)) " +
+           "      AND (:processingCenter = '' OR (l.processingCenter IS NOT NULL AND UPPER(TRIM(l.processingCenter)) = UPPER(:processingCenter))) " +
            "  )) " +
            "  OR ( " +
            "    NOT EXISTS (SELECT 1 FROM LoanCollateralLink lnk2 WHERE lnk2.collateralId = c.id AND (lnk2.status IS NULL OR UPPER(lnk2.status) <> 'RELEASED')) " +
@@ -255,6 +298,7 @@ public interface CollateralRepository extends JpaRepository<Collateral, String> 
            "    AND ( " +
            "      (:segment = '' OR UPPER(c.owningSegment) = UPPER(:segment)) " +
            "      AND (:bankingType = '' OR UPPER(COALESCE(c.bankingType, 'CONVENTIONAL')) = UPPER(:bankingType)) " +
+           "      AND (:processingCenter = '' OR (c.processingCenter IS NOT NULL AND UPPER(TRIM(c.processingCenter)) = UPPER(:processingCenter))) " +
            "      AND (:applyBranchFilter = false OR (c.branch IS NOT NULL AND UPPER(TRIM(c.branch)) IN :branches) " +
            "        OR ((c.branch IS NULL OR TRIM(c.branch) = '') AND c.customerId IS NOT NULL AND EXISTS (SELECT 1 FROM LoanAccount l WHERE l.customerId = c.customerId AND l.branch IS NOT NULL AND UPPER(TRIM(l.branch)) IN :branches))) " +
            "    ) " +
@@ -278,6 +322,7 @@ public interface CollateralRepository extends JpaRepository<Collateral, String> 
             @Param("origin") String origin,
             @Param("applyBranchFilter") boolean applyBranchFilter,
             @Param("branches") Collection<String> branches,
+            @Param("processingCenter") String processingCenter,
             @Param("approvedOnly") boolean approvedOnly,
             @Param("excludeDrafts") boolean excludeDrafts,
             Pageable pageable);

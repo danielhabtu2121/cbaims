@@ -160,6 +160,8 @@ public class AuthorizationScopeService {
             if (c == null) return true;
             if (!bankingTypeAllowed(c.getBankingType(), c.getCif())) return false;
             if (bankWide) return true;
+            // Customers do not carry processing_center; visibility must be derived from loans in that processingCenter.
+            if (processingCenterScoped) return false;
             if (!segmentAllowed(c.getSegment())) return false;
             if (!allowedBranches.isEmpty() && !branchAllowed(c.getBranch())) return false;
             if (!allowedDistricts.isEmpty() && !districtAllowed(c.getDistrict())) return false;
@@ -183,6 +185,18 @@ public class AuthorizationScopeService {
                 case "18", "CORPORATE_CENTER", "CORPORATE CENTER" -> "CORPORATE_CENTER";
                 case "IFB_CORPORATE", "IFB CORPORATE", "IFB CORPORATE BANKING" -> "IFB_CORPORATE";
                 default -> v;
+            };
+        }
+
+        public static String processingCenterDisplayName(String value) {
+            return switch (canonicalProcessingCenter(value)) {
+                case "DMTS" -> "Domestic Trade & Services Sector";
+                case "MFG_AGR" -> "Manufacturing & Agriculture Sector";
+                case "INTL_TRADE" -> "Import & Export Sector";
+                case "INSTITUTIONAL" -> "Institutional Banking Sector";
+                case "CORPORATE_CENTER" -> "Corporate Center";
+                case "IFB_CORPORATE" -> "IFB Corporate Banking";
+                default -> value == null ? "" : value.trim();
             };
         }
 
@@ -250,6 +264,7 @@ public class AuthorizationScopeService {
             if (e.getCollateralId() != null && visibleCollateralIds != null && visibleCollateralIds.contains(e.getCollateralId())) return true;
             if (e.getEntityId() != null && ((visibleCustomerIds != null && visibleCustomerIds.contains(e.getEntityId()))
                     || (visibleCollateralIds != null && visibleCollateralIds.contains(e.getEntityId())))) return true;
+            if (processingCenterScoped) return false;
             if (!segmentAllowed(e.getBusinessSegment())) return false;
             if (!allowedBranches.isEmpty()) {
                 if (isBlank(e.getBranch()) || !branchAllowed(e.getBranch())) return false;
@@ -685,7 +700,13 @@ public class AuthorizationScopeService {
     public boolean isCollateralInUserBranch(User actor, Collateral collateral) {
         if (actor == null || collateral == null) return true;
         Scope scope = resolve(actor);
-        if (scope.isBankWide() || !scope.isRestricted() || scope.getAllowedBranches().isEmpty()) {
+        if (scope.isBankWide() || !scope.isRestricted()) {
+            return true;
+        }
+        if (scope.isProcessingCenterScoped()) {
+            return isBlank(collateral.getProcessingCenter()) || scope.processingCenterAllowed(collateral.getProcessingCenter());
+        }
+        if (scope.getAllowedBranches().isEmpty()) {
             return true;
         }
         String colBranch = collateral.getBranch();
@@ -701,7 +722,23 @@ public class AuthorizationScopeService {
     public void assertCollateralBranchForInsurance(User actor, Collateral collateral) {
         if (actor == null || collateral == null) return;
         Scope scope = resolve(actor);
-        if (scope.isBankWide() || !scope.isRestricted() || scope.getAllowedBranches().isEmpty()) {
+        if (scope.isBankWide() || !scope.isRestricted()) {
+            return;
+        }
+        if (scope.isProcessingCenterScoped()) {
+            if (!isBlank(collateral.getProcessingCenter()) && !scope.processingCenterAllowed(collateral.getProcessingCenter())) {
+                String colRef = collateral.getCode() != null && !collateral.getCode().isBlank()
+                        ? collateral.getCode()
+                        : collateral.getId();
+                throw new IllegalArgumentException(String.format(
+                        "Authorization Error: Collateral %s belongs to %s, which is outside your assigned unit (%s). Select an eligible collateral belonging to your sector/center.",
+                        colRef,
+                        Scope.processingCenterDisplayName(collateral.getProcessingCenter()),
+                        Scope.processingCenterDisplayName(scope.getProcessingCenter())));
+            }
+            return;
+        }
+        if (scope.getAllowedBranches().isEmpty()) {
             return;
         }
         String colBranch = collateral.getBranch();

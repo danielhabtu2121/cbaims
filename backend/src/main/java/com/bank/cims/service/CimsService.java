@@ -286,10 +286,21 @@ public class CimsService {
         Map<String, Collateral> collateralCache = new HashMap<>();
         enrichPoliciesCustomerMetadata(candidatePolicies, Collections.emptyList(), Collections.emptyList(), customerCache, collateralCache);
         Set<String> allowedCustomerKeys = new HashSet<>();
-        for (Customer c : customerCache.values()) {
-            if (c != null && scope.allowsCustomer(c)) {
-                if (c.getId() != null) allowedCustomerKeys.add(c.getId());
-                if (c.getCif() != null) allowedCustomerKeys.add(c.getCif());
+        if (scope.isProcessingCenterScoped()) {
+            String pcFilter = scope.getProcessingCenter();
+            String btPc = unrestrictedBankingType ? null : scope.getBankingType().trim().toUpperCase(Locale.ROOT);
+            for (LoanAccount la : loanAccountRepository.findScopedSlice(null, btPc, false, List.of("_NONE_"), pcFilter,
+                    org.springframework.data.domain.PageRequest.of(0, 5000)).getContent()) {
+                if (la.getCustomerId() != null && !la.getCustomerId().isBlank()) {
+                    allowedCustomerKeys.add(la.getCustomerId());
+                }
+            }
+        } else {
+            for (Customer c : customerCache.values()) {
+                if (c != null && scope.allowsCustomer(c)) {
+                    if (c.getId() != null) allowedCustomerKeys.add(c.getId());
+                    if (c.getCif() != null) allowedCustomerKeys.add(c.getCif());
+                }
             }
         }
         List<InsurancePolicy> scopedPolicies = new ArrayList<>();
@@ -879,16 +890,17 @@ public class CimsService {
             return getFullState();
         }
 
-        String segFilter = (!scope.isBankWide() && scope.getAllowedSegments().size() == 1)
+        String pcFilter = scope.isProcessingCenterScoped() ? scope.getProcessingCenter() : null;
+        String segFilter = (!scope.isBankWide() && !scope.isProcessingCenterScoped() && scope.getAllowedSegments().size() == 1)
                 ? scope.getAllowedSegments().iterator().next() : null;
         String btFilter = unrestrictedBankingType ? null : scope.getBankingType().trim().toUpperCase(Locale.ROOT);
-        boolean applyBranchFilter = !scope.isBankWide();
+        boolean applyBranchFilter = !scope.isBankWide() && !scope.isProcessingCenterScoped();
         Collection<String> branchesFilter = (applyBranchFilter && !scope.getAllowedBranches().isEmpty())
                 ? scope.getAllowedBranches().stream().map(s -> s.trim().toUpperCase(Locale.ROOT)).toList()
                 : List.of("_NONE_");
         var page500 = org.springframework.data.domain.PageRequest.of(0, 500);
 
-        var facilitySlice = loanAccountRepository.findScopedSlice(segFilter, btFilter, applyBranchFilter, branchesFilter, page500);
+        var facilitySlice = loanAccountRepository.findScopedSlice(segFilter, btFilter, applyBranchFilter, branchesFilter, pcFilter, page500);
         List<LoanAccount> facilities = facilitySlice.getContent().stream()
                 .filter(f -> scope.allowsFacility(f, null))
                 .toList();
@@ -915,9 +927,10 @@ public class CimsService {
                 .map(s -> s.trim().toUpperCase(Locale.ROOT))
                 .collect(java.util.stream.Collectors.toSet());
 
-        var customerSlice = customerRepository.findScopedSlice(segFilter, btFilter, applyBranchFilter, branchesFilter, page500);
+        var customerSlice = customerRepository.findScopedSlice(segFilter, btFilter, applyBranchFilter, branchesFilter, pcFilter, page500);
         List<Customer> customers = customerSlice.getContent().stream()
-                .filter(c -> scope.allowsCustomer(c)
+                .filter(c -> scope.isProcessingCenterScoped()
+                        || scope.allowsCustomer(c)
                         || (c.getId() != null && facilityCustomerKeys.contains(c.getId().trim().toUpperCase(Locale.ROOT)))
                         || (c.getCif() != null && facilityCustomerKeys.contains(c.getCif().trim().toUpperCase(Locale.ROOT))))
                 .toList();
@@ -926,9 +939,13 @@ public class CimsService {
                 .filter(Objects::nonNull)
                 .collect(java.util.stream.Collectors.toSet());
 
-        var collateralSlice = collateralRepository.findScopedSlice(segFilter, btFilter, null, applyBranchFilter, branchesFilter, page500);
+        var collateralSlice = collateralRepository.findScopedSlice(segFilter, btFilter, null, applyBranchFilter, branchesFilter, pcFilter, page500);
         List<Collateral> collaterals = collateralSlice.getContent().stream()
                 .filter(c -> {
+                    if (scope.isProcessingCenterScoped()) {
+                        // Already strictly scoped in SQL via direct processingCenter or active LoanCollateralLink.
+                        return true;
+                    }
                     boolean branchOk = !applyBranchFilter || c.getBranch() == null || c.getBranch().isBlank() || scope.branchAllowed(c.getBranch());
                     if (!branchOk) return false;
                     if (scope.isDistrictScoped()) {
@@ -1113,6 +1130,8 @@ public class CimsService {
                 Map.entry("branch", scope.getBranch() == null ? "" : scope.getBranch()),
                 Map.entry("segment", scope.getSegment() == null ? "" : scope.getSegment()),
                 Map.entry("district", scope.getDistrict() == null ? "" : scope.getDistrict()),
+                Map.entry("processingCenter", scope.getProcessingCenter() == null ? "" : scope.getProcessingCenter()),
+                Map.entry("processingCenterScoped", scope.isProcessingCenterScoped()),
                 Map.entry("bankingType", scope.getBankingType() == null ? "ALL" : scope.getBankingType()),
                 Map.entry("bankWide", scope.isBankWide()),
                 Map.entry("readOnly", scope.isReadOnly()),
@@ -1199,24 +1218,36 @@ public class CimsService {
                     Set.of(), Set.of(), Set.of(), Set.of(), Set.of(), Set.of(), Set.of(), Set.of(), allTasks);
         }
 
-        List<Customer> customers = customerRepository.findAll().stream()
-                .filter(scope::allowsCustomer)
+        List<LoanAccount> facilities = loanAccountRepository.findAll().stream()
+                .filter(f -> scope.allowsFacility(f, Set.of()))
                 .toList();
-        Set<String> customerIds = customers.stream().map(Customer::getId).filter(Objects::nonNull)
+        Set<String> facilityIds = facilities.stream().map(LoanAccount::getId).filter(Objects::nonNull)
                 .collect(java.util.stream.Collectors.toSet());
 
-        List<Collateral> collaterals = collateralRepository.findAll().stream()
-                .filter(c -> scope.allowsCollateral(c, customerIds))
-                .toList();
+        List<Customer> customers;
+        List<Collateral> collaterals;
+        if (scope.isProcessingCenterScoped()) {
+            String btPc = (scope.getBankingType() == null || "ALL".equalsIgnoreCase(scope.getBankingType()))
+                    ? null : scope.getBankingType().trim().toUpperCase(Locale.ROOT);
+            customers = customerRepository.findScopedSlice(null, btPc, false, List.of("_NONE_"),
+                    scope.getProcessingCenter(), org.springframework.data.domain.PageRequest.of(0, 5000)).getContent();
+            collaterals = collateralRepository.findScopedSlice(null, btPc, null, false, List.of("_NONE_"),
+                    scope.getProcessingCenter(), org.springframework.data.domain.PageRequest.of(0, 5000)).getContent();
+        } else {
+            customers = customerRepository.findAll().stream()
+                    .filter(scope::allowsCustomer)
+                    .toList();
+            Set<String> tmpCustomerIds = customers.stream().map(Customer::getId).filter(Objects::nonNull)
+                    .collect(java.util.stream.Collectors.toSet());
+            collaterals = collateralRepository.findAll().stream()
+                    .filter(c -> scope.allowsCollateral(c, tmpCustomerIds))
+                    .toList();
+        }
+        Set<String> customerIds = customers.stream().map(Customer::getId).filter(Objects::nonNull)
+                .collect(java.util.stream.Collectors.toSet());
         Set<String> collateralIds = collaterals.stream().map(Collateral::getId).filter(Objects::nonNull)
                 .collect(java.util.stream.Collectors.toSet());
         Set<String> collateralCodes = collaterals.stream().map(Collateral::getCode).filter(Objects::nonNull)
-                .collect(java.util.stream.Collectors.toSet());
-
-        List<LoanAccount> facilities = loanAccountRepository.findAll().stream()
-                .filter(f -> scope.allowsFacility(f, customerIds))
-                .toList();
-        Set<String> facilityIds = facilities.stream().map(LoanAccount::getId).filter(Objects::nonNull)
                 .collect(java.util.stream.Collectors.toSet());
 
         Set<String> linkIds = loanCollateralLinkRepository.findAll().stream()
@@ -1365,7 +1396,25 @@ public class CimsService {
         if (user == null) return true;
         AuthorizationScopeService.Scope scope = authorizationScopeService.resolve(user);
         if (scope.isBankWide()) return true;
-        return scope.allowsCollateral(collateral, Collections.emptySet());
+        if (scope.allowsCollateral(collateral, Collections.emptySet())) return true;
+        if (scope.isProcessingCenterScoped() && loanCollateralLinkRepository != null && loanAccountRepository != null) {
+            Set<String> colKeys = new HashSet<>();
+            if (collateral.getId() != null && !collateral.getId().isBlank()) colKeys.add(collateral.getId());
+            if (collateral.getCode() != null && !collateral.getCode().isBlank()) colKeys.add(collateral.getCode());
+            for (String ck : colKeys) {
+                for (LoanCollateralLink lnk : loanCollateralLinkRepository.findByCollateralId(ck)) {
+                    if (lnk.getStatus() != null && "RELEASED".equalsIgnoreCase(lnk.getStatus().trim())) continue;
+                    String loanId = lnk.getLoanAccountId();
+                    if (loanId != null && !loanId.isBlank()) {
+                        var loanOpt = loanAccountRepository.findById(loanId);
+                        if (loanOpt.isPresent() && scope.allowsFacility(loanOpt.get(), Collections.emptySet())) {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        return false;
     }
 
     public void assertCollateralAccess(String collateralId) {
@@ -1399,16 +1448,33 @@ public class CimsService {
         CimsException exception = cimsExceptionRepository.findById(exceptionId).orElse(null);
         if (exception == null) return;
 
-        Set<String> customerIds = customerRepository.findAll().stream()
-                .filter(scope::allowsCustomer)
-                .flatMap(c -> java.util.stream.Stream.of(c.getId(), c.getCif()))
-                .filter(Objects::nonNull)
-                .collect(java.util.stream.Collectors.toSet());
-        Set<String> collateralIds = collateralRepository.findAll().stream()
-                .filter(c -> scope.allowsCollateral(c, customerIds))
-                .flatMap(c -> java.util.stream.Stream.of(c.getId(), c.getCode()))
-                .filter(Objects::nonNull)
-                .collect(java.util.stream.Collectors.toSet());
+        Set<String> customerIds;
+        Set<String> collateralIds;
+        if (scope.isProcessingCenterScoped()) {
+            String btPc = (scope.getBankingType() == null || "ALL".equalsIgnoreCase(scope.getBankingType()))
+                    ? null : scope.getBankingType().trim().toUpperCase(Locale.ROOT);
+            customerIds = customerRepository.findScopedSlice(null, btPc, false, List.of("_NONE_"),
+                    scope.getProcessingCenter(), org.springframework.data.domain.PageRequest.of(0, 5000)).getContent().stream()
+                    .flatMap(c -> java.util.stream.Stream.of(c.getId(), c.getCif()))
+                    .filter(Objects::nonNull)
+                    .collect(java.util.stream.Collectors.toSet());
+            collateralIds = collateralRepository.findScopedSlice(null, btPc, null, false, List.of("_NONE_"),
+                    scope.getProcessingCenter(), org.springframework.data.domain.PageRequest.of(0, 5000)).getContent().stream()
+                    .flatMap(c -> java.util.stream.Stream.of(c.getId(), c.getCode()))
+                    .filter(Objects::nonNull)
+                    .collect(java.util.stream.Collectors.toSet());
+        } else {
+            customerIds = customerRepository.findAll().stream()
+                    .filter(scope::allowsCustomer)
+                    .flatMap(c -> java.util.stream.Stream.of(c.getId(), c.getCif()))
+                    .filter(Objects::nonNull)
+                    .collect(java.util.stream.Collectors.toSet());
+            collateralIds = collateralRepository.findAll().stream()
+                    .filter(c -> scope.allowsCollateral(c, customerIds))
+                    .flatMap(c -> java.util.stream.Stream.of(c.getId(), c.getCode()))
+                    .filter(Objects::nonNull)
+                    .collect(java.util.stream.Collectors.toSet());
+        }
 
         if (!scope.allowsException(exception, customerIds, collateralIds)
                 && !isAssignedToActor(exception, user.getId(), user.getUsername())) {
@@ -1422,7 +1488,7 @@ public class CimsService {
         m.put("id",u.getId()); m.put("userId",u.getId()); m.put("username",u.getUsername());
         m.put("fullName",u.getFullName()); m.put("name",u.getFullName()); m.put("email",u.getEmail()); m.put("phone",u.getPhone());
         m.put("role",u.getRole()); m.put("branch",u.getBranch()); m.put("segment",u.getSegment());
-        m.put("district",u.getDistrict()); m.put("active",u.isActive());
+        m.put("district",u.getDistrict()); m.put("processingCenter",u.getProcessingCenter()); m.put("active",u.isActive());
         m.put("segmentIds", parseSegmentIds(u.getSegmentIds()));
         AuthorizationScopeService.Scope scope = authorizationScopeService.resolve(u);
         m.put("allowedSegments", new java.util.ArrayList<>(scope.getAllowedSegments()));
@@ -5067,16 +5133,33 @@ public class CimsService {
         final String currentUid = currentUser == null ? null : currentUser.getId();
         final String currentUsername = currentUser == null ? null : currentUser.getUsername();
 
-        Set<String> customerIds = customerRepository.findAll().stream()
-                .filter(scope::allowsCustomer)
-                .flatMap(c -> java.util.stream.Stream.of(c.getId(), c.getCif()))
-                .filter(Objects::nonNull)
-                .collect(java.util.stream.Collectors.toSet());
-        Set<String> collateralIds = collateralRepository.findAll().stream()
-                .filter(c -> scope.allowsCollateral(c, customerIds))
-                .flatMap(c -> java.util.stream.Stream.of(c.getId(), c.getCode()))
-                .filter(Objects::nonNull)
-                .collect(java.util.stream.Collectors.toSet());
+        Set<String> customerIds;
+        Set<String> collateralIds;
+        if (scope.isProcessingCenterScoped()) {
+            String btPc = (scope.getBankingType() == null || "ALL".equalsIgnoreCase(scope.getBankingType()))
+                    ? null : scope.getBankingType().trim().toUpperCase(Locale.ROOT);
+            customerIds = customerRepository.findScopedSlice(null, btPc, false, List.of("_NONE_"),
+                    scope.getProcessingCenter(), org.springframework.data.domain.PageRequest.of(0, 5000)).getContent().stream()
+                    .flatMap(c -> java.util.stream.Stream.of(c.getId(), c.getCif()))
+                    .filter(Objects::nonNull)
+                    .collect(java.util.stream.Collectors.toSet());
+            collateralIds = collateralRepository.findScopedSlice(null, btPc, null, false, List.of("_NONE_"),
+                    scope.getProcessingCenter(), org.springframework.data.domain.PageRequest.of(0, 5000)).getContent().stream()
+                    .flatMap(c -> java.util.stream.Stream.of(c.getId(), c.getCode()))
+                    .filter(Objects::nonNull)
+                    .collect(java.util.stream.Collectors.toSet());
+        } else {
+            customerIds = customerRepository.findAll().stream()
+                    .filter(scope::allowsCustomer)
+                    .flatMap(c -> java.util.stream.Stream.of(c.getId(), c.getCif()))
+                    .filter(Objects::nonNull)
+                    .collect(java.util.stream.Collectors.toSet());
+            collateralIds = collateralRepository.findAll().stream()
+                    .filter(c -> scope.allowsCollateral(c, customerIds))
+                    .flatMap(c -> java.util.stream.Stream.of(c.getId(), c.getCode()))
+                    .filter(Objects::nonNull)
+                    .collect(java.util.stream.Collectors.toSet());
+        }
 
         List<CimsException> scoped = all.stream().filter(exc ->
                 scope.allowsException(exc, customerIds, collateralIds)

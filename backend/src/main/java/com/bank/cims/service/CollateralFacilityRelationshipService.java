@@ -521,7 +521,7 @@ public class CollateralFacilityRelationshipService {
         } else {
             CandidateQueryFilter qf = buildCandidateQueryFilter(effScope);
             candidateSourceFacilities = loanAccountRepository.findPaged(
-                    null, qf.segFilter, qf.btFilter, qf.applyBranchFilter, qf.branchFilter, org.springframework.data.domain.PageRequest.of(0, 200)
+                    null, qf.segFilter, qf.btFilter, qf.applyBranchFilter, qf.branchFilter, qf.pcFilter, org.springframework.data.domain.PageRequest.of(0, 200)
             ).getContent();
         }
 
@@ -730,7 +730,7 @@ public class CollateralFacilityRelationshipService {
         if (candidateColMap.size() < 200) {
             CandidateQueryFilter qf = buildCandidateQueryFilter(effScope);
             for (Collateral c : collateralRepository.findPaged(
-                    null, qf.segFilter, qf.btFilter, null, qf.applyBranchFilter, qf.branchFilter, false, true, org.springframework.data.domain.PageRequest.of(0, 200)
+                    null, qf.segFilter, qf.btFilter, null, qf.applyBranchFilter, qf.branchFilter, qf.pcFilter, false, true, org.springframework.data.domain.PageRequest.of(0, 200)
             ).getContent()) {
                 candidateColMap.putIfAbsent(c.getId(), c);
             }
@@ -938,12 +938,18 @@ public class CollateralFacilityRelationshipService {
         final String btFilter;
         final boolean applyBranchFilter;
         final List<String> branchFilter;
+        final String pcFilter;
 
         CandidateQueryFilter(String segFilter, String btFilter, boolean applyBranchFilter, List<String> branchFilter) {
+            this(segFilter, btFilter, applyBranchFilter, branchFilter, null);
+        }
+
+        CandidateQueryFilter(String segFilter, String btFilter, boolean applyBranchFilter, List<String> branchFilter, String pcFilter) {
             this.segFilter = segFilter;
             this.btFilter = btFilter;
             this.applyBranchFilter = applyBranchFilter;
             this.branchFilter = branchFilter;
+            this.pcFilter = pcFilter;
         }
     }
 
@@ -958,6 +964,9 @@ public class CollateralFacilityRelationshipService {
         String btFilter = effScope.effectiveBankingType;
         if (effScope.isBankWide()) {
             return new CandidateQueryFilter(effScope.effectiveSegment, btFilter, false, List.of("__NONE__"));
+        }
+        if (effScope.lockedProcessingCenter && effScope.effectiveProcessingCenter != null && !effScope.effectiveProcessingCenter.isBlank()) {
+            return new CandidateQueryFilter(null, btFilter, false, List.of("__NONE__"), effScope.effectiveProcessingCenter);
         }
         String segFilter = null;
         if (effScope.lockedSegment && effScope.effectiveSegment != null && !effScope.effectiveSegment.isBlank()
@@ -1013,6 +1022,9 @@ public class CollateralFacilityRelationshipService {
      */
     private boolean isCandidateInUserScope(DashboardService.ResolvedScope effScope, String branch, String segment) {
         if (effScope == null || effScope.isBankWide()) {
+            return true;
+        }
+        if (effScope.lockedProcessingCenter && effScope.effectiveProcessingCenter != null && !effScope.effectiveProcessingCenter.isBlank()) {
             return true;
         }
         boolean hasAllowedBranches = effScope.allowedBranches != null

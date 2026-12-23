@@ -136,8 +136,22 @@ public class Customer360Service {
         if (authorizationScopeService != null && authorizationScopeService.currentUser() != null) {
             AuthorizationScopeService.Scope scope = authorizationScopeService.currentScope();
             if (scope.isRestricted() && !scope.isBankWide()) {
+                Set<String> linkedToScopedFacility = new HashSet<>();
+                if (scope.isProcessingCenterScoped()) {
+                    for (LoanCollateralLink l : linkMap.values()) {
+                        if (l.getStatus() != null && "RELEASED".equalsIgnoreCase(l.getStatus().trim())) continue;
+                        boolean facMatch = (l.getLoanAccountId() != null && facilityIds.contains(l.getLoanAccountId()))
+                                || (l.getLoanAccountId() != null && facilityAccountNumbers.contains(l.getLoanAccountId()));
+                        if (facMatch && l.getCollateralId() != null) {
+                            linkedToScopedFacility.add(l.getCollateralId().trim().toLowerCase(Locale.ROOT));
+                        }
+                    }
+                }
                 collateralsList = collateralsList.stream()
-                        .filter(c -> scope.allowsCollateral(c, Set.of()))
+                        .filter(c -> scope.allowsCollateral(c, Set.of())
+                                || (scope.isProcessingCenterScoped()
+                                    && ((c.getId() != null && linkedToScopedFacility.contains(c.getId().trim().toLowerCase(Locale.ROOT)))
+                                        || (c.getCode() != null && linkedToScopedFacility.contains(c.getCode().trim().toLowerCase(Locale.ROOT))))))
                         .collect(Collectors.toList());
                 Set<String> visibleColKeys = collateralsList.stream()
                         .flatMap(c -> java.util.stream.Stream.of(c.getId(), c.getCode()))
