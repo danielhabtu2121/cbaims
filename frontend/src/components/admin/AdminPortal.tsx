@@ -152,7 +152,7 @@ const ROLE_LABELS: Record<string, string> = {
   SYSADMIN: 'SYSADMIN — System Administrator',
   SRMGMT: 'SRMGMT — Senior Management (District Level)',
   HODEPT: 'HODEPT — Head Office Department',
-  DISTDIR: 'DISTDIR — District Director (District Level)',
+  DISTDIR: 'DISTDIR — Director (District / Corporate Sector / Corporate Center)',
   BRMGR: 'BRMGR — Branch Manager (Branch Level)',
   RM: 'RM — Relationship Manager (Checker)',
   RO: 'RO — Relationship Officer (Maker)',
@@ -3446,22 +3446,63 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                     ...branches.filter((b) => b.type === 'DistrictOffice').map((b) => b.name),
                     ...branches.map((b) => b.parentDistrictId || b.canonicalDistrictId).filter(Boolean) as string[],
                   ])).filter(Boolean);
-                  const selectedDistrict = editingUser.district || districtOptions[0] || '';
+                  const cpcCodes = ['DMTS', 'MFG_AGR', 'INTL_TRADE', 'INSTITUTIONAL', 'CORPORATE_CENTER', 'IFB_CORPORATE'];
+                  const activeCpc = editingUser.processingCenter && cpcCodes.includes(editingUser.processingCenter)
+                    ? editingUser.processingCenter
+                    : '';
+                  const combinedValue = activeCpc ? `CPC:${activeCpc}` : (editingUser.district || districtOptions[0] || '');
                   return (
                     <div>
-                      <label className="font-semibold text-[#5B6472] block mb-1">Assigned District *</label>
+                      <label className="font-semibold text-[#5B6472] block mb-1">
+                        {roleUpper === 'DISTDIR' ? 'Assigned District / Corporate Sector / Center *' : 'Assigned District *'}
+                      </label>
                       <select
-                        value={selectedDistrict}
-                        onChange={(e) => setEditingUser({ ...editingUser, district: e.target.value, branch: 'Head Office' })}
+                        value={combinedValue}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          if (val.startsWith('CPC:')) {
+                            const code = val.slice(4);
+                            setEditingUser({
+                              ...editingUser,
+                              processingCenter: code,
+                              district: '',
+                              branch: 'Head Office',
+                              segment: 'Corporate Banking',
+                              segmentIds: ['Corporate Banking'],
+                              bankingType: code === 'IFB_CORPORATE' ? 'IFB' : (editingUser.bankingType === 'IFB' ? 'CONVENTIONAL' : (editingUser.bankingType || 'CONVENTIONAL')),
+                            });
+                          } else {
+                            setEditingUser({
+                              ...editingUser,
+                              processingCenter: '',
+                              district: val,
+                              branch: 'Head Office',
+                            });
+                          }
+                        }}
                         className="input-field w-full"
                       >
-                        {districtOptions.length === 0 && <option value="">No districts configured</option>}
-                        {districtOptions.map((d) => (
-                          <option key={d} value={d}>{d}</option>
-                        ))}
+                        {roleUpper === 'DISTDIR' && (
+                          <optgroup label="Corporate Sectors & Corporate Center">
+                            <option value="CPC:DMTS">Domestic Trade &amp; Services Sector</option>
+                            <option value="CPC:MFG_AGR">Manufacturing &amp; Agriculture Sector</option>
+                            <option value="CPC:INTL_TRADE">Import &amp; Export Sector</option>
+                            <option value="CPC:INSTITUTIONAL">Institutional Banking Sector</option>
+                            <option value="CPC:CORPORATE_CENTER">Corporate Center (All 4 Centers)</option>
+                            <option value="CPC:IFB_CORPORATE">IFB Corporate Banking</option>
+                          </optgroup>
+                        )}
+                        <optgroup label="Geographic Districts">
+                          {districtOptions.length === 0 && <option value="">No districts configured</option>}
+                          {districtOptions.map((d) => (
+                            <option key={d} value={d}>{d}</option>
+                          ))}
+                        </optgroup>
                       </select>
                       <span className="text-[10px] text-gray-500 mt-0.5 block">
-                        Oversees all branches, customers, workflows & escalations within this district.
+                        {activeCpc
+                          ? 'Oversees all loans, collaterals, customers & approvals for this Corporate Sector / Center.'
+                          : 'Oversees all branches, customers, workflows & escalations within this district.'}
                       </span>
                     </div>
                   );
@@ -3480,7 +3521,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
 
                 const operatingBranches = branches.filter((b) => b.type !== 'DistrictOffice');
                 const branchList = operatingBranches.length > 0 ? operatingBranches : branches;
-                const isCorpRole = ['RO', 'RM'].includes(roleUpper) && (editingUser.segment || '').toUpperCase().includes('CORPORATE');
+                const isCorpRole = ['RO', 'RM'].includes(roleUpper);
                 const selectedBranchVal = editingUser.branch === 'Head Office' && isCorpRole
                   ? 'Head Office'
                   : (editingUser.branch && editingUser.branch !== 'Head Office' ? editingUser.branch : (branchList[0]?.name || 'Main Branch'));
@@ -3500,6 +3541,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                           ...editingUser,
                           branch: nextBranch,
                           district: '',
+                          segment: nextBranch === 'Head Office' ? 'Corporate Banking' : editingUser.segment,
                           processingCenter: nextBranch === 'Head Office'
                             ? (editingUser.processingCenter === 'CORPORATE_CENTER' ? '' : (editingUser.processingCenter || ''))
                             : (isCorpCenterBr && segIsCorp ? 'CORPORATE_CENTER' : ''),
@@ -3571,8 +3613,10 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
               </div>
               {(() => {
                 const roleUp = (editingUser.role || 'RO').toUpperCase();
+                // DISTDIR already has the unified "Assigned District / Corporate Sector / Center *" selector above
+                if (!['RO', 'RM'].includes(roleUp)) return null;
                 const segUp = (editingUser.segment || '').toUpperCase();
-                const isEligibleCorpRole = ['RO', 'RM', 'DISTDIR'].includes(roleUp) && segUp.includes('CORPORATE');
+                const isEligibleCorpRole = segUp.includes('CORPORATE') || editingUser.branch === 'Head Office';
                 if (!isEligibleCorpRole) return null;
 
                 const curBranchObj = branches.find((b) => b.name === editingUser.branch || b.code === editingUser.branch);
@@ -3582,8 +3626,8 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 const bt = (editingUser.bankingType || 'ALL').toUpperCase();
 
                 // Corporate Center branch (Amoudi, Beklo Bet, Ghion, Wello Sefer Premier) + Corporate segment:
-                // Keep the real branch for reporting while routing under the shared Corporate Center Director (code 18).
-                if (['RO', 'RM'].includes(roleUp) && isCorpCenterBr) {
+                // Keep the real branch for reporting while routing under the shared Corporate Center Director.
+                if (isCorpCenterBr) {
                   return (
                     <div>
                       <label className="font-semibold text-[#5B6472] block mb-1">
@@ -3599,25 +3643,27 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                   );
                 }
 
-                const showSectorSelector = roleUp === 'DISTDIR' || editingUser.branch === 'Head Office';
-                if (!showSectorSelector) return null;
+                if (editingUser.branch !== 'Head Office') return null;
 
                 return (
                   <div>
                     <label className="font-semibold text-[#5B6472] block mb-1">
-                      Corporate Sector {roleUp === 'DISTDIR' ? '/ Corporate Center' : ''}
+                      Corporate Sector *
                     </label>
                     <select
                       value={editingUser.processingCenter || ''}
                       onChange={(e) => setEditingUser({
                         ...editingUser,
                         processingCenter: e.target.value,
-                        branch: e.target.value ? 'Head Office' : editingUser.branch,
-                        district: e.target.value ? '' : editingUser.district,
+                        branch: 'Head Office',
+                        segment: 'Corporate Banking',
+                        segmentIds: ['Corporate Banking'],
+                        district: '',
+                        bankingType: e.target.value === 'IFB_CORPORATE' ? 'IFB' : editingUser.bankingType,
                       })}
                       className="input-field w-full"
                     >
-                      <option value="">None (Standard Branch / District Scope)</option>
+                      <option value="">Select Corporate Sector...</option>
                       {bt === 'IFB' ? (
                         <option value="IFB_CORPORATE">IFB Corporate Banking (Head Office)</option>
                       ) : (
@@ -3626,9 +3672,6 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                           <option value="MFG_AGR">Manufacturing &amp; Agriculture Sector</option>
                           <option value="INTL_TRADE">Import &amp; Export Sector</option>
                           <option value="INSTITUTIONAL">Institutional Banking Sector</option>
-                          {roleUp === 'DISTDIR' && (
-                            <option value="CORPORATE_CENTER">Corporate Center (All 4 Centers)</option>
-                          )}
                           {bt === 'ALL' && (
                             <option value="IFB_CORPORATE">IFB Corporate Banking (Head Office)</option>
                           )}
@@ -3636,9 +3679,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                       )}
                     </select>
                     <span className="text-[10px] text-gray-500 mt-0.5 block">
-                      {roleUp === 'DISTDIR'
-                        ? 'Assigns this Director to one Head Office Corporate Sector, Corporate Center (all 4 centers), or IFB Corporate.'
-                        : 'Assigns this Head Office RO/RM to one of the 4 Corporate Sectors (or IFB Corporate).'}
+                      Assigns this Head Office RO/RM to one of the 4 Corporate Sectors (or IFB Corporate).
                     </span>
                   </div>
                 );
@@ -3736,11 +3777,10 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                     chosenBranchObj && (chosenBranchObj.parentDistrictId === 'org-corp-center' || chosenBranchObj.canonicalDistrictId === 'org-corp-center')
                   );
                   const isCorpSeg = primarySegment.toUpperCase().includes('CORPORATE');
-                  const resolvedCpc = !isCorpSeg
-                    ? ''
-                    : (['RO', 'RM'].includes(roleUpper) && isCorpCenterBr
-                        ? 'CORPORATE_CENTER'
-                        : (['RO', 'RM', 'DISTDIR'].includes(roleUpper) ? (editingUser.processingCenter || '') : ''));
+                  const resolvedCpc = (['RO', 'RM'].includes(roleUpper) && isCorpCenterBr && isCorpSeg)
+                    ? 'CORPORATE_CENTER'
+                    : (['RO', 'RM', 'DISTDIR'].includes(roleUpper) ? (editingUser.processingCenter || '') : '');
+                  const finalSegment = resolvedCpc ? 'Corporate Banking' : primarySegment;
                   const keepCenterBranch = ['RO', 'RM'].includes(roleUpper) && isCorpCenterBr;
                   const userPayload = {
                     ...editingUser,
@@ -3750,11 +3790,13 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                       : ((isBankWideOrDistrict || resolvedCpc) ? 'Head Office' : (editingUser.branch || branches.find((b) => b.type !== 'DistrictOffice')?.name || branches[0]?.name || 'Main Branch')),
                     district: (!resolvedCpc && (roleUpper === 'DISTDIR' || roleUpper === 'SRMGMT')) ? (editingUser.district || districtOptions[0] || '') : '',
                     processingCenter: resolvedCpc || null,
-                    segment: primarySegment,
+                    segment: finalSegment,
                     bankingType: resolvedCpc === 'IFB_CORPORATE' ? 'IFB' : (editingUser.bankingType || 'ALL').toUpperCase(),
-                    segmentIds: Array.isArray(editingUser.segmentIds)
-                      ? editingUser.segmentIds.join(',')
-                      : (editingUser.segmentIds || primarySegment),
+                    segmentIds: resolvedCpc
+                      ? finalSegment
+                      : (Array.isArray(editingUser.segmentIds)
+                          ? editingUser.segmentIds.join(',')
+                          : (editingUser.segmentIds || finalSegment)),
                   };
                   executeModalSave(() => onSaveUser(userPayload), 'User account saved successfully!', () => setShowUserModal(false));
                 }}
