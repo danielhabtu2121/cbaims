@@ -3609,7 +3609,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                         Corporate Center Hierarchy
                       </label>
                       <div className="input-field w-full bg-blue-50 border-blue-200 text-[#00205B] font-semibold text-xs py-2">
-                        18 · Corporate Center ({editingUser.branch})
+                        Corporate Center ({editingUser.branch})
                       </div>
                       <span className="text-[10px] text-gray-500 mt-0.5 block">
                         Keeps {editingUser.branch} for reporting; Corporate loans, collaterals &amp; customers route to the Corporate Center Director. Retail/MSME users at this branch stay under standard branch flow.
@@ -3641,12 +3641,12 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                         <option value="IFB_CORPORATE">IFB Corporate Banking (Head Office)</option>
                       ) : (
                         <>
-                          <option value="DMTS">01 · Domestic Trade &amp; Services Sector</option>
-                          <option value="MFG_AGR">02 · Manufacturing &amp; Agriculture Sector</option>
-                          <option value="INTL_TRADE">03 · Import &amp; Export Sector</option>
-                          <option value="INSTITUTIONAL">17 · Institutional Banking Sector</option>
+                          <option value="DMTS">Domestic Trade &amp; Services Sector</option>
+                          <option value="MFG_AGR">Manufacturing &amp; Agriculture Sector</option>
+                          <option value="INTL_TRADE">Import &amp; Export Sector</option>
+                          <option value="INSTITUTIONAL">Institutional Banking Sector</option>
                           {roleUp === 'DISTDIR' && (
-                            <option value="CORPORATE_CENTER">18 · Corporate Center (All 4 Centers)</option>
+                            <option value="CORPORATE_CENTER">Corporate Center (All 4 Centers)</option>
                           )}
                           {bt === 'ALL' && (
                             <option value="IFB_CORPORATE">IFB Corporate Banking (Head Office)</option>

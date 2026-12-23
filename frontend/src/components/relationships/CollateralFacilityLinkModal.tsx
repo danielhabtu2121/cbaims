@@ -129,7 +129,7 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
 
   // Link-level Charge Priority & Degree Structure (1st vs 2nd Degree)
   const [collateralRank, setCollateralRank] = useState<'1st' | '2nd'>('1st');
-  const [isFirstDegreeInternal, setIsFirstDegreeInternal] = useState<boolean>(true);
+  const [isFirstDegreeInternal, setIsFirstDegreeInternal] = useState<boolean>(false);
   const [firstDegreeCollateralId, setFirstDegreeCollateralId] = useState<string>('');
   const [firstDegreeHolderName, setFirstDegreeHolderName] = useState<string>('');
   const [firstDegreeFacilityRef, setFirstDegreeFacilityRef] = useState<string>('');
@@ -273,7 +273,7 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
             setCollateralRank((existingLink.collateralRank as any) || '1st');
           }
           if (existingLink.collateralRank === '2nd') {
-            setIsFirstDegreeInternal(existingLink.isFirstDegreeInternal !== false);
+            setIsFirstDegreeInternal(false);
             setFirstDegreeCollateralId(existingLink.firstDegreeCollateralId || '');
             setFirstDegreeHolderName(existingLink.firstDegreeHolderName || '');
             setFirstDegreeFacilityRef(existingLink.firstDegreeFacilityRef || '');
@@ -331,7 +331,7 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
             if (c.customerId) setSelectedCustomerId(c.customerId);
             if (c.collateralRank === '2nd') {
               setCollateralRank('2nd');
-              setIsFirstDegreeInternal(c.isFirstDegreeInternal !== false);
+              setIsFirstDegreeInternal(false);
               setFirstDegreeCollateralId(c.firstDegreeCollateralId || '');
               setFirstDegreeHolderName(c.firstDegreeHolderName || '');
               setFirstDegreeFacilityRef(c.firstDegreeFacilityRef || '');
@@ -899,7 +899,7 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
     const fullCol = collaterals.find((c) => c.id === candId || c.code === candId);
     if (fullCol?.collateralRank === '2nd') {
       setCollateralRank('2nd');
-      setIsFirstDegreeInternal(fullCol.isFirstDegreeInternal !== false);
+      setIsFirstDegreeInternal(false);
       setFirstDegreeCollateralId(fullCol.firstDegreeCollateralId || '');
       setFirstDegreeHolderName(fullCol.firstDegreeHolderName || '');
       setFirstDegreeFacilityRef(fullCol.firstDegreeFacilityRef || '');
@@ -2993,22 +2993,22 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
 
                         <div>
                           <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">
-                            Security Rank (Charge Priority)
+                            Security Rank (From Collateral Registration)
                           </label>
-                          <select
-                            value={collateralRank}
-                            onChange={(e) => {
-                              const nextRank = e.target.value as '1st' | '2nd';
-                              setCollateralRank(nextRank);
-                              if (nextRank === '2nd') {
-                                setIsFirstDegreeInternal(false);
-                              }
-                            }}
-                            className="w-full px-3 py-2 text-xs rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 focus:ring-2 focus:ring-blue-500 text-slate-900 dark:text-white font-semibold"
-                          >
-                            <option value="1st">First-Degree Security (1st Degree — Senior Charge)</option>
-                            <option value="2nd">Second-Degree Security (2nd Degree — External 1st Degree)</option>
-                          </select>
+                          <div className="w-full px-3 py-2 text-xs rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 font-semibold flex items-center justify-between">
+                            <span>
+                              {collateralRank === '2nd'
+                                ? '2nd Degree (External 1st-Degree Claim)'
+                                : '1st Degree (Dashen Bank)'}
+                            </span>
+                            <span className={`text-[10px] px-2 py-0.5 rounded font-bold ${
+                              collateralRank === '2nd'
+                                ? 'bg-amber-100 text-amber-800'
+                                : 'bg-emerald-100 text-emerald-800'
+                            }`}>
+                              Auto-Inherited
+                            </span>
+                          </div>
                         </div>
 
                         <div>

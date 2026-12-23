@@ -1324,7 +1324,6 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
       accessorKey: 'collateralRank',
       cell: (c) => {
         const is2nd = c.collateralRank === '2nd';
-        const isInternal = c.isFirstDegreeInternal;
         return (
           <div className="flex flex-col gap-1 items-start">
             {!is2nd ? (
@@ -1332,11 +1331,8 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
                 1st Degree
               </span>
             ) : (
-              <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border ${isInternal
-                ? 'bg-purple-100 text-purple-800 border-purple-300'
-                : 'bg-amber-100 text-amber-800 border-amber-300'
-                }`}>
-                {isInternal ? '🔗 2nd (Internal)' : '🏛️ 2nd (External)'}
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border bg-amber-100 text-amber-800 border-amber-300">
+                2nd Degree
               </span>
             )}
             {c.promotionEligible && (
