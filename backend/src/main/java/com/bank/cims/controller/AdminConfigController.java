@@ -313,7 +313,43 @@ public class AdminConfigController {
                         ? user.getDistrict().trim()
                         : null);
 
-        if (isDistrictRole || (isGovernanceRole && suppliedDistRef != null)) {
+        String suppliedCpc = (user.getProcessingCenter() != null && !user.getProcessingCenter().isBlank())
+                ? com.bank.cims.service.AuthorizationScopeService.Scope.canonicalProcessingCenter(user.getProcessingCenter())
+                : null;
+        user.setProcessingCenter(suppliedCpc);
+
+        if (suppliedCpc != null && (isDistrictRole || parsedRoles.contains("RO") || parsedRoles.contains("RM"))) {
+            // Corporate Sector / Corporate Center / IFB Corporate user:
+            //   - DISTDIR: allowed at Head Office WITHOUT a geographic District Office.
+            //   - Corporate Center RO/RM at Amoudi/Beklo Bet/Ghion/Wello Sefer Premier: preserve their branch for reporting.
+            //   - Head Office Sector RO/RM: branch = Head Office, district = null.
+            if (isDistrictRole) {
+                user.setBranch("Head Office");
+                user.setDistrict(null);
+                user.setDistrictId(null);
+            } else if ("CORPORATE_CENTER".equals(suppliedCpc)
+                    && user.getBranch() != null && !user.getBranch().isBlank()
+                    && !"Head Office".equalsIgnoreCase(user.getBranch().trim())) {
+                Branch matchedBranch = branchRepository.findById(user.getBranch().trim())
+                        .or(() -> branchRepository.findFirstByCodeIgnoreCase(user.getBranch().trim()))
+                        .or(() -> branchRepository.findFirstByNameIgnoreCase(user.getBranch().trim()))
+                        .orElse(null);
+                if (matchedBranch != null) {
+                    user.setBranch(matchedBranch.getName());
+                    user.setDistrictId(matchedBranch.getCanonicalDistrictId() != null && !matchedBranch.getCanonicalDistrictId().isBlank()
+                            ? matchedBranch.getCanonicalDistrictId() : matchedBranch.getParentDistrictId());
+                }
+                user.setDistrict("Corporate Center");
+            } else {
+                user.setBranch("Head Office");
+                user.setDistrict(null);
+                user.setDistrictId(null);
+            }
+            user.setSegment("Corporate Banking");
+            if ("IFB_CORPORATE".equals(suppliedCpc)) {
+                user.setBankingType("IFB");
+            }
+        } else if (isDistrictRole || (isGovernanceRole && suppliedDistRef != null)) {
             if (suppliedDistRef == null || suppliedDistRef.isBlank()) {
                 throw new IllegalArgumentException("District-level officers (" + canonicalRole + ") must be assigned to a District Office.");
             }

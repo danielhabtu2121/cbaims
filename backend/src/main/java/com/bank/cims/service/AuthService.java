@@ -406,6 +406,7 @@ public class AuthService {
         m.put("branch", u.getBranch());
         m.put("segment", u.getSegment());
         m.put("bankingType", u.getBankingType());
+        m.put("processingCenter", u.getProcessingCenter());
         m.put("district", u.getDistrictId() != null && !u.getDistrictId().isBlank() ? u.getDistrictId() : u.getDistrict());
         m.put("districtName", u.getDistrict());
         m.put("active", u.isActive());
