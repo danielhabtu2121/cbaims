@@ -29,6 +29,12 @@ public class OrganizationalUnit {
     @Column(name = "is_active", nullable = false)
     private boolean active = true;
 
+    @Column(name = "processing_center_code")
+    private String processingCenterCode;
+
+    @Column(name = "default_banking_type")
+    private String defaultBankingType = "ALL";
+
     @Column(name = "created_at")
     private LocalDateTime createdAt = LocalDateTime.now();
 
@@ -67,4 +73,8 @@ public class OrganizationalUnit {
     public void setCreatedAt(LocalDateTime createdAt) { this.createdAt = createdAt; }
     public LocalDateTime getUpdatedAt() { return updatedAt; }
     public void setUpdatedAt(LocalDateTime updatedAt) { this.updatedAt = updatedAt; }
+    public String getProcessingCenterCode() { return processingCenterCode; }
+    public void setProcessingCenterCode(String processingCenterCode) { this.processingCenterCode = processingCenterCode; }
+    public String getDefaultBankingType() { return defaultBankingType != null && !defaultBankingType.isBlank() ? defaultBankingType : "ALL"; }
+    public void setDefaultBankingType(String defaultBankingType) { this.defaultBankingType = defaultBankingType; }
 }

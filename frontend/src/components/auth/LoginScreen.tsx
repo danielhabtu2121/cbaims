@@ -37,6 +37,8 @@ interface PasswordPolicy {
   requireDigit: boolean;
   maxFailedAttempts: number;
   lockoutDurationMinutes: number;
+  adEnabled?: boolean;
+  adAuthMode?: string;
 }
 
 export const LoginScreen: React.FC<LoginScreenProps> = ({
@@ -268,8 +270,16 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                 Sign In to Your Account
               </h3>
               <p className="text-xs sm:text-sm text-slate-500 mt-1">
-                Enter your bank credentials to access your authorized portfolio.
+                {policy.adEnabled
+                  ? 'Enter your Active Directory username and corporate password (or local break-glass credentials).'
+                  : 'Enter your bank credentials to access your authorized portfolio.'}
               </p>
+              {policy.adEnabled && (
+                <div className="mt-2.5 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-blue-50 border border-blue-200 text-[11px] font-semibold text-[#00205B]">
+                  <ShieldCheck className="w-3.5 h-3.5 text-blue-700" />
+                  <span>Active Directory Sign-In &amp; Self-Service Onboarding Enabled</span>
+                </div>
+              )}
             </div>
 
             {/* Error Banner */}

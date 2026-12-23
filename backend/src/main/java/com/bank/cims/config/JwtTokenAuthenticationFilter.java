@@ -33,30 +33,41 @@ public class JwtTokenAuthenticationFilter extends OncePerRequestFilter {
             request.setAttribute("authenticatedAuthHeader", authHeader);
             if (claims != null) {
                 request.setAttribute("authenticatedTokenClaims", claims);
-                String userId = claims.userId != null && !claims.userId.isBlank() ? claims.userId : claims.username;
-                User user = userRepository.findById(userId)
-                        .or(() -> userRepository.findByUsername(userId))
-                        .orElse(null);
-                request.setAttribute("authenticatedUserLookupDone", Boolean.TRUE);
-                if (user != null) {
-                    request.setAttribute("authenticatedLookupUser", user);
-                }
-                if (user != null && user.isActive()) {
-                    request.setAttribute("authenticatedUser", user);
-                    request.setAttribute("authenticatedUserId", user.getUsername());
-                    List<SimpleGrantedAuthority> authorities = com.bank.cims.service.RoleHierarchyService.parseRoles(user.getRole()).stream()
-                            .map(r -> new SimpleGrantedAuthority("ROLE_" + r))
-                            .toList();
-                    if (authorities.isEmpty()) {
-                        String fallback = user.getRole() != null && !user.getRole().isBlank() ? user.getRole().trim() : "USER";
-                        authorities = List.of(new SimpleGrantedAuthority("ROLE_" + fallback));
-                    }
-                    UsernamePasswordAuthenticationToken authToken = new UsernamePasswordAuthenticationToken(
-                            user.getUsername(),
+                if ("ONBOARDING_ONLY".equalsIgnoreCase(claims.tokenType)) {
+                    request.setAttribute("authenticatedOnboardingSessionId", claims.onboardingSessionId);
+                    request.setAttribute("authenticatedOnboardingClaims", claims);
+                    UsernamePasswordAuthenticationToken onbToken = new UsernamePasswordAuthenticationToken(
+                            claims.username,
                             null,
-                            authorities
+                            List.of(new SimpleGrantedAuthority("ROLE_ONBOARDING"))
                     );
-                    SecurityContextHolder.getContext().setAuthentication(authToken);
+                    SecurityContextHolder.getContext().setAuthentication(onbToken);
+                } else {
+                    String userId = claims.userId != null && !claims.userId.isBlank() ? claims.userId : claims.username;
+                    User user = userRepository.findById(userId)
+                            .or(() -> userRepository.findByUsername(userId))
+                            .orElse(null);
+                    request.setAttribute("authenticatedUserLookupDone", Boolean.TRUE);
+                    if (user != null) {
+                        request.setAttribute("authenticatedLookupUser", user);
+                    }
+                    if (user != null && user.isActive()) {
+                        request.setAttribute("authenticatedUser", user);
+                        request.setAttribute("authenticatedUserId", user.getUsername());
+                        List<SimpleGrantedAuthority> authorities = com.bank.cims.service.RoleHierarchyService.parseRoles(user.getRole()).stream()
+                                .map(r -> new SimpleGrantedAuthority("ROLE_" + r))
+                                .toList();
+                        if (authorities.isEmpty()) {
+                            String fallback = user.getRole() != null && !user.getRole().isBlank() ? user.getRole().trim() : "USER";
+                            authorities = List.of(new SimpleGrantedAuthority("ROLE_" + fallback));
+                        }
+                        UsernamePasswordAuthenticationToken authToken = new UsernamePasswordAuthenticationToken(
+                                user.getUsername(),
+                                null,
+                                authorities
+                        );
+                        SecurityContextHolder.getContext().setAuthentication(authToken);
+                    }
                 }
             }
         }

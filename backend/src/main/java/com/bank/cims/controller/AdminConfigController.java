@@ -81,6 +81,9 @@ public class AdminConfigController {
     private SystemParameterRepository systemParameterRepository;
 
     @Autowired
+    private com.bank.cims.service.UserProvisioningService userProvisioningService;
+
+    @Autowired
     private CimsService cimsService;
 
     @Autowired
@@ -208,42 +211,7 @@ public class AdminConfigController {
     }
 
     private Map<String,Object> safeUser(User u) {
-        Map<String,Object> m = new LinkedHashMap<>();
-        m.put("id", u.getId());
-        m.put("username", u.getUsername());
-        m.put("fullName", u.getFullName());
-        m.put("name", u.getFullName());
-        m.put("email", u.getEmail());
-        m.put("phone", u.getPhone());
-        m.put("role", u.getRole());
-        m.put("branch", u.getBranch());
-        m.put("segment", u.getSegment());
-        m.put("bankingType", u.getBankingType());
-        m.put("active", u.isActive());
-        m.put("isAdmin", u.getRole() != null && (u.getRole().toUpperCase(Locale.ROOT).contains("SYSADMIN") || u.getRole().equalsIgnoreCase("ADMIN") || u.getRole().toUpperCase(Locale.ROOT).endsWith("_ADMIN")));
-        if (u.getSegmentIds() != null && !u.getSegmentIds().isBlank()) {
-            String raw = u.getSegmentIds().trim();
-            if (raw.startsWith("[") && raw.endsWith("]")) {
-                try {
-                    com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
-                    List<String> parsed = mapper.readValue(raw, new com.fasterxml.jackson.core.type.TypeReference<List<String>>() {});
-                    m.put("segmentIds", parsed);
-                } catch (Exception ignored) {
-                    m.put("segmentIds", Arrays.stream(raw.replace("[", "").replace("]", "").replace("\"", "").split(","))
-                            .map(String::trim).filter(s -> !s.isEmpty()).toList());
-                }
-            } else {
-                m.put("segmentIds", Arrays.stream(raw.split(","))
-                        .map(String::trim)
-                        .filter(s -> !s.isEmpty())
-                        .toList());
-            }
-        } else if (u.getSegment() != null && !u.getSegment().isBlank()) {
-            m.put("segmentIds", List.of(u.getSegment()));
-        } else {
-            m.put("segmentIds", List.of());
-        }
-        return m;
+        return userProvisioningService.safeUser(u);
     }
 
     @PostMapping("/users/save")
@@ -252,238 +220,15 @@ public class AdminConfigController {
             @RequestHeader(value = "X-User-Id", required = false) String headerUserId,
             @RequestParam(required = false) String adminUserId) {
         String actor = resolveAndVerifyAdminUser(headerUserId, adminUserId);
-        if (user.getUsername() == null || user.getUsername().isBlank()) throw new IllegalArgumentException("Username is mandatory.");
-        String cleanUsername = user.getUsername().trim();
-        user.setUsername(cleanUsername);
-
-        // Verify username uniqueness across other users
-        Optional<User> byUsername = userRepository.findByUsernameIgnoreCase(cleanUsername);
-        if (user.getId() == null || user.getId().isBlank()) {
-            if (byUsername.isPresent()) {
-                user.setId(byUsername.get().getId());
-            } else {
-                user.setId("usr-" + UUID.randomUUID().toString().substring(0, 8));
-            }
-        } else if (byUsername.isPresent() && !byUsername.get().getId().equalsIgnoreCase(user.getId())) {
-            throw new IllegalArgumentException("Username '" + cleanUsername + "' is already taken by another user.");
-        }
-
-        // Handle password hashing & policy validation
-        if (user.getPassword() != null && !user.getPassword().isBlank()) {
-            String rawPwd = user.getPassword().trim();
-            if (!rawPwd.startsWith("$2a$") && !rawPwd.startsWith("$2b$") && !rawPwd.startsWith("$2y$")) {
-                authService.validatePasswordPolicy(rawPwd);
-                user.setPassword(passwordEncoder.encode(rawPwd));
-            }
-        } else {
-            Optional<User> existing = userRepository.findById(user.getId());
-            if (existing.isPresent() && existing.get().getPassword() != null && !existing.get().getPassword().isBlank()) {
-                user.setPassword(existing.get().getPassword());
-            } else {
-                user.setPassword(passwordEncoder.encode("password123"));
-            }
-        }
-
-        if (user.getFullName() == null || user.getFullName().isBlank()) {
-            user.setFullName(user.getUsername());
-        }
-        String canonicalRole = RoleHierarchyService.canonicalizeRoleList(user.getRole());
-        if (canonicalRole.isBlank()) canonicalRole = "RO";
-        user.setRole(canonicalRole);
-        List<String> parsedRoles = RoleHierarchyService.parseRoles(canonicalRole);
-        String primaryRole = parsedRoles.isEmpty() ? canonicalRole : parsedRoles.get(0);
-        boolean isDistrictRole = parsedRoles.stream().anyMatch(RoleHierarchyService::isDistrictScopedRole);
-        boolean isGovernanceRole = !parsedRoles.isEmpty() && parsedRoles.stream().allMatch(r -> {
-            String ru = r.toUpperCase(Locale.ROOT);
-            return Set.of("AUDITOR", "AUDIT", "RISK", "COMPLIANCE").contains(ru)
-                    || ru.contains("AUDIT") || ru.contains("RISK") || ru.contains("COMPLIANCE");
-        });
-        boolean isBankWideOrHoRole = !parsedRoles.isEmpty() && parsedRoles.stream().allMatch(r -> {
-            String ru = r.toUpperCase(Locale.ROOT);
-            return Set.of("EXEC", "SYSADMIN", "AUDITOR", "AUDIT", "RISK", "COMPLIANCE", "RDONLY", "HODEPT").contains(ru)
-                    || ru.contains("AUDIT") || ru.contains("RISK") || ru.contains("COMPLIANCE");
-        });
-
-        String suppliedDistRef = (user.getDistrictId() != null && !user.getDistrictId().isBlank())
-                ? user.getDistrictId().trim()
-                : (user.getDistrict() != null && !user.getDistrict().isBlank()
-                        && !"Head Office".equalsIgnoreCase(user.getDistrict().trim())
-                        && !"All".equalsIgnoreCase(user.getDistrict().trim())
-                        && !"All Districts".equalsIgnoreCase(user.getDistrict().trim())
-                        ? user.getDistrict().trim()
-                        : null);
-
-        String suppliedCpc = (user.getProcessingCenter() != null && !user.getProcessingCenter().isBlank())
-                ? com.bank.cims.service.AuthorizationScopeService.Scope.canonicalProcessingCenter(user.getProcessingCenter())
-                : null;
-        user.setProcessingCenter(suppliedCpc);
-
-        if (suppliedCpc != null && (isDistrictRole || parsedRoles.contains("RO") || parsedRoles.contains("RM"))) {
-            // Corporate Sector / Corporate Center / IFB Corporate user:
-            //   - DISTDIR: allowed at Head Office WITHOUT a geographic District Office.
-            //   - Corporate Center RO/RM at Amoudi/Beklo Bet/Ghion/Wello Sefer Premier: preserve their branch for reporting.
-            //   - Head Office Sector RO/RM: branch = Head Office, district = null.
-            if (isDistrictRole) {
-                user.setBranch("Head Office");
-                user.setDistrict(null);
-                user.setDistrictId(null);
-            } else if ("CORPORATE_CENTER".equals(suppliedCpc)
-                    && user.getBranch() != null && !user.getBranch().isBlank()
-                    && !"Head Office".equalsIgnoreCase(user.getBranch().trim())) {
-                Branch matchedBranch = branchRepository.findById(user.getBranch().trim())
-                        .or(() -> branchRepository.findFirstByCodeIgnoreCase(user.getBranch().trim()))
-                        .or(() -> branchRepository.findFirstByNameIgnoreCase(user.getBranch().trim()))
-                        .orElse(null);
-                if (matchedBranch != null) {
-                    user.setBranch(matchedBranch.getName());
-                    user.setDistrictId(matchedBranch.getCanonicalDistrictId() != null && !matchedBranch.getCanonicalDistrictId().isBlank()
-                            ? matchedBranch.getCanonicalDistrictId() : matchedBranch.getParentDistrictId());
-                }
-                user.setDistrict("Corporate Center");
-            } else {
-                user.setBranch("Head Office");
-                user.setDistrict(null);
-                user.setDistrictId(null);
-            }
-            user.setSegment("Corporate Banking");
-            if ("IFB_CORPORATE".equals(suppliedCpc)) {
-                user.setBankingType("IFB");
-            }
-        } else if (isDistrictRole || (isGovernanceRole && suppliedDistRef != null)) {
-            if (suppliedDistRef == null || suppliedDistRef.isBlank()) {
-                throw new IllegalArgumentException("District-level officers (" + canonicalRole + ") must be assigned to a District Office.");
-            }
-            Optional<OrganizationalUnit> matchedDistrict = resolveCanonicalDistrict(suppliedDistRef);
-            if (matchedDistrict.isPresent()) {
-                user.setDistrictId(matchedDistrict.get().getId());
-                user.setDistrict(matchedDistrict.get().getName());
-            } else {
-                user.setDistrict(suppliedDistRef);
-            }
-            user.setBranch("Head Office");
-        } else if (isBankWideOrHoRole) {
-            user.setBranch("Head Office");
-            user.setDistrict(null);
-            user.setDistrictId(null);
-        } else {
-            if (user.getBranch() == null || user.getBranch().isBlank()) {
-                user.setBranch("Bole Special Branch");
-            } else {
-                user.setBranch(user.getBranch().trim());
-            }
-            Branch matchedBranch = branchRepository.findById(user.getBranch())
-                    .or(() -> branchRepository.findFirstByCodeIgnoreCase(user.getBranch()))
-                    .or(() -> branchRepository.findFirstByNameIgnoreCase(user.getBranch()))
-                    .or(() -> branchRepository.findAll().stream()
-                            .filter(b -> user.getBranch().equalsIgnoreCase(b.getCbsBranchCode()))
-                            .findFirst())
-                    .orElse(null);
-            if (matchedBranch != null && "DistrictOffice".equalsIgnoreCase(matchedBranch.getType())) {
-                throw new IllegalArgumentException("'" + matchedBranch.getName() + "' is a District Office, not a customer-serving branch. Assign a valid operational branch instead.");
-            }
-            if (matchedBranch != null) {
-                user.setBranch(matchedBranch.getName());
-                String distId = matchedBranch.getCanonicalDistrictId() != null && !matchedBranch.getCanonicalDistrictId().isBlank()
-                        ? matchedBranch.getCanonicalDistrictId() : matchedBranch.getParentDistrictId();
-                if (distId != null && !distId.isBlank()) {
-                    user.setDistrictId(distId);
-                    organizationalUnitRepository.findById(distId).ifPresent(ou -> user.setDistrict(ou.getName()));
-                }
-                if ((user.getBankingType() == null || user.getBankingType().isBlank())
-                        && "IFB_DEDICATED".equalsIgnoreCase(matchedBranch.getBankingMode())) {
-                    user.setBankingType("IFB");
-                }
-            } else if (user.getDistrict() != null && !user.getDistrict().isBlank()) {
-                resolveCanonicalDistrict(user.getDistrict().trim()).ifPresent(ou -> {
-                    user.setDistrictId(ou.getId());
-                    user.setDistrict(ou.getName());
-                });
-            }
-        }
-
-        if (user.getDistrict() != null && !user.getDistrict().isBlank()) {
-            user.setDistrict(user.getDistrict().trim());
-        }
-        if (user.getSegment() != null && !user.getSegment().isBlank()) {
-            String rawSeg = user.getSegment().trim();
-            String upperSeg = rawSeg.toUpperCase(Locale.ROOT);
-            if ("IFB".equals(upperSeg) || upperSeg.contains("INTEREST-FREE") || upperSeg.contains("INTEREST FREE")) {
-                if (user.getBankingType() == null || user.getBankingType().isBlank() || "ALL".equalsIgnoreCase(user.getBankingType())) {
-                    user.setBankingType("IFB");
-                }
-                user.setSegment("Corporate Banking");
-            } else {
-                String resolved = com.bank.cims.service.cbs.CbsMapper.resolveBusinessSegment(rawSeg);
-                user.setSegment(resolved != null && !resolved.isBlank() ? resolved : rawSeg);
-            }
-        } else {
-            user.setSegment("Corporate Banking");
-        }
-        if (user.getSegmentIds() != null && !user.getSegmentIds().isBlank()) {
-            List<String> cleanedSegs = Arrays.stream(user.getSegmentIds().replace("[", "").replace("]", "").replace("\"", "").split(","))
-                    .map(String::trim)
-                    .filter(s -> !s.isEmpty())
-                    .filter(s -> {
-                        String u = s.toUpperCase(Locale.ROOT);
-                        if ("IFB".equals(u) || u.contains("INTEREST-FREE") || u.contains("INTEREST FREE")) {
-                            if (user.getBankingType() == null || user.getBankingType().isBlank() || "ALL".equalsIgnoreCase(user.getBankingType())) {
-                                user.setBankingType("IFB");
-                            }
-                            return false;
-                        }
-                        return true;
-                    })
-                    .distinct()
-                    .toList();
-            user.setSegmentIds(cleanedSegs.isEmpty() ? user.getSegment() : String.join(",", cleanedSegs));
-        } else {
-            user.setSegmentIds(user.getSegment());
-        }
-        User saved = userRepository.save(user);
-        syncUserOrgAssignment(saved);
-        cimsService.logAudit(actor, "SYSADMIN", "SAVE_USER", "User", saved.getId(), "All", "Old", saved.getUsername(), "Saved user " + saved.getUsername());
-        return ResponseEntity.ok(saved);
+        return ResponseEntity.ok(userProvisioningService.saveUser(user, actor, "SYSADMIN"));
     }
 
     private Optional<OrganizationalUnit> resolveCanonicalDistrict(String ref) {
-        if (ref == null || ref.isBlank()) return Optional.empty();
-        String r = ref.trim();
-        String normR = r.toLowerCase(Locale.ROOT).replace("district", "").replaceAll("[–-]+", " ").replaceAll("\\s+", " ").trim();
-        return organizationalUnitRepository.findById(r)
-                .filter(u -> "DISTRICT".equalsIgnoreCase(u.getUnitType()))
-                .or(() -> organizationalUnitRepository.findByUnitType("DISTRICT").stream()
-                        .filter(u -> r.equalsIgnoreCase(u.getCode()) || r.equalsIgnoreCase(u.getName())
-                                || normR.equals(u.getName().toLowerCase(Locale.ROOT).replace("district", "").replaceAll("[–-]+", " ").replaceAll("\\s+", " ").trim()))
-                        .findFirst());
+        return userProvisioningService.resolveCanonicalDistrict(ref);
     }
 
     private void syncUserOrgAssignment(User saved) {
-        if (saved == null || saved.getId() == null) return;
-        List<UserOrgAssignment> existing = userOrgAssignmentRepository.findByUserId(saved.getId());
-        for (UserOrgAssignment a : existing) {
-            if (a.isPrimary()) {
-                a.setActive(false);
-                userOrgAssignmentRepository.save(a);
-            }
-        }
-        String branchId = null;
-        if (!RoleHierarchyService.isDistrictScopedRole(saved.getRole()) && saved.getBranch() != null) {
-            branchId = branchRepository.findFirstByNameIgnoreCase(saved.getBranch())
-                    .filter(b -> !"DistrictOffice".equalsIgnoreCase(b.getType()))
-                    .map(Branch::getId)
-                    .orElse(null);
-        }
-        if (saved.getDistrictId() != null || branchId != null) {
-            UserOrgAssignment primary = new UserOrgAssignment();
-            primary.setId("uoa-" + UUID.randomUUID().toString().substring(0, 8));
-            primary.setUserId(saved.getId());
-            primary.setUnitId(saved.getDistrictId());
-            primary.setBranchId(branchId);
-            primary.setSegmentId(saved.getSegment());
-            primary.setPrimary(true);
-            primary.setActive(true);
-            userOrgAssignmentRepository.save(primary);
-        }
+        userProvisioningService.syncUserOrgAssignment(saved);
     }
 
     @PostMapping("/users/{id}/toggle-status")

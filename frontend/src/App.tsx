@@ -29,6 +29,8 @@ import {
   CbsFacility,
   CbsCollateral,
   CbsSyncLog,
+  AdProfile,
+  AccessRequestDto,
 } from './types';
 import { cimsApi, SESSION_EXPIRED_EVENT } from './api/cimsApi';
 import {
@@ -46,6 +48,8 @@ import { NotificationCenter } from './components/layout/NotificationCenter';
 import { SessionTimeoutModal } from './components/layout/SessionTimeoutModal';
 import { ChangePasswordModal } from './components/layout/ChangePasswordModal';
 import { LoginScreen } from './components/auth/LoginScreen';
+import { EmployeeOnboardingScreen } from './components/auth/EmployeeOnboardingScreen';
+import { AccessRequestsPanel } from './components/approvals/AccessRequestsPanel';
 import { DashboardContainer } from './components/dashboards/DashboardContainer';
 import { CustomerManager } from './components/customers/CustomerManager';
 import { FacilityManager } from './components/facilities/FacilityManager';
@@ -73,6 +77,7 @@ function getPageFromUrl(): NavPageId {
   if (route === 'insurance' || route === 'policies' || route === 'policy') return 'insurance';
   if (route === 'customers' || route === 'customer') return 'customers';
   if (route === 'approvals' || route === 'workflow') return 'approvals';
+  if (route === 'access-approvals') return 'access-approvals';
   if (route === 'exceptions' || route === 'exception') return 'approvals';
   if (route === 'documents' || route === 'dms') return 'documents';
   if (route === 'reports' || route === 'report') return 'reports';
@@ -108,6 +113,14 @@ function AppContent() {
     return null;
   });
   const [sessionVerified, setSessionVerified] = useState(() => !currentUser);
+  const [onboardingState, setOnboardingState] = useState<{
+    active: boolean;
+    adProfile?: AdProfile | null;
+    accessRequest?: AccessRequestDto | null;
+  } | null>(() => {
+    const hasOnboardingToken = !currentUser && Boolean(cimsApi.getOnboardingToken());
+    return hasOnboardingToken ? { active: true } : null;
+  });
   const [activePage, setActivePage] = useState<NavPageId>(() => getPageFromUrl());
   const [activeAdminTab, setActiveAdminTab] = useState<AdminTabId>('overview');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -517,6 +530,17 @@ function AppContent() {
   const handleLogin = async (user: string, pass: string): Promise<boolean | { success: boolean; message?: string }> => {
     try {
       const authRes = await cimsApi.login(user, pass);
+      if (authRes.success && authRes.onboardingRequired && authRes.onboardingToken) {
+        setCurrentUser(null);
+        setOnboardingState({
+          active: true,
+          adProfile: authRes.adProfile || null,
+          accessRequest: authRes.accessRequest || null,
+        });
+        setSessionVerified(true);
+        setLoginNotice(null);
+        return { success: true };
+      }
       if (authRes.success && authRes.user) {
         if (!authRes.token) {
           return { success: false, message: 'Authentication failed: server did not issue a valid session token.' };
@@ -564,6 +588,8 @@ function AppContent() {
       await cimsApi.logout();
     } catch { }
     setCurrentUser(null);
+    setOnboardingState(null);
+    cimsApi.clearOnboardingToken();
     cimsApi.setCurrentUser(null);
     setLoginNotice(null);
     setShowSessionTimeout(false);
@@ -1150,6 +1176,16 @@ function AppContent() {
     );
   }
 
+  if (!currentUser && onboardingState?.active) {
+    return (
+      <EmployeeOnboardingScreen
+        initialAdProfile={onboardingState.adProfile}
+        initialAccessRequest={onboardingState.accessRequest}
+        onLogout={handleLogout}
+      />
+    );
+  }
+
   if (!currentUser) {
     return (
       <LoginScreen
@@ -1377,6 +1413,16 @@ function AppContent() {
               />
             )}
 
+            {visiblePage === 'access-approvals' && effectiveUserSession && (
+              <AccessRequestsPanel
+                currentUser={effectiveUserSession}
+                branches={branches}
+                orgUnits={[]}
+                segments={segments}
+                onProvisioned={loadData}
+              />
+            )}
+
             {visiblePage === 'approvals' && (
               <MakerCheckerInbox
                 tasks={scopedWorkflowTasks}
@@ -1412,6 +1458,16 @@ function AppContent() {
                 }}
                 onEditLinkDraft={(lnk) => setEditingLinkDraft(lnk)}
                 onReload={loadData}
+              />
+            )}
+
+            {visiblePage === 'access-approvals' && effectiveUserSession && (
+              <AccessRequestsPanel
+                currentUser={effectiveUserSession}
+                branches={branches}
+                orgUnits={[]}
+                segments={segments}
+                onProvisioned={loadData}
               />
             )}
 

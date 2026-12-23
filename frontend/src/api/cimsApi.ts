@@ -82,7 +82,7 @@ function getStoredSession(): any {
 
 function authHeaders(): Record<string, string> {
   const session = getStoredSession();
-  const token = localStorage.getItem('cims.token') || session?.token;
+  const token = localStorage.getItem('cims.token') || session?.token || localStorage.getItem('cims.onboardingToken');
   const headers: Record<string, string> = {};
   if (token) {
     headers['Authorization'] = `Bearer ${token}`;
@@ -100,7 +100,7 @@ export function authenticatedFetch(input: RequestInfo | URL, init: RequestInit =
     return Promise.reject(expiredSessionError());
   }
   const headers = new Headers(init.headers);
-  const token = localStorage.getItem('cims.token') || getStoredSession()?.token;
+  const token = localStorage.getItem('cims.token') || getStoredSession()?.token || localStorage.getItem('cims.onboardingToken');
   if (token && !isPublicAuthEndpoint && !headers.has('Authorization')) {
     headers.set('Authorization', `Bearer ${token}`);
   }
@@ -163,6 +163,7 @@ function rememberSession(user: any, token?: string) {
   resetSessionState();
   try {
     const sessionToSave = { ...user };
+    localStorage.removeItem('cims.onboardingToken');
     if (token) {
       sessionToSave.token = token;
       localStorage.setItem('cims.token', token);
@@ -180,6 +181,7 @@ function clearSession() {
   try {
     localStorage.removeItem('cims.currentUser');
     localStorage.removeItem('cims.token');
+    localStorage.removeItem('cims.onboardingToken');
     localStorage.setItem('cims.logout_event', String(Date.now()));
   } catch { }
 }
@@ -265,7 +267,21 @@ export interface FullCimsState {
 }
 
 export const cimsApi = {
-  async login(identifier: string, password = 'password123'): Promise<{ success: boolean; user?: any; token?: string; message?: string; sessionTimeoutMinutes?: number }> {
+  async login(identifier: string, password = 'password123'): Promise<{
+    success: boolean;
+    user?: any;
+    token?: string;
+    message?: string;
+    code?: string;
+    status?: string;
+    onboardingRequired?: boolean;
+    onboardingToken?: string;
+    onboardingSessionId?: string;
+    adProfile?: any;
+    accessRequest?: any;
+    sessionTimeoutMinutes?: number;
+    sessionTimeoutSeconds?: number;
+  }> {
     try {
       const res = await authenticatedFetch(`${API_BASE}/auth/login`, {
         method: 'POST',
@@ -286,8 +302,18 @@ export const cimsApi = {
       if (!res.ok) {
         return {
           success: false,
+          code: data?.code,
           message: data?.message || data?.error || `Authentication failed (HTTP ${res.status}).`
         };
+      }
+      if (data?.success && data?.onboardingRequired && data?.onboardingToken) {
+        resetSessionState();
+        try {
+          localStorage.removeItem('cims.token');
+          localStorage.removeItem('cims.currentUser');
+          localStorage.setItem('cims.onboardingToken', data.onboardingToken);
+        } catch { }
+        return data;
       }
       if (data?.success && data?.user) {
         const token = data.token;
@@ -2743,6 +2769,112 @@ export const cimsApi = {
       method: 'POST',
       body: JSON.stringify(mapping),
     });
+  },
+
+  // --- Active Directory Onboarding & Self-Service Access Requests ---
+  clearOnboardingToken(): void {
+    try {
+      localStorage.removeItem('cims.onboardingToken');
+    } catch { }
+  },
+
+  getOnboardingToken(): string | null {
+    try {
+      return localStorage.getItem('cims.onboardingToken');
+    } catch {
+      return null;
+    }
+  },
+
+  async getOnboardingMe(): Promise<any> {
+    return requestJson<any>(`${API_BASE}/onboarding/me`);
+  },
+
+  async getOnboardingReferenceData(): Promise<any> {
+    return requestJson<any>(`${API_BASE}/onboarding/reference-data`);
+  },
+
+  async submitOnboardingAccessRequest(payload: any): Promise<any> {
+    return requestActionJson<any>(`${API_BASE}/onboarding/access-requests`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }, 'Failed to submit access request.');
+  },
+
+  async cancelOnboardingAccessRequest(id: string, comments?: string): Promise<any> {
+    return requestActionJson<any>(`${API_BASE}/onboarding/access-requests/${encodeURIComponent(id)}/cancel`, {
+      method: 'POST',
+      body: JSON.stringify({ comments: comments || 'Cancelled by applicant' }),
+    }, 'Failed to cancel access request.');
+  },
+
+  async getPendingAccessRequests(): Promise<any[]> {
+    return requestJson<any[]>(`${API_BASE}/access-requests/pending`);
+  },
+
+  async getAccessRequestReferenceData(): Promise<any> {
+    return requestJson<any>(`${API_BASE}/access-requests/reference-data`);
+  },
+
+  async getAccessRequestDetail(id: string): Promise<any> {
+    return requestJson<any>(`${API_BASE}/access-requests/${encodeURIComponent(id)}`);
+  },
+
+  async approveAccessRequest(id: string, payload?: any): Promise<any> {
+    return requestActionJson<any>(`${API_BASE}/access-requests/${encodeURIComponent(id)}/approve`, {
+      method: 'POST',
+      body: JSON.stringify(payload || {}),
+    }, 'Failed to approve access request.');
+  },
+
+  async rejectAccessRequest(id: string, reason: string): Promise<any> {
+    return requestActionJson<any>(`${API_BASE}/access-requests/${encodeURIComponent(id)}/reject`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    }, 'Failed to reject access request.');
+  },
+
+  async returnAccessRequest(id: string, comments: string): Promise<any> {
+    return requestActionJson<any>(`${API_BASE}/access-requests/${encodeURIComponent(id)}/return`, {
+      method: 'POST',
+      body: JSON.stringify({ comments }),
+    }, 'Failed to return access request.');
+  },
+
+  async getAdminAccessRequests(status?: string): Promise<any[]> {
+    const q = status && status !== 'ALL' ? `?status=${encodeURIComponent(status)}` : '';
+    return requestJson<any[]>(`${API_BASE}/admin/access-requests${q}`);
+  },
+
+  async recalculateAccessRequestRouting(id: string): Promise<any> {
+    return requestActionJson<any>(`${API_BASE}/admin/access-requests/${encodeURIComponent(id)}/recalculate-routing`, {
+      method: 'POST',
+    }, 'Failed to recalculate routing.');
+  },
+
+  async getOrgAuthorities(): Promise<any[]> {
+    return requestJson<any[]>(`${API_BASE}/admin/org-authorities`);
+  },
+
+  async saveOrgAuthority(payload: any): Promise<any> {
+    return requestJson<any>(`${API_BASE}/admin/org-authorities/save`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async deleteOrgAuthority(id: string): Promise<any> {
+    return requestJson<any>(`${API_BASE}/admin/org-authorities/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+  },
+
+  async getAdStatus(): Promise<any> {
+    return requestJson<any>(`${API_BASE}/admin/ad/status`);
+  },
+
+  async searchAdUsers(query: string): Promise<any[]> {
+    return requestJson<any[]>(`${API_BASE}/admin/ad/search?q=${encodeURIComponent(query)}`);
   },
 };
 

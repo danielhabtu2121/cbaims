@@ -40,6 +40,8 @@ public class AuthController {
         try {
             Map<String, Object> result = authService.authenticate(identifier, password, clientIp, userAgent);
             return ResponseEntity.ok(result);
+        } catch (com.bank.cims.service.ad.AdServiceUnavailableException e) {
+            return ResponseEntity.status(503).body(Map.of("success", false, "code", "AD_UNAVAILABLE", "message", e.getMessage()));
         } catch (IllegalArgumentException e) {
             return ResponseEntity.status(401).body(Map.of("success", false, "message", e.getMessage()));
         } catch (IllegalStateException e) {
@@ -55,7 +57,9 @@ public class AuthController {
             HttpServletRequest request) {
         String clientIp = resolveClientIp(request);
         User authUser = (User) request.getAttribute("authenticatedUser");
-        String actor = authUser != null ? authUser.getUsername() : null;
+        TokenService.TokenClaims onbClaims = (TokenService.TokenClaims) request.getAttribute("authenticatedOnboardingClaims");
+        String actor = authUser != null ? authUser.getUsername()
+                : (onbClaims != null ? onbClaims.username : null);
 
         authService.logout(authHeader, actor, clientIp);
         return ResponseEntity.ok(Map.of("success", true, "message", "Logged out successfully. Active session revoked."));

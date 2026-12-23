@@ -55,9 +55,19 @@ import {
   PortfolioAssignment,
   UnassignedRecord,
   ImpactPreview,
+  AccessRequestDto,
+  OrgUnitAuthorityDto,
 } from '../../types';
 import { StatusChip } from '../layout/StatusChip';
 import { cimsApi } from '../../api/cimsApi';
+import {
+  UserFormFields,
+  ALL_ROLES,
+  ROLE_LABELS,
+  buildNormalizedUserPayload,
+  validateUserFormFields,
+} from './UserFormFields';
+import { AccessRequestsPanel } from '../approvals/AccessRequestsPanel';
 import {
   COLLATERAL_FIELD_PROFILE_OPTIONS,
   getDynamicTaxonomyCategories,
@@ -71,6 +81,8 @@ export type AdminTabId =
   | 'org-hierarchy'
   | 'segments'
   | 'users'
+  | 'access-requests'
+  | 'org-authorities'
   | 'permissions'
   | 'branches'
   | 'cbs-mappings'
@@ -89,6 +101,8 @@ export const ADMIN_TAB_META: Record<AdminTabId, { group: string; title: string; 
   overview: { group: 'Overview', title: 'Control Center', description: 'System health, scheduled jobs, and configuration summary' },
   runtime: { group: 'Overview', title: 'Runtime Configuration', description: 'Active integration mode, runtime diagnostics, and live switches' },
   users: { group: 'Identity & Access', title: 'Users & Roles', description: 'Manage user accounts, branch and Corporate Sector assignments, and access status' },
+  'access-requests': { group: 'Identity & Access', title: 'AD Access Requests', description: 'Review, route, and monitor Active Directory self-service access requests' },
+  'org-authorities': { group: 'Identity & Access', title: 'Approval Authorities', description: 'Configure explicit Branch, District, Corporate Sector, Center, IFB Corporate & HO approvers' },
   permissions: { group: 'Identity & Access', title: 'Role Permissions Matrix', description: 'Control view, create, edit, delete, and approval privileges per role and module' },
   'org-hierarchy': { group: 'Organization', title: 'Districts & Areas', description: 'Maintain district offices, Corporate Center grouping, and area hierarchies' },
   branches: { group: 'Organization', title: 'Branch Hierarchy', description: 'Configure operating branches, CBS codes, banking mode, and parent districts' },
@@ -140,29 +154,6 @@ interface AdminPortalProps {
   onSaveHoliday: (holiday: Partial<HolidayCalendar>) => Promise<void>;
   onDeleteHoliday?: (id: string) => Promise<void>;
 }
-
-const ALL_ROLES = [
-  'EXEC', 'SYSADMIN', 'SRMGMT', 'HODEPT', 'DISTDIR', 'BRMGR',
-  'RM', 'RO', 'MGRCOLLDOC', 'COLLDOCOFF',
-  'COMPLIANCE', 'RISK', 'AUDITOR', 'RDONLY'
-];
-
-const ROLE_LABELS: Record<string, string> = {
-  EXEC: 'EXEC — Executive Management (Head Office)',
-  SYSADMIN: 'SYSADMIN — System Administrator',
-  SRMGMT: 'SRMGMT — Senior Management (District Level)',
-  HODEPT: 'HODEPT — Head Office Department',
-  DISTDIR: 'DISTDIR — Director (District / Corporate Sector / Corporate Center)',
-  BRMGR: 'BRMGR — Branch Manager (Branch Level)',
-  RM: 'RM — Relationship Manager (Checker)',
-  RO: 'RO — Relationship Officer (Maker)',
-  MGRCOLLDOC: 'MGRCOLLDOC — Collateral Documentation Manager',
-  COLLDOCOFF: 'COLLDOCOFF — Collateral Documentation Officer',
-  COMPLIANCE: 'COMPLIANCE — Compliance Officer',
-  RISK: 'RISK — Risk Officer',
-  AUDITOR: 'AUDITOR — Internal Auditor',
-  RDONLY: 'RDONLY — Read-Only Inspector',
-};
 
 const EXCEPTION_TYPE_OPTIONS = [
   'Missing Mandatory Document',
@@ -599,6 +590,38 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   const [showHolidayModal, setShowHolidayModal] = useState(false);
   const [editingHoliday, setEditingHoliday] = useState<Partial<HolidayCalendar> | null>(null);
 
+  // --- AD Access Requests & Approval Authorities State ---
+  const [adminAccessRequests, setAdminAccessRequests] = useState<AccessRequestDto[]>([]);
+  const [accessReqStatusFilter, setAccessReqStatusFilter] = useState<string>('ALL');
+  const [orgAuthorities, setOrgAuthorities] = useState<OrgUnitAuthorityDto[]>([]);
+  const [adStatusInfo, setAdStatusInfo] = useState<any>(null);
+  const [loadingAccessAdmin, setLoadingAccessAdmin] = useState(false);
+  const [showAuthorityModal, setShowAuthorityModal] = useState(false);
+  const [editingAuthority, setEditingAuthority] = useState<any>(null);
+
+  const loadAccessAdminData = async (statusFilter = accessReqStatusFilter) => {
+    setLoadingAccessAdmin(true);
+    try {
+      const [reqs, auths, adSt] = await Promise.all([
+        cimsApi.getAdminAccessRequests(statusFilter).catch(() => []),
+        cimsApi.getOrgAuthorities().catch(() => []),
+        cimsApi.getAdStatus().catch(() => null),
+      ]);
+      setAdminAccessRequests(Array.isArray(reqs) ? reqs : []);
+      setOrgAuthorities(Array.isArray(auths) ? auths : []);
+      setAdStatusInfo(adSt);
+    } finally {
+      setLoadingAccessAdmin(false);
+    }
+  };
+
+  useEffect(() => {
+    if (activeTab === 'access-requests' || activeTab === 'org-authorities') {
+      loadAccessAdminData();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTab]);
+
   // --- Permission Matrix Local Editable State ---
   const [localPermissions, setLocalPermissions] = useState<RolePermission[]>(permissions);
   const [selectedRoleFilter, setSelectedRoleFilter] = useState<string>('ALL');
@@ -679,6 +702,8 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
           'portfolio-matrix': portfolioAssignments.length,
           segments: segments.length,
           users: allUsers.length,
+          'access-requests': adminAccessRequests.length || undefined,
+          'org-authorities': orgAuthorities.filter((a) => a.active).length || undefined,
           permissions: localPermissions.length,
           branches: branches.length,
           'approval-configs': approvalConfigs.length,
@@ -735,6 +760,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                         onClick={() => {
                           setActiveTab(tid);
                           if (tid === 'coverage-rules') loadCoverageRules();
+                          if (tid === 'access-requests' || tid === 'org-authorities') loadAccessAdminData();
                         }}
                         className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-all whitespace-nowrap flex items-center gap-1.5 cursor-pointer ${
                           isCurrent
@@ -2122,6 +2148,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                   <th className="p-3">Role Code</th>
                   <th className="p-3">Domicile Branch</th>
                   <th className="p-3">Primary Segment</th>
+                  <th className="p-3">Auth Source</th>
                   <th className="p-3">Status</th>
                   <th className="p-3 text-right">Actions</th>
                 </tr>
@@ -2131,7 +2158,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                   .filter((u) => {
                     if (!userSearch.trim()) return true;
                     const terms = userSearch.toLowerCase().split(/\s+/).filter(Boolean);
-                    const userText = [u.username, u.name, u.fullName, u.role, u.branch, u.segment, u.email]
+                    const userText = [u.username, u.name, u.fullName, u.role, u.branch, u.segment, u.email, u.authSource, u.employeeId]
                       .filter(Boolean)
                       .join(' ')
                       .toLowerCase();
@@ -2144,6 +2171,15 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                       <td className="p-3 font-bold text-[#00205B]">{u.role}</td>
                       <td className="p-3">{u.branch}</td>
                       <td className="p-3">{u.segment}</td>
+                      <td className="p-3">
+                        <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                          u.authSource === 'ACTIVE_DIRECTORY'
+                            ? 'bg-indigo-100 text-indigo-800'
+                            : 'bg-slate-100 text-slate-700'
+                        }`}>
+                          {u.authSource === 'ACTIVE_DIRECTORY' ? 'AD' : 'Local'}
+                        </span>
+                      </td>
                       <td className="p-3"><StatusChip label={u.active !== false ? 'Active' : 'Locked'} /></td>
                       <td className="p-3 text-right space-x-3">
                         <button
@@ -2201,6 +2237,292 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
               </tbody>
             </table>
           </div>
+        </div>
+      )}
+
+      {/* --- Tab 2B: AD Access Requests Oversight & Approvals --- */}
+      {activeTab === 'access-requests' && (
+        <div className="space-y-4">
+          <div className="bg-white p-4 rounded-lg border border-[#E2E8F0] flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-bold text-[#101828]">Active Directory Access Request Oversight</h3>
+              <p className="text-xs text-[#5B6472]">
+                AD Status:{' '}
+                <strong className={adStatusInfo?.enabled ? 'text-emerald-700' : 'text-slate-600'}>
+                  {adStatusInfo?.enabled ? `Enabled (${adStatusInfo.url || 'LDAPS'})` : 'Local Mode (AD Disabled)'}
+                </strong>
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <select
+                value={accessReqStatusFilter}
+                onChange={(e) => {
+                  setAccessReqStatusFilter(e.target.value);
+                  loadAccessAdminData(e.target.value);
+                }}
+                className="input-field text-xs py-1 px-2"
+              >
+                <option value="ALL">All Statuses</option>
+                <option value="PENDING_APPROVAL">Pending Approval</option>
+                <option value="RETURNED">Returned</option>
+                <option value="APPROVED">Approved</option>
+                <option value="REJECTED">Rejected</option>
+                <option value="CANCELLED">Cancelled</option>
+              </select>
+              <button
+                type="button"
+                onClick={() => loadAccessAdminData()}
+                className="btn-secondary py-1.5 px-3 text-xs flex items-center gap-1"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${loadingAccessAdmin ? 'animate-spin' : ''}`} />
+                Refresh
+              </button>
+            </div>
+          </div>
+
+          <AccessRequestsPanel
+            currentUser={currentUser}
+            branches={branches}
+            orgUnits={orgUnits}
+            segments={segments}
+            onProvisioned={() => loadAccessAdminData()}
+          />
+
+          <div className="cims-card overflow-x-auto">
+            <div className="p-3 border-b border-[#E2E8F0] font-bold text-xs text-[#00205B] bg-slate-50">
+              All Employee Access Requests ({adminAccessRequests.length})
+            </div>
+            <table className="w-full text-left text-xs">
+              <thead className="bg-[#EFF5FB] border-b border-[#E2E8F0] text-[#5B6472] font-semibold">
+                <tr>
+                  <th className="p-3">Request #</th>
+                  <th className="p-3">Employee</th>
+                  <th className="p-3">Role</th>
+                  <th className="p-3">Branch / District / Sector</th>
+                  <th className="p-3">Tier &amp; Approver</th>
+                  <th className="p-3">Status</th>
+                  <th className="p-3 text-right">Admin Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#E2E8F0]">
+                {adminAccessRequests.map((req) => (
+                  <tr key={req.id} className="hover:bg-[#EFF5FB]">
+                    <td className="p-3 font-mono font-bold text-[#00205B]">{req.requestNumber}</td>
+                    <td className="p-3">
+                      <div className="font-semibold">{req.fullName}</div>
+                      <div className="text-[10px] text-slate-500">{req.adUsername}</div>
+                    </td>
+                    <td className="p-3 font-bold">{req.requestedRole}</td>
+                    <td className="p-3">{req.requestedProcessingCenter || req.requestedDistrict || req.requestedBranch || 'Head Office'}</td>
+                    <td className="p-3">
+                      <div className="font-semibold">{req.approvalTier}</div>
+                      <div className="text-[10px] text-slate-500">
+                        {req.assignedApproverName || req.routingWarning || req.requiredApproverRole}
+                      </div>
+                    </td>
+                    <td className="p-3"><StatusChip label={req.status} /></td>
+                    <td className="p-3 text-right">
+                      {req.status === 'PENDING_APPROVAL' && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await cimsApi.recalculateAccessRequestRouting(req.id);
+                            showToast(`Re-evaluated routing for ${req.requestNumber}`);
+                            await loadAccessAdminData();
+                          }}
+                          className="text-blue-700 hover:underline font-semibold"
+                        >
+                          Re-route Approver
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* --- Tab 2C: Organizational Approval Authorities --- */}
+      {activeTab === 'org-authorities' && (
+        <div className="space-y-4">
+          <div className="bg-white p-4 rounded-lg border border-[#E2E8F0] flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-bold text-[#101828]">Organizational Approval Authorities</h3>
+              <p className="text-xs text-[#5B6472]">
+                Explicit manager and director assignments per Branch, District, Corporate Sector, Corporate Center, IFB Corporate, and Head Office (independent of AD manager field).
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setModalError(null);
+                setEditingAuthority({
+                  targetType: 'ORG_UNIT',
+                  targetId: orgUnits.find((o) => o.unitType === 'DISTRICT')?.id || 'org-ho',
+                  authorityRole: 'DISTRICT_DIRECTOR',
+                  userId: allUsers[0]?.id || allUsers[0]?.userId || '',
+                  isPrimary: true,
+                  active: true,
+                });
+                setShowAuthorityModal(true);
+              }}
+              className="btn-primary py-1.5 px-3 text-xs"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              + Assign Approval Authority
+            </button>
+          </div>
+
+          <div className="cims-card overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-[#EFF5FB] border-b border-[#E2E8F0] text-[#5B6472] font-semibold">
+                <tr>
+                  <th className="p-3">Target Type</th>
+                  <th className="p-3">Organizational Unit / Branch</th>
+                  <th className="p-3">Authority Role</th>
+                  <th className="p-3">Assigned Approver</th>
+                  <th className="p-3">Status</th>
+                  <th className="p-3 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#E2E8F0]">
+                {orgAuthorities.length === 0 && (
+                  <tr>
+                    <td colSpan={6} className="p-6 text-center text-slate-500">
+                      No explicit organizational authorities configured yet. Active users in branch/district director roles are used as fallback where available.
+                    </td>
+                  </tr>
+                )}
+                {orgAuthorities.map((a) => (
+                  <tr key={a.id} className="hover:bg-[#EFF5FB]">
+                    <td className="p-3 font-mono font-semibold">{a.targetType}</td>
+                    <td className="p-3 font-semibold text-[#00205B]">{a.targetName || a.targetId}</td>
+                    <td className="p-3">{a.authorityRole}</td>
+                    <td className="p-3">
+                      <span className="font-semibold">{a.userFullName || a.username}</span>{' '}
+                      <span className="text-[10px] text-slate-500">({a.userRole || 'USER'})</span>
+                    </td>
+                    <td className="p-3"><StatusChip label={a.active ? 'Active' : 'Inactive'} /></td>
+                    <td className="p-3 text-right">
+                      {a.active && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await cimsApi.deleteOrgAuthority(a.id);
+                            showToast('Organizational authority deactivated');
+                            await loadAccessAdminData();
+                          }}
+                          className="text-red-700 hover:underline font-semibold"
+                        >
+                          Deactivate
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          {showAuthorityModal && editingAuthority && (
+            <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+              <div className="bg-white rounded-lg p-6 max-w-md w-full shadow-2xl space-y-4 text-xs">
+                <h3 className="text-base font-bold text-[#00205B]">Assign Organizational Approval Authority</h3>
+                {modalError && (
+                  <div className="p-2.5 bg-red-50 border border-red-200 text-red-700 rounded">{modalError}</div>
+                )}
+                <div>
+                  <label className="font-semibold text-[#5B6472] block mb-1">Target Type</label>
+                  <select
+                    value={editingAuthority.targetType}
+                    onChange={(e) => {
+                      const nextType = e.target.value;
+                      const firstId = nextType === 'BRANCH'
+                        ? (branches.find((b) => b.type !== 'DistrictOffice')?.id || '')
+                        : (orgUnits[0]?.id || 'org-ho');
+                      setEditingAuthority({
+                        ...editingAuthority,
+                        targetType: nextType,
+                        targetId: firstId,
+                        authorityRole: nextType === 'BRANCH' ? 'BRANCH_MANAGER' : 'DISTRICT_DIRECTOR',
+                      });
+                    }}
+                    className="input-field w-full"
+                  >
+                    <option value="ORG_UNIT">Organizational Unit (District / Sector / Corp Center / HO)</option>
+                    <option value="BRANCH">Operating Branch / Corporate Center Branch</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="font-semibold text-[#5B6472] block mb-1">Target Unit / Branch</label>
+                  <select
+                    value={editingAuthority.targetId}
+                    onChange={(e) => setEditingAuthority({ ...editingAuthority, targetId: e.target.value })}
+                    className="input-field w-full"
+                  >
+                    {editingAuthority.targetType === 'BRANCH'
+                      ? branches.filter((b) => b.type !== 'DistrictOffice').map((b) => (
+                          <option key={b.id} value={b.id}>{b.name} ({b.code})</option>
+                        ))
+                      : orgUnits.map((ou) => (
+                          <option key={ou.id} value={ou.id}>{ou.name} ({ou.unitType})</option>
+                        ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="font-semibold text-[#5B6472] block mb-1">Authority Role</label>
+                  <select
+                    value={editingAuthority.authorityRole}
+                    onChange={(e) => setEditingAuthority({ ...editingAuthority, authorityRole: e.target.value })}
+                    className="input-field w-full"
+                  >
+                    <option value="BRANCH_MANAGER">Branch Manager</option>
+                    <option value="CORPORATE_CENTER_MANAGER">Corporate Center Manager</option>
+                    <option value="DISTRICT_DIRECTOR">District Director</option>
+                    <option value="SECTOR_DIRECTOR">Corporate Sector Director</option>
+                    <option value="CORPORATE_CENTER_DIRECTOR">Corporate Centers Director</option>
+                    <option value="IFB_CORPORATE_DIRECTOR">IFB Corporate Banking Director</option>
+                    <option value="HO_AUTHORITY">Head Office Authority</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="font-semibold text-[#5B6472] block mb-1">Assigned Approver User</label>
+                  <select
+                    value={editingAuthority.userId}
+                    onChange={(e) => setEditingAuthority({ ...editingAuthority, userId: e.target.value })}
+                    className="input-field w-full"
+                  >
+                    {allUsers.filter((u) => u.active !== false).map((u) => (
+                      <option key={u.id || u.userId} value={u.id || u.userId}>
+                        {u.fullName || u.name} ({u.username} — {u.role})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
+                  <button type="button" onClick={() => setShowAuthorityModal(false)} className="btn-secondary">Cancel</button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        await cimsApi.saveOrgAuthority(editingAuthority);
+                        setShowAuthorityModal(false);
+                        showToast('Organizational approval authority saved');
+                        await loadAccessAdminData();
+                      } catch (err: any) {
+                        setModalError(err?.message || 'Failed to save authority.');
+                      }
+                    }}
+                    className="btn-primary"
+                  >
+                    Save Authority
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -3362,442 +3684,34 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 <span>{modalError}</span>
               </div>
             )}
-            <div className="grid grid-cols-2 gap-3 text-xs">
-              <div>
-                <label className="font-semibold text-[#5B6472] block mb-1">Username *</label>
-                <input
-                  type="text"
-                  value={editingUser.username || ''}
-                  onChange={(e) => setEditingUser({ ...editingUser, username: e.target.value })}
-                  placeholder="e.g. brmgr_bole, cro_agro"
-                  className="input-field w-full font-mono font-semibold"
-                />
-              </div>
-              <div>
-                <label className="font-semibold text-[#5B6472] block mb-1">Full Name *</label>
-                <input
-                  type="text"
-                  value={editingUser.name || editingUser.fullName || ''}
-                  onChange={(e) => setEditingUser({ ...editingUser, name: e.target.value, fullName: e.target.value })}
-                  placeholder="e.g. Abebe Bikila"
-                  className="input-field w-full"
-                />
-              </div>
-              <div>
-                <label className="font-semibold text-[#5B6472] block mb-1">Role Persona *</label>
-                <select
-                  value={editingUser.role || 'RO'}
-                  onChange={(e) => {
-                    const nextRole = e.target.value;
-                    const upper = nextRole.toUpperCase();
-                    const isBankWide = ['EXEC', 'SYSADMIN', 'AUDITOR', 'RISK', 'COMPLIANCE', 'RDONLY', 'HODEPT'].includes(upper);
-                    const isDistrict = upper === 'DISTDIR' || upper === 'SRMGMT';
-                    const opBranches = branches.filter((b) => b.type !== 'DistrictOffice' && b.name !== 'Head Office');
-                    const distNames = Array.from(new Set([
-                      ...districts.map((d: any) => d.districtName).filter(Boolean),
-                      ...orgUnits.filter((o) => o.unitType === 'DISTRICT').map((o) => o.name),
-                      ...branches.filter((b) => b.type === 'DistrictOffice').map((b) => b.name),
-                      ...branches.map((b) => b.parentDistrictId || b.canonicalDistrictId).filter(Boolean) as string[],
-                    ]));
-                    setEditingUser({
-                      ...editingUser,
-                      role: nextRole,
-                      branch: isBankWide || isDistrict ? 'Head Office' : (editingUser.branch && editingUser.branch !== 'Head Office' ? editingUser.branch : (opBranches[0]?.name || branches[0]?.name || 'Main Branch')),
-                      district: isDistrict ? (editingUser.district || distNames[0] || '') : '',
-                    });
-                  }}
-                  className="input-field w-full font-bold text-[#00205B]"
-                >
-                  {ALL_ROLES.map((r) => (
-                    <option key={r} value={r}>{ROLE_LABELS[r] || r}</option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="font-semibold text-[#5B6472] block mb-1">Phone Number</label>
-                <input
-                  type="text"
-                  value={editingUser.phone || ''}
-                  onChange={(e) => setEditingUser({ ...editingUser, phone: e.target.value })}
-                  placeholder="e.g. +251 91 123 4567"
-                  className="input-field w-full"
-                />
-              </div>
-              <div>
-                <label className="font-semibold text-[#5B6472] block mb-1">Email Address</label>
-                <input
-                  type="email"
-                  value={editingUser.email || ''}
-                  onChange={(e) => setEditingUser({ ...editingUser, email: e.target.value })}
-                  placeholder="e.g. user@bank.et"
-                  className="input-field w-full"
-                />
-              </div>
-              {(() => {
-                const roleUpper = (editingUser.role || 'RO').toUpperCase();
-                const isBankWideRole = ['EXEC', 'SYSADMIN', 'AUDITOR', 'RISK', 'COMPLIANCE', 'RDONLY'].includes(roleUpper);
-                const isHoDeptRole = roleUpper === 'HODEPT';
-                const isDistrictRole = roleUpper === 'DISTDIR' || roleUpper === 'SRMGMT';
-
-                if (isDistrictRole) {
-                  const districtOptions = Array.from(new Set([
-                    ...districts.map((d: any) => d.districtName).filter(Boolean),
-                    ...orgUnits.filter((o) => o.unitType === 'DISTRICT').map((o) => o.name),
-                    ...branches.filter((b) => b.type === 'DistrictOffice').map((b) => b.name),
-                    ...branches.map((b) => b.parentDistrictId || b.canonicalDistrictId).filter(Boolean) as string[],
-                  ])).filter(Boolean);
-                  const cpcCodes = ['DMTS', 'MFG_AGR', 'INTL_TRADE', 'INSTITUTIONAL', 'CORPORATE_CENTER', 'IFB_CORPORATE'];
-                  const activeCpc = editingUser.processingCenter && cpcCodes.includes(editingUser.processingCenter)
-                    ? editingUser.processingCenter
-                    : '';
-                  const combinedValue = activeCpc ? `CPC:${activeCpc}` : (editingUser.district || districtOptions[0] || '');
-                  return (
-                    <div>
-                      <label className="font-semibold text-[#5B6472] block mb-1">
-                        {roleUpper === 'DISTDIR' ? 'Assigned District / Corporate Sector / Center *' : 'Assigned District *'}
-                      </label>
-                      <select
-                        value={combinedValue}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          if (val.startsWith('CPC:')) {
-                            const code = val.slice(4);
-                            setEditingUser({
-                              ...editingUser,
-                              processingCenter: code,
-                              district: '',
-                              branch: 'Head Office',
-                              segment: 'Corporate Banking',
-                              segmentIds: ['Corporate Banking'],
-                              bankingType: code === 'IFB_CORPORATE' ? 'IFB' : (editingUser.bankingType === 'IFB' ? 'CONVENTIONAL' : (editingUser.bankingType || 'CONVENTIONAL')),
-                            });
-                          } else {
-                            setEditingUser({
-                              ...editingUser,
-                              processingCenter: '',
-                              district: val,
-                              branch: 'Head Office',
-                            });
-                          }
-                        }}
-                        className="input-field w-full"
-                      >
-                        {roleUpper === 'DISTDIR' && (
-                          <optgroup label="Corporate Sectors & Corporate Center">
-                            <option value="CPC:DMTS">Domestic Trade &amp; Services Sector</option>
-                            <option value="CPC:MFG_AGR">Manufacturing &amp; Agriculture Sector</option>
-                            <option value="CPC:INTL_TRADE">Import &amp; Export Sector</option>
-                            <option value="CPC:INSTITUTIONAL">Institutional Banking Sector</option>
-                            <option value="CPC:CORPORATE_CENTER">Corporate Center (All 4 Centers)</option>
-                            <option value="CPC:IFB_CORPORATE">IFB Corporate Banking</option>
-                          </optgroup>
-                        )}
-                        <optgroup label="Geographic Districts">
-                          {districtOptions.length === 0 && <option value="">No districts configured</option>}
-                          {districtOptions.map((d) => (
-                            <option key={d} value={d}>{d}</option>
-                          ))}
-                        </optgroup>
-                      </select>
-                      <span className="text-[10px] text-gray-500 mt-0.5 block">
-                        {activeCpc
-                          ? 'Oversees all loans, collaterals, customers & approvals for this Corporate Sector / Center.'
-                          : 'Oversees all branches, customers, workflows & escalations within this district.'}
-                      </span>
-                    </div>
-                  );
-                }
-
-                if (isBankWideRole || isHoDeptRole) {
-                  return (
-                    <div>
-                      <label className="font-semibold text-[#5B6472] block mb-1">Organizational Scope</label>
-                      <div className="input-field w-full bg-slate-50 text-[#00205B] font-semibold flex items-center">
-                        {isHoDeptRole ? 'Head Office — Segment / Department Scope' : 'Head Office — Bank-Wide (All Districts & Branches)'}
-                      </div>
-                    </div>
-                  );
-                }
-
-                const operatingBranches = branches.filter((b) => b.type !== 'DistrictOffice');
-                const branchList = operatingBranches.length > 0 ? operatingBranches : branches;
-                const isCorpRole = ['RO', 'RM'].includes(roleUpper);
-                const selectedBranchVal = editingUser.branch === 'Head Office' && isCorpRole
-                  ? 'Head Office'
-                  : (editingUser.branch && editingUser.branch !== 'Head Office' ? editingUser.branch : (branchList[0]?.name || 'Main Branch'));
-                return (
-                  <div>
-                    <label className="font-semibold text-[#5B6472] block mb-1">Domicile Operating Branch *</label>
-                    <select
-                      value={selectedBranchVal}
-                      onChange={(e) => {
-                        const nextBranch = e.target.value;
-                        const nextBranchObj = branches.find((b) => b.name === nextBranch || b.code === nextBranch);
-                        const isCorpCenterBr = Boolean(
-                          nextBranchObj && (nextBranchObj.parentDistrictId === 'org-corp-center' || nextBranchObj.canonicalDistrictId === 'org-corp-center')
-                        );
-                        const segIsCorp = (editingUser.segment || '').toUpperCase().includes('CORPORATE');
-                        setEditingUser({
-                          ...editingUser,
-                          branch: nextBranch,
-                          district: '',
-                          segment: nextBranch === 'Head Office' ? 'Corporate Banking' : editingUser.segment,
-                          processingCenter: nextBranch === 'Head Office'
-                            ? (editingUser.processingCenter === 'CORPORATE_CENTER' ? '' : (editingUser.processingCenter || ''))
-                            : (isCorpCenterBr && segIsCorp ? 'CORPORATE_CENTER' : ''),
-                        });
-                      }}
-                      className="input-field w-full"
-                    >
-                      {isCorpRole && (
-                        <option value="Head Office">Head Office (Corporate Sectors)</option>
-                      )}
-                      {branchList.map((b) => (
-                        <option key={b.id} value={b.name}>{b.name}</option>
-                      ))}
-                    </select>
-                  </div>
-                );
-              })()}
-              {(() => {
-                const canonicalSegs = segments.filter((s) => {
-                  const u = (s.name || '').toUpperCase();
-                  return !u.includes('IFB') && !u.includes('INTEREST-FREE') && !u.includes('INTEREST FREE');
-                });
-                const segOptions = canonicalSegs.length > 0 ? canonicalSegs : segments;
-                return (
-                  <div>
-                    <label className="font-semibold text-[#5B6472] block mb-1">Primary Business Segment</label>
-                    <select
-                      value={editingUser.segment || (segOptions[0]?.name || 'Corporate Banking')}
-                      onChange={(e) => {
-                        const newSeg = e.target.value;
-                        const prevList: string[] = Array.isArray(editingUser.segmentIds)
-                          ? editingUser.segmentIds
-                          : (typeof editingUser.segmentIds === 'string' && editingUser.segmentIds.trim()
-                              ? editingUser.segmentIds.split(',').map((x: string) => x.trim()).filter(Boolean)
-                              : []);
-                        const nextList = prevList.includes(newSeg) ? prevList : [...prevList, newSeg];
-                        const curBranchObj = branches.find((b) => b.name === editingUser.branch || b.code === editingUser.branch);
-                        const isCorpCenterBr = Boolean(
-                          curBranchObj && (curBranchObj.parentDistrictId === 'org-corp-center' || curBranchObj.canonicalDistrictId === 'org-corp-center')
-                        );
-                        const newSegIsCorp = newSeg.toUpperCase().includes('CORPORATE');
-                        const nextCpc = !newSegIsCorp
-                          ? ''
-                          : (isCorpCenterBr && ['RO', 'RM'].includes((editingUser.role || 'RO').toUpperCase())
-                              ? 'CORPORATE_CENTER'
-                              : (editingUser.processingCenter || ''));
-                        setEditingUser({ ...editingUser, segment: newSeg, segmentIds: nextList, processingCenter: nextCpc });
-                      }}
-                      className="input-field w-full"
-                    >
-                      {segOptions.map((s) => (
-                        <option key={s.id} value={s.name}>{s.name}</option>
-                      ))}
-                    </select>
-                  </div>
-                );
-              })()}
-              <div>
-                <label className="font-semibold text-[#5B6472] block mb-1">Banking Classification</label>
-                <select
-                  value={(editingUser.bankingType || 'ALL').toUpperCase()}
-                  onChange={(e) => setEditingUser({ ...editingUser, bankingType: e.target.value })}
-                  className="input-field w-full"
-                >
-                  <option value="ALL">All (Conventional & IFB)</option>
-                  <option value="CONVENTIONAL">Conventional Banking</option>
-                  <option value="IFB">Interest-Free Banking (IFB)</option>
-                </select>
-              </div>
-              {(() => {
-                const roleUp = (editingUser.role || 'RO').toUpperCase();
-                // DISTDIR already has the unified "Assigned District / Corporate Sector / Center *" selector above
-                if (!['RO', 'RM'].includes(roleUp)) return null;
-                const segUp = (editingUser.segment || '').toUpperCase();
-                const isEligibleCorpRole = segUp.includes('CORPORATE') || editingUser.branch === 'Head Office';
-                if (!isEligibleCorpRole) return null;
-
-                const curBranchObj = branches.find((b) => b.name === editingUser.branch || b.code === editingUser.branch);
-                const isCorpCenterBr = Boolean(
-                  curBranchObj && (curBranchObj.parentDistrictId === 'org-corp-center' || curBranchObj.canonicalDistrictId === 'org-corp-center')
-                );
-                const bt = (editingUser.bankingType || 'ALL').toUpperCase();
-
-                // Corporate Center branch (Amoudi, Beklo Bet, Ghion, Wello Sefer Premier) + Corporate segment:
-                // Keep the real branch for reporting while routing under the shared Corporate Center Director.
-                if (isCorpCenterBr) {
-                  return (
-                    <div>
-                      <label className="font-semibold text-[#5B6472] block mb-1">
-                        Corporate Center Hierarchy
-                      </label>
-                      <div className="input-field w-full bg-blue-50 border-blue-200 text-[#00205B] font-semibold text-xs py-2">
-                        Corporate Center ({editingUser.branch})
-                      </div>
-                      <span className="text-[10px] text-gray-500 mt-0.5 block">
-                        Keeps {editingUser.branch} for reporting; Corporate loans, collaterals &amp; customers route to the Corporate Center Director. Retail/MSME users at this branch stay under standard branch flow.
-                      </span>
-                    </div>
-                  );
-                }
-
-                if (editingUser.branch !== 'Head Office') return null;
-
-                return (
-                  <div>
-                    <label className="font-semibold text-[#5B6472] block mb-1">
-                      Corporate Sector *
-                    </label>
-                    <select
-                      value={editingUser.processingCenter || ''}
-                      onChange={(e) => setEditingUser({
-                        ...editingUser,
-                        processingCenter: e.target.value,
-                        branch: 'Head Office',
-                        segment: 'Corporate Banking',
-                        segmentIds: ['Corporate Banking'],
-                        district: '',
-                        bankingType: e.target.value === 'IFB_CORPORATE' ? 'IFB' : editingUser.bankingType,
-                      })}
-                      className="input-field w-full"
-                    >
-                      <option value="">Select Corporate Sector...</option>
-                      {bt === 'IFB' ? (
-                        <option value="IFB_CORPORATE">IFB Corporate Banking (Head Office)</option>
-                      ) : (
-                        <>
-                          <option value="DMTS">Domestic Trade &amp; Services Sector</option>
-                          <option value="MFG_AGR">Manufacturing &amp; Agriculture Sector</option>
-                          <option value="INTL_TRADE">Import &amp; Export Sector</option>
-                          <option value="INSTITUTIONAL">Institutional Banking Sector</option>
-                          {bt === 'ALL' && (
-                            <option value="IFB_CORPORATE">IFB Corporate Banking (Head Office)</option>
-                          )}
-                        </>
-                      )}
-                    </select>
-                    <span className="text-[10px] text-gray-500 mt-0.5 block">
-                      Assigns this Head Office RO/RM to one of the 4 Corporate Sectors (or IFB Corporate).
-                    </span>
-                  </div>
-                );
-              })()}
-              <div>
-                <label className="font-semibold text-[#5B6472] block mb-1">
-                  Password
-                </label>
-                <input
-                  type="password"
-                  placeholder={editingUser.id ? "Leave blank to keep current password" : "Leave blank for default (password123)"}
-                  value={editingUser.password || ''}
-                  onChange={(e) => setEditingUser({ ...editingUser, password: e.target.value })}
-                  className="input-field w-full"
-                />
-                <span className="text-[10px] text-gray-500 mt-0.5 block">
-                  Policy: min 8 chars, 1 uppercase, 1 digit, 1 special char.
-                </span>
-              </div>
-              <div className="col-span-2">
-                <label className="font-semibold text-[#5B6472] block mb-1">Authorized Business Segment(s) (Multi-Select)</label>
-                <div className="flex flex-wrap gap-2 p-2 border border-[#E2E8F0] rounded bg-slate-50">
-                  {(segments.filter((s) => {
-                    const u = (s.name || '').toUpperCase();
-                    return !u.includes('IFB') && !u.includes('INTEREST-FREE') && !u.includes('INTEREST FREE');
-                  }).length > 0
-                    ? segments.filter((s) => {
-                        const u = (s.name || '').toUpperCase();
-                        return !u.includes('IFB') && !u.includes('INTEREST-FREE') && !u.includes('INTEREST FREE');
-                      })
-                    : segments
-                  ).map((s) => {
-                    const currentSegs: string[] = Array.isArray(editingUser.segmentIds) ? editingUser.segmentIds : [editingUser.segment || 'Corporate Banking'];
-                    const checked = currentSegs.includes(s.name);
-                    return (
-                      <label key={s.id} className="flex items-center gap-1.5 text-xs text-[#00205B] cursor-pointer bg-white px-2 py-1 rounded border border-[#CBD5E1]">
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={(e) => {
-                            const next = e.target.checked
-                              ? [...currentSegs, s.name]
-                              : currentSegs.filter(x => x !== s.name);
-                            setEditingUser({ ...editingUser, segmentIds: next });
-                          }}
-                          className="rounded text-[#00205B]"
-                        />
-                        <span className="font-medium">{s.name}</span>
-                      </label>
-                    );
-                  })}
-                </div>
-              </div>
-              <div className="col-span-2 flex items-center gap-2 pt-2">
-                <input
-                  type="checkbox"
-                  id="userActiveCheck"
-                  checked={editingUser.active !== false}
-                  onChange={(e) => setEditingUser({ ...editingUser, active: e.target.checked })}
-                  className="w-4 h-4 rounded text-[#00205B] focus:ring-[#3E7AB0] cursor-pointer"
-                />
-                <label htmlFor="userActiveCheck" className="font-semibold text-[#101828] cursor-pointer">
-                  Active Account (Login Allowed)
-                </label>
-              </div>
-            </div>
+            <UserFormFields
+              mode="ADMIN"
+              value={editingUser}
+              onChange={setEditingUser}
+              branches={branches}
+              districts={districts}
+              orgUnits={orgUnits}
+              segments={segments}
+            />
             <div className="flex justify-end gap-3 pt-3 border-t border-[#E2E8F0]">
               <button onClick={() => setShowUserModal(false)} className="btn-secondary text-xs" disabled={modalSaving}>
                 Cancel
               </button>
               <button
                 onClick={() => {
-                  if (!editingUser.username || !editingUser.username.trim()) {
-                    setModalError('Username is mandatory.');
+                  const validationErr = validateUserFormFields(editingUser, 'ADMIN');
+                  if (validationErr) {
+                    setModalError(validationErr);
                     return;
                   }
-                  if (editingUser.password && editingUser.password.trim()) {
-                    const pwd = editingUser.password.trim();
-                    if (pwd.length < 8 || !/[A-Z]/.test(pwd) || !/[0-9]/.test(pwd) || !/[^A-Za-z0-9]/.test(pwd)) {
-                      setModalError('Password must be at least 8 characters long and contain at least one uppercase letter, one digit, and one special character.');
-                      return;
-                    }
-                  }
-                  const roleUpper = (editingUser.role || 'RO').toUpperCase();
-                  const isBankWideOrDistrict = ['EXEC', 'SRMGMT', 'SYSADMIN', 'AUDITOR', 'RISK', 'COMPLIANCE', 'RDONLY', 'HODEPT', 'DISTDIR'].includes(roleUpper);
-                  const districtOptions = Array.from(new Set([
-                    ...districts.map((d: any) => d.districtName).filter(Boolean),
-                    ...orgUnits.filter((o) => o.unitType === 'DISTRICT').map((o) => o.name),
-                    ...branches.filter((b) => b.type === 'DistrictOffice').map((b) => b.name),
-                    ...branches.map((b) => b.parentDistrictId || b.canonicalDistrictId).filter(Boolean) as string[],
-                  ])).filter(Boolean);
-                  const primarySegment = editingUser.segment || (segments[0]?.name || 'Corporate Banking');
-                  const chosenBranchObj = branches.find((b) => b.name === editingUser.branch || b.code === editingUser.branch);
-                  const isCorpCenterBr = Boolean(
-                    chosenBranchObj && (chosenBranchObj.parentDistrictId === 'org-corp-center' || chosenBranchObj.canonicalDistrictId === 'org-corp-center')
+                  const userPayload = buildNormalizedUserPayload(
+                    editingUser,
+                    branches,
+                    districts,
+                    orgUnits,
+                    segments,
+                    'ADMIN'
                   );
-                  const isCorpSeg = primarySegment.toUpperCase().includes('CORPORATE');
-                  const resolvedCpc = (['RO', 'RM'].includes(roleUpper) && isCorpCenterBr && isCorpSeg)
-                    ? 'CORPORATE_CENTER'
-                    : (['RO', 'RM', 'DISTDIR'].includes(roleUpper) ? (editingUser.processingCenter || '') : '');
-                  const finalSegment = resolvedCpc ? 'Corporate Banking' : primarySegment;
-                  const keepCenterBranch = ['RO', 'RM'].includes(roleUpper) && isCorpCenterBr;
-                  const userPayload = {
-                    ...editingUser,
-                    fullName: editingUser.fullName || editingUser.name || editingUser.username,
-                    branch: keepCenterBranch
-                      ? editingUser.branch
-                      : ((isBankWideOrDistrict || resolvedCpc) ? 'Head Office' : (editingUser.branch || branches.find((b) => b.type !== 'DistrictOffice')?.name || branches[0]?.name || 'Main Branch')),
-                    district: (!resolvedCpc && (roleUpper === 'DISTDIR' || roleUpper === 'SRMGMT')) ? (editingUser.district || districtOptions[0] || '') : '',
-                    processingCenter: resolvedCpc || null,
-                    segment: finalSegment,
-                    bankingType: resolvedCpc === 'IFB_CORPORATE' ? 'IFB' : (editingUser.bankingType || 'ALL').toUpperCase(),
-                    segmentIds: resolvedCpc
-                      ? finalSegment
-                      : (Array.isArray(editingUser.segmentIds)
-                          ? editingUser.segmentIds.join(',')
-                          : (editingUser.segmentIds || finalSegment)),
-                  };
                   executeModalSave(() => onSaveUser(userPayload), 'User account saved successfully!', () => setShowUserModal(false));
                 }}
                 disabled={modalSaving}

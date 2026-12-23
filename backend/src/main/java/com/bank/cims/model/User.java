@@ -18,7 +18,7 @@ public class User {
     @Column(nullable = false, unique = true)
     private String username;
     
-    @Column(nullable = false)
+    @Column(nullable = true)
     @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
     private String password;
     
@@ -80,6 +80,24 @@ public class User {
 
     @Column(name = "processing_center")
     private String processingCenter;
+
+    @Column(name = "ad_object_guid", unique = true)
+    private String adObjectGuid;
+
+    @Column(name = "employee_id", unique = true)
+    private String employeeId;
+
+    @Column(name = "ad_username", unique = true)
+    private String adUsername;
+
+    @Column(name = "auth_source", nullable = false)
+    private String authSource = "LOCAL"; // LOCAL or ACTIVE_DIRECTORY
+
+    @Column(name = "last_ad_sync_at")
+    private LocalDateTime lastAdSyncAt;
+
+    @Column(name = "provisioned_from_request_id")
+    private String provisionedFromRequestId;
 
     public User() {}
 
@@ -160,4 +178,22 @@ public class User {
 
     public String getProcessingCenter() { return processingCenter; }
     public void setProcessingCenter(String processingCenter) { this.processingCenter = processingCenter; }
+
+    public String getAdObjectGuid() { return adObjectGuid; }
+    public void setAdObjectGuid(String adObjectGuid) { this.adObjectGuid = adObjectGuid; }
+
+    public String getEmployeeId() { return employeeId; }
+    public void setEmployeeId(String employeeId) { this.employeeId = employeeId; }
+
+    public String getAdUsername() { return adUsername; }
+    public void setAdUsername(String adUsername) { this.adUsername = adUsername; }
+
+    public String getAuthSource() { return authSource != null && !authSource.isBlank() ? authSource : "LOCAL"; }
+    public void setAuthSource(String authSource) { this.authSource = authSource; }
+
+    public LocalDateTime getLastAdSyncAt() { return lastAdSyncAt; }
+    public void setLastAdSyncAt(LocalDateTime lastAdSyncAt) { this.lastAdSyncAt = lastAdSyncAt; }
+
+    public String getProvisionedFromRequestId() { return provisionedFromRequestId; }
+    public void setProvisionedFromRequestId(String provisionedFromRequestId) { this.provisionedFromRequestId = provisionedFromRequestId; }
 }

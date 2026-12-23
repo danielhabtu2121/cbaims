@@ -1,13 +1,20 @@
 package com.bank.cims.service;
 
+import com.bank.cims.model.AccessRequest;
+import com.bank.cims.model.OnboardingSession;
 import com.bank.cims.model.PasswordHistory;
 import com.bank.cims.model.RolePermission;
 import com.bank.cims.model.User;
 import com.bank.cims.model.UserSession;
+import com.bank.cims.repository.AccessRequestRepository;
 import com.bank.cims.repository.BranchRepository;
+import com.bank.cims.repository.OnboardingSessionRepository;
 import com.bank.cims.repository.PasswordHistoryRepository;
 import com.bank.cims.repository.RolePermissionRepository;
 import com.bank.cims.repository.UserRepository;
+import com.bank.cims.service.ad.ActiveDirectoryAuthService;
+import com.bank.cims.service.ad.ActiveDirectoryProfile;
+import com.bank.cims.service.ad.AdServiceUnavailableException;
 import jakarta.annotation.PostConstruct;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -38,6 +45,9 @@ public class AuthService {
     @Autowired private BranchRepository branchRepository;
     @Autowired private RolePermissionRepository rolePermissionRepository;
     @Autowired private com.fasterxml.jackson.databind.ObjectMapper objectMapper;
+    @Autowired(required = false) private ActiveDirectoryAuthService activeDirectoryAuthService;
+    @Autowired(required = false) private OnboardingSessionRepository onboardingSessionRepository;
+    @Autowired(required = false) private AccessRequestRepository accessRequestRepository;
 
     @PostConstruct
     @Transactional
@@ -67,20 +77,35 @@ public class AuthService {
         }
 
         String cleanIdentifier = identifier.trim();
-        Optional<User> opt = userRepository.findByUsernameIgnoreCase(cleanIdentifier);
-        if (opt.isEmpty()) {
-            opt = userRepository.findByEmailIgnoreCase(cleanIdentifier);
+        Optional<User> opt = userRepository.findByUsernameIgnoreCase(cleanIdentifier)
+                .or(() -> userRepository.findByAdUsernameIgnoreCase(cleanIdentifier))
+                .or(() -> userRepository.findByEmailIgnoreCase(cleanIdentifier));
+
+        boolean adEnabled = activeDirectoryAuthService != null && activeDirectoryAuthService.isEnabled();
+        boolean existingIsLocal = opt.isPresent()
+                && !"ACTIVE_DIRECTORY".equalsIgnoreCase(opt.get().getAuthSource())
+                && (opt.get().getAdObjectGuid() == null || opt.get().getAdObjectGuid().isBlank());
+
+        if (existingIsLocal) {
+            return authenticateLocalUser(opt.get(), suppliedPassword, clientIp, userAgent);
         }
 
-        // Security requirement: constant-time failure and generic error message to avoid username enumeration
-        if (opt.isEmpty()) {
+        if (!adEnabled) {
+            if (opt.isPresent()) {
+                cimsService.logAudit(opt.get().getId(), opt.get().getRole(), "USER_LOGIN_FAILED", "User", opt.get().getId(),
+                        "AuthSource", "ACTIVE_DIRECTORY", "ADDisabled", "AD login rejected: AD is disabled (" + clientIp + ")");
+                throw new AdServiceUnavailableException("Active Directory authentication is currently disabled.");
+            }
+            // Security requirement: constant-time failure and generic error message to avoid username enumeration
             passwordEncoder.matches("dummy", "$2a$10$N.zmdr9k7uOCQb376NoUnuTJ8iAt6Z5EHsM8lE9lBOsl7iKTVKIUi");
             cimsService.logAudit("ANONYMOUS", "UNKNOWN", "USER_LOGIN_FAILED", "User", "N/A", "Identifier", maskIdentifier(cleanIdentifier), "Failed", "Failed login: account not found (" + clientIp + ")");
             throw new IllegalArgumentException("Invalid username/email or password.");
         }
 
-        User user = opt.get();
+        return authenticateWithActiveDirectory(cleanIdentifier, suppliedPassword, opt.orElse(null), clientIp, userAgent);
+    }
 
+    private Map<String, Object> authenticateLocalUser(User user, String suppliedPassword, String clientIp, String userAgent) {
         if (!user.isActive()) {
             cimsService.logAudit(user.getId(), user.getRole(), "USER_LOGIN_FAILED", "User", user.getId(), "Status", "Inactive", "Blocked", "Login blocked: user account is deactivated (" + clientIp + ")");
             throw new IllegalStateException("Account is inactive. Please contact the System Administrator.");
@@ -147,27 +172,220 @@ public class AuthService {
         }
         userRepository.save(user);
 
-        // SEC-02: Establish persistent server-enforced session
+        return issueFullLoginResponse(user, clientIp, userAgent, false);
+    }
+
+    private Map<String, Object> authenticateWithActiveDirectory(
+            String cleanIdentifier,
+            String suppliedPassword,
+            User preMatchedUser,
+            String clientIp,
+            String userAgent) {
+        LocalDateTime now = LocalDateTime.now();
+        if (preMatchedUser != null) {
+            if (!preMatchedUser.isActive()) {
+                cimsService.logAudit(preMatchedUser.getId(), preMatchedUser.getRole(), "USER_LOGIN_FAILED", "User",
+                        preMatchedUser.getId(), "Status", "Inactive", "Blocked",
+                        "AD login blocked: CBAIMS user account is deactivated (" + clientIp + ")");
+                throw new IllegalStateException("Account is inactive. Please contact the System Administrator.");
+            }
+            if (preMatchedUser.getLockedUntil() != null && preMatchedUser.getLockedUntil().isAfter(now)) {
+                long minutesRemaining = ChronoUnit.MINUTES.between(now, preMatchedUser.getLockedUntil()) + 1;
+                throw new IllegalStateException("Account is temporarily locked. Please try again after " + minutesRemaining + " minute(s) or contact the System Administrator.");
+            }
+        }
+
+        ActiveDirectoryAuthService.AdAuthResult adResult = activeDirectoryAuthService.authenticate(cleanIdentifier, suppliedPassword);
+        if (adResult.status() == ActiveDirectoryAuthService.AuthStatus.UNAVAILABLE
+                || adResult.status() == ActiveDirectoryAuthService.AuthStatus.NOT_ENABLED) {
+            cimsService.logAudit("ANONYMOUS", "UNKNOWN", "AD_LOGIN_UNAVAILABLE", "User", "N/A",
+                    "Identifier", maskIdentifier(cleanIdentifier), "Unavailable",
+                    "Active Directory unavailable (" + clientIp + "): " + adResult.message());
+            throw new AdServiceUnavailableException(adResult.message());
+        }
+        if (adResult.status() == ActiveDirectoryAuthService.AuthStatus.ACCOUNT_DISABLED) {
+            cimsService.logAudit("ANONYMOUS", "UNKNOWN", "USER_LOGIN_FAILED", "User", "N/A",
+                    "Identifier", maskIdentifier(cleanIdentifier), "DisabledInAD",
+                    "AD account disabled (" + clientIp + ")");
+            throw new IllegalStateException(adResult.message());
+        }
+        if (adResult.status() != ActiveDirectoryAuthService.AuthStatus.SUCCESS || adResult.profile() == null) {
+            cimsService.logAudit("ANONYMOUS", "UNKNOWN", "USER_LOGIN_FAILED", "User", "N/A",
+                    "Identifier", maskIdentifier(cleanIdentifier), "Failed",
+                    "Failed Active Directory authentication (" + clientIp + ")");
+            throw new IllegalArgumentException("Invalid Active Directory username or password.");
+        }
+
+        ActiveDirectoryProfile profile = adResult.profile();
+        Optional<User> matched = resolveAdMappedUser(profile);
+
+        if (matched.isPresent()) {
+            User user = matched.get();
+            if (user.getAdObjectGuid() != null && !user.getAdObjectGuid().isBlank()
+                    && !user.getAdObjectGuid().equalsIgnoreCase(profile.objectGuid())) {
+                cimsService.logAudit(user.getId(), user.getRole(), "AD_IDENTITY_CONFLICT", "User", user.getId(),
+                        "adObjectGuid", user.getAdObjectGuid(), profile.objectGuid(),
+                        "Blocked conflicting AD objectGUID for account " + user.getUsername());
+                throw new IllegalStateException("Active Directory identity conflict detected for this account. Contact the System Administrator.");
+            }
+            if (!user.isActive()) {
+                cimsService.logAudit(user.getId(), user.getRole(), "USER_LOGIN_FAILED", "User", user.getId(),
+                        "Status", "Inactive", "Blocked",
+                        "AD login blocked: CBAIMS user account is deactivated (" + clientIp + ")");
+                throw new IllegalStateException("Account is inactive. Please contact the System Administrator.");
+            }
+            if (user.getLockedUntil() != null && user.getLockedUntil().isAfter(now)) {
+                long minutesRemaining = ChronoUnit.MINUTES.between(now, user.getLockedUntil()) + 1;
+                throw new IllegalStateException("Account is temporarily locked. Please try again after " + minutesRemaining + " minute(s).");
+            }
+
+            if (user.getAdObjectGuid() == null || user.getAdObjectGuid().isBlank()) {
+                user.setAdObjectGuid(profile.objectGuid());
+                cimsService.logAudit(user.getId(), user.getRole(), "AD_IDENTITY_LINKED", "User", user.getId(),
+                        "adObjectGuid", "None", profile.objectGuid(),
+                        "Linked existing user account to Active Directory identity");
+            }
+            if (user.getEmployeeId() == null && profile.employeeId() != null && !profile.employeeId().isBlank()) {
+                user.setEmployeeId(profile.employeeId());
+            }
+            if (user.getAdUsername() == null || user.getAdUsername().isBlank()) {
+                user.setAdUsername(profile.preferredUsername());
+            }
+            user.setAuthSource("ACTIVE_DIRECTORY");
+            user.setFailedAttempts(0);
+            user.setLockedUntil(null);
+            user.setLastLoginAt(now);
+            user.setLastAdSyncAt(now);
+            user.setPasswordExpired(false);
+            userRepository.save(user);
+
+            return issueFullLoginResponse(user, clientIp, userAgent, true);
+        }
+
+        // Valid AD employee without an approved CBAIMS account -> issue isolated ONBOARDING_ONLY session
+        return issueOnboardingResponse(profile, clientIp, userAgent);
+    }
+
+    private Optional<User> resolveAdMappedUser(ActiveDirectoryProfile profile) {
+        if (profile == null) return Optional.empty();
+        if (profile.objectGuid() != null && !profile.objectGuid().isBlank()) {
+            Optional<User> byGuid = userRepository.findByAdObjectGuid(profile.objectGuid().trim());
+            if (byGuid.isPresent()) return byGuid;
+        }
+        if (profile.employeeId() != null && !profile.employeeId().isBlank()) {
+            Optional<User> byEmpId = userRepository.findByEmployeeIdIgnoreCase(profile.employeeId().trim());
+            if (byEmpId.isPresent()) return byEmpId;
+        }
+        String sam = profile.preferredUsername();
+        if (sam != null && !sam.isBlank()) {
+            Optional<User> byAdUser = userRepository.findByAdUsernameIgnoreCase(sam);
+            if (byAdUser.isPresent()) return byAdUser;
+            // Allow linking pre-created AD accounts where username matches sAMAccountName and authSource=ACTIVE_DIRECTORY
+            Optional<User> byUsername = userRepository.findByUsernameIgnoreCase(sam);
+            if (byUsername.isPresent() && "ACTIVE_DIRECTORY".equalsIgnoreCase(byUsername.get().getAuthSource())) {
+                return byUsername;
+            }
+        }
+        return Optional.empty();
+    }
+
+    private Map<String, Object> issueFullLoginResponse(User user, String clientIp, String userAgent, boolean adAuthenticated) {
         int timeoutMinutes = configurationService.getSessionTimeoutMinutes();
         int timeoutSeconds = configurationService.getSessionTimeoutSeconds();
         UserSession serverSession = sessionManagementService.createSession(user, clientIp, userAgent, timeoutMinutes, timeoutSeconds);
 
-        // SEC-01 & SEC-10: Token includes sessionId and signs using secure key
         String token = tokenService.generateToken(user.getId(), user.getUsername(), user.getRole(), serverSession.getId());
 
-        cimsService.logAudit(user.getId(), user.getRole(), "USER_LOGIN", "User", user.getId(), "Session", "LoggedOut", "LoggedIn", "Successful user authentication (" + clientIp + ")");
+        cimsService.logAudit(user.getId(), user.getRole(), "USER_LOGIN", "User", user.getId(), "Session",
+                "LoggedOut", "LoggedIn", (adAuthenticated ? "Successful AD authentication (" : "Successful user authentication (") + clientIp + ")");
 
         Map<String, Object> response = new LinkedHashMap<>();
         response.put("success", true);
+        response.put("status", "AUTHENTICATED");
+        response.put("onboardingRequired", false);
+        response.put("authSource", adAuthenticated ? "ACTIVE_DIRECTORY" : (user.getAuthSource() != null ? user.getAuthSource() : "LOCAL"));
         response.put("token", token);
         response.put("sessionId", serverSession.getId());
         response.put("user", safeUser(user));
         response.put("sessionTimeoutMinutes", timeoutMinutes);
         response.put("sessionTimeoutSeconds", timeoutSeconds);
-        response.put("passwordExpired", user.isPasswordExpired());
-        if (user.isPasswordExpired()) {
+        response.put("passwordExpired", !adAuthenticated && user.isPasswordExpired());
+        if (!adAuthenticated && user.isPasswordExpired()) {
             response.put("passwordWarning", "Your password has expired per bank policy. Please change your password.");
         }
+        return response;
+    }
+
+    private Map<String, Object> issueOnboardingResponse(ActiveDirectoryProfile profile, String clientIp, String userAgent) {
+        if (onboardingSessionRepository == null) {
+            throw new IllegalStateException("Onboarding session service is not initialized.");
+        }
+        LocalDateTime now = LocalDateTime.now();
+        List<OnboardingSession> existingSessions = onboardingSessionRepository.findByAdObjectGuidAndRevokedFalse(profile.objectGuid());
+        for (OnboardingSession existing : existingSessions) {
+            existing.setRevoked(true);
+        }
+        if (!existingSessions.isEmpty()) {
+            onboardingSessionRepository.saveAll(existingSessions);
+        }
+
+        OnboardingSession session = new OnboardingSession();
+        session.setId("onb-" + UUID.randomUUID().toString().substring(0, 12));
+        session.setAdObjectGuid(profile.objectGuid());
+        session.setEmployeeId(profile.employeeId());
+        session.setAdUsername(profile.preferredUsername());
+        session.setFullName(profile.displayName() != null && !profile.displayName().isBlank()
+                ? profile.displayName() : profile.preferredUsername());
+        session.setEmail(profile.mail());
+        session.setPhone(profile.telephoneNumber());
+        session.setAdRawDepartment(profile.department());
+        session.setAdRawTitle(profile.title());
+        session.setClientIp(clientIp);
+        session.setUserAgent(userAgent != null && userAgent.length() > 255 ? userAgent.substring(0, 255) : userAgent);
+        session.setCreatedAt(now);
+        session.setExpiresAt(now.plusMinutes(30));
+        session.setRevoked(false);
+        onboardingSessionRepository.save(session);
+
+        String onboardingToken = tokenService.generateOnboardingToken(
+                profile.objectGuid(), profile.preferredUsername(), session.getId());
+
+        AccessRequest latestReq = null;
+        if (accessRequestRepository != null) {
+            List<AccessRequest> history = accessRequestRepository.findByAdObjectGuidOrderByCreatedAtDesc(profile.objectGuid());
+            if (!history.isEmpty()) {
+                latestReq = history.get(0);
+            }
+        }
+
+        String flowStatus = (latestReq != null && ("PENDING_APPROVAL".equalsIgnoreCase(latestReq.getStatus())
+                || "RETURNED".equalsIgnoreCase(latestReq.getStatus())))
+                ? "PENDING_APPROVAL"
+                : "ACCESS_REQUIRED";
+
+        cimsService.logAudit(profile.preferredUsername(), "ONBOARDING", "AD_ONBOARDING_AUTHENTICATED",
+                "OnboardingSession", session.getId(), "Status", "None", flowStatus,
+                "AD employee authenticated without active CBAIMS account (" + clientIp + ")");
+
+        Map<String, Object> adProfileMap = new LinkedHashMap<>();
+        adProfileMap.put("adObjectGuid", profile.objectGuid());
+        adProfileMap.put("employeeId", profile.employeeId());
+        adProfileMap.put("username", profile.preferredUsername());
+        adProfileMap.put("fullName", session.getFullName());
+        adProfileMap.put("email", profile.mail());
+        adProfileMap.put("phone", profile.telephoneNumber());
+        adProfileMap.put("department", profile.department());
+        adProfileMap.put("title", profile.title());
+
+        Map<String, Object> response = new LinkedHashMap<>();
+        response.put("success", true);
+        response.put("status", flowStatus);
+        response.put("onboardingRequired", true);
+        response.put("onboardingToken", onboardingToken);
+        response.put("onboardingSessionId", session.getId());
+        response.put("sessionTimeoutSeconds", 1800);
+        response.put("adProfile", adProfileMap);
+        response.put("accessRequest", latestReq);
         return response;
     }
 
@@ -184,6 +402,11 @@ public class AuthService {
 
         if (opt.isPresent()) {
             User user = opt.get();
+            if ("ACTIVE_DIRECTORY".equalsIgnoreCase(user.getAuthSource())) {
+                cimsService.logAudit(user.getId(), user.getRole(), "PASSWORD_RESET_BLOCKED_AD", "User", user.getId(),
+                        "AuthSource", "ACTIVE_DIRECTORY", "Blocked", "Local password reset rejected for AD-linked user (" + clientIp + ")");
+                throw new IllegalStateException("Password reset is managed by Active Directory. Please use corporate domain self-service or contact IT Support.");
+            }
             int validityMinutes = configurationService.getInt("password_reset_token_validity_minutes", 15);
 
             // SEC-08: Cryptographically secure random token, store only SHA-256 hash in database
@@ -225,6 +448,9 @@ public class AuthService {
         }
 
         User user = opt.get();
+        if ("ACTIVE_DIRECTORY".equalsIgnoreCase(user.getAuthSource())) {
+            throw new IllegalStateException("Password reset is managed by Active Directory. Local password reset is disabled for AD-linked users.");
+        }
         if (user.getResetTokenExpiry() == null || user.getResetTokenExpiry().isBefore(LocalDateTime.now())) {
             throw new IllegalArgumentException("Password reset token has expired. Please request a new one.");
         }
@@ -271,6 +497,10 @@ public class AuthService {
         User user = userRepository.findById(authenticatedUserId.trim())
                 .or(() -> userRepository.findByUsername(authenticatedUserId.trim()))
                 .orElseThrow(() -> new IllegalArgumentException("User not found: " + authenticatedUserId));
+
+        if ("ACTIVE_DIRECTORY".equalsIgnoreCase(user.getAuthSource()) || user.getPassword() == null) {
+            throw new IllegalStateException("Password changes for Active Directory accounts must be performed through your corporate domain credentials.");
+        }
 
         // SEC-07: STRICTLY VERIFY CURRENT PASSWORD (cannot be bypassed)
         boolean matches = passwordEncoder.matches(currentPassword, user.getPassword());
@@ -370,6 +600,8 @@ public class AuthService {
         policy.put("sessionTimeoutSeconds", configurationService.getSessionTimeoutSeconds());
         policy.put("passwordExpiryDays", configurationService.getInt("password_expiry_days", 90));
         policy.put("passwordHistoryCount", configurationService.getInt("password_history_count", 4));
+        policy.put("adEnabled", activeDirectoryAuthService != null && activeDirectoryAuthService.isEnabled());
+        policy.put("adAuthMode", activeDirectoryAuthService != null ? activeDirectoryAuthService.getAuthMode() : "LOCAL");
         return policy;
     }
 
@@ -409,6 +641,11 @@ public class AuthService {
         m.put("processingCenter", u.getProcessingCenter());
         m.put("district", u.getDistrictId() != null && !u.getDistrictId().isBlank() ? u.getDistrictId() : u.getDistrict());
         m.put("districtName", u.getDistrict());
+        m.put("districtId", u.getDistrictId());
+        m.put("authSource", u.getAuthSource() != null && !u.getAuthSource().isBlank() ? u.getAuthSource() : "LOCAL");
+        m.put("employeeId", u.getEmployeeId());
+        m.put("adUsername", u.getAdUsername());
+        m.put("adObjectGuid", u.getAdObjectGuid());
         m.put("active", u.isActive());
         m.put("passwordExpired", u.isPasswordExpired());
         m.put("passwordExpiryDate", u.getPasswordExpiryDate() != null ? u.getPasswordExpiryDate().toString() : null);

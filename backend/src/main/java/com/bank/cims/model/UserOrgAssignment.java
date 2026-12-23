@@ -23,6 +23,12 @@ public class UserOrgAssignment {
     @Column(name = "segment_id")
     private String segmentId;
 
+    @Column(name = "processing_center")
+    private String processingCenter;
+
+    @Column(name = "banking_type")
+    private String bankingType = "ALL";
+
     @Column(name = "is_primary", nullable = false)
     private boolean primary = false;
 
@@ -55,6 +61,10 @@ public class UserOrgAssignment {
     public void setBranchId(String branchId) { this.branchId = branchId; }
     public String getSegmentId() { return segmentId; }
     public void setSegmentId(String segmentId) { this.segmentId = segmentId; }
+    public String getProcessingCenter() { return processingCenter; }
+    public void setProcessingCenter(String processingCenter) { this.processingCenter = processingCenter; }
+    public String getBankingType() { return bankingType != null && !bankingType.isBlank() ? bankingType : "ALL"; }
+    public void setBankingType(String bankingType) { this.bankingType = bankingType; }
     public boolean isPrimary() { return primary; }
     public void setPrimary(boolean primary) { this.primary = primary; }
     public boolean isActive() { return active; }

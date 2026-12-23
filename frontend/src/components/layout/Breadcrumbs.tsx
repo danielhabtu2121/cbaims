@@ -17,6 +17,7 @@ export const Breadcrumbs: React.FC<BreadcrumbsProps> = ({ activePage, detailItem
     collateral: 'Collateral Management',
     insurance: 'Insurance Policies',
     approvals: 'Workflow Approvals',
+    'access-approvals': 'Access Approvals',
     exceptions: 'Exception Management',
     documents: 'Document Repository (DMS)',
     reports: 'Reports & Analytics',

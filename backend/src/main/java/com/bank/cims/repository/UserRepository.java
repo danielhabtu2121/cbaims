@@ -15,5 +15,10 @@ public interface UserRepository extends JpaRepository<User, String> {
     Optional<User> findByUsernameIgnoreCaseOrEmailIgnoreCase(String username, String email);
     Optional<User> findByResetToken(String resetToken);
     List<User> findByRoleIgnoreCaseAndActiveTrue(String role);
+    List<User> findByActiveTrue();
     List<User> findByRoleIgnoreCase(String role);
+    Optional<User> findByAdObjectGuid(String adObjectGuid);
+    Optional<User> findByEmployeeId(String employeeId);
+    Optional<User> findByEmployeeIdIgnoreCase(String employeeId);
+    Optional<User> findByAdUsernameIgnoreCase(String adUsername);
 }

@@ -689,16 +689,23 @@ export const TopBar: React.FC<TopBarProps> = ({
               </div>
 
               <div className="p-1">
-                <button
-                  onClick={() => {
-                    setShowUserMenu(false);
-                    onChangePassword();
-                  }}
-                  className="w-full flex items-center gap-2.5 px-3 py-2 text-xs text-slate-700 hover:bg-slate-100 hover:text-slate-900 rounded-lg transition-colors text-left"
-                >
-                  <Key className="w-4 h-4 text-slate-500" />
-                  <span>Change Password</span>
-                </button>
+                {currentUser.authSource === 'ACTIVE_DIRECTORY' ? (
+                  <div className="px-3 py-2 text-[11px] text-blue-700 bg-blue-50/70 rounded-lg flex items-center gap-2">
+                    <Key className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                    <span>Password managed by Active Directory</span>
+                  </div>
+                ) : (
+                  <button
+                    onClick={() => {
+                      setShowUserMenu(false);
+                      onChangePassword();
+                    }}
+                    className="w-full flex items-center gap-2.5 px-3 py-2 text-xs text-slate-700 hover:bg-slate-100 hover:text-slate-900 rounded-lg transition-colors text-left"
+                  >
+                    <Key className="w-4 h-4 text-slate-500" />
+                    <span>Change Password</span>
+                  </button>
+                )}
 
                 {currentUser.canApprove && (
                   <button

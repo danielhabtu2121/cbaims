@@ -50,6 +50,7 @@ public class RoleHierarchyService {
             case "DISTRICT_DIRECTOR", "DIST_DIR", "DISTDIR" -> "DISTDIR";
             case "HO_SEGMENT", "HO_SEGMENT_USER", "HO_USER", "HODEPT_USER", "SEGMENT_USER", "HODEPT" -> "HODEPT";
             case "EXECUTIVE", "EXEC_MGMT", "MANAGEMENT", "EXEC" -> "EXEC";
+            case "RONLY", "READ_ONLY", "READONLY", "RDONLY" -> "RDONLY";
             default -> r;
         };
     }

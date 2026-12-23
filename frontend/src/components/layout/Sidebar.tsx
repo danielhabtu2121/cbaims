@@ -6,6 +6,7 @@ import {
   Building2,
   FileCheck,
   CheckSquare,
+  UserCheck,
   FolderOpen,
   BarChart3,
   Bell,
@@ -39,6 +40,7 @@ export type NavPageId =
   | 'collateral'
   | 'insurance'
   | 'approvals'
+  | 'access-approvals'
   | 'exceptions'
   | 'documents'
   | 'reports'
@@ -101,6 +103,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
       { id: 'runtime', label: 'Runtime Config', icon: Activity, section: 'Overview', page: 'admin', adminTab: 'runtime' },
 
       { id: 'users', label: 'Users & Roles', icon: Users, section: 'Identity & Access', page: 'admin', adminTab: 'users' },
+      { id: 'access-requests', label: 'Access Requests', icon: UserCheck, section: 'Identity & Access', page: 'admin', adminTab: 'access-requests' },
+      { id: 'org-authorities', label: 'Approval Authorities', icon: Shield, section: 'Identity & Access', page: 'admin', adminTab: 'org-authorities' },
       { id: 'permissions', label: 'Role Permissions', icon: Shield, section: 'Identity & Access', page: 'admin', adminTab: 'permissions' },
 
       { id: 'org-hierarchy', label: 'Districts & Areas', icon: Network, section: 'Organization', page: 'admin', adminTab: 'org-hierarchy' },
@@ -224,6 +228,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   // Navigation comes exclusively from the backend role/screen permission matrix.
   // The Administration module additionally requires the backend-authoritative isAdmin flag.
+  const isAccessApprover = /\b(SYSADMIN|DISTDIR|BRMGR|HODEPT)\b/i.test(userRole || '');
+
   const navItems: NavItemDef[] = [
     { id: 'dashboard', label: 'My Dashboard', icon: LayoutDashboard, section: 'Core', permissionScreen: 'Dashboard' },
     { id: 'customers', label: 'Customers', icon: Users, section: 'Portfolios', permissionScreen: 'Customers' },
@@ -238,6 +244,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
       permissionScreen: 'Approvals',
       badgeCount: pendingApprovalCount,
     },
+    ...(isAccessApprover
+      ? [{
+          id: 'access-approvals' as NavPageId,
+          label: 'Access Approvals',
+          icon: UserCheck,
+          section: 'Governance',
+          permissionScreen: 'Dashboard',
+        }]
+      : []),
     { id: 'documents', label: 'Documents (DMS)', icon: FolderOpen, section: 'Governance', permissionScreen: 'Documents' },
     { id: 'reports', label: 'Reports', icon: BarChart3, section: 'Analytics', permissionScreen: 'Reports' },
     { id: 'audit', label: 'Audit Trail', icon: History, section: 'Analytics', permissionScreen: 'Audit Trail' },

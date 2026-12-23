@@ -77,6 +77,27 @@ cims:
       minimum-idle: ${CIMS_CBS_MIN_IDLE:2}
       fetch-size: ${CIMS_CBS_FETCH_SIZE:2000}
 
+  ad:
+    enabled: ${CIMS_AD_ENABLED:false}
+    auth-mode: ${CIMS_AD_AUTH_MODE:HYBRID}
+    url: "${CIMS_AD_URL:ldaps://10.40.30.114:636}"
+    host: "${CIMS_AD_HOST:10.40.30.114}"
+    port: ${CIMS_AD_PORT:636}
+    protocol: "${CIMS_AD_PROTOCOL:ldaps}"
+    domain: "${CIMS_AD_DOMAIN:dashenbank.local}"
+    base-dn: "${CIMS_AD_BASE_DN:DC=dashenbank,DC=local}"
+    user-search-base: "${CIMS_AD_USER_SEARCH_BASE:DC=dashenbank,DC=local}"
+    bind-dn: "${CIMS_AD_BIND_DN:CN=CASHCOMP,OU=Service User,OU=Dashen Head Office,OU=Dashen Bank,DC=dashenbank,DC=local}"
+    bind-password: "${CIMS_AD_BIND_PASSWORD:}"
+    connect-timeout-ms: ${CIMS_AD_CONNECT_TIMEOUT_MS:5000}
+    read-timeout-ms: ${CIMS_AD_READ_TIMEOUT_MS:5000}
+    ssl:
+      trust-store-path: "${CIMS_AD_TRUSTSTORE_PATH:}"
+      trust-store-password: "${CIMS_AD_TRUSTSTORE_PASSWORD:}"
+      trust-store-type: "${CIMS_AD_TRUSTSTORE_TYPE:PKCS12}"
+      verify-hostname: ${CIMS_AD_SSL_VERIFY_HOSTNAME:true}
+      trust-all-for-non-prod-only: ${CIMS_AD_SSL_TRUST_ALL:false}
+
 logging:
   level:
     org.hibernate.SQL: INFO

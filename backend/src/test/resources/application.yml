@@ -37,6 +37,9 @@ cims:
       connect-timeout-ms: 5000
       read-timeout-ms: 10000
       authentication-type: "NONE"
+  ad:
+    enabled: false
+    auth-mode: LOCAL
 
 logging:
   level:

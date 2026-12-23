@@ -69,8 +69,20 @@ public class SecurityConfig {
                         "/api/cbs-integration/**",
                         "/api/cbs/**"
                 ).permitAll()
-                // All other protected APIs strictly require authentication (SEC-01.A)
-                .requestMatchers("/api/**").authenticated()
+                // Onboarding tokens may only access onboarding and logout APIs
+                .requestMatchers("/api/onboarding/**").hasRole("ONBOARDING")
+                .requestMatchers("/api/auth/logout").authenticated()
+                // All other protected APIs strictly require a full-access authenticated user (not ONBOARDING_ONLY)
+                .requestMatchers("/api/**").access((authSupplier, context) -> {
+                    org.springframework.security.core.Authentication authObj = authSupplier.get();
+                    if (authObj == null || !authObj.isAuthenticated()
+                            || authObj instanceof org.springframework.security.authentication.AnonymousAuthenticationToken) {
+                        return new org.springframework.security.authorization.AuthorizationDecision(false);
+                    }
+                    boolean isOnboardingOnly = authObj.getAuthorities().stream()
+                            .anyMatch(ga -> "ROLE_ONBOARDING".equals(ga.getAuthority()));
+                    return new org.springframework.security.authorization.AuthorizationDecision(!isOnboardingOnly);
+                })
                 // Static resources / SPA fallback
                 .anyRequest().permitAll()
             );

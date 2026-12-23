@@ -32,6 +32,7 @@ public class TokenService {
 
     @Autowired private ConfigurationService configurationService;
     @Autowired private SessionManagementService sessionManagementService;
+    @Autowired(required = false) private com.bank.cims.repository.OnboardingSessionRepository onboardingSessionRepository;
     @Autowired private Environment environment;
 
     public static class TokenClaims {
@@ -39,6 +40,8 @@ public class TokenService {
         public String username;
         public String role;
         public String sessionId;
+        public String tokenType = "FULL_ACCESS";
+        public String onboardingSessionId;
         public long iat;
         public long exp;
 
@@ -49,6 +52,7 @@ public class TokenService {
             this.username = username;
             this.role = role;
             this.sessionId = sessionId;
+            this.tokenType = "FULL_ACCESS";
             this.iat = iat;
             this.exp = exp;
         }
@@ -157,6 +161,28 @@ public class TokenService {
         return generateToken(userId, username, role, null);
     }
 
+    public String generateOnboardingToken(String adObjectGuid, String adUsername, String onboardingSessionId) {
+        long now = System.currentTimeMillis();
+        long exp = now + (30L * 60L * 1000L);
+        TokenClaims claims = new TokenClaims();
+        claims.userId = adObjectGuid;
+        claims.username = adUsername;
+        claims.role = "ONBOARDING";
+        claims.tokenType = "ONBOARDING_ONLY";
+        claims.onboardingSessionId = onboardingSessionId;
+        claims.iat = now;
+        claims.exp = exp;
+        try {
+            String payloadJson = objectMapper.writeValueAsString(claims);
+            String payloadBase64 = Base64.getUrlEncoder().withoutPadding().encodeToString(payloadJson.getBytes(StandardCharsets.UTF_8));
+            String signature = sign(payloadBase64);
+            return "cims_tkn." + payloadBase64 + "." + signature;
+        } catch (Exception e) {
+            log.error("Failed to generate onboarding token", e);
+            throw new RuntimeException("Onboarding token generation failure: " + e.getMessage());
+        }
+    }
+
     public TokenClaims validateAndExtract(String token) {
         return validateAndExtract(token, true);
     }
@@ -197,6 +223,20 @@ public class TokenService {
                 return null;
             }
 
+            if ("ONBOARDING_ONLY".equalsIgnoreCase(claims.tokenType)) {
+                if (claims.onboardingSessionId == null || claims.onboardingSessionId.isBlank() || onboardingSessionRepository == null) {
+                    return null;
+                }
+                com.bank.cims.model.OnboardingSession onb = onboardingSessionRepository
+                        .findByIdAndRevokedFalse(claims.onboardingSessionId)
+                        .orElse(null);
+                if (onb == null || onb.getExpiresAt() == null || onb.getExpiresAt().isBefore(java.time.LocalDateTime.now())) {
+                    log.warn("Onboarding session {} is revoked or expired.", claims.onboardingSessionId);
+                    return null;
+                }
+                return claims;
+            }
+
             // SEC-02 & SEC-03: Validate against persistent server-enforced session if session ID is present
             if (claims.sessionId != null && !claims.sessionId.isBlank()) {
                 UserSession sess = (sessionManagementService == null) ? null
@@ -219,6 +259,14 @@ public class TokenService {
     public void invalidateToken(String token) {
         if (token == null || token.isBlank()) return;
         TokenClaims claims = extractWithoutSessionCheck(token);
+        if (claims != null && "ONBOARDING_ONLY".equalsIgnoreCase(claims.tokenType)
+                && claims.onboardingSessionId != null && onboardingSessionRepository != null) {
+            onboardingSessionRepository.findById(claims.onboardingSessionId).ifPresent(s -> {
+                s.setRevoked(true);
+                onboardingSessionRepository.save(s);
+            });
+            return;
+        }
         if (claims != null && claims.sessionId != null && sessionManagementService != null) {
             sessionManagementService.revokeSession(claims.sessionId, "LOGOUT", claims.userId);
         }

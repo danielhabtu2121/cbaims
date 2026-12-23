@@ -15,4 +15,5 @@ public interface OrganizationalUnitRepository extends JpaRepository<Organization
     List<OrganizationalUnit> findByParentId(String parentId);
     List<OrganizationalUnit> findByActiveTrue();
     List<OrganizationalUnit> findByUnitTypeAndActiveTrue(String unitType);
+    Optional<OrganizationalUnit> findByProcessingCenterCodeIgnoreCase(String processingCenterCode);
 }

@@ -41,6 +41,11 @@ export interface UserSession {
   canDelete?: boolean;
   token?: string;
   sessionTimeoutSeconds?: number;
+  authSource?: 'LOCAL' | 'ACTIVE_DIRECTORY' | string;
+  employeeId?: string;
+  adUsername?: string;
+  adObjectGuid?: string;
+  districtId?: string;
   // Authoritative scope supplied by the backend authenticated user record.
   allowedSegments?: string[];
   allowedBranches?: string[];
@@ -91,10 +96,13 @@ export interface OrganizationalUnit {
   unitType: 'HEAD_OFFICE' | 'DISTRICT' | 'AREA_OFFICE' | 'AREA' | 'OPERATING_UNIT' | string;
   parentId?: string;
   sortOrder?: number;
+  processingCenterCode?: string;
+  defaultBankingType?: string;
   active: boolean;
   createdAt?: string;
   updatedAt?: string;
 }
+
 
 export interface BranchSegmentAssignment {
   id: string;
@@ -116,6 +124,7 @@ export interface CbsBranchMapping {
   updatedAt?: string;
 }
 
+
 export interface CbsSegmentMapping {
   id: string;
   sourceSystem: string;
@@ -127,6 +136,7 @@ export interface CbsSegmentMapping {
   createdAt?: string;
   updatedAt?: string;
 }
+
 
 export interface UserOrgAssignment {
   id: string;
@@ -154,6 +164,7 @@ export interface PortfolioAssignment {
   createdAt?: string;
   updatedAt?: string;
 }
+
 
 export interface UnassignedRecord {
   id: string;
@@ -736,6 +747,7 @@ export interface InsuranceCoverageRule {
   updatedAt?: string;
 }
 
+
 export interface InsuranceException {
   id: string;
   collateralId: string;
@@ -969,6 +981,7 @@ export interface CollateralReleaseRequest {
   createdAt?: string;
   updatedAt?: string;
 }
+
 
 export interface LinkedFacilityDetailDto {
   linkId: string;
@@ -2539,3 +2552,86 @@ export interface CbsRelationshipReconciliationDto {
 
 
 
+
+
+export interface AdProfile {
+  adObjectGuid: string;
+  employeeId?: string | null;
+  username: string;
+  fullName: string;
+  email?: string | null;
+  phone?: string | null;
+  department?: string | null;
+  title?: string | null;
+}
+
+export interface AccessRequestDto {
+  id: string;
+  requestNumber: string;
+  adObjectGuid: string;
+  employeeId?: string | null;
+  adUsername: string;
+  fullName: string;
+  email?: string | null;
+  phone?: string | null;
+  requestedRole: string;
+  requestedBranch?: string | null;
+  requestedBranchId?: string | null;
+  requestedDistrict?: string | null;
+  requestedDistrictId?: string | null;
+  requestedProcessingCenter?: string | null;
+  requestedSegment: string;
+  requestedSegmentIds?: string | null;
+  requestedBankingType: string;
+  justification: string;
+  adDepartmentSnapshot?: string | null;
+  adTitleSnapshot?: string | null;
+  status: 'PENDING_APPROVAL' | 'RETURNED' | 'APPROVED' | 'REJECTED' | 'CANCELLED' | string;
+  approvalTier: string;
+  requiredApproverRole: string;
+  targetAuthorityUnitType?: string | null;
+  targetAuthorityUnitId?: string | null;
+  assignedApproverUserId?: string | null;
+  assignedApproverName?: string | null;
+  routingWarning?: string | null;
+  approvedRole?: string | null;
+  approvedBranch?: string | null;
+  approvedDistrict?: string | null;
+  approvedProcessingCenter?: string | null;
+  approvedSegment?: string | null;
+  approvedSegmentIds?: string | null;
+  approvedBankingType?: string | null;
+  decisionBy?: string | null;
+  decisionRole?: string | null;
+  decisionAt?: string | null;
+  decisionComments?: string | null;
+  provisionedUserId?: string | null;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface AccessRequestHistoryDto {
+  id: string;
+  accessRequestId: string;
+  actorId: string;
+  actorRole?: string | null;
+  action: string;
+  comments?: string | null;
+  createdAt: string;
+}
+
+export interface OrgUnitAuthorityDto {
+  id: string;
+  targetType: 'BRANCH' | 'ORG_UNIT' | string;
+  targetId: string;
+  targetName?: string;
+  authorityRole: string;
+  userId: string;
+  username?: string;
+  userFullName?: string;
+  userRole?: string;
+  isPrimary: boolean;
+  active: boolean;
+  assignedBy?: string;
+  updatedAt?: string;
+}
