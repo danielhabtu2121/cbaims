@@ -88,34 +88,12 @@ public class LdapActiveDirectoryAuthService implements ActiveDirectoryAuthServic
         LdapContext serviceCtx = null;
         try {
             bindThreadSslFactory();
-            serviceCtx = openContext(props.getBindDn(), props.getBindPassword());
+            serviceCtx = openContext(props.getBindDn(), props.getBindPassword(), "ignore");
 
-            SearchControls controls = new SearchControls();
-            controls.setSearchScope(SearchControls.SUBTREE_SCOPE);
-            controls.setReturningAttributes(USER_ATTRIBUTES);
-            controls.setCountLimit(2);
-            controls.setTimeLimit(props.getReadTimeoutMs());
-
-            String escapedShort = escapeLdapFilterValue(shortCandidate);
-            String escapedUpn = escapeLdapFilterValue(upnCandidate);
-            String filter = String.format(
-                    "(&(objectClass=user)(objectCategory=person)(|(sAMAccountName=%s)(userPrincipalName=%s)(sAMAccountName=%s)))",
-                    escapedShort, escapedUpn, escapedUpn);
-
-            String searchBase = props.getUserSearchBase() != null && !props.getUserSearchBase().isBlank()
-                    ? props.getUserSearchBase() : props.getBaseDn();
-            NamingEnumeration<SearchResult> results = serviceCtx.search(searchBase, filter, controls);
-
-            if (!results.hasMore()) {
+            ActiveDirectoryProfile profile = findSingleUser(serviceCtx, shortCandidate, upnCandidate);
+            if (profile == null) {
                 return AdAuthResult.failure(AuthStatus.INVALID_CREDENTIALS, "Invalid Active Directory credentials.");
             }
-            SearchResult match = results.next();
-            if (results.hasMore()) {
-                log.warn("Ambiguous Active Directory lookup for identifier '{}'; rejecting authentication.", shortCandidate);
-                return AdAuthResult.failure(AuthStatus.INVALID_CREDENTIALS, "Ambiguous directory account match.");
-            }
-
-            ActiveDirectoryProfile profile = mapProfile(match.getAttributes(), match.getNameInNamespace());
             if (profile.accountDisabled()) {
                 return AdAuthResult.failure(AuthStatus.ACCOUNT_DISABLED,
                         "Active Directory account is disabled. Contact IT Support.");
@@ -127,7 +105,7 @@ public class LdapActiveDirectoryAuthService implements ActiveDirectoryAuthServic
             // Step 2: Verify end-user password by binding as the resolved AD distinguishedName
             LdapContext userCtx = null;
             try {
-                userCtx = openContext(profile.distinguishedName(), password);
+                userCtx = openContext(profile.distinguishedName(), password, "ignore");
                 return AdAuthResult.success(profile);
             } catch (AuthenticationException authEx) {
                 return AdAuthResult.failure(AuthStatus.INVALID_CREDENTIALS, "Invalid Active Directory credentials.");
@@ -138,7 +116,14 @@ public class LdapActiveDirectoryAuthService implements ActiveDirectoryAuthServic
             log.error("Active Directory server unreachable ({}): {}", props.resolvedLdapUrl(), describeCause(commEx));
             return AdAuthResult.failure(AuthStatus.UNAVAILABLE, "Active Directory server is currently unreachable.");
         } catch (AuthenticationException bindEx) {
-            log.error("Active Directory service-account bind failed (check CIMS_AD_BIND_DN / CIMS_AD_BIND_PASSWORD): {}", describeCause(bindEx));
+            String cause = describeCause(bindEx);
+            if (cause.contains("data 773")) {
+                log.warn("Active Directory service account returned data 773 (password must change at next logon). "
+                        + "Authenticating '{}' via direct user LDAPS bind instead; AD admin should still clear data 773 on CBAIMSAD to enable admin directory search.",
+                        shortCandidate);
+                return authenticateDirectUserBind(username.trim(), shortCandidate, upnCandidate, password);
+            }
+            log.error("Active Directory service-account bind failed (check CIMS_AD_BIND_DN / CIMS_AD_BIND_PASSWORD): {}", cause);
             return AdAuthResult.failure(AuthStatus.UNAVAILABLE, "Active Directory service authentication failed.");
         } catch (NamingException namingEx) {
             Throwable root = namingEx.getRootCause();
@@ -215,14 +200,97 @@ public class LdapActiveDirectoryAuthService implements ActiveDirectoryAuthServic
         return info;
     }
 
+    private AdAuthResult authenticateDirectUserBind(String rawInput, String shortCandidate, String upnCandidate, String password) {
+        // Binds directly as the employee's own AD credentials over LDAPS (zero service-account privilege bypass;
+        // AD still enforces wrong-password, disabled, locked, and expired checks directly).
+        String directPrincipal = (rawInput.contains("@") || rawInput.contains("\\"))
+                ? rawInput
+                : upnCandidate;
+        LdapContext userCtx = null;
+        try {
+            userCtx = openContext(directPrincipal, password, "ignore");
+            ActiveDirectoryProfile profile = findSingleUser(userCtx, shortCandidate, upnCandidate);
+            if (profile == null) {
+                log.warn("Direct AD bind succeeded for '{}', but self-lookup returned no entry under search base '{}'.",
+                        shortCandidate, props.getUserSearchBase());
+                return AdAuthResult.failure(AuthStatus.UNAVAILABLE, "Unable to read Active Directory profile after sign-in.");
+            }
+            if (profile.accountDisabled()) {
+                return AdAuthResult.failure(AuthStatus.ACCOUNT_DISABLED,
+                        "Active Directory account is disabled. Contact IT Support.");
+            }
+            return AdAuthResult.success(profile);
+        } catch (AuthenticationException authEx) {
+            String cause = describeCause(authEx);
+            if (cause.contains("data 533")) {
+                return AdAuthResult.failure(AuthStatus.ACCOUNT_DISABLED,
+                        "Active Directory account is disabled. Contact IT Support.");
+            }
+            if (cause.contains("data 773")) {
+                return AdAuthResult.failure(AuthStatus.INVALID_CREDENTIALS,
+                        "Your Active Directory password must be changed before signing in.");
+            }
+            if (cause.contains("data 775")) {
+                return AdAuthResult.failure(AuthStatus.INVALID_CREDENTIALS,
+                        "Your Active Directory account is locked. Contact IT Support.");
+            }
+            return AdAuthResult.failure(AuthStatus.INVALID_CREDENTIALS, "Invalid Active Directory username or password.");
+        } catch (CommunicationException commEx) {
+            log.error("Active Directory server unreachable during direct bind ({}): {}", props.resolvedLdapUrl(), describeCause(commEx));
+            return AdAuthResult.failure(AuthStatus.UNAVAILABLE, "Active Directory server is currently unreachable.");
+        } catch (NamingException namingEx) {
+            log.error("Active Directory error during direct user bind/lookup for '{}': {}", shortCandidate, describeCause(namingEx));
+            return AdAuthResult.failure(AuthStatus.UNAVAILABLE, "Active Directory authentication service error.");
+        }
+    }
+
+    private ActiveDirectoryProfile findSingleUser(LdapContext ctx, String shortCandidate, String upnCandidate) throws NamingException {
+        SearchControls controls = new SearchControls();
+        controls.setSearchScope(SearchControls.SUBTREE_SCOPE);
+        controls.setReturningAttributes(USER_ATTRIBUTES);
+        controls.setCountLimit(2);
+        controls.setTimeLimit(props.getReadTimeoutMs());
+
+        String escapedShort = escapeLdapFilterValue(shortCandidate);
+        String escapedUpn = escapeLdapFilterValue(upnCandidate);
+        String filter = String.format(
+                "(&(objectClass=user)(objectCategory=person)(|(sAMAccountName=%s)(userPrincipalName=%s)(sAMAccountName=%s)))",
+                escapedShort, escapedUpn, escapedUpn);
+
+        String searchBase = props.getUserSearchBase() != null && !props.getUserSearchBase().isBlank()
+                ? props.getUserSearchBase() : props.getBaseDn();
+        NamingEnumeration<SearchResult> results = ctx.search(searchBase, filter, controls);
+        try {
+            if (!results.hasMore()) {
+                return null;
+            }
+            SearchResult match = results.next();
+            try {
+                if (results.hasMore()) {
+                    log.warn("Ambiguous Active Directory lookup for identifier '{}'; rejecting authentication.", shortCandidate);
+                    throw new IllegalStateException("Ambiguous directory account match.");
+                }
+            } catch (javax.naming.PartialResultException ignored) {
+                // Ignore trailing AD referrals (e.g., DomainDnsZones on blocked port 389) after a unique user match
+            }
+            return mapProfile(match.getAttributes(), match.getNameInNamespace());
+        } catch (javax.naming.PartialResultException ignored) {
+            return null;
+        }
+    }
+
     private LdapContext openContext(String principal, String credentials) throws NamingException {
+        return openContext(principal, credentials, "ignore");
+    }
+
+    private LdapContext openContext(String principal, String credentials, String referralMode) throws NamingException {
         Hashtable<String, Object> env = new Hashtable<>();
         env.put(Context.INITIAL_CONTEXT_FACTORY, "com.sun.jndi.ldap.LdapCtxFactory");
         env.put(Context.PROVIDER_URL, props.resolvedLdapUrl());
         env.put(Context.SECURITY_AUTHENTICATION, "simple");
         env.put(Context.SECURITY_PRINCIPAL, principal);
         env.put(Context.SECURITY_CREDENTIALS, credentials);
-        env.put(Context.REFERRAL, "follow");
+        env.put(Context.REFERRAL, referralMode != null ? referralMode : "ignore");
         env.put("com.sun.jndi.ldap.connect.timeout", String.valueOf(props.getConnectTimeoutMs()));
         env.put("com.sun.jndi.ldap.read.timeout", String.valueOf(props.getReadTimeoutMs()));
         env.put("java.naming.ldap.attributes.binary", "objectGUID");
