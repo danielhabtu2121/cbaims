@@ -431,7 +431,7 @@ export const UserFormFields: React.FC<UserFormFieldsProps> = ({
                 Corporate Center ({editingUser.branch})
               </div>
               <span className="text-[10px] text-gray-500 mt-0.5 block">
-                Keeps {editingUser.branch} for reporting; Corporate loans, collaterals &amp; customers route to the Corporate Center Director. Retail/MSME users at this branch stay under standard branch flow.
+                Keeps {editingUser.branch} for reporting; Corporate loans, collaterals &amp; customers route to the Corporate Center Director. Onboarding access requests for this branch are approved automatically by the Corporate Centers Director (DISTDIR).
               </span>
             </div>
           );

@@ -56,7 +56,6 @@ import {
   UnassignedRecord,
   ImpactPreview,
   AccessRequestDto,
-  OrgUnitAuthorityDto,
 } from '../../types';
 import { StatusChip } from '../layout/StatusChip';
 import { cimsApi } from '../../api/cimsApi';
@@ -82,7 +81,6 @@ export type AdminTabId =
   | 'segments'
   | 'users'
   | 'access-requests'
-  | 'org-authorities'
   | 'permissions'
   | 'branches'
   | 'cbs-mappings'
@@ -101,8 +99,7 @@ export const ADMIN_TAB_META: Record<AdminTabId, { group: string; title: string; 
   overview: { group: 'Overview', title: 'Control Center', description: 'System health, scheduled jobs, and configuration summary' },
   runtime: { group: 'Overview', title: 'Runtime Configuration', description: 'Active integration mode, runtime diagnostics, and live switches' },
   users: { group: 'Identity & Access', title: 'Users & Roles', description: 'Manage user accounts, branch and Corporate Sector assignments, and access status' },
-  'access-requests': { group: 'Identity & Access', title: 'AD Access Requests', description: 'Review, route, and monitor Active Directory self-service access requests' },
-  'org-authorities': { group: 'Identity & Access', title: 'Approval Authorities', description: 'Configure explicit Branch, District, Corporate Sector, Center, IFB Corporate & HO approvers' },
+  'access-requests': { group: 'Identity & Access', title: 'AD Access Requests', description: 'Automatically routed Active Directory onboarding access requests and oversight' },
   permissions: { group: 'Identity & Access', title: 'Role Permissions Matrix', description: 'Control view, create, edit, delete, and approval privileges per role and module' },
   'org-hierarchy': { group: 'Organization', title: 'Districts & Areas', description: 'Maintain district offices, Corporate Center grouping, and area hierarchies' },
   branches: { group: 'Organization', title: 'Branch Hierarchy', description: 'Configure operating branches, CBS codes, banking mode, and parent districts' },
@@ -590,25 +587,20 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   const [showHolidayModal, setShowHolidayModal] = useState(false);
   const [editingHoliday, setEditingHoliday] = useState<Partial<HolidayCalendar> | null>(null);
 
-  // --- AD Access Requests & Approval Authorities State ---
+  // --- AD Access Requests State ---
   const [adminAccessRequests, setAdminAccessRequests] = useState<AccessRequestDto[]>([]);
   const [accessReqStatusFilter, setAccessReqStatusFilter] = useState<string>('ALL');
-  const [orgAuthorities, setOrgAuthorities] = useState<OrgUnitAuthorityDto[]>([]);
   const [adStatusInfo, setAdStatusInfo] = useState<any>(null);
   const [loadingAccessAdmin, setLoadingAccessAdmin] = useState(false);
-  const [showAuthorityModal, setShowAuthorityModal] = useState(false);
-  const [editingAuthority, setEditingAuthority] = useState<any>(null);
 
   const loadAccessAdminData = async (statusFilter = accessReqStatusFilter) => {
     setLoadingAccessAdmin(true);
     try {
-      const [reqs, auths, adSt] = await Promise.all([
+      const [reqs, adSt] = await Promise.all([
         cimsApi.getAdminAccessRequests(statusFilter).catch(() => []),
-        cimsApi.getOrgAuthorities().catch(() => []),
         cimsApi.getAdStatus().catch(() => null),
       ]);
       setAdminAccessRequests(Array.isArray(reqs) ? reqs : []);
-      setOrgAuthorities(Array.isArray(auths) ? auths : []);
       setAdStatusInfo(adSt);
     } finally {
       setLoadingAccessAdmin(false);
@@ -616,7 +608,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   };
 
   useEffect(() => {
-    if (activeTab === 'access-requests' || activeTab === 'org-authorities') {
+    if (activeTab === 'access-requests') {
       loadAccessAdminData();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -703,7 +695,6 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
           segments: segments.length,
           users: allUsers.length,
           'access-requests': adminAccessRequests.length || undefined,
-          'org-authorities': orgAuthorities.filter((a) => a.active).length || undefined,
           permissions: localPermissions.length,
           branches: branches.length,
           'approval-configs': approvalConfigs.length,
@@ -760,7 +751,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                         onClick={() => {
                           setActiveTab(tid);
                           if (tid === 'coverage-rules') loadCoverageRules();
-                          if (tid === 'access-requests' || tid === 'org-authorities') loadAccessAdminData();
+                          if (tid === 'access-requests') loadAccessAdminData();
                         }}
                         className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-all whitespace-nowrap flex items-center gap-1.5 cursor-pointer ${
                           isCurrent
@@ -2247,6 +2238,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
             <div>
               <h3 className="text-sm font-bold text-[#101828]">Active Directory Access Request Oversight</h3>
               <p className="text-xs text-[#5B6472]">
+                Approvers are routed automatically using the built-in organizational hierarchy (no manual setup required).{' '}
                 AD Status:{' '}
                 <strong className={adStatusInfo?.enabled ? 'text-emerald-700' : 'text-slate-600'}>
                   {adStatusInfo?.enabled ? `Enabled (${adStatusInfo.url || 'LDAPS'})` : 'Local Mode (AD Disabled)'}
@@ -2341,188 +2333,6 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
               </tbody>
             </table>
           </div>
-        </div>
-      )}
-
-      {/* --- Tab 2C: Organizational Approval Authorities --- */}
-      {activeTab === 'org-authorities' && (
-        <div className="space-y-4">
-          <div className="bg-white p-4 rounded-lg border border-[#E2E8F0] flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h3 className="text-sm font-bold text-[#101828]">Organizational Approval Authorities</h3>
-              <p className="text-xs text-[#5B6472]">
-                Explicit manager and director assignments per Branch, District, Corporate Sector, Corporate Center, IFB Corporate, and Head Office (independent of AD manager field).
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                setModalError(null);
-                setEditingAuthority({
-                  targetType: 'ORG_UNIT',
-                  targetId: orgUnits.find((o) => o.unitType === 'DISTRICT')?.id || 'org-ho',
-                  authorityRole: 'DISTRICT_DIRECTOR',
-                  userId: allUsers[0]?.id || allUsers[0]?.userId || '',
-                  isPrimary: true,
-                  active: true,
-                });
-                setShowAuthorityModal(true);
-              }}
-              className="btn-primary py-1.5 px-3 text-xs"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              + Assign Approval Authority
-            </button>
-          </div>
-
-          <div className="cims-card overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-[#EFF5FB] border-b border-[#E2E8F0] text-[#5B6472] font-semibold">
-                <tr>
-                  <th className="p-3">Target Type</th>
-                  <th className="p-3">Organizational Unit / Branch</th>
-                  <th className="p-3">Authority Role</th>
-                  <th className="p-3">Assigned Approver</th>
-                  <th className="p-3">Status</th>
-                  <th className="p-3 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#E2E8F0]">
-                {orgAuthorities.length === 0 && (
-                  <tr>
-                    <td colSpan={6} className="p-6 text-center text-slate-500">
-                      No explicit organizational authorities configured yet. Active users in branch/district director roles are used as fallback where available.
-                    </td>
-                  </tr>
-                )}
-                {orgAuthorities.map((a) => (
-                  <tr key={a.id} className="hover:bg-[#EFF5FB]">
-                    <td className="p-3 font-mono font-semibold">{a.targetType}</td>
-                    <td className="p-3 font-semibold text-[#00205B]">{a.targetName || a.targetId}</td>
-                    <td className="p-3">{a.authorityRole}</td>
-                    <td className="p-3">
-                      <span className="font-semibold">{a.userFullName || a.username}</span>{' '}
-                      <span className="text-[10px] text-slate-500">({a.userRole || 'USER'})</span>
-                    </td>
-                    <td className="p-3"><StatusChip label={a.active ? 'Active' : 'Inactive'} /></td>
-                    <td className="p-3 text-right">
-                      {a.active && (
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            await cimsApi.deleteOrgAuthority(a.id);
-                            showToast('Organizational authority deactivated');
-                            await loadAccessAdminData();
-                          }}
-                          className="text-red-700 hover:underline font-semibold"
-                        >
-                          Deactivate
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-
-          {showAuthorityModal && editingAuthority && (
-            <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-              <div className="bg-white rounded-lg p-6 max-w-md w-full shadow-2xl space-y-4 text-xs">
-                <h3 className="text-base font-bold text-[#00205B]">Assign Organizational Approval Authority</h3>
-                {modalError && (
-                  <div className="p-2.5 bg-red-50 border border-red-200 text-red-700 rounded">{modalError}</div>
-                )}
-                <div>
-                  <label className="font-semibold text-[#5B6472] block mb-1">Target Type</label>
-                  <select
-                    value={editingAuthority.targetType}
-                    onChange={(e) => {
-                      const nextType = e.target.value;
-                      const firstId = nextType === 'BRANCH'
-                        ? (branches.find((b) => b.type !== 'DistrictOffice')?.id || '')
-                        : (orgUnits[0]?.id || 'org-ho');
-                      setEditingAuthority({
-                        ...editingAuthority,
-                        targetType: nextType,
-                        targetId: firstId,
-                        authorityRole: nextType === 'BRANCH' ? 'BRANCH_MANAGER' : 'DISTRICT_DIRECTOR',
-                      });
-                    }}
-                    className="input-field w-full"
-                  >
-                    <option value="ORG_UNIT">Organizational Unit (District / Sector / Corp Center / HO)</option>
-                    <option value="BRANCH">Operating Branch / Corporate Center Branch</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="font-semibold text-[#5B6472] block mb-1">Target Unit / Branch</label>
-                  <select
-                    value={editingAuthority.targetId}
-                    onChange={(e) => setEditingAuthority({ ...editingAuthority, targetId: e.target.value })}
-                    className="input-field w-full"
-                  >
-                    {editingAuthority.targetType === 'BRANCH'
-                      ? branches.filter((b) => b.type !== 'DistrictOffice').map((b) => (
-                          <option key={b.id} value={b.id}>{b.name} ({b.code})</option>
-                        ))
-                      : orgUnits.map((ou) => (
-                          <option key={ou.id} value={ou.id}>{ou.name} ({ou.unitType})</option>
-                        ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="font-semibold text-[#5B6472] block mb-1">Authority Role</label>
-                  <select
-                    value={editingAuthority.authorityRole}
-                    onChange={(e) => setEditingAuthority({ ...editingAuthority, authorityRole: e.target.value })}
-                    className="input-field w-full"
-                  >
-                    <option value="BRANCH_MANAGER">Branch Manager</option>
-                    <option value="CORPORATE_CENTER_MANAGER">Corporate Center Manager</option>
-                    <option value="DISTRICT_DIRECTOR">District Director</option>
-                    <option value="SECTOR_DIRECTOR">Corporate Sector Director</option>
-                    <option value="CORPORATE_CENTER_DIRECTOR">Corporate Centers Director</option>
-                    <option value="IFB_CORPORATE_DIRECTOR">IFB Corporate Banking Director</option>
-                    <option value="HO_AUTHORITY">Head Office Authority</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="font-semibold text-[#5B6472] block mb-1">Assigned Approver User</label>
-                  <select
-                    value={editingAuthority.userId}
-                    onChange={(e) => setEditingAuthority({ ...editingAuthority, userId: e.target.value })}
-                    className="input-field w-full"
-                  >
-                    {allUsers.filter((u) => u.active !== false).map((u) => (
-                      <option key={u.id || u.userId} value={u.id || u.userId}>
-                        {u.fullName || u.name} ({u.username} — {u.role})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
-                  <button type="button" onClick={() => setShowAuthorityModal(false)} className="btn-secondary">Cancel</button>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      try {
-                        await cimsApi.saveOrgAuthority(editingAuthority);
-                        setShowAuthorityModal(false);
-                        showToast('Organizational approval authority saved');
-                        await loadAccessAdminData();
-                      } catch (err: any) {
-                        setModalError(err?.message || 'Failed to save authority.');
-                      }
-                    }}
-                    className="btn-primary"
-                  >
-                    Save Authority
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
         </div>
       )}
 

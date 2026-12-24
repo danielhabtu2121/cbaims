@@ -137,6 +137,11 @@ public class GlobalExceptionHandler {
                 "Retry the upload or contact system admin if gateway proxy body limits need adjustment.");
     }
 
+    @ExceptionHandler({org.springframework.web.servlet.resource.NoResourceFoundException.class, org.springframework.web.servlet.NoHandlerFoundException.class})
+    public ResponseEntity<Map<String, Object>> notFound(Exception e) {
+        return build(HttpStatus.NOT_FOUND, "The requested API endpoint does not exist.", "NOT_FOUND", null);
+    }
+
     @ExceptionHandler(Exception.class)
     public ResponseEntity<Map<String, Object>> generic(Exception e) {
         log.error("Unhandled exception caught by GlobalExceptionHandler: ", e);

@@ -32,6 +32,14 @@ public class OnboardingController {
         return ResponseEntity.ok(accessRequestService.getOnboardingReferenceData());
     }
 
+    @PostMapping("/preview-approver")
+    public ResponseEntity<?> previewApprover(
+            @RequestBody(required = false) Map<String, Object> payload,
+            HttpServletRequest request) {
+        String sessionId = requireOnboardingSessionId(request);
+        return ResponseEntity.ok(accessRequestService.previewApprover(sessionId, payload));
+    }
+
     @PostMapping("/access-requests")
     public ResponseEntity<?> submitAccessRequest(
             @RequestBody Map<String, Object> payload,

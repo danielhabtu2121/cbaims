@@ -248,6 +248,9 @@ export const AccessRequestsPanel: React.FC<AccessRequestsPanelProps> = ({
                   <span className="px-2 py-0.5 rounded bg-blue-100 text-blue-800 text-[10px] font-bold">
                     {r.approvalTier}
                   </span>
+                  <div className="text-[10px] text-slate-500 mt-0.5">
+                    {r.assignedApproverName || `Awaiting ${r.requiredApproverRole}`}
+                  </div>
                 </td>
                 <td className="p-3 text-right">
                   <button
@@ -275,7 +278,7 @@ export const AccessRequestsPanel: React.FC<AccessRequestsPanelProps> = ({
                   Review Access Request — {selectedReq.requestNumber}
                 </h3>
                 <p className="text-[11px] text-slate-500">
-                  Tier: <strong>{selectedReq.approvalTier}</strong> • AD User: <strong>{selectedReq.adUsername}</strong>
+                  Tier: <strong>{selectedReq.approvalTier}</strong> • Approver: <strong>{selectedReq.assignedApproverName || selectedReq.requiredApproverRole}</strong> • AD User: <strong>{selectedReq.adUsername}</strong>
                 </p>
               </div>
               <button

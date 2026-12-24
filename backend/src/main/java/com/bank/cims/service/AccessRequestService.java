@@ -24,7 +24,6 @@ public class AccessRequestService {
     private final AccessRequestRepository accessRequestRepository;
     private final AccessRequestHistoryRepository historyRepository;
     private final OnboardingSessionRepository onboardingSessionRepository;
-    private final OrgUnitAuthorityRepository authorityRepository;
     private final OrganizationalUnitRepository orgUnitRepository;
     private final BranchRepository branchRepository;
     private final BusinessSegmentRepository businessSegmentRepository;
@@ -38,7 +37,6 @@ public class AccessRequestService {
             AccessRequestRepository accessRequestRepository,
             AccessRequestHistoryRepository historyRepository,
             OnboardingSessionRepository onboardingSessionRepository,
-            OrgUnitAuthorityRepository authorityRepository,
             OrganizationalUnitRepository orgUnitRepository,
             BranchRepository branchRepository,
             BusinessSegmentRepository businessSegmentRepository,
@@ -50,7 +48,6 @@ public class AccessRequestService {
         this.accessRequestRepository = accessRequestRepository;
         this.historyRepository = historyRepository;
         this.onboardingSessionRepository = onboardingSessionRepository;
-        this.authorityRepository = authorityRepository;
         this.orgUnitRepository = orgUnitRepository;
         this.branchRepository = branchRepository;
         this.businessSegmentRepository = businessSegmentRepository;
@@ -161,6 +158,54 @@ public class AccessRequestService {
         data.put("orgUnits", orgUnits);
         data.put("segments", segments);
         return data;
+    }
+
+    public Map<String, Object> previewApprover(String sessionId, Map<String, Object> payload) {
+        OnboardingSession session = requireActiveOnboardingSession(sessionId);
+        Map<String, Object> out = new LinkedHashMap<>();
+
+        String role = str(payload != null ? payload.get("role") : null);
+        if (role == null || role.isBlank()) {
+            out.put("ready", false);
+            out.put("hasApprover", false);
+            out.put("routingWarning", "Select a role to see who will approve this request.");
+            return out;
+        }
+
+        AccessRequest probe = new AccessRequest();
+        probe.setAdObjectGuid(session.getAdObjectGuid());
+        probe.setEmployeeId(session.getEmployeeId());
+        probe.setAdUsername(session.getAdUsername());
+        probe.setFullName(session.getFullName());
+        probe.setEmail(session.getEmail());
+        probe.setRequestedRole(RoleHierarchyService.canonicalizeRoleList(role));
+        probe.setRequestedBranch(str(payload.get("branch")));
+        probe.setRequestedBranchId(str(payload.get("branchId")));
+        probe.setRequestedDistrict(str(payload.get("district")));
+        probe.setRequestedDistrictId(str(payload.get("districtId")));
+        probe.setRequestedProcessingCenter(str(payload.get("processingCenter")));
+        String seg = str(payload.get("segment"));
+        probe.setRequestedSegment(seg != null && !seg.isBlank() ? seg : "Corporate Banking");
+        String bt = str(payload.get("bankingType"));
+        probe.setRequestedBankingType(bt != null && !bt.isBlank() ? bt.toUpperCase(Locale.ROOT) : "ALL");
+
+        try {
+            AccessRequestAuthorityResolver.RoutingResult routing = authorityResolver.resolveAndValidate(probe);
+            out.put("ready", true);
+            out.put("approvalTier", routing.approvalTier());
+            out.put("requiredApproverRole", routing.requiredApproverRole());
+            out.put("requiredApproverLabel", routing.requiredApproverLabel());
+            out.put("assignedApproverUserId", routing.assignedApproverUserId());
+            out.put("assignedApproverName", routing.assignedApproverName());
+            out.put("eligibleApprovers", routing.eligibleApprovers());
+            out.put("hasApprover", routing.assignedApproverUserId() != null);
+            out.put("routingWarning", routing.routingWarning());
+        } catch (IllegalArgumentException ex) {
+            out.put("ready", false);
+            out.put("hasApprover", false);
+            out.put("routingWarning", ex.getMessage());
+        }
+        return out;
     }
 
     @Transactional
@@ -483,106 +528,6 @@ public class AccessRequestService {
         recordHistory(saved.getId(), adminActor != null ? adminActor.getUsername() : "SYSTEM", "SYSADMIN",
                 "REASSIGNED", "Re-evaluated routing -> approver: " + (saved.getAssignedApproverName() != null ? saved.getAssignedApproverName() : "Unassigned"));
         return saved;
-    }
-
-    @Transactional
-    public OrgUnitAuthority saveOrgUnitAuthority(Map<String, Object> payload, String adminUsername) {
-        String targetType = str(payload.get("targetType"));
-        String targetId = str(payload.get("targetId"));
-        String authorityRole = str(payload.get("authorityRole"));
-        String userId = str(payload.get("userId"));
-        if (targetType == null || targetId == null || authorityRole == null || userId == null) {
-            throw new IllegalArgumentException("targetType, targetId, authorityRole, and userId are mandatory.");
-        }
-        User targetUser = userRepository.findById(userId)
-                .or(() -> userRepository.findByUsernameIgnoreCase(userId))
-                .orElseThrow(() -> new IllegalArgumentException("User not found: " + userId));
-        if (!targetUser.isActive()) {
-            throw new IllegalArgumentException("Cannot assign an inactive user as an organizational authority.");
-        }
-
-        String id = str(payload.get("id"));
-        OrgUnitAuthority auth = (id != null && !id.isBlank())
-                ? authorityRepository.findById(id).orElseGet(OrgUnitAuthority::new)
-                : new OrgUnitAuthority();
-        if (auth.getId() == null) {
-            auth.setId("oua-" + UUID.randomUUID().toString().substring(0, 10));
-            auth.setCreatedAt(LocalDateTime.now());
-        }
-        auth.setTargetType(targetType.trim().toUpperCase(Locale.ROOT));
-        auth.setTargetId(targetId.trim());
-        auth.setAuthorityRole(authorityRole.trim().toUpperCase(Locale.ROOT));
-        auth.setUserId(targetUser.getId());
-        auth.setPrimary(payload.get("isPrimary") == null || Boolean.parseBoolean(String.valueOf(payload.get("isPrimary"))));
-        auth.setActive(payload.get("active") == null || Boolean.parseBoolean(String.valueOf(payload.get("active"))));
-        auth.setAssignedBy(adminUsername);
-        auth.setUpdatedAt(LocalDateTime.now());
-
-        OrgUnitAuthority saved = authorityRepository.save(auth);
-        cimsService.logAudit(adminUsername, "SYSADMIN", "ORG_AUTHORITY_SAVED",
-                "OrgUnitAuthority", saved.getId(), saved.getAuthorityRole(), saved.getTargetId(),
-                targetUser.getUsername(), "Assigned organizational approval authority");
-
-        // Re-evaluate any pending requests targeting this unit/branch
-        List<AccessRequest> pending = accessRequestRepository.findByStatusOrderByCreatedAtDesc("PENDING_APPROVAL");
-        for (AccessRequest pr : pending) {
-            if (pr.getAssignedApproverUserId() == null
-                    || (saved.getTargetId().equalsIgnoreCase(pr.getTargetAuthorityUnitId()))) {
-                AccessRequestAuthorityResolver.RoutingResult res = authorityResolver.resolveAndValidate(pr);
-                pr.setAssignedApproverUserId(res.assignedApproverUserId());
-                pr.setAssignedApproverName(res.assignedApproverName());
-                pr.setRoutingWarning(res.routingWarning());
-                pr.setUpdatedAt(LocalDateTime.now());
-                accessRequestRepository.save(pr);
-            }
-        }
-        return saved;
-    }
-
-    @Transactional
-    public void deactivateOrgUnitAuthority(String id, String adminUsername) {
-        OrgUnitAuthority auth = authorityRepository.findById(id)
-                .orElseThrow(() -> new IllegalArgumentException("Authority mapping not found: " + id));
-        auth.setActive(false);
-        auth.setUpdatedAt(LocalDateTime.now());
-        authorityRepository.save(auth);
-        cimsService.logAudit(adminUsername, "SYSADMIN", "ORG_AUTHORITY_DEACTIVATED",
-                "OrgUnitAuthority", auth.getId(), "Active", "true", "false", "Deactivated organizational approval authority");
-    }
-
-    public List<Map<String, Object>> listOrgUnitAuthoritiesEnriched() {
-        List<OrgUnitAuthority> all = authorityRepository.findAll();
-        Map<String, Branch> branchMap = new HashMap<>();
-        branchRepository.findAll().forEach(b -> branchMap.put(b.getId(), b));
-        Map<String, OrganizationalUnit> ouMap = new HashMap<>();
-        orgUnitRepository.findAll().forEach(ou -> ouMap.put(ou.getId(), ou));
-        Map<String, User> userMap = new HashMap<>();
-        userRepository.findAll().forEach(u -> userMap.put(u.getId(), u));
-
-        return all.stream().map(a -> {
-            Map<String, Object> m = new LinkedHashMap<>();
-            m.put("id", a.getId());
-            m.put("targetType", a.getTargetType());
-            m.put("targetId", a.getTargetId());
-            String targetName = a.getTargetId();
-            if ("BRANCH".equalsIgnoreCase(a.getTargetType()) && branchMap.containsKey(a.getTargetId())) {
-                targetName = branchMap.get(a.getTargetId()).getName();
-            } else if ("ORG_UNIT".equalsIgnoreCase(a.getTargetType()) && ouMap.containsKey(a.getTargetId())) {
-                targetName = ouMap.get(a.getTargetId()).getName();
-            }
-            m.put("targetName", targetName);
-            m.put("authorityRole", a.getAuthorityRole());
-            m.put("userId", a.getUserId());
-            User u = userMap.get(a.getUserId());
-            m.put("username", u != null ? u.getUsername() : a.getUserId());
-            m.put("userFullName", u != null ? u.getFullName() : a.getUserId());
-            m.put("userRole", u != null ? u.getRole() : null);
-            m.put("isPrimary", a.isPrimary());
-            m.put("active", a.isActive());
-            m.put("assignedBy", a.getAssignedBy());
-            m.put("updatedAt", a.getUpdatedAt());
-            return m;
-        }).toList();
     }
 
     private AccessRequest validatePendingDecisionAccess(String requestId, User actor) {

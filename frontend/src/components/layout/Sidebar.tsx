@@ -104,7 +104,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
       { id: 'users', label: 'Users & Roles', icon: Users, section: 'Identity & Access', page: 'admin', adminTab: 'users' },
       { id: 'access-requests', label: 'Access Requests', icon: UserCheck, section: 'Identity & Access', page: 'admin', adminTab: 'access-requests' },
-      { id: 'org-authorities', label: 'Approval Authorities', icon: Shield, section: 'Identity & Access', page: 'admin', adminTab: 'org-authorities' },
       { id: 'permissions', label: 'Role Permissions', icon: Shield, section: 'Identity & Access', page: 'admin', adminTab: 'permissions' },
 
       { id: 'org-hierarchy', label: 'Districts & Areas', icon: Network, section: 'Organization', page: 'admin', adminTab: 'org-hierarchy' },

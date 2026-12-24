@@ -66,6 +66,18 @@ export const EmployeeOnboardingScreen: React.FC<EmployeeOnboardingScreenProps> =
   const [justification, setJustification] = useState('');
   const [editingReturned, setEditingReturned] = useState(false);
   const [initializedFromServer, setInitializedFromServer] = useState(false);
+  const [approverPreview, setApproverPreview] = useState<{
+    ready: boolean;
+    hasApprover: boolean;
+    approvalTier?: string;
+    requiredApproverRole?: string;
+    requiredApproverLabel?: string;
+    assignedApproverUserId?: string | null;
+    assignedApproverName?: string | null;
+    eligibleApprovers?: Array<{ id: string; username: string; fullName: string; role: string }>;
+    routingWarning?: string | null;
+  } | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
 
   const loadOnboardingData = async (preserveEdits = false) => {
     setLoading(true);
@@ -208,6 +220,57 @@ export const EmployeeOnboardingScreen: React.FC<EmployeeOnboardingScreenProps> =
     accessRequest.status === 'CANCELLED' ||
     (accessRequest.status === 'RETURNED' && editingReturned);
 
+  useEffect(() => {
+    if (loading || !showForm || !formState?.role) {
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      setPreviewLoading(true);
+      try {
+        const normalized = buildNormalizedUserPayload(
+          formState,
+          branches,
+          districts.map((d) => ({ ...d, districtName: d.name })),
+          orgUnits,
+          segments,
+          'ONBOARDING'
+        );
+        const res = await cimsApi.previewOnboardingApprover(normalized);
+        if (!cancelled) {
+          setApproverPreview(res);
+        }
+      } catch {
+        if (!cancelled) {
+          setApproverPreview(null);
+        }
+      } finally {
+        if (!cancelled) {
+          setPreviewLoading(false);
+        }
+      }
+    }, 200);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [
+    loading,
+    showForm,
+    formState.role,
+    formState.branch,
+    formState.branchId,
+    formState.district,
+    formState.districtId,
+    formState.processingCenter,
+    formState.segment,
+    formState.bankingType,
+    branches,
+    districts,
+    orgUnits,
+    segments,
+  ]);
+
   return (
     <div className="min-h-screen bg-[#EFF5FB] flex flex-col">
       {/* Top Banner */}
@@ -325,17 +388,23 @@ export const EmployeeOnboardingScreen: React.FC<EmployeeOnboardingScreenProps> =
                 <div className="font-bold text-[#00205B]">{accessRequest.requestedRole}</div>
               </div>
               <div>
-                <div className="text-slate-500">Branch / Center</div>
-                <div className="font-semibold text-slate-800">{accessRequest.requestedBranch || 'Head Office'}</div>
-              </div>
-              <div>
-                <div className="text-slate-500">Approval Tier</div>
-                <div className="font-semibold text-slate-800">{accessRequest.approvalTier}</div>
-              </div>
-              <div>
-                <div className="text-slate-500">Assigned Approver</div>
+                <div className="text-slate-500">Branch / Center / Sector</div>
                 <div className="font-semibold text-slate-800">
-                  {accessRequest.assignedApproverName || `Awaiting ${accessRequest.requiredApproverRole} assignment`}
+                  {accessRequest.requestedProcessingCenter && accessRequest.requestedBranch === 'Head Office'
+                    ? accessRequest.requestedProcessingCenter
+                    : (accessRequest.requestedBranch || 'Head Office')}
+                </div>
+              </div>
+              <div>
+                <div className="text-slate-500">Required Approver Role</div>
+                <div className="font-semibold text-slate-800">
+                  {accessRequest.approvalTier} ({accessRequest.requiredApproverRole})
+                </div>
+              </div>
+              <div>
+                <div className="text-slate-500">Assigned Approver(s)</div>
+                <div className={`font-semibold ${accessRequest.assignedApproverName ? 'text-emerald-800' : 'text-amber-700'}`}>
+                  {accessRequest.assignedApproverName || `No active ${accessRequest.requiredApproverRole} assigned`}
                 </div>
               </div>
             </div>
@@ -403,6 +472,40 @@ export const EmployeeOnboardingScreen: React.FC<EmployeeOnboardingScreenProps> =
                   justification={justification}
                   onJustificationChange={setJustification}
                 />
+
+                {/* Automatic Approver Preview */}
+                <div
+                  className={`p-3.5 rounded-lg border text-xs flex items-start gap-2.5 ${
+                    approverPreview?.hasApprover
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                      : 'bg-amber-50 border-amber-200 text-amber-900'
+                  }`}
+                >
+                  {approverPreview?.hasApprover ? (
+                    <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
+                  ) : (
+                    <Clock className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                  )}
+                  <div className="flex-1 min-w-0">
+                    <div className="font-bold">
+                      {previewLoading
+                        ? 'Determining required approver...'
+                        : approverPreview?.requiredApproverLabel
+                          ? `Approval Route: ${approverPreview.requiredApproverLabel}`
+                          : 'Approval Route Preview'}
+                    </div>
+                    {!previewLoading && approverPreview?.hasApprover && (
+                      <div className="mt-0.5">
+                        Approver{approverPreview.eligibleApprovers && approverPreview.eligibleApprovers.length > 1 ? 's' : ''}:{' '}
+                        <strong>{approverPreview.assignedApproverName}</strong>
+                      </div>
+                    )}
+                    {!previewLoading && approverPreview && !approverPreview.hasApprover && approverPreview.routingWarning && (
+                      <div className="mt-0.5">{approverPreview.routingWarning}</div>
+                    )}
+                  </div>
+                </div>
+
                 <div className="flex justify-end gap-3 pt-4 border-t border-slate-100">
                   <button
                     type="button"

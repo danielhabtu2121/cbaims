@@ -4,30 +4,62 @@ import com.bank.cims.model.*;
 import com.bank.cims.repository.*;
 import org.springframework.stereotype.Service;
 
-import java.time.LocalDate;
 import java.util.*;
+import java.util.stream.Collectors;
 
 /**
- * Resolves organizational approval authorities and enforces access-request approval rules.
- * Completely independent of transaction maker-checker (WorkflowExecutionService / WorkflowAuthorizationService).
- * Preserves SRMGMT as a standalone DISTRICT role routed to SYSADMIN without subordinating SRMGMT to DISTDIR.
+ * Built-in, automatic approval routing and authorization resolver for AD employee onboarding.
+ *
+ * Completely replaces manual OrgUnitAuthority configuration. Every access request is routed
+ * automatically from the requester's canonical role and organizational assignment, and every
+ * approval decision is validated dynamically against the actor's CURRENT active role and
+ * organizational assignment.
+ *
+ * Built-in hierarchy:
+ *  1. SYSADMIN approval: EXEC, SYSADMIN, SRMGMT, HODEPT, DISTDIR, MGRCOLLDOC, COLLDOCOFF,
+ *     COMPLIANCE, RISK, AUDITOR, and RDONLY.
+ *  2. Corporate Centers: DISTDIR assigned to CORPORATE_CENTER approves RO, RM, and BRMGR
+ *     requests for the four Corporate Center branches:
+ *       - Amoudi Branch (444)
+ *       - Wello Sefer Premier Branch (237)
+ *       - Ghion Branch (439)
+ *       - Beklo Bet Branch (001)
+ *  3. Corporate Sectors & IFB Corporate Banking: DISTDIR assigned to that exact sector
+ *     (DMTS, MFG_AGR, INTL_TRADE, INSTITUTIONAL, or IFB_CORPORATE) approves Head Office
+ *     RO and RM requests belonging to that same sector.
+ *  4. Geographical Districts: DISTDIR assigned to a geographical district (no processing center)
+ *     approves BRMGR requests for non-Corporate-Center branches under that district only.
+ *  5. Operating Branches: BRMGR assigned to a non-Corporate-Center operating branch approves
+ *     RO and RM requests assigned to that same branch only.
+ *
+ * Completely independent of transaction maker-checker (WorkflowExecutionService /
+ * WorkflowAuthorizationService) and preserves SRMGMT as a district-scoped role routed to SYSADMIN.
  */
 @Service
 public class AccessRequestAuthorityResolver {
 
     public static final Set<String> ADMIN_APPROVAL_ROLES = Set.of(
-            "EXEC", "DISTDIR", "SYSADMIN", "SRMGMT",
-            "RISK", "COMPLIANCE", "AUDITOR", "RDONLY",
-            "COLLDOCOFF", "MGRCOLLDOC"
+            "EXEC", "SYSADMIN", "SRMGMT", "HODEPT", "DISTDIR",
+            "MGRCOLLDOC", "COLLDOCOFF", "COMPLIANCE", "RISK", "AUDITOR", "RDONLY"
+    );
+
+    public static final Set<String> CORPORATE_CENTER_BRANCH_CODES = Set.of("001", "237", "439", "444");
+    public static final Set<String> CORPORATE_CENTER_BRANCH_NAMES = Set.of(
+            "amoudi branch",
+            "wello sefer premier branch",
+            "ghion branch",
+            "beklo bet branch"
     );
 
     public record RoutingResult(
             String approvalTier,
             String requiredApproverRole,
+            String requiredApproverLabel,
             String targetAuthorityUnitType,
             String targetAuthorityUnitId,
             String assignedApproverUserId,
             String assignedApproverName,
+            List<Map<String, String>> eligibleApprovers,
             String routingWarning,
             String normalizedRole,
             String normalizedBranch,
@@ -37,23 +69,36 @@ public class AccessRequestAuthorityResolver {
             String normalizedProcessingCenter
     ) {}
 
-    private final OrgUnitAuthorityRepository authorityRepository;
     private final OrganizationalUnitRepository orgUnitRepository;
     private final BranchRepository branchRepository;
     private final UserRepository userRepository;
     private final AccessRequestRepository accessRequestRepository;
 
     public AccessRequestAuthorityResolver(
-            OrgUnitAuthorityRepository authorityRepository,
             OrganizationalUnitRepository orgUnitRepository,
             BranchRepository branchRepository,
             UserRepository userRepository,
             AccessRequestRepository accessRequestRepository) {
-        this.authorityRepository = authorityRepository;
         this.orgUnitRepository = orgUnitRepository;
         this.branchRepository = branchRepository;
         this.userRepository = userRepository;
         this.accessRequestRepository = accessRequestRepository;
+    }
+
+    public static boolean isCorporateCenterBranch(Branch branch) {
+        if (branch == null) {
+            return false;
+        }
+        if ("org-corp-center".equalsIgnoreCase(branch.getCanonicalDistrictId())
+                || "org-corp-center".equalsIgnoreCase(branch.getParentDistrictId())) {
+            return true;
+        }
+        if (branch.getCbsBranchCode() != null
+                && CORPORATE_CENTER_BRANCH_CODES.contains(branch.getCbsBranchCode().trim())) {
+            return true;
+        }
+        return branch.getName() != null
+                && CORPORATE_CENTER_BRANCH_NAMES.contains(branch.getName().trim().toLowerCase(Locale.ROOT));
     }
 
     public RoutingResult resolveAndValidate(AccessRequest req) {
@@ -71,218 +116,235 @@ public class AccessRequestAuthorityResolver {
         Branch resolvedBranch = resolveBranch(req.getRequestedBranchId(), req.getRequestedBranch());
         OrganizationalUnit resolvedDistrict = resolveDistrict(req.getRequestedDistrictId(), req.getRequestedDistrict());
 
+        boolean requiresAdmin = parsedRoles.stream().anyMatch(ADMIN_APPROVAL_ROLES::contains);
+        boolean isDistrictRole = parsedRoles.stream().anyMatch(RoleHierarchyService::isDistrictScopedRole);
+
         String finalBranchName = "Head Office";
         String finalBranchId = null;
         String finalDistrictName = null;
         String finalDistrictId = null;
+        String finalProcessingCenter = null;
 
-        boolean requiresAdmin = parsedRoles.stream().anyMatch(ADMIN_APPROVAL_ROLES::contains);
-        boolean isDistrictRole = parsedRoles.stream().anyMatch(RoleHierarchyService::isDistrictScopedRole);
-
-        if (cpc != null && (isDistrictRole || parsedRoles.contains("RO") || parsedRoles.contains("RM") || parsedRoles.contains("BRMGR"))) {
-            if ("DISTDIR".equals(primaryRole)) {
-                finalBranchName = "Head Office";
-                finalDistrictName = null;
-                finalDistrictId = null;
-            } else if ("CORPORATE_CENTER".equals(cpc) && resolvedBranch != null) {
-                finalBranchName = resolvedBranch.getName();
-                finalBranchId = resolvedBranch.getId();
-                finalDistrictName = "Corporate Center";
-                finalDistrictId = "org-corp-center";
-            } else {
-                finalBranchName = "Head Office";
-                finalDistrictName = null;
-                finalDistrictId = null;
-            }
-        } else if (isDistrictRole) {
-            if (resolvedDistrict == null) {
-                throw new IllegalArgumentException("District-level roles (" + canonicalRoleList + ") must specify a valid District Office.");
-            }
-            finalBranchName = "Head Office";
-            finalDistrictName = resolvedDistrict.getName();
-            finalDistrictId = resolvedDistrict.getId();
-        } else if ("HODEPT".equals(primaryRole) || requiresAdmin && !RoleHierarchyService.isBranchScopedRole(primaryRole)) {
-            if (("RISK".equals(primaryRole) || "COMPLIANCE".equals(primaryRole) || "AUDITOR".equals(primaryRole))
-                    && resolvedDistrict != null) {
-                finalDistrictName = resolvedDistrict.getName();
-                finalDistrictId = resolvedDistrict.getId();
-            }
-            finalBranchName = "Head Office";
-        } else {
-            // Standard branch-scoped roles (RO, RM, BRMGR, COLLDOCOFF, MGRCOLLDOC)
-            if (resolvedBranch == null) {
-                throw new IllegalArgumentException("Role '" + canonicalRoleList + "' requires a valid operational Branch selection.");
-            }
-            if ("DistrictOffice".equalsIgnoreCase(resolvedBranch.getType())) {
-                throw new IllegalArgumentException("'" + resolvedBranch.getName() + "' is a District Office, not an operational branch.");
-            }
-            finalBranchName = resolvedBranch.getName();
-            finalBranchId = resolvedBranch.getId();
-            String distId = notBlank(resolvedBranch.getCanonicalDistrictId(), resolvedBranch.getParentDistrictId());
-            if (distId != null) {
-                finalDistrictId = distId;
-                finalDistrictName = orgUnitRepository.findById(distId)
-                        .map(OrganizationalUnit::getName)
-                        .orElse(null);
-            } else if (resolvedDistrict != null) {
-                finalDistrictId = resolvedDistrict.getId();
-                finalDistrictName = resolvedDistrict.getName();
-            }
-        }
-
-        // 1. Administrator approval roles (EXEC, DISTDIR, SYSADMIN, SRMGMT, RISK, COMPLIANCE, AUDITOR, RDONLY, COLLDOCOFF, MGRCOLLDOC)
+        // 1. SYSADMIN approval tier (always checked first so mixed role lists never downgrade approval)
         if (requiresAdmin) {
-            List<User> sysAdmins = userRepository.findByActiveTrue().stream()
+            if (isDistrictRole) {
+                if ("DISTDIR".equals(primaryRole) && cpc != null) {
+                    if (!"CORPORATE_CENTER".equals(cpc) && !"IFB_CORPORATE".equals(cpc)) {
+                        orgUnitRepository.findByProcessingCenterCodeIgnoreCase(cpc)
+                                .orElseThrow(() -> new IllegalArgumentException("Unrecognized Corporate Banking Sector: " + cpc));
+                    }
+                    finalBranchName = "Head Office";
+                    finalDistrictName = null;
+                    finalDistrictId = null;
+                    finalProcessingCenter = cpc;
+                } else {
+                    if (resolvedDistrict == null || "org-corp-center".equalsIgnoreCase(resolvedDistrict.getId())) {
+                        throw new IllegalArgumentException("District-level roles (" + canonicalRoleList + ") must specify a valid District Office.");
+                    }
+                    finalBranchName = "Head Office";
+                    finalDistrictName = resolvedDistrict.getName();
+                    finalDistrictId = resolvedDistrict.getId();
+                }
+            } else if ("MGRCOLLDOC".equals(primaryRole) || "COLLDOCOFF".equals(primaryRole)) {
+                if (resolvedBranch != null && !"DistrictOffice".equalsIgnoreCase(resolvedBranch.getType())) {
+                    finalBranchName = resolvedBranch.getName();
+                    finalBranchId = resolvedBranch.getId();
+                    String distId = notBlank(resolvedBranch.getCanonicalDistrictId(), resolvedBranch.getParentDistrictId());
+                    if (distId != null) {
+                        finalDistrictId = distId;
+                        finalDistrictName = orgUnitRepository.findById(distId)
+                                .map(OrganizationalUnit::getName)
+                                .orElse(null);
+                    }
+                }
+            } else if ("RISK".equals(primaryRole) || "COMPLIANCE".equals(primaryRole) || "AUDITOR".equals(primaryRole)) {
+                if (resolvedDistrict != null && !"org-corp-center".equalsIgnoreCase(resolvedDistrict.getId())) {
+                    finalDistrictName = resolvedDistrict.getName();
+                    finalDistrictId = resolvedDistrict.getId();
+                }
+            }
+
+            List<User> eligible = userRepository.findByActiveTrue().stream()
                     .filter(u -> hasCanonicalRole(u, "SYSADMIN"))
-                    .filter(u -> !isSamePerson(req, u))
+                    .filter(u -> !isSamePerson(req, u) && !isCircularApproval(req, u))
+                    .sorted(Comparator.comparing(u -> safeLower(u.getUsername())))
                     .toList();
-            User chosen = sysAdmins.isEmpty() ? null : sysAdmins.get(0);
-            String warning = chosen == null
-                    ? "No active alternate SYSADMIN is available to review this request (self-approval prevented)."
+            String warning = eligible.isEmpty()
+                    ? "No active System Administrator (SYSADMIN) is available to review this request (self-approval prevented). Request remains pending."
                     : null;
-            return new RoutingResult(
+            return buildResult(
                     "SYSADMIN",
                     "SYSADMIN",
+                    "System Administrator (SYSADMIN)",
                     "ORG_UNIT",
                     "org-ho",
-                    chosen != null ? chosen.getId() : null,
-                    chosen != null ? chosen.getFullName() : null,
+                    eligible,
                     warning,
                     canonicalRoleList,
                     finalBranchName,
                     finalBranchId,
                     finalDistrictName,
                     finalDistrictId,
-                    cpc
+                    finalProcessingCenter
             );
         }
 
-        // 2. Corporate Sectors & IFB Corporate & Corporate Center routing
-        if (cpc != null) {
-            if ("CORPORATE_CENTER".equals(cpc)) {
-                if ("BRMGR".equals(primaryRole) || resolvedBranch == null) {
-                    return routeToOrgUnitAuthority(
-                            req,
-                            "CORPORATE_CENTER_DIRECTOR",
-                            "DISTDIR",
-                            "org-corp-center",
-                            "CORPORATE_CENTER_DIRECTOR",
-                            cpc,
-                            "Corporate Centers Director",
-                            canonicalRoleList,
-                            finalBranchName,
-                            finalBranchId,
-                            finalDistrictName,
-                            finalDistrictId
-                    );
-                }
-                return routeToCorporateCenterBranchManager(
-                        req,
-                        resolvedBranch,
-                        canonicalRoleList,
-                        finalBranchName,
-                        finalBranchId,
-                        finalDistrictName,
-                        finalDistrictId,
-                        cpc
-                );
+        // Only RO, RM, and BRMGR reach tiers 2-5
+        boolean isCorpCenterReq = isCorporateCenterBranch(resolvedBranch) || "CORPORATE_CENTER".equals(cpc);
+
+        // 2. Corporate Center branches (Amoudi, Wello Sefer Premier, Ghion, Beklo Bet) -> Corporate Centers DISTDIR
+        if (isCorpCenterReq) {
+            if (resolvedBranch == null) {
+                throw new IllegalArgumentException(
+                        "Corporate Center requests must select one of the four Corporate Center branches: Amoudi Branch, Wello Sefer Premier Branch, Ghion Branch, or Beklo Bet Branch.");
+            }
+            if (!isCorporateCenterBranch(resolvedBranch)) {
+                throw new IllegalArgumentException(
+                        "Branch '" + resolvedBranch.getName() + "' is not one of the four Corporate Center branches (Amoudi Branch, Wello Sefer Premier Branch, Ghion Branch, Beklo Bet Branch).");
+            }
+            finalBranchName = resolvedBranch.getName();
+            finalBranchId = resolvedBranch.getId();
+            finalDistrictName = "Corporate Center";
+            finalDistrictId = "org-corp-center";
+            // Preserve CORPORATE_CENTER scope only when Corporate segment / CORPORATE_CENTER was requested.
+            // Retail/MSME staff at Corporate Center branches still get routed to Corporate Center DISTDIR for onboarding approval,
+            // while keeping processingCenter=null so they retain standard branch data scope.
+            boolean isCorporateSegment = req.getRequestedSegment() != null
+                    && req.getRequestedSegment().toUpperCase(Locale.ROOT).contains("CORPORATE");
+            if (!"BRMGR".equals(primaryRole) && ("CORPORATE_CENTER".equals(cpc) || isCorporateSegment)) {
+                finalProcessingCenter = "CORPORATE_CENTER";
+            } else {
+                finalProcessingCenter = null;
             }
 
+            List<User> eligible = findProcessingCenterDirectors("CORPORATE_CENTER", req);
+            String warning = eligible.isEmpty()
+                    ? "No active Corporate Centers Director (DISTDIR assigned to Corporate Centers) is available for '"
+                            + finalBranchName + "'. Request remains pending until an eligible Director is active."
+                    : null;
+            return buildResult(
+                    "CORPORATE_CENTER_DIRECTOR",
+                    "DISTDIR",
+                    "Corporate Centers Director (DISTDIR)",
+                    "ORG_UNIT",
+                    "org-corp-center",
+                    eligible,
+                    warning,
+                    canonicalRoleList,
+                    finalBranchName,
+                    finalBranchId,
+                    finalDistrictName,
+                    finalDistrictId,
+                    finalProcessingCenter
+            );
+        }
+
+        // 3. Corporate Sectors & IFB Corporate Banking (Head Office RO / RM) -> Matching Sector DISTDIR
+        if (cpc != null) {
+            if ("BRMGR".equals(primaryRole)) {
+                throw new IllegalArgumentException("Branch Manager (BRMGR) requests must be assigned to an operating branch, not a Head Office Corporate Sector.");
+            }
             if ("IFB_CORPORATE".equals(cpc)) {
                 String unitId = orgUnitRepository.findByProcessingCenterCodeIgnoreCase("IFB_CORPORATE")
                         .map(OrganizationalUnit::getId)
                         .orElse("org-ifb-corp");
-                return routeToOrgUnitAuthority(
-                        req,
+                List<User> eligible = findProcessingCenterDirectors("IFB_CORPORATE", req);
+                String warning = eligible.isEmpty()
+                        ? "No active IFB Corporate Banking Director (DISTDIR assigned to IFB Corporate Banking) is available. Request remains pending until one is active."
+                        : null;
+                return buildResult(
                         "IFB_CORPORATE_DIRECTOR",
                         "DISTDIR",
+                        "IFB Corporate Banking Director (DISTDIR)",
+                        "ORG_UNIT",
                         unitId,
-                        "IFB_CORPORATE_DIRECTOR",
-                        cpc,
-                        "IFB Corporate Banking Director",
+                        eligible,
+                        warning,
                         canonicalRoleList,
-                        finalBranchName,
-                        finalBranchId,
-                        finalDistrictName,
-                        finalDistrictId
+                        "Head Office",
+                        null,
+                        null,
+                        null,
+                        "IFB_CORPORATE"
                 );
             }
 
-            // Conventional Corporate Banking Sectors (DMTS, MFG_AGR, INTL_TRADE, INSTITUTIONAL)
             OrganizationalUnit sectorUnit = orgUnitRepository.findByProcessingCenterCodeIgnoreCase(cpc)
                     .orElseThrow(() -> new IllegalArgumentException("Unrecognized Corporate Banking Sector: " + cpc));
-            return routeToOrgUnitAuthority(
-                    req,
+            List<User> eligible = findProcessingCenterDirectors(cpc, req);
+            String label = sectorUnit.getName() + " Director (DISTDIR)";
+            String warning = eligible.isEmpty()
+                    ? "No active " + label + " is available for sector '" + sectorUnit.getName() + "'. Request remains pending until one is active."
+                    : null;
+            return buildResult(
                     "SECTOR_DIRECTOR",
                     "DISTDIR",
-                    sectorUnit.getId(),
-                    "SECTOR_DIRECTOR",
-                    cpc,
-                    sectorUnit.getName() + " Director",
-                    canonicalRoleList,
-                    finalBranchName,
-                    finalBranchId,
-                    finalDistrictName,
-                    finalDistrictId
-            );
-        }
-
-        // 3. Head Office Department role (HODEPT)
-        if ("HODEPT".equals(primaryRole)) {
-            User mappedHo = findMappedAuthorityUser("ORG_UNIT", "org-ho", "HO_AUTHORITY", req);
-            String warning = mappedHo == null
-                    ? "No active Head Office Authority is mapped for 'org-ho'. Leave pending until SYSADMIN configures an HO_AUTHORITY mapping."
-                    : null;
-            return new RoutingResult(
-                    "HO_AUTHORITY",
-                    "HO_AUTHORITY",
+                    label,
                     "ORG_UNIT",
-                    "org-ho",
-                    mappedHo != null ? mappedHo.getId() : null,
-                    mappedHo != null ? mappedHo.getFullName() : null,
+                    sectorUnit.getId(),
+                    eligible,
                     warning,
                     canonicalRoleList,
-                    finalBranchName,
-                    finalBranchId,
-                    finalDistrictName,
-                    finalDistrictId,
-                    null
+                    "Head Office",
+                    null,
+                    null,
+                    null,
+                    cpc
             );
         }
 
-        // 4. Geographic Branch Manager (BRMGR) -> District Director (never SRMGMT)
+        // Standard operating branch roles require a concrete non-DistrictOffice branch
+        if (resolvedBranch == null) {
+            if ("RO".equals(primaryRole) || "RM".equals(primaryRole)) {
+                throw new IllegalArgumentException("Role '" + canonicalRoleList + "' requires either an operating Branch or a Head Office Corporate Sector.");
+            }
+            throw new IllegalArgumentException("Role '" + canonicalRoleList + "' requires a valid operational Branch selection.");
+        }
+        if ("DistrictOffice".equalsIgnoreCase(resolvedBranch.getType())) {
+            throw new IllegalArgumentException("'" + resolvedBranch.getName() + "' is a District Office, not an operational branch.");
+        }
+
+        finalBranchName = resolvedBranch.getName();
+        finalBranchId = resolvedBranch.getId();
+        String distId = notBlank(resolvedBranch.getCanonicalDistrictId(), resolvedBranch.getParentDistrictId());
+        if (distId != null) {
+            finalDistrictId = distId;
+            finalDistrictName = orgUnitRepository.findById(distId)
+                    .map(OrganizationalUnit::getName)
+                    .orElse(null);
+        }
+
+        // 4. Geographic Branch Manager (BRMGR) -> Same District's DISTDIR (never SRMGMT, never Corporate Center/Sector DISTDIR)
         if ("BRMGR".equals(primaryRole)) {
             if (finalDistrictId == null) {
-                return new RoutingResult(
+                return buildResult(
                         "DISTRICT_DIRECTOR",
                         "DISTDIR",
-                        "BRANCH",
-                        finalBranchId,
+                        "District Director (DISTDIR)",
+                        "ORG_UNIT",
                         null,
-                        null,
-                        "Branch '" + finalBranchName + "' does not have a canonical District Office configured. Request held pending District Director mapping.",
+                        List.of(),
+                        "Branch '" + finalBranchName + "' does not have a District Office configured. Request remains pending until the branch-to-district mapping is set.",
                         canonicalRoleList,
                         finalBranchName,
                         finalBranchId,
-                        finalDistrictName,
+                        null,
                         null,
                         null
                 );
             }
-            User mapped = findMappedAuthorityUser("ORG_UNIT", finalDistrictId, "DISTRICT_DIRECTOR", req);
-            if (mapped == null) {
-                mapped = findDistrictDirectorFallback(finalDistrictId, finalDistrictName, req);
-            }
-            String warning = mapped == null
-                    ? "No active District Director (DISTDIR) found or mapped for district '" + notBlank(finalDistrictName, finalDistrictId) + "'."
+            List<User> eligible = findDistrictDirectors(finalDistrictId, finalDistrictName, req);
+            String distLabel = notBlank(finalDistrictName, finalDistrictId);
+            String warning = eligible.isEmpty()
+                    ? "No active District Director (DISTDIR) is assigned to '" + distLabel + "'. Request remains pending until a District Director for this district is active."
                     : null;
-            return new RoutingResult(
+            return buildResult(
                     "DISTRICT_DIRECTOR",
                     "DISTDIR",
+                    distLabel + " Director (DISTDIR)",
                     "ORG_UNIT",
                     finalDistrictId,
-                    mapped != null ? mapped.getId() : null,
-                    mapped != null ? mapped.getFullName() : null,
+                    eligible,
                     warning,
                     canonicalRoleList,
                     finalBranchName,
@@ -293,21 +355,18 @@ public class AccessRequestAuthorityResolver {
             );
         }
 
-        // 5. Standard Branch RO / RM -> Branch Manager (BRMGR)
-        User mappedBrmgr = findMappedAuthorityUser("BRANCH", finalBranchId, "BRANCH_MANAGER", req);
-        if (mappedBrmgr == null) {
-            mappedBrmgr = findBranchManagerFallback(finalBranchId, finalBranchName, req);
-        }
-        String warning = mappedBrmgr == null
-                ? "No active Branch Manager (BRMGR) found or mapped for branch '" + finalBranchName + "'. SYSADMIN must assign an authority or provision a Branch Manager."
+        // 5. Standard Geographic Branch RO / RM -> Same Branch's BRMGR
+        List<User> eligible = findBranchManagers(finalBranchId, finalBranchName, req);
+        String warning = eligible.isEmpty()
+                ? "No active Branch Manager (BRMGR) is assigned to '" + finalBranchName + "'. Request remains pending until a Branch Manager for this branch is active."
                 : null;
-        return new RoutingResult(
+        return buildResult(
                 "BRANCH_MANAGER",
                 "BRMGR",
+                "Branch Manager — " + finalBranchName + " (BRMGR)",
                 "BRANCH",
                 finalBranchId,
-                mappedBrmgr != null ? mappedBrmgr.getId() : null,
-                mappedBrmgr != null ? mappedBrmgr.getFullName() : null,
+                eligible,
                 warning,
                 canonicalRoleList,
                 finalBranchName,
@@ -318,85 +377,10 @@ public class AccessRequestAuthorityResolver {
         );
     }
 
-    private RoutingResult routeToOrgUnitAuthority(
-            AccessRequest req,
-            String tier,
-            String requiredRole,
-            String unitId,
-            String authorityRole,
-            String processingCenter,
-            String authorityLabel,
-            String canonicalRoleList,
-            String branchName,
-            String branchId,
-            String districtName,
-            String districtId) {
-        User mapped = findMappedAuthorityUser("ORG_UNIT", unitId, authorityRole, req);
-        if (mapped == null) {
-            mapped = userRepository.findByActiveTrue().stream()
-                    .filter(u -> hasCanonicalRole(u, "DISTDIR"))
-                    .filter(u -> u.getProcessingCenter() != null
-                            && processingCenter.equalsIgnoreCase(AuthorizationScopeService.Scope.canonicalProcessingCenter(u.getProcessingCenter())))
-                    .filter(u -> !isSamePerson(req, u))
-                    .findFirst()
-                    .orElse(null);
-        }
-        String warning = mapped == null
-                ? "No active " + authorityLabel + " authority is mapped or provisioned. Request remains pending until configured."
-                : null;
-        return new RoutingResult(
-                tier,
-                requiredRole,
-                "ORG_UNIT",
-                unitId,
-                mapped != null ? mapped.getId() : null,
-                mapped != null ? mapped.getFullName() : null,
-                warning,
-                canonicalRoleList,
-                branchName,
-                branchId,
-                districtName,
-                districtId,
-                processingCenter
-        );
-    }
-
-    private RoutingResult routeToCorporateCenterBranchManager(
-            AccessRequest req,
-            Branch branch,
-            String canonicalRoleList,
-            String branchName,
-            String branchId,
-            String districtName,
-            String districtId,
-            String cpc) {
-        User mapped = findMappedAuthorityUser("BRANCH", branch.getId(), "CORPORATE_CENTER_MANAGER", req);
-        if (mapped == null) {
-            mapped = findMappedAuthorityUser("BRANCH", branch.getId(), "BRANCH_MANAGER", req);
-        }
-        if (mapped == null) {
-            mapped = findBranchManagerFallback(branch.getId(), branch.getName(), req);
-        }
-        String warning = mapped == null
-                ? "No active Corporate Center Manager authority found for branch '" + branch.getName() + "'."
-                : null;
-        return new RoutingResult(
-                "CORPORATE_CENTER_MANAGER",
-                "BRMGR",
-                "BRANCH",
-                branch.getId(),
-                mapped != null ? mapped.getId() : null,
-                mapped != null ? mapped.getFullName() : null,
-                warning,
-                canonicalRoleList,
-                branchName,
-                branchId,
-                districtName,
-                districtId,
-                cpc
-        );
-    }
-
+    /**
+     * Dynamically authorizes whether actor may approve/reject/return req based solely on
+     * actor's CURRENT active role and organizational assignment (never trusting stale stored approver IDs).
+     */
     public boolean canActorActOnRequest(User actor, AccessRequest req) {
         if (actor == null || !actor.isActive() || req == null) {
             return false;
@@ -408,43 +392,21 @@ public class AccessRequestAuthorityResolver {
             return false;
         }
 
-        String tier = req.getApprovalTier() != null ? req.getApprovalTier().toUpperCase(Locale.ROOT) : "";
-        if ("SYSADMIN".equals(tier)) {
-            return hasCanonicalRole(actor, "SYSADMIN");
-        }
-
-        if (req.getAssignedApproverUserId() != null && req.getAssignedApproverUserId().equalsIgnoreCase(actor.getId())) {
-            return true;
-        }
-
-        String unitType = req.getTargetAuthorityUnitType();
-        String unitId = req.getTargetAuthorityUnitId();
-        if (unitType != null && unitId != null) {
-            boolean explicitAuthority = authorityRepository
-                    .findByTargetTypeIgnoreCaseAndTargetIdAndActiveTrue(unitType, unitId)
-                    .stream()
-                    .filter(this::isEffectiveNow)
-                    .anyMatch(a -> a.getUserId().equalsIgnoreCase(actor.getId())
-                            && authorityMatchesTier(a.getAuthorityRole(), tier));
-            if (explicitAuthority) {
-                return true;
-            }
-        }
-
-        return switch (tier) {
-            case "BRANCH_MANAGER", "CORPORATE_CENTER_MANAGER" ->
-                    hasCanonicalRole(actor, "BRMGR")
-                            && actorMatchesBranch(actor, req.getRequestedBranchId(), req.getRequestedBranch());
-            case "DISTRICT_DIRECTOR" ->
-                    // Explicitly requires DISTDIR (NOT SRMGMT) within the same district
-                    hasExactCanonicalRole(actor, "DISTDIR")
-                            && actorMatchesDistrict(actor, req.getRequestedDistrictId(), req.getRequestedDistrict());
-            case "SECTOR_DIRECTOR", "CORPORATE_CENTER_DIRECTOR", "IFB_CORPORATE_DIRECTOR" ->
-                    hasExactCanonicalRole(actor, "DISTDIR")
-                            && req.getRequestedProcessingCenter() != null
-                            && actor.getProcessingCenter() != null
-                            && req.getRequestedProcessingCenter().equalsIgnoreCase(
-                                    AuthorizationScopeService.Scope.canonicalProcessingCenter(actor.getProcessingCenter()));
+        EffectiveTarget target = resolveEffectiveTarget(req);
+        return switch (target.tier()) {
+            case "SYSADMIN" -> hasCanonicalRole(actor, "SYSADMIN");
+            case "CORPORATE_CENTER_DIRECTOR" -> isDirectorForProcessingCenter(actor, "CORPORATE_CENTER");
+            case "IFB_CORPORATE_DIRECTOR" -> isDirectorForProcessingCenter(actor, "IFB_CORPORATE");
+            case "SECTOR_DIRECTOR" -> target.processingCenter() != null
+                    && isDirectorForProcessingCenter(actor, target.processingCenter());
+            case "DISTRICT_DIRECTOR" -> hasCanonicalRole(actor, "DISTDIR")
+                    && (actor.getProcessingCenter() == null || actor.getProcessingCenter().isBlank())
+                    && target.districtId() != null
+                    && actorMatchesDistrict(actor, target.districtId(), target.districtName());
+            case "BRANCH_MANAGER" -> hasCanonicalRole(actor, "BRMGR")
+                    && (actor.getProcessingCenter() == null || actor.getProcessingCenter().isBlank())
+                    && target.branchId() != null
+                    && actorMatchesBranch(actor, target.branchId(), target.branchName());
             default -> false;
         };
     }
@@ -469,33 +431,41 @@ public class AccessRequestAuthorityResolver {
     }
 
     /**
-     * Prevents circular approval chains:
-     * 1) If requester is already mapped as an authority over actor's own branch/district/org unit.
-     * 2) If actor currently has an active pending/returned access request targeting an org unit/branch
-     *    that the requester is associated with or previously approved.
+     * Prevents cyclic approval relationships using built-in organizational hierarchy:
+     *  1) If the requester already has an active account whose role+org governs actor's own unit.
+     *  2) If actor currently has an active pending/returned access request assigned to requester.
      */
     public boolean isCircularApproval(AccessRequest req, User actor) {
         if (req == null || actor == null) return false;
         Optional<User> requesterExisting = findUserForRequest(req);
         if (requesterExisting.isPresent()) {
             User requesterUser = requesterExisting.get();
-            List<OrgUnitAuthority> requesterAuthorities = authorityRepository.findByUserIdAndActiveTrue(requesterUser.getId());
-            for (OrgUnitAuthority auth : requesterAuthorities) {
-                if ("BRANCH".equalsIgnoreCase(auth.getTargetType())
-                        && actorMatchesBranch(actor, auth.getTargetId(), null)) {
-                    return true;
-                }
-                if ("ORG_UNIT".equalsIgnoreCase(auth.getTargetType())) {
-                    if (actorMatchesDistrict(actor, auth.getTargetId(), null)) {
-                        return true;
-                    }
-                    if (actor.getProcessingCenter() != null) {
-                        Optional<OrganizationalUnit> ou = orgUnitRepository.findById(auth.getTargetId());
-                        if (ou.isPresent() && ou.get().getProcessingCenterCode() != null
-                                && ou.get().getProcessingCenterCode().equalsIgnoreCase(actor.getProcessingCenter())) {
+            if (requesterUser.isActive()) {
+                // If requester is a DISTDIR over actor's district/sector/corporate center, actor cannot approve requester
+                if (hasCanonicalRole(requesterUser, "DISTDIR")) {
+                    if (requesterUser.getProcessingCenter() != null && !requesterUser.getProcessingCenter().isBlank()) {
+                        String reqCpc = AuthorizationScopeService.Scope.canonicalProcessingCenter(requesterUser.getProcessingCenter());
+                        String actorCpc = actor.getProcessingCenter() != null
+                                ? AuthorizationScopeService.Scope.canonicalProcessingCenter(actor.getProcessingCenter())
+                                : null;
+                        if (reqCpc != null && reqCpc.equalsIgnoreCase(actorCpc)) {
                             return true;
                         }
+                        if ("CORPORATE_CENTER".equals(reqCpc)) {
+                            Branch actorBranch = resolveBranch(actor.getBranch(), actor.getBranch());
+                            if (isCorporateCenterBranch(actorBranch)) {
+                                return true;
+                            }
+                        }
+                    } else if (actorMatchesDistrict(actor, requesterUser.getDistrictId(), requesterUser.getDistrict())) {
+                        return true;
                     }
+                }
+                // If requester is a BRMGR over actor's branch, actor cannot approve requester
+                if (hasCanonicalRole(requesterUser, "BRMGR")
+                        && actor.getBranch() != null && !actor.getBranch().isBlank()
+                        && actorMatchesBranch(requesterUser, null, actor.getBranch())) {
+                    return true;
                 }
             }
         }
@@ -515,50 +485,212 @@ public class AccessRequestAuthorityResolver {
     }
 
     public void validateApprovalAdjustments(User actor, AccessRequest req, String newRole, String newBranch, String newDistrict, String newCpc) {
-        boolean isSysAdmin = hasCanonicalRole(actor, "SYSADMIN");
-        if (isSysAdmin) {
+        if (hasCanonicalRole(actor, "SYSADMIN")) {
             return;
         }
+        EffectiveTarget target = resolveEffectiveTarget(req);
+        String tier = target.tier();
+
         if (newRole != null && !newRole.isBlank()) {
             List<String> adjustedRoles = RoleHierarchyService.parseRoles(newRole);
-            boolean triesAdminEscalation = adjustedRoles.stream().anyMatch(ADMIN_APPROVAL_ROLES::contains)
-                    || adjustedRoles.contains("HODEPT");
-            if (triesAdminEscalation) {
+            if (adjustedRoles.stream().anyMatch(ADMIN_APPROVAL_ROLES::contains)) {
                 throw new org.springframework.security.access.AccessDeniedException(
-                        "Cannot escalate access request to privileged or administrator-approved role '" + newRole + "'.");
+                        "Cannot escalate access request to privileged or SYSADMIN-approved role '" + newRole + "'.");
             }
-            if ("BRANCH_MANAGER".equalsIgnoreCase(req.getApprovalTier())
-                    || "CORPORATE_CENTER_MANAGER".equalsIgnoreCase(req.getApprovalTier())) {
-                if (adjustedRoles.contains("BRMGR")) {
-                    throw new org.springframework.security.access.AccessDeniedException(
-                            "Branch Manager cannot approve or escalate a request to BRMGR.");
-                }
+            if ("BRANCH_MANAGER".equals(tier) && adjustedRoles.contains("BRMGR")) {
+                throw new org.springframework.security.access.AccessDeniedException(
+                        "Branch Manager cannot approve or escalate a request to BRMGR.");
             }
         }
+
         if (newBranch != null && !newBranch.isBlank()) {
-            Branch b = resolveBranch(newBranch, newBranch);
-            if ("BRANCH_MANAGER".equalsIgnoreCase(req.getApprovalTier())
-                    && (b == null || !actorMatchesBranch(actor, b.getId(), b.getName()))) {
-                throw new org.springframework.security.access.AccessDeniedException(
-                        "Branch Manager cannot assign a user to another branch.");
-            }
-            if ("DISTRICT_DIRECTOR".equalsIgnoreCase(req.getApprovalTier())) {
+            boolean isHoRef = "Head Office".equalsIgnoreCase(newBranch.trim());
+            Branch b = isHoRef ? null : resolveBranch(newBranch, newBranch);
+
+            if ("BRANCH_MANAGER".equals(tier)) {
+                if (b == null || isCorporateCenterBranch(b) || !actorMatchesBranch(actor, b.getId(), b.getName())) {
+                    throw new org.springframework.security.access.AccessDeniedException(
+                            "Branch Manager cannot assign a user outside their own branch.");
+                }
+            } else if ("DISTRICT_DIRECTOR".equals(tier)) {
                 String bDist = b != null ? notBlank(b.getCanonicalDistrictId(), b.getParentDistrictId()) : null;
-                String bDistName = orgUnitRepository.findById(bDist).map(OrganizationalUnit::getName).orElse(null);
-                if (bDist == null || !actorMatchesDistrict(actor, bDist, bDistName)) {
+                String bDistName = bDist != null ? orgUnitRepository.findById(bDist).map(OrganizationalUnit::getName).orElse(null) : null;
+                if (b == null || isCorporateCenterBranch(b) || bDist == null || !actorMatchesDistrict(actor, bDist, bDistName)) {
                     throw new org.springframework.security.access.AccessDeniedException(
                             "District Director cannot move an access request to a branch outside their district.");
                 }
+            } else if ("CORPORATE_CENTER_DIRECTOR".equals(tier)) {
+                if (b == null || !isCorporateCenterBranch(b)) {
+                    throw new org.springframework.security.access.AccessDeniedException(
+                            "Corporate Centers Director can only approve users assigned to the four Corporate Center branches.");
+                }
+            } else if ("SECTOR_DIRECTOR".equals(tier) || "IFB_CORPORATE_DIRECTOR".equals(tier)) {
+                if (!isHoRef) {
+                    throw new org.springframework.security.access.AccessDeniedException(
+                            "Corporate Sector Director cannot move a Head Office sector request to an operating branch.");
+                }
             }
         }
-        if (newCpc != null && !newCpc.isBlank() && actor.getProcessingCenter() != null) {
-            String canonActor = AuthorizationScopeService.Scope.canonicalProcessingCenter(actor.getProcessingCenter());
-            String canonNew = AuthorizationScopeService.Scope.canonicalProcessingCenter(newCpc);
-            if (!Objects.equals(canonActor, canonNew)) {
+
+        if (newDistrict != null && !newDistrict.isBlank() && "DISTRICT_DIRECTOR".equals(tier)) {
+            OrganizationalUnit d = resolveDistrict(newDistrict, newDistrict);
+            if (d == null || !actorMatchesDistrict(actor, d.getId(), d.getName())) {
                 throw new org.springframework.security.access.AccessDeniedException(
-                        "Approver cannot move a request to a different Corporate Sector / Center.");
+                        "District Director cannot move an access request to another district.");
             }
         }
+
+        if (newCpc != null && !newCpc.isBlank()) {
+            String canonNew = AuthorizationScopeService.Scope.canonicalProcessingCenter(newCpc);
+            if ("BRANCH_MANAGER".equals(tier) || "DISTRICT_DIRECTOR".equals(tier)) {
+                throw new org.springframework.security.access.AccessDeniedException(
+                        "Approver cannot assign a Corporate Center or Corporate Sector processing center outside their authority.");
+            }
+            if (actor.getProcessingCenter() != null && !actor.getProcessingCenter().isBlank()) {
+                String canonActor = AuthorizationScopeService.Scope.canonicalProcessingCenter(actor.getProcessingCenter());
+                if (!Objects.equals(canonActor, canonNew)) {
+                    throw new org.springframework.security.access.AccessDeniedException(
+                            "Approver cannot move a request to a different Corporate Sector / Corporate Center.");
+                }
+            }
+        }
+    }
+
+    private record EffectiveTarget(
+            String tier,
+            String branchId,
+            String branchName,
+            String districtId,
+            String districtName,
+            String processingCenter
+    ) {}
+
+    private EffectiveTarget resolveEffectiveTarget(AccessRequest req) {
+        List<String> parsedRoles = RoleHierarchyService.parseRoles(req.getRequestedRole());
+        if (parsedRoles.stream().anyMatch(ADMIN_APPROVAL_ROLES::contains)) {
+            return new EffectiveTarget("SYSADMIN", null, null, null, null, req.getRequestedProcessingCenter());
+        }
+        String primaryRole = parsedRoles.isEmpty() ? RoleHierarchyService.canonicalRole(req.getRequestedRole()) : parsedRoles.get(0);
+        String cpc = (req.getRequestedProcessingCenter() != null && !req.getRequestedProcessingCenter().isBlank())
+                ? AuthorizationScopeService.Scope.canonicalProcessingCenter(req.getRequestedProcessingCenter())
+                : null;
+        Branch branch = resolveBranch(req.getRequestedBranchId(), req.getRequestedBranch());
+
+        if (isCorporateCenterBranch(branch) || "CORPORATE_CENTER".equals(cpc)) {
+            return new EffectiveTarget(
+                    "CORPORATE_CENTER_DIRECTOR",
+                    branch != null ? branch.getId() : req.getRequestedBranchId(),
+                    branch != null ? branch.getName() : req.getRequestedBranch(),
+                    "org-corp-center",
+                    "Corporate Center",
+                    "CORPORATE_CENTER"
+            );
+        }
+
+        if (cpc != null) {
+            if ("IFB_CORPORATE".equals(cpc)) {
+                return new EffectiveTarget("IFB_CORPORATE_DIRECTOR", null, "Head Office", null, null, "IFB_CORPORATE");
+            }
+            return new EffectiveTarget("SECTOR_DIRECTOR", null, "Head Office", null, null, cpc);
+        }
+
+        if (branch == null) {
+            return new EffectiveTarget("UNASSIGNED", null, null, null, null, null);
+        }
+
+        String distId = notBlank(branch.getCanonicalDistrictId(), branch.getParentDistrictId());
+        String distName = distId != null
+                ? orgUnitRepository.findById(distId).map(OrganizationalUnit::getName).orElse(req.getRequestedDistrict())
+                : req.getRequestedDistrict();
+
+        if ("BRMGR".equals(primaryRole)) {
+            return new EffectiveTarget("DISTRICT_DIRECTOR", branch.getId(), branch.getName(), distId, distName, null);
+        }
+        return new EffectiveTarget("BRANCH_MANAGER", branch.getId(), branch.getName(), distId, distName, null);
+    }
+
+    private RoutingResult buildResult(
+            String approvalTier,
+            String requiredApproverRole,
+            String requiredApproverLabel,
+            String unitType,
+            String unitId,
+            List<User> eligible,
+            String warning,
+            String normalizedRole,
+            String normalizedBranch,
+            String normalizedBranchId,
+            String normalizedDistrict,
+            String normalizedDistrictId,
+            String normalizedProcessingCenter) {
+        List<Map<String, String>> approverList = eligible.stream().map(u -> {
+            Map<String, String> item = new LinkedHashMap<>();
+            item.put("id", u.getId());
+            item.put("username", u.getUsername());
+            item.put("fullName", u.getFullName() != null && !u.getFullName().isBlank() ? u.getFullName() : u.getUsername());
+            item.put("role", u.getRole());
+            return item;
+        }).toList();
+
+        String primaryId = eligible.isEmpty() ? null : eligible.get(0).getId();
+        String displayNames = eligible.isEmpty()
+                ? null
+                : truncate(eligible.stream()
+                        .map(this::formatApproverName)
+                        .collect(Collectors.joining(", ")), 255);
+
+        return new RoutingResult(
+                approvalTier,
+                requiredApproverRole,
+                requiredApproverLabel,
+                unitType,
+                unitId,
+                primaryId,
+                displayNames,
+                approverList,
+                warning,
+                normalizedRole,
+                normalizedBranch,
+                normalizedBranchId,
+                normalizedDistrict,
+                normalizedDistrictId,
+                normalizedProcessingCenter
+        );
+    }
+
+    private List<User> findProcessingCenterDirectors(String processingCenter, AccessRequest req) {
+        return userRepository.findByActiveTrue().stream()
+                .filter(u -> isDirectorForProcessingCenter(u, processingCenter))
+                .filter(u -> !isSamePerson(req, u) && !isCircularApproval(req, u))
+                .sorted(Comparator.comparing(u -> safeLower(u.getUsername())))
+                .toList();
+    }
+
+    private boolean isDirectorForProcessingCenter(User u, String processingCenter) {
+        if (!hasCanonicalRole(u, "DISTDIR")) return false;
+        if (u.getProcessingCenter() == null || u.getProcessingCenter().isBlank()) return false;
+        String actorCpc = AuthorizationScopeService.Scope.canonicalProcessingCenter(u.getProcessingCenter());
+        return processingCenter.equalsIgnoreCase(actorCpc);
+    }
+
+    private List<User> findDistrictDirectors(String districtId, String districtName, AccessRequest req) {
+        return userRepository.findByActiveTrue().stream()
+                .filter(u -> hasCanonicalRole(u, "DISTDIR"))
+                .filter(u -> u.getProcessingCenter() == null || u.getProcessingCenter().isBlank())
+                .filter(u -> actorMatchesDistrict(u, districtId, districtName))
+                .filter(u -> !isSamePerson(req, u) && !isCircularApproval(req, u))
+                .sorted(Comparator.comparing(u -> safeLower(u.getUsername())))
+                .toList();
+    }
+
+    private List<User> findBranchManagers(String branchId, String branchName, AccessRequest req) {
+        return userRepository.findByActiveTrue().stream()
+                .filter(u -> hasCanonicalRole(u, "BRMGR"))
+                .filter(u -> u.getProcessingCenter() == null || u.getProcessingCenter().isBlank())
+                .filter(u -> actorMatchesBranch(u, branchId, branchName))
+                .filter(u -> !isSamePerson(req, u) && !isCircularApproval(req, u))
+                .sorted(Comparator.comparing(u -> safeLower(u.getUsername())))
+                .toList();
     }
 
     private Optional<User> findUserForRequest(AccessRequest req) {
@@ -573,71 +705,8 @@ public class AccessRequestAuthorityResolver {
         return Optional.empty();
     }
 
-    private User findMappedAuthorityUser(String targetType, String targetId, String authorityRole, AccessRequest req) {
-        if (targetId == null || targetId.isBlank()) return null;
-        List<OrgUnitAuthority> mappings = authorityRepository
-                .findByTargetTypeIgnoreCaseAndTargetIdAndAuthorityRoleIgnoreCaseAndActiveTrueOrderByIsPrimaryDescUpdatedAtDesc(
-                        targetType, targetId, authorityRole);
-        for (OrgUnitAuthority mapping : mappings) {
-            if (!isEffectiveNow(mapping)) continue;
-            Optional<User> uOpt = userRepository.findById(mapping.getUserId());
-            if (uOpt.isPresent() && uOpt.get().isActive()
-                    && !isSamePerson(req, uOpt.get())
-                    && !isCircularApproval(req, uOpt.get())) {
-                return uOpt.get();
-            }
-        }
-        return null;
-    }
-
-    private User findDistrictDirectorFallback(String districtId, String districtName, AccessRequest req) {
-        return userRepository.findByActiveTrue().stream()
-                .filter(u -> hasExactCanonicalRole(u, "DISTDIR"))
-                .filter(u -> u.getProcessingCenter() == null || u.getProcessingCenter().isBlank())
-                .filter(u -> actorMatchesDistrict(u, districtId, districtName))
-                .filter(u -> !isSamePerson(req, u) && !isCircularApproval(req, u))
-                .findFirst()
-                .orElse(null);
-    }
-
-    private User findBranchManagerFallback(String branchId, String branchName, AccessRequest req) {
-        return userRepository.findByActiveTrue().stream()
-                .filter(u -> hasExactCanonicalRole(u, "BRMGR"))
-                .filter(u -> actorMatchesBranch(u, branchId, branchName))
-                .filter(u -> !isSamePerson(req, u) && !isCircularApproval(req, u))
-                .findFirst()
-                .orElse(null);
-    }
-
-    private boolean isEffectiveNow(OrgUnitAuthority a) {
-        LocalDate today = LocalDate.now();
-        if (a.getEffectiveFrom() != null && today.isBefore(a.getEffectiveFrom())) return false;
-        if (a.getEffectiveTo() != null && today.isAfter(a.getEffectiveTo())) return false;
-        return a.isActive();
-    }
-
-    private boolean authorityMatchesTier(String authorityRole, String tier) {
-        if (authorityRole == null || tier == null) return false;
-        String ar = authorityRole.toUpperCase(Locale.ROOT);
-        return switch (tier) {
-            case "BRANCH_MANAGER" -> "BRANCH_MANAGER".equals(ar);
-            case "CORPORATE_CENTER_MANAGER" -> "CORPORATE_CENTER_MANAGER".equals(ar) || "BRANCH_MANAGER".equals(ar);
-            case "DISTRICT_DIRECTOR" -> "DISTRICT_DIRECTOR".equals(ar);
-            case "SECTOR_DIRECTOR" -> "SECTOR_DIRECTOR".equals(ar);
-            case "CORPORATE_CENTER_DIRECTOR" -> "CORPORATE_CENTER_DIRECTOR".equals(ar);
-            case "IFB_CORPORATE_DIRECTOR" -> "IFB_CORPORATE_DIRECTOR".equals(ar);
-            case "HO_AUTHORITY" -> "HO_AUTHORITY".equals(ar);
-            default -> false;
-        };
-    }
-
     public boolean hasCanonicalRole(User u, String targetRole) {
-        return RoleHierarchyService.parseRoles(u.getRole()).stream()
-                .anyMatch(r -> targetRole.equalsIgnoreCase(r));
-    }
-
-    public boolean hasExactCanonicalRole(User u, String targetRole) {
-        return RoleHierarchyService.parseRoles(u.getRole()).stream()
+        return u != null && RoleHierarchyService.parseRoles(u.getRole()).stream()
                 .anyMatch(r -> targetRole.equalsIgnoreCase(r));
     }
 
@@ -701,6 +770,23 @@ public class AccessRequestAuthorityResolver {
                         || normR.equals(u.getName().toLowerCase(Locale.ROOT).replace("district", "").replaceAll("[–-]+", " ").replaceAll("\\s+", " ").trim()))
                 .findFirst()
                 .orElse(null);
+    }
+
+    private String formatApproverName(User u) {
+        String name = (u.getFullName() != null && !u.getFullName().isBlank()) ? u.getFullName().trim() : u.getUsername();
+        if (u.getUsername() != null && !u.getUsername().isBlank() && !name.equalsIgnoreCase(u.getUsername())) {
+            return name + " (" + u.getUsername() + ")";
+        }
+        return name;
+    }
+
+    private String truncate(String val, int maxLen) {
+        if (val == null || val.length() <= maxLen) return val;
+        return val.substring(0, maxLen - 3) + "...";
+    }
+
+    private String safeLower(String val) {
+        return val == null ? "" : val.toLowerCase(Locale.ROOT);
     }
 
     private String notBlank(String a, String b) {

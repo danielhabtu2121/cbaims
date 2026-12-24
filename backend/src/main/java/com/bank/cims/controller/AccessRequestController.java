@@ -1,7 +1,6 @@
 package com.bank.cims.controller;
 
 import com.bank.cims.model.AccessRequest;
-import com.bank.cims.model.OrgUnitAuthority;
 import com.bank.cims.model.User;
 import com.bank.cims.service.AccessRequestService;
 import com.bank.cims.service.ad.ActiveDirectoryAuthService;
@@ -97,7 +96,7 @@ public class AccessRequestController {
         }
     }
 
-    // --- SYSADMIN Oversight & Authority Management ---
+    // --- SYSADMIN Oversight ---
 
     @GetMapping("/api/admin/access-requests")
     public ResponseEntity<List<AccessRequest>> getAllAccessRequestsAdmin(
@@ -111,33 +110,6 @@ public class AccessRequestController {
             HttpServletRequest request) {
         User admin = requireAuthenticatedUser(request);
         return ResponseEntity.ok(Map.of("success", true, "accessRequest", accessRequestService.recalculateRouting(id, admin)));
-    }
-
-    @GetMapping("/api/admin/org-authorities")
-    public ResponseEntity<List<Map<String, Object>>> getOrgAuthorities() {
-        return ResponseEntity.ok(accessRequestService.listOrgUnitAuthoritiesEnriched());
-    }
-
-    @PostMapping("/api/admin/org-authorities/save")
-    public ResponseEntity<?> saveOrgAuthority(
-            @RequestBody Map<String, Object> payload,
-            HttpServletRequest request) {
-        User admin = requireAuthenticatedUser(request);
-        try {
-            OrgUnitAuthority saved = accessRequestService.saveOrgUnitAuthority(payload, admin.getUsername());
-            return ResponseEntity.ok(saved);
-        } catch (IllegalArgumentException e) {
-            return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage()));
-        }
-    }
-
-    @DeleteMapping("/api/admin/org-authorities/{id}")
-    public ResponseEntity<?> deleteOrgAuthority(
-            @PathVariable String id,
-            HttpServletRequest request) {
-        User admin = requireAuthenticatedUser(request);
-        accessRequestService.deactivateOrgUnitAuthority(id, admin.getUsername());
-        return ResponseEntity.ok(Map.of("success", true));
     }
 
     @GetMapping("/api/admin/ad/status")

@@ -2619,19 +2619,3 @@ export interface AccessRequestHistoryDto {
   comments?: string | null;
   createdAt: string;
 }
-
-export interface OrgUnitAuthorityDto {
-  id: string;
-  targetType: 'BRANCH' | 'ORG_UNIT' | string;
-  targetId: string;
-  targetName?: string;
-  authorityRole: string;
-  userId: string;
-  username?: string;
-  userFullName?: string;
-  userRole?: string;
-  isPrimary: boolean;
-  active: boolean;
-  assignedBy?: string;
-  updatedAt?: string;
-}

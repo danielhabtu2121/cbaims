@@ -2794,6 +2794,23 @@ export const cimsApi = {
     return requestJson<any>(`${API_BASE}/onboarding/reference-data`);
   },
 
+  async previewOnboardingApprover(payload: any): Promise<{
+    ready: boolean;
+    hasApprover: boolean;
+    approvalTier?: string;
+    requiredApproverRole?: string;
+    requiredApproverLabel?: string;
+    assignedApproverUserId?: string | null;
+    assignedApproverName?: string | null;
+    eligibleApprovers?: Array<{ id: string; username: string; fullName: string; role: string }>;
+    routingWarning?: string | null;
+  }> {
+    return requestJson<any>(`${API_BASE}/onboarding/preview-approver`, {
+      method: 'POST',
+      body: JSON.stringify(payload || {}),
+    });
+  },
+
   async submitOnboardingAccessRequest(payload: any): Promise<any> {
     return requestActionJson<any>(`${API_BASE}/onboarding/access-requests`, {
       method: 'POST',
@@ -2850,23 +2867,6 @@ export const cimsApi = {
     return requestActionJson<any>(`${API_BASE}/admin/access-requests/${encodeURIComponent(id)}/recalculate-routing`, {
       method: 'POST',
     }, 'Failed to recalculate routing.');
-  },
-
-  async getOrgAuthorities(): Promise<any[]> {
-    return requestJson<any[]>(`${API_BASE}/admin/org-authorities`);
-  },
-
-  async saveOrgAuthority(payload: any): Promise<any> {
-    return requestJson<any>(`${API_BASE}/admin/org-authorities/save`, {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
-  },
-
-  async deleteOrgAuthority(id: string): Promise<any> {
-    return requestJson<any>(`${API_BASE}/admin/org-authorities/${encodeURIComponent(id)}`, {
-      method: 'DELETE',
-    });
   },
 
   async getAdStatus(): Promise<any> {
