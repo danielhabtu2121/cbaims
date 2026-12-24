@@ -135,22 +135,22 @@ public class LdapActiveDirectoryAuthService implements ActiveDirectoryAuthServic
                 closeQuietly(userCtx);
             }
         } catch (CommunicationException commEx) {
-            log.error("Active Directory server unreachable ({}): {}", props.resolvedLdapUrl(), commEx.getMessage());
+            log.error("Active Directory server unreachable ({}): {}", props.resolvedLdapUrl(), describeCause(commEx));
             return AdAuthResult.failure(AuthStatus.UNAVAILABLE, "Active Directory server is currently unreachable.");
         } catch (AuthenticationException bindEx) {
-            log.error("Active Directory service-account bind failed (check CIMS_AD_BIND_DN / CIMS_AD_BIND_PASSWORD).");
+            log.error("Active Directory service-account bind failed (check CIMS_AD_BIND_DN / CIMS_AD_BIND_PASSWORD): {}", describeCause(bindEx));
             return AdAuthResult.failure(AuthStatus.UNAVAILABLE, "Active Directory service authentication failed.");
         } catch (NamingException namingEx) {
             Throwable root = namingEx.getRootCause();
             if (root instanceof java.io.IOException || root instanceof javax.net.ssl.SSLException) {
-                log.error("Active Directory TLS/network error ({}): {}", props.resolvedLdapUrl(), root.getMessage());
+                log.error("Active Directory TLS/network error ({}): {}", props.resolvedLdapUrl(), describeCause(namingEx));
                 return AdAuthResult.failure(AuthStatus.UNAVAILABLE,
                         "Secure LDAPS connection to Active Directory failed certificate or network validation.");
             }
-            log.error("Active Directory naming error during authentication: {}", namingEx.getMessage());
+            log.error("Active Directory naming error during authentication: {}", describeCause(namingEx));
             return AdAuthResult.failure(AuthStatus.UNAVAILABLE, "Active Directory authentication service error.");
         } catch (Exception ex) {
-            log.error("Unexpected Active Directory error: {}", ex.getMessage());
+            log.error("Unexpected Active Directory error: {}", describeCause(ex));
             return AdAuthResult.failure(AuthStatus.UNAVAILABLE, "Active Directory service error.");
         } finally {
             closeQuietly(serviceCtx);
@@ -251,9 +251,15 @@ public class LdapActiveDirectoryAuthService implements ActiveDirectoryAuthServic
             SSLContext sslContext = SSLContext.getInstance("TLSv1.2");
             if (props.getSsl().isTrustAllForNonProdOnly()) {
                 log.warn("NON-PRODUCTION OVERRIDE ACTIVE: cims.ad.ssl.trust-all-for-non-prod-only=true. Do not use in production.");
-                TrustManager[] trustAll = new TrustManager[]{new X509TrustManager() {
+                // Must extend X509ExtendedTrustManager so JDK 17 does not wrap it in AbstractTrustManagerWrapper
+                // and force LDAPS IP-vs-SAN hostname verification when non-prod trust-all is explicitly enabled.
+                TrustManager[] trustAll = new TrustManager[]{new X509ExtendedTrustManager() {
                     @Override public void checkClientTrusted(X509Certificate[] chain, String authType) {}
                     @Override public void checkServerTrusted(X509Certificate[] chain, String authType) {}
+                    @Override public void checkClientTrusted(X509Certificate[] chain, String authType, java.net.Socket socket) {}
+                    @Override public void checkServerTrusted(X509Certificate[] chain, String authType, java.net.Socket socket) {}
+                    @Override public void checkClientTrusted(X509Certificate[] chain, String authType, SSLEngine engine) {}
+                    @Override public void checkServerTrusted(X509Certificate[] chain, String authType, SSLEngine engine) {}
                     @Override public X509Certificate[] getAcceptedIssuers() { return new X509Certificate[0]; }
                 }};
                 sslContext.init(null, trustAll, new SecureRandom());
@@ -388,6 +394,27 @@ public class LdapActiveDirectoryAuthService implements ActiveDirectoryAuthServic
                 case '\u0000' -> sb.append("\\00");
                 default -> sb.append(c);
             }
+        }
+        return sb.toString();
+    }
+
+    private static String describeCause(Throwable t) {
+        if (t == null) return "unknown";
+        StringBuilder sb = new StringBuilder();
+        Throwable cur = t;
+        int depth = 0;
+        while (cur != null && depth < 6) {
+            if (depth > 0) sb.append(" <- ");
+            sb.append(cur.getClass().getSimpleName());
+            if (cur.getMessage() != null && !cur.getMessage().isBlank()) {
+                sb.append(": ").append(cur.getMessage());
+            }
+            Throwable next = (cur instanceof NamingException ne && ne.getRootCause() != null)
+                    ? ne.getRootCause()
+                    : cur.getCause();
+            if (next == cur) break;
+            cur = next;
+            depth++;
         }
         return sb.toString();
     }

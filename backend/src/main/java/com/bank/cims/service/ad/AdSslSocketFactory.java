@@ -42,9 +42,9 @@ public class AdSslSocketFactory extends SSLSocketFactory {
     }
 
     private Socket configure(Socket socket) {
-        if (verifyHostname && socket instanceof SSLSocket sslSocket) {
+        if (socket instanceof SSLSocket sslSocket) {
             SSLParameters params = sslSocket.getSSLParameters();
-            params.setEndpointIdentificationAlgorithm("LDAPS");
+            params.setEndpointIdentificationAlgorithm(verifyHostname ? "LDAPS" : null);
             sslSocket.setSSLParameters(params);
         }
         return socket;
