@@ -3,16 +3,23 @@ package com.bank.cims.service;
 import com.bank.cims.model.*;
 import com.bank.cims.repository.*;
 import com.bank.cims.service.ad.ActiveDirectoryProfile;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.*;
+import java.util.concurrent.CompletableFuture;
 
 @Service
 public class AccessRequestService {
+
+    private static final Logger log = LoggerFactory.getLogger(AccessRequestService.class);
 
     private final AccessRequestRepository accessRequestRepository;
     private final AccessRequestHistoryRepository historyRepository;
@@ -620,44 +627,94 @@ public class AccessRequestService {
         historyRepository.save(h);
     }
 
-    private void notifyAssignedApprover(AccessRequest req) {
-        try {
-            if (req.getAssignedApproverUserId() == null) return;
-            userRepository.findById(req.getAssignedApproverUserId()).ifPresent(approver -> {
-                String recipient = approver.getEmail() != null && !approver.getEmail().isBlank()
-                        ? approver.getEmail() : approver.getUsername();
-                notificationService.sendNotification(
-                        "EMAIL",
-                        "ACCESS_REQUEST_PENDING",
-                        recipient,
-                        approver.getFullName(),
-                        "CBAIMS Access Request Awaiting Your Approval: " + req.getRequestNumber(),
-                        "Employee " + req.getFullName() + " (" + req.getAdUsername() + ") requested " + req.getRequestedRole() + " access.",
-                        "AccessRequest",
-                        req.getId(),
-                        Map.of("requestNumber", req.getRequestNumber(), "requestedRole", req.getRequestedRole())
-                );
+    private void runAfterCommitAsync(String context, Runnable task) {
+        Runnable asyncRunner = () -> {
+            try {
+                CompletableFuture.runAsync(() -> {
+                    try {
+                        task.run();
+                    } catch (Exception ex) {
+                        log.warn("Async notification dispatch failed for {}: {}", context, ex.getMessage(), ex);
+                    }
+                });
+            } catch (Exception ex) {
+                log.warn("Could not schedule async notification for {}: {}", context, ex.getMessage());
+            }
+        };
+        if (TransactionSynchronizationManager.isSynchronizationActive()
+                && TransactionSynchronizationManager.isActualTransactionActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    asyncRunner.run();
+                }
             });
-        } catch (Exception ignored) {
+        } else {
+            asyncRunner.run();
         }
     }
 
+    private void notifyAssignedApprover(AccessRequest req) {
+        final String approverUserId = req.getAssignedApproverUserId();
+        if (approverUserId == null || approverUserId.isBlank()) {
+            return;
+        }
+        final String reqId = req.getId();
+        final String reqNumber = req.getRequestNumber() != null ? req.getRequestNumber() : "";
+        final String requestedRole = req.getRequestedRole() != null ? req.getRequestedRole() : "";
+        final String fullName = req.getFullName() != null ? req.getFullName() : "";
+        final String adUsername = req.getAdUsername() != null ? req.getAdUsername() : "";
+
+        runAfterCommitAsync("accessRequest=" + reqNumber, () ->
+                userRepository.findById(approverUserId).ifPresent(approver -> {
+                    String recipient = approver.getEmail() != null && !approver.getEmail().isBlank()
+                            ? approver.getEmail() : approver.getUsername();
+                    Map<String, Object> ctx = new LinkedHashMap<>();
+                    ctx.put("requestNumber", reqNumber);
+                    ctx.put("requestedRole", requestedRole);
+                    ctx.put("recipientUserId", approver.getId());
+                    notificationService.sendNotification(
+                            "EMAIL",
+                            "ACCESS_REQUEST_PENDING",
+                            recipient,
+                            approver.getFullName(),
+                            "CBAIMS Access Request Awaiting Your Approval: " + reqNumber,
+                            "Employee " + fullName + " (" + adUsername + ") requested " + requestedRole + " access.",
+                            "AccessRequest",
+                            reqId,
+                            ctx
+                    );
+                })
+        );
+    }
+
     private void notifyApplicant(AccessRequest req, String outcome) {
-        try {
-            String recipient = req.getEmail() != null && !req.getEmail().isBlank() ? req.getEmail() : req.getAdUsername();
+        final String reqId = req.getId();
+        final String reqNumber = req.getRequestNumber() != null ? req.getRequestNumber() : "";
+        final String safeOutcome = outcome != null ? outcome : "";
+        final String recipient = req.getEmail() != null && !req.getEmail().isBlank() ? req.getEmail() : req.getAdUsername();
+        final String fullName = req.getFullName() != null ? req.getFullName() : "";
+        final String provisionedUserId = req.getProvisionedUserId();
+
+        runAfterCommitAsync("accessRequest=" + reqNumber + ":" + safeOutcome, () -> {
+            Map<String, Object> ctx = new LinkedHashMap<>();
+            ctx.put("requestNumber", reqNumber);
+            ctx.put("status", safeOutcome);
+            if (provisionedUserId != null && !provisionedUserId.isBlank()) {
+                ctx.put("recipientUserId", provisionedUserId);
+            }
             notificationService.sendNotification(
                     "EMAIL",
-                    "ACCESS_REQUEST_" + outcome,
+                    "ACCESS_REQUEST_" + safeOutcome,
                     recipient,
-                    req.getFullName(),
-                    "CBAIMS Access Request " + outcome + ": " + req.getRequestNumber(),
-                    "Your CBAIMS access request " + req.getRequestNumber() + " status is now " + outcome + ".",
+                    fullName,
+                    "CBAIMS Access Request " + safeOutcome + ": " + reqNumber,
+                    "Your CBAIMS access request " + reqNumber + " status is now " + safeOutcome + ".",
                     "AccessRequest",
-                    req.getId(),
-                    Map.of("requestNumber", req.getRequestNumber(), "status", outcome)
+                    reqId,
+                    ctx
             );
-        } catch (Exception ignored) {
-        }
+        });
     }
 
     private String str(Object o) {

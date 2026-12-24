@@ -130,18 +130,7 @@ public class NotificationService {
 
         // Automatic user matching from recipient email/username if recipientUserId is not explicitly provided
         if ((recipientUserId == null || recipientUserId.isBlank()) && effectiveRecipient != null) {
-            String candidate = effectiveRecipient.trim();
-            User matchedUser = userRepository.findById(candidate)
-                    .or(() -> userRepository.findByUsername(candidate))
-                    .or(() -> userRepository.findByEmailIgnoreCase(candidate))
-                    .orElse(null);
-            if (matchedUser == null && candidate.contains("@")) {
-                String prefix = candidate.substring(0, candidate.indexOf('@'));
-                matchedUser = userRepository.findByUsername(prefix).or(() -> userRepository.findById(prefix)).orElse(null);
-            }
-            if (matchedUser != null) {
-                recipientUserId = matchedUser.getId();
-            }
+            recipientUserId = resolveRecipientUserIdSafely(effectiveRecipient.trim());
         }
 
         // Automatic role detection if recipient matches known role mailbox
@@ -215,6 +204,26 @@ public class NotificationService {
                 return notificationRepository.findByDedupeKey(dedupeKey).orElse(n);
             }
             throw dive;
+        }
+    }
+
+    private String resolveRecipientUserIdSafely(String candidate) {
+        if (candidate == null || candidate.isBlank()) {
+            return null;
+        }
+        try {
+            User matchedUser = userRepository.findById(candidate)
+                    .or(() -> userRepository.findByUsername(candidate))
+                    .or(() -> userRepository.findByEmailIgnoreCase(candidate))
+                    .orElse(null);
+            if (matchedUser == null && candidate.contains("@")) {
+                String prefix = candidate.substring(0, candidate.indexOf('@'));
+                matchedUser = userRepository.findByUsername(prefix).or(() -> userRepository.findById(prefix)).orElse(null);
+            }
+            return matchedUser != null ? matchedUser.getId() : null;
+        } catch (org.springframework.dao.IncorrectResultSizeDataAccessException ex) {
+            log.warn("Ambiguous user match for notification recipient '{}': {}", candidate, ex.getMessage());
+            return null;
         }
     }
 
