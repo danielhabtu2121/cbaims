@@ -87,7 +87,7 @@ cims:
     domain: "${CIMS_AD_DOMAIN:dashenbank.local}"
     base-dn: "${CIMS_AD_BASE_DN:DC=dashenbank,DC=local}"
     user-search-base: "${CIMS_AD_USER_SEARCH_BASE:DC=dashenbank,DC=local}"
-    bind-dn: "${CIMS_AD_BIND_DN:CN=CASHCOMP,OU=Service User,OU=Dashen Head Office,OU=Dashen Bank,DC=dashenbank,DC=local}"
+    bind-dn: "${CIMS_AD_BIND_DN:CN=CBAIMSAD,OU=Service User,OU=Dashen Head Office,OU=Dashen Bank,DC=dashenbank,DC=local}"
     bind-password: "${CIMS_AD_BIND_PASSWORD:}"
     connect-timeout-ms: ${CIMS_AD_CONNECT_TIMEOUT_MS:5000}
     read-timeout-ms: ${CIMS_AD_READ_TIMEOUT_MS:5000}

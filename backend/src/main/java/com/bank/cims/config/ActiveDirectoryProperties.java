@@ -19,7 +19,7 @@ public class ActiveDirectoryProperties {
     private String domain = "dashenbank.local";
     private String baseDn = "DC=dashenbank,DC=local";
     private String userSearchBase = "DC=dashenbank,DC=local";
-    private String bindDn = "CN=CASHCOMP,OU=Service User,OU=Dashen Head Office,OU=Dashen Bank,DC=dashenbank,DC=local";
+    private String bindDn = "CN=CBAIMSAD,OU=Service User,OU=Dashen Head Office,OU=Dashen Bank,DC=dashenbank,DC=local";
     private String bindPassword = "";
     private String userSearchFilter = "(&(objectClass=user)(objectCategory=person)(|(sAMAccountName={0})(userPrincipalName={0})))";
     private int connectTimeoutMs = 5000;
