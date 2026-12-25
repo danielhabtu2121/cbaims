@@ -1,3 +1,4 @@
+import { showNotice } from '../../utils/feedback';
 import { formatEtbNumber } from '../../utils/format.ts';
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import {
@@ -730,14 +731,14 @@ export const DocumentPreviewModal: React.FC<DocumentPreviewModalProps> = ({
               setTimeout(() => setUploadSuccess(null), 4000);
             }
           } catch (err: any) {
-            alert(`Failed to save document version: ${err?.message || err}`);
+            showNotice(`Failed to save document version: ${err?.message || err}`);
           } finally {
             setIsUploadingFile(false);
           }
         };
         reader.readAsDataURL(file);
       } catch (err: any) {
-        alert(`Failed to read file: ${err?.message || err}`);
+        showNotice(`Failed to read file: ${err?.message || err}`);
         setIsUploadingFile(false);
       } finally {
         if (fileInputRef.current) fileInputRef.current.value = '';
@@ -1209,7 +1210,7 @@ export const DocumentPreviewModal: React.FC<DocumentPreviewModalProps> = ({
                           onClick={() => {
                             const text = getDecodedText(rawContent);
                             navigator.clipboard.writeText(text);
-                            alert('Content copied to clipboard');
+                            showNotice('Content copied to clipboard');
                           }}
                           className="hover:text-slate-800 flex items-center gap-1 font-semibold cursor-pointer"
                         >

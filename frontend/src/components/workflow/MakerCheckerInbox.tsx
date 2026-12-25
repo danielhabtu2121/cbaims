@@ -1,3 +1,4 @@
+import { showNotice, confirmAction } from '../../utils/feedback';
 import { formatEtbNumber } from '../../utils/format.ts';
 import { inferFieldProfile, supportsTitleDeedOrLhcProfile, supportsUnderConstructionProfile, supportsPhysicalLocationProfile } from '../../utils/collateralFieldProfiles';
 import React, { useState, useEffect, useMemo } from 'react';
@@ -1371,7 +1372,7 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (err: any) {
-      alert(err?.message || `Download failed for document: ${doc.fileName || doc.name}`);
+      showNotice(err?.message || `Download failed for document: ${doc.fileName || doc.name}`);
     }
   };
 
@@ -2215,7 +2216,7 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
                           <button
                             type="button"
                             onClick={async () => {
-                              if (!window.confirm(`Delete saved ${item.typeLabel} draft "${item.reference}"?`)) return;
+                              if (!(await confirmAction(`Delete saved ${item.typeLabel} draft "${item.reference}"?`))) return;
                               try {
                                 if (item.kind === 'collateral') {
                                   await cimsApi.deleteCollateralDraft(item.id);
@@ -2226,7 +2227,7 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
                                 }
                                 if (onReload) await onReload();
                               } catch (err: any) {
-                                alert(err?.message || 'Unable to delete draft.');
+                                showNotice(err?.message || 'Unable to delete draft.');
                               }
                             }}
                             className="inline-flex items-center gap-1 px-2.5 py-1 bg-red-50 text-red-700 border border-red-200 rounded font-semibold hover:bg-red-100 text-xs cursor-pointer"
@@ -2438,7 +2439,7 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
                               <button
                                 type="button"
                                 onClick={async () => {
-                                  if (!window.confirm(`Delete rejected ${t.entityType} registration (${ctx.collateral?.code || ctx.policy?.policyNumber || t.entityId})? Audit history will remain preserved.`)) return;
+                                  if (!(await confirmAction(`Delete rejected ${t.entityType} registration (${ctx.collateral?.code || ctx.policy?.policyNumber || t.entityId})? Audit history will remain preserved.`))) return;
                                   try {
                                     if (t.entityType === 'Collateral') {
                                       await cimsApi.deleteRejectedCollateral(t.entityId);
@@ -2447,7 +2448,7 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
                                     }
                                     if (onReload) await onReload();
                                   } catch (err: any) {
-                                    alert(err?.message || 'Unable to delete rejected registration.');
+                                    showNotice(err?.message || 'Unable to delete rejected registration.');
                                   }
                                 }}
                                 className="inline-flex items-center gap-1 py-1 px-2.5 text-xs bg-red-50 text-red-700 border border-red-200 hover:bg-red-100 rounded font-semibold"

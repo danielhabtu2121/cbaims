@@ -1,3 +1,4 @@
+import { showNotice, confirmAction } from '../../utils/feedback';
 import { formatEtbNumber } from '../../utils/format.ts';
 import { isNonDraftRecord } from '../../utils/recordStatus.ts';
 import { resolveApplicableMandatoryDocumentRules } from '../../utils/mandatoryDocRules';
@@ -44,6 +45,7 @@ import {
   Database,
   CheckCircle2,
   Download,
+  X,
 } from 'lucide-react';
 import {
   Collateral,
@@ -164,6 +166,17 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
 }) => {
   const [selectedCol, setSelectedCol] = useState<Collateral | null>(null);
   const [showDetailModal, setShowDetailModal] = useState(false);
+
+  useEffect(() => {
+    if (!showDetailModal) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && document.querySelectorAll('.fixed.inset-0').length === 1) {
+        setShowDetailModal(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showDetailModal]);
   const [activeTab, setActiveTab] = useState<'details' | 'exposure' | 'adequacy' | 'early-release' | 'links' | 'policies' | 'documents' | 'exceptions' | 'history'>('details');
   const [exposureSummary, setExposureSummary] = useState<ExposureAdequacySummary | null>(null);
   const [loadingExposure, setLoadingExposure] = useState(false);
@@ -1141,19 +1154,19 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
 
   const handleSubmitCollateralExceptionRequest = async () => {
     if (isReadOnly || !isMaker) {
-      alert('Your account is read-only and cannot submit collateral exception requests.');
+      showNotice('Your account is read-only and cannot submit collateral exception requests.');
       return;
     }
     if (!exceptionForm.reason.trim()) {
-      alert('Validation Error: Reason / justification is mandatory when requesting an exception.');
+      showNotice('Validation Error: Reason / justification is mandatory when requesting an exception.');
       return;
     }
     if (!exceptionForm.comments.trim()) {
-      alert('Validation Error: Exception comments / operational remarks are mandatory.');
+      showNotice('Validation Error: Exception comments / operational remarks are mandatory.');
       return;
     }
     if (!selectedCustomerId) {
-      alert('Validation Error: A customer must be selected.');
+      showNotice('Validation Error: A customer must be selected.');
       return;
     }
 
@@ -1243,13 +1256,13 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
       };
 
       const res = await cimsApi.submitCollateralExceptionRequest(reqPayload, currentUser?.username || 'CRO_USER');
-      alert(`✓ Exception Created Successfully!\n\nException ID: ${res.exceptionId}\nStatus: Pending Exception Approval\n\nCollateral ${draftCol.code} has been saved and routed to the configured approver. Upon exception approval, the transaction will automatically resume into the standard workflow without re-keying.`);
+      showNotice(`✓ Exception Created Successfully!\n\nException ID: ${res.exceptionId}\nStatus: Pending Exception Approval\n\nCollateral ${draftCol.code} has been saved and routed to the configured approver. Upon exception approval, the transaction will automatically resume into the standard workflow without re-keying.`);
 
       setShowExceptionModal(false);
       setShowRegisterWizard(false);
       window.location.reload();
     } catch (err: any) {
-      alert(`Exception submission failed: ${err.message || err}`);
+      showNotice(`Exception submission failed: ${err.message || err}`);
     } finally {
       setExceptionSubmitting(false);
     }
@@ -1505,7 +1518,7 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
                   c.authStat === 'A' &&
                   !['Draft', 'Pending Approval', 'Pending Exception Approval', 'Rejected', 'Released', 'Closed', 'Cancelled'].includes(c.status || '');
                 if (!isEligibleForInsurance) {
-                  alert(
+                  showNotice(
                     `Collateral "${c.code || c.id}" is not currently eligible for insurance policy registration.\n\nCurrent Status: ${c.status || 'Unknown'} (Auth: ${c.authStat || 'U'}).\nOnly Active, fully authorized collaterals that have not been released or cancelled can be insured.`
                   );
                   return;
@@ -1534,7 +1547,7 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
               onClick={async (e) => {
                 e.stopPropagation();
                 const isDraft = c.status === 'Draft';
-                if (!window.confirm(`Delete this ${isDraft ? 'draft' : 'rejected'} collateral (${c.code})? Audit records will be preserved.`)) {
+                if (!(await confirmAction(`Delete this ${isDraft ? 'draft' : 'rejected'} collateral (${c.code})? Audit records will be preserved.`))) {
                   return;
                 }
                 try {
@@ -1545,7 +1558,7 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
                   }
                   await onRefreshData?.();
                 } catch (err: any) {
-                  alert(err?.message || 'Unable to delete collateral.');
+                  showNotice(err?.message || 'Unable to delete collateral.');
                 }
               }}
               className="py-1 px-2.5 text-xs flex items-center gap-1 bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 font-semibold rounded"
@@ -1694,22 +1707,22 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
 
   const handleFinishWizard = async () => {
     if (!selectedCustomerId) {
-      alert('Please select a customer.');
+      showNotice('Please select a customer.');
       return;
     }
     if (isAllocationOverflow) {
-      alert(`Allocation Capacity Rule Violation: Total allocated security (ETB ${formatEtbNumber(totalAllocatedAmount)}) exceeds Net Collateral Value (ETB ${formatEtbNumber(netCollateralValue)}).\n\nStandard allocations are capped at 100%. To allocate more than 100%, submit a Capacity Overflow Exception via the Full Registration Wizard or Facility Link modal for RM or Branch Manager (BRMGR) approval.`);
+      showNotice(`Allocation Capacity Rule Violation: Total allocated security (ETB ${formatEtbNumber(totalAllocatedAmount)}) exceeds Net Collateral Value (ETB ${formatEtbNumber(netCollateralValue)}).\n\nStandard allocations are capped at 100%. To allocate more than 100%, submit a Capacity Overflow Exception via the Full Registration Wizard or Facility Link modal for RM or Branch Manager (BRMGR) approval.`);
       return;
     }
     if (preValidationResult && !preValidationResult.valid) {
-      alert(
+      showNotice(
         `Cannot submit to standard Checker:\n\n${preValidationResult.summaryMessage}\n\nPlease either attach the missing document(s) on Step 6 or submit this transaction as an Exception.`
       );
       setWizardStep(7);
       return;
     }
     if (missingMandatoryDocs.length > 0) {
-      alert(
+      showNotice(
         `Cannot submit: Missing uploaded files for mandatory document(s) configured in Admin:\n\n• ` +
         missingMandatoryDocs.map((m) => m.documentType).join('\n• ') +
         `\n\nPlease attach valid files for all mandatory documents before submitting, or submit as an authorized exception.`
@@ -1722,43 +1735,43 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
     if (ownerDetails.ownershipType === 'Third-party-owned') {
       const activeOwners = ownersList.length > 0 ? ownersList : [ownerDetails];
       if (!activeOwners || activeOwners.length === 0) {
-        alert('Cannot submit: At least one legal owner is required for third-party collateral.');
+        showNotice('Cannot submit: At least one legal owner is required for third-party collateral.');
         setWizardStep(4);
         return;
       }
       for (let i = 0; i < activeOwners.length; i++) {
         const o = activeOwners[i];
         if (!o.name || !o.name.trim()) {
-          alert(`Cannot submit: Legal Owner #${i + 1} Name is mandatory.`);
+          showNotice(`Cannot submit: Legal Owner #${i + 1} Name is mandatory.`);
           setWizardStep(4);
           return;
         }
         if (!o.idNumber?.trim() && !o.tin?.trim() && !o.businessRegNo?.trim()) {
-          alert(`Cannot submit: Legal Owner #${i + 1} (${o.name}) must have valid identification (National ID / Business Reg / TIN).`);
+          showNotice(`Cannot submit: Legal Owner #${i + 1} (${o.name}) must have valid identification (National ID / Business Reg / TIN).`);
           setWizardStep(4);
           return;
         }
         if (!o.relationshipToBorrower || !o.relationshipToBorrower.trim()) {
-          alert(`Cannot submit: Legal Owner #${i + 1} (${o.name}) must have an explicitly selected relationship to borrower.`);
+          showNotice(`Cannot submit: Legal Owner #${i + 1} (${o.name}) must have an explicitly selected relationship to borrower.`);
           setWizardStep(4);
           return;
         }
       }
       const totalPct = activeOwners.reduce((sum, o) => sum + (Number(o.percentage) || 0), 0);
       if (Math.abs(totalPct - 100) > 0.01) {
-        alert(`Cannot submit: Total Ownership Percentage across third-party owners must equal exactly 100.0%. Current total: ${totalPct.toFixed(1)}%.`);
+        showNotice(`Cannot submit: Total Ownership Percentage across third-party owners must equal exactly 100.0%. Current total: ${totalPct.toFixed(1)}%.`);
         setWizardStep(4);
         return;
       }
     } else if (ownerDetails.ownershipType === 'Joint' || ownerDetails.ownershipType === 'Jointly-owned' || ownersList.length > 1) {
       if (ownersList.length < 2) {
-        alert('Cannot submit: Joint ownership requires at least two legal co-owners.');
+        showNotice('Cannot submit: Joint ownership requires at least two legal co-owners.');
         setWizardStep(4);
         return;
       }
       const totalPct = ownersList.reduce((sum, o) => sum + (Number(o.percentage) || 0), 0);
       if (Math.abs(totalPct - 100) > 0.01) {
-        alert(`Cannot submit: Total Ownership Percentage across all joint owners must equal exactly 100.0%. Current total: ${totalPct.toFixed(1)}%.`);
+        showNotice(`Cannot submit: Total Ownership Percentage across all joint owners must equal exactly 100.0%. Current total: ${totalPct.toFixed(1)}%.`);
         setWizardStep(4);
         return;
       }
@@ -1848,9 +1861,12 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
       }));
       await onRegisterCollateral(colToSave, allocationsList, docsToSave);
       setShowRegisterWizard(false);
-      const shouldLink = window.confirm(
-        `Collateral ${colToSave.code} registered and submitted for Checker authorization.\n\nWould you like to link this collateral to credit facilities or other securities now?`
-      );
+      const shouldLink = await confirmAction({
+        title: 'Collateral Submitted',
+        message: `Collateral ${colToSave.code} registered and submitted for Checker authorization.\n\nWould you like to link this collateral to credit facilities or other securities now?`,
+        confirmLabel: 'Link Now',
+        cancelLabel: 'Later',
+      });
       if (shouldLink) {
         setSelectedCol(colToSave as Collateral);
         setM3LinkToEdit(null);
@@ -1858,7 +1874,7 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
         setShowM3LinkModal(true);
       }
     } catch (err: any) {
-      alert(`Collateral Registration Blocked: ${err?.message || 'Unable to save collateral due to a validation or server rule. Review details and retry.'}`);
+      showNotice(`Collateral Registration Blocked: ${err?.message || 'Unable to save collateral due to a validation or server rule. Review details and retry.'}`);
     } finally {
       setWizardRegistering(false);
     }
@@ -1867,22 +1883,22 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
   const handleAddLinkSubmit = async () => {
     if (!selectedCol) return;
     if (!linkLoanId) {
-      alert('Please select a facility to link.');
+      showNotice('Please select a facility to link.');
       return;
     }
     if (linkAmount <= 0) {
-      alert('Link amount must be greater than zero.');
+      showNotice('Link amount must be greater than zero.');
       return;
     }
     setLinkSubmitting(true);
     try {
       await onAddLink(linkLoanId, selectedCol.id, linkAmount, linkLinkageType, linkEffectiveDate, linkEndDate);
-      alert('Facility linked successfully.');
+      showNotice('Facility linked successfully.');
       setShowAddLinkModal(false);
       loadExposureSummary(selectedCol.id);
       loadCollateral360(selectedCol.id);
     } catch (e: any) {
-      alert(`Facility Link Blocked: ${e?.message || 'Unable to link facility due to a validation or capacity rule. Review details and retry.'}`);
+      showNotice(`Facility Link Blocked: ${e?.message || 'Unable to link facility due to a validation or capacity rule. Review details and retry.'}`);
     } finally {
       setLinkSubmitting(false);
     }
@@ -1899,13 +1915,13 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
         verifyComments,
         currentUser.username || currentUser.name || 'CRO_USER'
       );
-      alert(`Owner "${verifyingOwner.name}" marked as ${verifyStatus}.`);
+      showNotice(`Owner "${verifyingOwner.name}" marked as ${verifyStatus}.`);
       setShowVerifyOwnerModal(false);
       setVerifyingOwner(null);
       setVerifyComments('');
       await loadCollateral360(selectedCol.id);
     } catch (e: any) {
-      alert(`Owner verification failed: ${e?.message || e}`);
+      showNotice(`Owner verification failed: ${e?.message || e}`);
     } finally {
       setVerifySubmitting(false);
     }
@@ -1914,7 +1930,7 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
   const handleUploadDocSubmit = async () => {
     if (!selectedCol) return;
     if (!uploadDocName.trim()) {
-      alert('Please enter a document title.');
+      showNotice('Please enter a document title.');
       return;
     }
     setUploadingDoc(true);
@@ -1936,7 +1952,7 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
         currentUser?.username || 'MAKER',
         fileDetails
       );
-      alert('Document uploaded to DMS successfully (Status: Pending Verification).');
+      showNotice('Document uploaded to DMS successfully (Status: Pending Verification).');
       setShowUploadDocModal(false);
       setUploadDocName('');
       setUploadDocExpiry('');
@@ -1944,7 +1960,7 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
       setUploadDocFileContent('');
       await Promise.all([loadCollateral360(selectedCol.id), onRefreshData?.()]);
     } catch (e: any) {
-      alert(`Failed to upload document: ${e?.message || e}`);
+      showNotice(`Failed to upload document: ${e?.message || e}`);
     } finally {
       setUploadingDoc(false);
     }
@@ -2204,8 +2220,18 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
 
       {/* Collateral 360 Detail Modal */}
       {showDetailModal && selectedCol && (
-        <div className="fixed inset-0 bg-[#00205B]/60 backdrop-blur-xs flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-xl border border-slate-200 shadow-2xl max-w-6xl 2xl:max-w-7xl w-full max-h-[92vh] flex flex-col overflow-hidden text-xs min-w-0">
+        <div
+          className="fixed inset-0 bg-[#00205B]/60 backdrop-blur-xs flex items-center justify-center z-50 p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowDetailModal(false);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Collateral 360: ${selectedCol.code}`}
+            className="bg-white rounded-xl border border-slate-200 shadow-2xl max-w-6xl 2xl:max-w-7xl w-full max-h-[92vh] flex flex-col overflow-hidden text-xs min-w-0"
+          >
             {/* Header */}
             <div className="p-4 sm:p-5 bg-gradient-to-r from-[#00205B] to-[#0E284E] text-white flex flex-col xl:flex-row xl:items-center justify-between gap-3 min-w-0 shrink-0">
               <div className="min-w-0 flex-1">
@@ -2224,17 +2250,11 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
                       className="cursor-pointer inline-flex items-center gap-1 group/chip"
                       title="Click to view securing insurance policy"
                     >
-                      <StatusChip
-                        label={selectedCol.insuranceStatus || selectedCol.status || 'Insured'}
-                        variant={(selectedCol.insuranceStatus || '').toLowerCase().includes('fully') ? 'success' : 'warning'}
-                      />
+                      <StatusChip label={selectedCol.insuranceStatus || selectedCol.status || 'Insured'} />
                       <ArrowUpRight className="w-3.5 h-3.5 text-blue-300 group-hover/chip:text-white" />
                     </button>
                   ) : (
-                    <StatusChip
-                      label={selectedCol.insuranceStatus || selectedCol.status || 'Uninsured'}
-                      variant={(selectedCol.insuranceStatus || '').toLowerCase().includes('fully') ? 'success' : 'warning'}
-                    />
+                    <StatusChip label={selectedCol.insuranceStatus || selectedCol.status || 'Uninsured'} />
                   )}
                 </div>
                 <div className="text-xs text-slate-300 mt-1 flex flex-wrap gap-x-4 gap-y-1">
@@ -2360,10 +2380,11 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
                 <button
                   type="button"
                   onClick={() => setShowDetailModal(false)}
-                  className="text-white hover:text-slate-300 text-lg px-2 py-1 rounded-lg hover:bg-white/10 shrink-0 transition"
-                  title="Close 360 View"
+                  className="text-slate-300 hover:text-white p-1.5 rounded-lg hover:bg-white/10 shrink-0 transition cursor-pointer"
+                  title="Close Collateral 360"
+                  aria-label="Close Collateral 360"
                 >
-                  ✕
+                  <X className="w-5 h-5" />
                 </button>
               </div>
             </div>
@@ -3715,7 +3736,7 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
                                   {(ex.supervisorStatus === 'APPROVED' || ex.approvalStatus === 'Approved') && ex.resolutionStatus !== 'RESOLVED' && (
                                     <button
                                       onClick={async () => {
-                                        if (confirm('Mark this insurance exception as resolved? Insurance adequacy will be re-evaluated.')) {
+                                        if (await confirmAction('Mark this insurance exception as resolved? Insurance adequacy will be re-evaluated.')) {
                                           await cimsApi.resolveInsuranceException(ex.id, 'Resolved by user action');
                                           await loadAdequacyAssessment(selectedCol.id);
                                         }
@@ -4089,7 +4110,7 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
                                 <button
                                   onClick={async () => {
                                     if (!releaseApprovalComments) {
-                                      alert('Comments are required for rejection.');
+                                      showNotice('Comments are required for rejection.');
                                       return;
                                     }
                                     setProcessingReleaseApproval(true);
@@ -4099,9 +4120,9 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
                                         await loadActiveReleaseRequest(selectedCol.id);
                                         await loadPreReleaseImpact(selectedCol.id);
                                       }
-                                      alert('Collateral release request rejected.');
+                                      showNotice('Collateral release request rejected.');
                                     } catch (err: any) {
-                                      alert(err?.message || 'Rejection failed');
+                                      showNotice(err?.message || 'Rejection failed');
                                     } finally {
                                       setProcessingReleaseApproval(false);
                                     }
@@ -4115,7 +4136,7 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
                                 <button
                                   onClick={async () => {
                                     if (!(preReleaseImpact.canProceedWithRelease || preReleaseImpact.canProceed)) {
-                                      alert('Release is blocked by Credit Policy conditions. Approval is not permitted.');
+                                      showNotice('Release is blocked by Credit Policy conditions. Approval is not permitted.');
                                       return;
                                     }
                                     setProcessingReleaseApproval(true);
@@ -4125,9 +4146,9 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
                                         await loadActiveReleaseRequest(selectedCol.id);
                                         await loadPreReleaseImpact(selectedCol.id);
                                       }
-                                      alert('Collateral release APPROVED. Please note that CBS loan-collateral linkage must be removed manually in CBS.');
+                                      showNotice('Collateral release APPROVED. Please note that CBS loan-collateral linkage must be removed manually in CBS.');
                                     } catch (err: any) {
-                                      alert(err?.message || 'Approval failed');
+                                      showNotice(err?.message || 'Approval failed');
                                     } finally {
                                       setProcessingReleaseApproval(false);
                                     }
@@ -4404,7 +4425,7 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
                         className="btn-primary py-1.5 px-3 text-xs flex items-center gap-1.5"
                       >
                         <Plus className="w-3.5 h-3.5" />
-                        + Link Credit Facility
+                        Link Credit Facility
                       </button>
                     )}
                   </div>
@@ -4583,7 +4604,7 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
                                               loadCollateral360(selectedCol.id);
                                               onRefreshData?.();
                                             } catch (err: any) {
-                                              alert(`Failed to end relationship: ${err.message || 'Error'}`);
+                                              showNotice(`Failed to end relationship: ${err.message || 'Error'}`);
                                             }
                                           }}
                                           className="py-1 px-2 text-[10px] font-semibold text-red-600 hover:text-red-800 border border-red-200 rounded"
@@ -5519,7 +5540,7 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
                       setMaintainError(null);
                       try {
                         await onMaintainCollateral(selectedCol.id, maintainFields);
-                        alert('Collateral changes submitted for checker approval.');
+                        showNotice('Collateral changes submitted for checker approval.');
                         setShowMaintainModal(false);
                       } catch (err: any) {
                         setMaintainError(err.message || 'Failed to submit changes');
@@ -5589,11 +5610,11 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
                 <button
                   onClick={async () => {
                     if (!transferReason.trim()) {
-                      alert('Please provide a reason for transfer.');
+                      showNotice('Please provide a reason for transfer.');
                       return;
                     }
                     await onInitiateTransfer(selectedCol.id, destSegment, transferReason);
-                    alert('Ownership transfer initiated and routed for HODEPT approval.');
+                    showNotice('Ownership transfer initiated and routed for HODEPT approval.');
                     setShowTransferModal(false);
                     setShowDetailModal(false);
                   }}
@@ -5676,17 +5697,17 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
                     disabled={!releaseReason.trim()}
                     onClick={async () => {
                       if (!releaseReason.trim()) {
-                        alert('Please select or enter a valid release reason.');
+                        showNotice('Please select or enter a valid release reason.');
                         return;
                       }
                       try {
                         await cimsApi.requestCollateralRelease(selectedCol.id, releaseReason.trim(), currentUser.username);
-                        alert('Collateral release requested and submitted for Checker approval.');
+                        showNotice('Collateral release requested and submitted for Checker approval.');
                         setShowReleaseModal(false);
                         setShowDetailModal(false);
                         await onRefreshData?.();
                       } catch (e: any) {
-                        alert(`Release request failed: ${e?.message || e}`);
+                        showNotice(`Release request failed: ${e?.message || e}`);
                       }
                     }}
                     className="btn-primary bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50"
@@ -5755,7 +5776,7 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
                     ownershipChangeForm,
                     currentUser.username
                   );
-                  alert('Ownership change successfully processed. Previous owner retained in audit history.');
+                  showNotice('Ownership change successfully processed. Previous owner retained in audit history.');
                   setShowOwnershipChangeModal(false);
                   setShowDetailModal(false);
                   window.location.reload();
@@ -6134,13 +6155,13 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
                   try {
                     const userId = currentUser?.username || currentUser?.name || 'MGRCOLLDOC';
                     const res = await cimsApi.promoteCollateralToFirstDegree(promotingCol.id, promoteReviewNotes.trim(), userId);
-                    alert(`✓ Success: ${res.message || 'Collateral formally promoted to 1st-degree mortgage priority!'}`);
+                    showNotice(`✓ Success: ${res.message || 'Collateral formally promoted to 1st-degree mortgage priority!'}`);
                     setShowPromoteModal(false);
                     setPromotingCol(null);
                     setShowDetailModal(false);
                     onRefreshData?.();
                   } catch (err: any) {
-                    alert(`Promotion failed: ${err.message || err}`);
+                    showNotice(`Promotion failed: ${err.message || err}`);
                   } finally {
                     setPromoteSubmitting(false);
                   }
@@ -6247,14 +6268,14 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
                   try {
                     const userId = currentUser?.username || currentUser?.name || 'CRO_USER';
                     await cimsApi.refreshFirstDegreeBalance(refreshingCol.id, refreshBalAmt, refreshAsOfDate, userId);
-                    alert(`✓ External first-degree balance updated to ETB ${formatEtbNumber(refreshBalAmt)} (as of ${refreshAsOfDate})!`);
+                    showNotice(`✓ External first-degree balance updated to ETB ${formatEtbNumber(refreshBalAmt)} (as of ${refreshAsOfDate})!`);
                     setShowRefreshBalModal(false);
                     setRefreshingCol(null);
                     loadExposureSummary(refreshingCol.id);
                     loadCollateral360(refreshingCol.id);
                     onRefreshData?.();
                   } catch (err: any) {
-                    alert(`Balance update failed: ${err.message || err}`);
+                    showNotice(`Balance update failed: ${err.message || err}`);
                   } finally {
                     setRefreshBalSubmitting(false);
                   }
@@ -6401,11 +6422,11 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
                       reviewDate: adequacyExceptionForm.reviewDate,
                       supportingDocRef: adequacyExceptionForm.supportingDocRef,
                     });
-                    alert('✓ Insurance exception request submitted for supervisor approval.');
+                    showNotice('✓ Insurance exception request submitted for supervisor approval.');
                     setShowAdequacyExceptionModal(false);
                     await loadAdequacyAssessment(selectedCol.id);
                   } catch (err: any) {
-                    alert(`Failed to submit exception: ${err.message || err}`);
+                    showNotice(`Failed to submit exception: ${err.message || err}`);
                   } finally {
                     setSubmittingAdequacyException(false);
                   }
@@ -6516,12 +6537,12 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
                       reason: releaseReason,
                       dmsDocumentReference: releaseDmsDocId,
                     });
-                    alert('✓ Early collateral release request created and routed for checker approval.');
+                    showNotice('✓ Early collateral release request created and routed for checker approval.');
                     setShowEarlyReleaseModal(false);
                     await loadPreReleaseImpact(selectedCol.id);
                     await loadActiveReleaseRequest(selectedCol.id);
                   } catch (err: any) {
-                    alert(`Failed to submit release request: ${err.message || err}`);
+                    showNotice(`Failed to submit release request: ${err.message || err}`);
                   } finally {
                     setSubmittingEarlyRelease(false);
                   }
@@ -6625,13 +6646,13 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
                       cbsReferenceNumber: manualCbsRef,
                       notes: manualCbsNotes,
                     });
-                    alert('✓ Manual CBS update outcome recorded successfully in audit trail.');
+                    showNotice('✓ Manual CBS update outcome recorded successfully in audit trail.');
                     setShowManualCbsModal(false);
                     if (selectedCol) {
                       await loadActiveReleaseRequest(selectedCol.id);
                     }
                   } catch (err: any) {
-                    alert(`Failed to record CBS update: ${err.message || err}`);
+                    showNotice(`Failed to record CBS update: ${err.message || err}`);
                   } finally {
                     setSubmittingManualCbs(false);
                   }

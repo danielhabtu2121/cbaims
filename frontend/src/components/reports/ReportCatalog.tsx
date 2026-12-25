@@ -1,3 +1,4 @@
+import { showNotice } from '../../utils/feedback';
 import { formatEtbNumber } from '../../utils/format.ts';
 import React, { useState, useMemo, useEffect } from 'react';
 import {
@@ -1233,7 +1234,7 @@ export const ReportCatalog: React.FC<ReportCatalogProps> = ({
 
   const handleExportCsv = () => {
     if (!activeReportDef || currentReportResult.rows.length === 0) {
-      alert('No data available to export with current filters.');
+      showNotice('No data available to export with current filters.');
       return;
     }
     const { columns, rows } = currentReportResult;
@@ -1256,7 +1257,7 @@ export const ReportCatalog: React.FC<ReportCatalogProps> = ({
 
   const handleExportExcel = () => {
     if (!activeReportDef || currentReportResult.rows.length === 0) {
-      alert('No data available to export with current filters.');
+      showNotice('No data available to export with current filters.');
       return;
     }
 
@@ -1287,7 +1288,7 @@ export const ReportCatalog: React.FC<ReportCatalogProps> = ({
 
   const handleExportPdf = () => {
     if (!activeReportDef || currentReportResult.rows.length === 0) {
-      alert('No data available to export with current filters.');
+      showNotice('No data available to export with current filters.');
       return;
     }
 

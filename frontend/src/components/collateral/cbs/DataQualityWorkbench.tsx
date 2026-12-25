@@ -1,3 +1,4 @@
+import { showNotice, confirmAction } from '../../../utils/feedback';
 import { formatEtbNumber } from '../../../utils/format.ts';
 import React, { useState, useEffect } from 'react';
 import {
@@ -149,7 +150,13 @@ export const DataQualityWorkbench: React.FC<DataQualityWorkbenchProps> = ({
   };
 
   const handleExecuteImport = async () => {
-    if (!window.confirm('Execute production CBS three-view initial import (Customer, Facility, Collateral)? CBAIMS will become the operational master post-import.')) {
+    if (!(await confirmAction({
+      title: 'Execute CBS Initial Import',
+      message: 'Execute production CBS three-view initial import (Customer, Facility, Collateral)? CBAIMS will become the operational master post-import.',
+      confirmLabel: 'Execute Import',
+      cancelLabel: 'Cancel',
+      destructive: true,
+    }))) {
       return;
     }
     setRunningImport(true);
@@ -179,7 +186,7 @@ export const DataQualityWorkbench: React.FC<DataQualityWorkbenchProps> = ({
       setSelectedLoanId('');
       loadActiveQueueData();
     } catch (err: any) {
-      alert(`Failed to resolve link: ${err.message}`);
+      showNotice(`Failed to resolve link: ${err.message}`);
     }
   };
 
@@ -195,7 +202,7 @@ export const DataQualityWorkbench: React.FC<DataQualityWorkbenchProps> = ({
       setDuplicateNotes('');
       loadActiveQueueData();
     } catch (err: any) {
-      alert(`Failed to resolve duplicate collision: ${err.message}`);
+      showNotice(`Failed to resolve duplicate collision: ${err.message}`);
     }
   };
 

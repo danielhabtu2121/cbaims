@@ -1,5 +1,6 @@
-import React, { useEffect } from 'react';
-import { CheckCircle2, AlertTriangle, AlertCircle, Info, X } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { CheckCircle2, AlertTriangle, AlertCircle, Info, X, Copy, Check } from 'lucide-react';
+import { copyTextToClipboard } from '../../utils/format';
 
 export type ToastType = 'success' | 'error' | 'warning' | 'info';
 
@@ -17,6 +18,8 @@ interface ToastProps {
 }
 
 export const ToastItem: React.FC<ToastProps> = ({ toast, onDismiss }) => {
+  const [copied, setCopied] = useState(false);
+
   useEffect(() => {
     const duration = toast.duration ?? 5000;
     if (duration > 0) {
@@ -77,13 +80,33 @@ export const ToastItem: React.FC<ToastProps> = ({ toast, onDismiss }) => {
           {toast.message}
         </p>
       </div>
-      <button
-        onClick={() => onDismiss(toast.id)}
-        className="text-slate-400 hover:text-slate-700 transition p-1 -mr-1 -mt-1 rounded"
-        aria-label="Close notification"
-      >
-        <X className="w-4 h-4" />
-      </button>
+      <div className="flex items-center gap-0.5 shrink-0 -mr-1 -mt-1">
+        {toast.type === 'error' && (
+          <button
+            type="button"
+            onClick={async () => {
+              const ok = await copyTextToClipboard(toast.message);
+              if (ok) {
+                setCopied(true);
+                window.setTimeout(() => setCopied(false), 1800);
+              }
+            }}
+            className="text-slate-400 hover:text-slate-700 transition p-1 rounded cursor-pointer"
+            title="Copy error message"
+            aria-label="Copy error message"
+          >
+            {copied ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={() => onDismiss(toast.id)}
+          className="text-slate-400 hover:text-slate-700 transition p-1 rounded cursor-pointer"
+          aria-label="Close notification"
+        >
+          <X className="w-4 h-4" />
+        </button>
+      </div>
     </div>
   );
 };

@@ -1,3 +1,4 @@
+import { showNotice, confirmAction } from '../../utils/feedback';
 import { AmountInput } from '../common/AmountInput';
 import { formatEtbNumber } from '../../utils/format.ts';
 import { isApprovedRecord, isNonDraftRecord } from '../../utils/recordStatus.ts';
@@ -37,6 +38,7 @@ import {
   GitCommit,
   ArrowUpRight,
   Download,
+  X,
 } from 'lucide-react';
 import {
   InsurancePolicy,
@@ -334,6 +336,17 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
 
   const [selectedPolicy, setSelectedPolicy] = useState<InsurancePolicy | null>(null);
   const [showDetailModal, setShowDetailModal] = useState(false);
+
+  useEffect(() => {
+    if (!showDetailModal) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && document.querySelectorAll('.fixed.inset-0').length === 1) {
+        setShowDetailModal(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showDetailModal]);
   const [activeDetailTab, setActiveDetailTab] = useState<'financials' | 'endorsements' | 'documents' | 'history'>('financials');
   const handledInitialPolicyIdRef = useRef<string | null>(null);
 
@@ -1247,7 +1260,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
 
   const handleOpenExceptionModal = (overrideCheck?: ValidationCheckItemDto) => {
     if (isOverInsuredByTolerance) {
-      alert(
+      showNotice(
         `Over-insurance: Please enter an amount between Min ETB ${formatEtbNumber(requiredInsuranceAmount)} and Max ETB ${formatEtbNumber(maxAllowedCoverageWithTolerance)}.\n\nCurrent total: ETB ${formatEtbNumber(totalActiveCoverage)} (max includes ${effectiveOverInsuranceTolPct}% tolerance). Over-insurance cannot be submitted as an exception.`
       );
       return;
@@ -1296,11 +1309,11 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
 
   const handleSubmitExceptionRequest = async () => {
     if (!exceptionForm.reason.trim()) {
-      alert('Validation Error: Reason / justification is mandatory when requesting an exception.');
+      showNotice('Validation Error: Reason / justification is mandatory when requesting an exception.');
       return;
     }
     if (!exceptionForm.comments.trim()) {
-      alert('Validation Error: Exception comments / operational remarks are mandatory.');
+      showNotice('Validation Error: Exception comments / operational remarks are mandatory.');
       return;
     }
     const candidateColId = wizardColId || Object.keys(wizardCollateralAllocations)[0] || wizardPolicy.collateralId || '';
@@ -1317,7 +1330,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
       }
     }
     if (!selectedCol) {
-      alert('Validation Error: A valid collateral must be selected.');
+      showNotice('Validation Error: A valid collateral must be selected.');
       return;
     }
 
@@ -1333,7 +1346,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
         : [{ collateralId: selectedCol.id, allocatedInsuredAmount: Number(wizardPolicy.insuredAmount) || 0 }];
 
       if (isOverInsuredByTolerance) {
-        alert(
+        showNotice(
           `Over-insurance: Please enter an amount between Min ETB ${formatEtbNumber(requiredInsuranceAmount)} and Max ETB ${formatEtbNumber(maxAllowedCoverageWithTolerance)}.\n\nCurrent total: ETB ${formatEtbNumber(totalActiveCoverage)} (max includes ${effectiveOverInsuranceTolPct}% tolerance). Reduce Sum Insured before submitting.`
         );
         setExceptionSubmitting(false);
@@ -1419,7 +1432,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
 
       const res = await cimsApi.submitPolicyExceptionRequest(reqPayload, currentUser?.username || 'CRO_USER');
       setWizardPolicy((prev) => ({ ...prev, status: 'Pending Exception Approval' }));
-      alert(`✓ Exception Created Successfully!\n\nException ID: ${res.exceptionId}\nStatus: Pending Exception Approval\n\nPolicy ${draftPol.policyNumber} has been saved and routed to the configured approver. Upon exception approval, the transaction will automatically resume into the standard workflow without re-keying.`);
+      showNotice(`✓ Exception Created Successfully!\n\nException ID: ${res.exceptionId}\nStatus: Pending Exception Approval\n\nPolicy ${draftPol.policyNumber} has been saved and routed to the configured approver. Upon exception approval, the transaction will automatically resume into the standard workflow without re-keying.`);
 
       setShowExceptionModal(false);
       closeWizardModal();
@@ -1427,7 +1440,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
         await onReload();
       }
     } catch (err: any) {
-      alert(`Exception submission failed: ${err.message || err}`);
+      showNotice(`Exception submission failed: ${err.message || err}`);
     } finally {
       setExceptionSubmitting(false);
     }
@@ -1639,24 +1652,24 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
       if (!active) return;
 
       if (!col) {
-        alert('Collateral not found or outside your authorized visibility scope. Insurance registration cannot proceed.');
+        showNotice('Collateral not found or outside your authorized visibility scope. Insurance registration cannot proceed.');
         onClearRegisterCollateral?.();
         return;
       }
       if (!isApprovedRecord(col)) {
-        alert(
+        showNotice(
           `Collateral ${col.code || col.id} is not eligible for insurance registration yet because its status is "${col.status || 'Pending'}" (not Authorized/Active).`
         );
         onClearRegisterCollateral?.();
         return;
       }
       if (col.status === 'Released') {
-        alert(`Collateral ${col.code || col.id} is already Released and cannot be linked to a new insurance policy.`);
+        showNotice(`Collateral ${col.code || col.id} is already Released and cannot be linked to a new insurance policy.`);
         onClearRegisterCollateral?.();
         return;
       }
       if (!isCollateralInCurrentUserBranch(col)) {
-        alert(
+        showNotice(
           `Branch Access Notice: Collateral ${col.code || col.id} belongs to branch "${col.branch || 'N/A'}", whereas you are logged into "${currentUser?.branch || 'your branch'}". Select an eligible collateral from your authorized branch.`
         );
         onClearRegisterCollateral?.();
@@ -1929,14 +1942,14 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
 
   const handleSavePolicyDraft = async () => {
     if (wizardPolicy.status === 'Pending Exception Approval' || wizardPolicy.status === 'Pending Approval') {
-      alert('Policies already submitted for approval or exception cannot be saved as drafts.');
+      showNotice('Policies already submitted for approval or exception cannot be saved as drafts.');
       return;
     }
     setSavingDraft(true);
     try {
       const selectedCol = findCollateralById(wizardColId);
       if (selectedCol && !isApprovedRecord(selectedCol)) {
-        alert('Only fully approved collaterals can be linked to an insurance policy.');
+        showNotice('Only fully approved collaterals can be linked to an insurance policy.');
         setSavingDraft(false);
         return;
       }
@@ -1978,10 +1991,10 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
       const docsToSave = buildPolicyWizardDocsPayload();
       await onCreatePolicyDraft(policyData, docsToSave, true);
       if (onDraftSaved) await onDraftSaved();
-      alert('Insurance Policy Draft saved successfully. You can reopen and submit it from Workflow Approval > Drafts.');
+      showNotice('Insurance Policy Draft saved successfully. You can reopen and submit it from Workflow Approval > Drafts.');
       closeWizardModal();
     } catch (err: any) {
-      alert(`Draft save failed: ${err.message || err}`);
+      showNotice(`Draft save failed: ${err.message || err}`);
     } finally {
       setSavingDraft(false);
     }
@@ -1989,13 +2002,13 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
 
   const handleFinishWizard = async () => {
     if (!wizardColId) {
-      alert('Please select a pledged collateral asset in Step 1.');
+      showNotice('Please select a pledged collateral asset in Step 1.');
       setWizardStep(1);
       return;
     }
     const insAmt = Number(wizardPolicy.insuredAmount || 0);
     if (insAmt <= 0) {
-      alert('Insured amount must be greater than zero.');
+      showNotice('Insured amount must be greater than zero.');
       setWizardStep(2);
       return;
     }
@@ -2003,7 +2016,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
       (c) => c.code === 'OVER_INSURANCE_TOLERANCE_EXCEEDED' && !c.passed
     );
     if (overInsuredPrecheck || isOverInsuredByTolerance) {
-      alert(
+      showNotice(
         overInsuredPrecheck?.message ||
           `Over-insurance: Please enter between Min ${defaultCurrency} ${formatEtbNumber(requiredInsuranceAmount)} and Max ${defaultCurrency} ${formatEtbNumber(maxAllowedCoverageWithTolerance)}.\n\nCurrent total: ${defaultCurrency} ${formatEtbNumber(totalActiveCoverage)} (max includes ${effectiveOverInsuranceTolPct}% tolerance).`
       );
@@ -2011,7 +2024,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
       return;
     }
     if (missingPolicyDocs.length > 0) {
-      alert(
+      showNotice(
         `Cannot submit: Missing uploaded files for mandatory policy document(s):\n\n• ` +
         missingPolicyDocs.map((m) => m.type).join('\n• ') +
         `\n\nPlease attach valid digital files before submitting.`
@@ -2031,7 +2044,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
         }
       }
       if (!selectedCol || !isApprovedRecord(selectedCol)) {
-        alert('Selected collateral asset is not found or has not completed final approval.');
+        showNotice('Selected collateral asset is not found or has not completed final approval.');
         return;
       }
       const selectedIds = Object.keys(wizardCollateralAllocations);
@@ -2044,12 +2057,12 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
       });
       const totalAlloc = allocationsPayload.reduce((s, a) => s + a.allocatedInsuredAmount, 0);
       if (allocationsPayload.some((a) => a.allocatedInsuredAmount <= 0)) {
-        alert('Every selected collateral must have an explicit Allocated Insured Amount greater than zero.');
+        showNotice('Every selected collateral must have an explicit Allocated Insured Amount greater than zero.');
         setWizardSubmitting(false);
         return;
       }
       if (insAmtNum > 0 && totalAlloc > insAmtNum + 0.01) {
-        alert(`Total allocated insured amount (${totalAlloc.toLocaleString()}) exceeds policy Sum Insured (${insAmtNum.toLocaleString()}).`);
+        showNotice(`Total allocated insured amount (${totalAlloc.toLocaleString()}) exceeds policy Sum Insured (${insAmtNum.toLocaleString()}).`);
         setWizardSubmitting(false);
         return;
       }
@@ -2070,10 +2083,10 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
 
       await onCreatePolicyDraft(policyData, docsToSave, false);
       setWizardPolicy((prev) => ({ ...prev, status: 'Pending Approval' }));
-      alert(`Insurance policy ${policyData.policyNumber} submitted for Checker approval with ${docsToSave.length} DMS documents attached.`);
+      showNotice(`Insurance policy ${policyData.policyNumber} submitted for Checker approval with ${docsToSave.length} DMS documents attached.`);
       closeWizardModal();
     } catch (err: any) {
-      alert(`Insurance Policy Submission Blocked: ${err?.message || 'Unable to submit policy due to a validation or authorization rule. Review the policy fields and retry.'}`);
+      showNotice(`Insurance Policy Submission Blocked: ${err?.message || 'Unable to submit policy due to a validation or authorization rule. Review the policy fields and retry.'}`);
     } finally {
       setWizardSubmitting(false);
     }
@@ -2260,9 +2273,9 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                   e.stopPropagation();
                   try {
                     await onSubmitPolicy(p.id);
-                    alert(`Policy ${p.policyNumber} submitted for Checker authorization.`);
+                    showNotice(`Policy ${p.policyNumber} submitted for Checker authorization.`);
                   } catch (err: any) {
-                    alert(`Submit failed: ${err?.message || err}`);
+                    showNotice(`Submit failed: ${err?.message || err}`);
                   }
                 }}
                 className="py-1 px-2 text-xs font-semibold bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded flex items-center gap-1 cursor-pointer"
@@ -2303,7 +2316,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                 onClick={async (e) => {
                   e.stopPropagation();
                   const isDraft = p.status === 'Draft';
-                  if (!window.confirm(`Delete ${isDraft ? 'draft' : 'rejected'} policy "${p.policyNumber}"? Audit history will remain preserved.`)) return;
+                  if (!(await confirmAction(`Delete ${isDraft ? 'draft' : 'rejected'} policy "${p.policyNumber}"? Audit history will remain preserved.`))) return;
                   try {
                     if (isDraft) {
                       await cimsApi.deletePolicyDraft(p.id);
@@ -2312,7 +2325,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                     }
                     if (onReload) await onReload();
                   } catch (err: any) {
-                    alert(err?.message || 'Unable to delete policy.');
+                    showNotice(err?.message || 'Unable to delete policy.');
                   }
                 }}
                 className="py-1 px-2 text-xs flex items-center gap-1 bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 rounded font-semibold"
@@ -2388,13 +2401,23 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
 
       {/* Policy 360 Detail Modal */}
       {showDetailModal && selectedPolicy && (
-        <div className="fixed inset-0 bg-[#00205B]/60 backdrop-blur-xs flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-xl border border-slate-200 shadow-2xl max-w-4xl w-full max-h-[92vh] flex flex-col overflow-hidden text-xs">
+        <div
+          className="fixed inset-0 bg-[#00205B]/60 backdrop-blur-xs flex items-center justify-center z-50 p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowDetailModal(false);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Policy 360: ${selectedPolicy.policyNumber}`}
+            className="bg-white rounded-xl border border-slate-200 shadow-2xl max-w-6xl w-full max-h-[92vh] flex flex-col overflow-hidden text-xs"
+          >
             {/* Modal Header */}
-            <div className="p-4 sm:p-5 bg-gradient-to-r from-[#00205B] to-[#0E284E] text-white flex justify-between items-start shrink-0 min-w-0">
-              <div>
-                <div className="flex items-center gap-3">
-                  <h2 className="text-lg font-bold">
+            <div className="p-4 sm:p-5 bg-gradient-to-r from-[#00205B] to-[#0E284E] text-white flex flex-wrap justify-between items-start gap-3 shrink-0 min-w-0">
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <h2 className="text-lg font-bold break-words">
                     {selectedPolicy.policyNumber} — {selectedPolicy.insurerName}
                   </h2>
                   <StatusChip
@@ -2412,7 +2435,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                     variant={selectedPolicy.authStat === 'A' ? 'success' : selectedPolicy.authStat === 'R' ? 'danger' : 'warning'}
                   />
                 </div>
-                <div className="text-xs text-blue-200 mt-1 flex gap-4">
+                <div className="text-xs text-blue-200 mt-1 flex flex-wrap gap-x-4 gap-y-1">
                   <span>Coverage: {selectedPolicy.coverageType}</span>
                   <span>
                     Effective: {selectedPolicy.effectiveDate} to {selectedPolicy.expiryDate}
@@ -2447,10 +2470,10 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                         onClick={async () => {
                           try {
                             await onSubmitPolicy(selectedPolicy.id);
-                            alert(`Policy ${selectedPolicy.policyNumber} submitted for Checker authorization.`);
+                            showNotice(`Policy ${selectedPolicy.policyNumber} submitted for Checker authorization.`);
                             setShowDetailModal(false);
                           } catch (e: any) {
-                            alert(`Submit failed: ${e?.message || e}`);
+                            showNotice(`Submit failed: ${e?.message || e}`);
                           }
                         }}
                         className="btn-primary py-1 px-2.5 text-xs bg-emerald-700 hover:bg-emerald-800 flex items-center gap-1"
@@ -2542,8 +2565,14 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                     )}
                   </>
                 )}
-                <button onClick={() => setShowDetailModal(false)} className="text-white hover:text-gray-300 text-lg ml-2">
-                  ✕
+                <button
+                  type="button"
+                  onClick={() => setShowDetailModal(false)}
+                  aria-label="Close Policy 360"
+                  title="Close Policy 360"
+                  className="text-slate-300 hover:text-white hover:bg-white/10 p-1.5 rounded-lg ml-1 transition-colors cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
                 </button>
               </div>
             </div>
@@ -2901,7 +2930,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                         className="btn-primary py-1 px-2.5 text-xs flex items-center gap-1"
                       >
                         <Plus className="w-3.5 h-3.5" />
-                        + Issue Endorsement
+                        Issue Endorsement
                       </button>
                     )}
                   </div>
@@ -3915,7 +3944,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                         className="btn-primary py-1 px-2.5 text-xs flex items-center gap-1 font-bold shadow-xs cursor-pointer"
                       >
                         <Plus className="w-3.5 h-3.5" />
-                        + Add Document
+                        Add Document
                       </button>
                     </div>
 
@@ -4337,14 +4366,14 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                       if (wizardStep === 1) {
                         const errs = [...getStep1Errors(), ...getStep2Errors()];
                         if (errs.length > 0) {
-                          alert('Cannot proceed:\n\n• ' + errs.join('\n• '));
+                          showNotice('Cannot proceed:\n\n• ' + errs.join('\n• '));
                           return;
                         }
                       }
                       if (wizardStep === 2) {
                         const errs = getStep4Errors();
                         if (errs.length > 0) {
-                          alert('Cannot proceed:\n\n• ' + errs.join('\n• '));
+                          showNotice('Cannot proceed:\n\n• ' + errs.join('\n• '));
                           return;
                         }
                         evaluateWizardCompliance();
@@ -4753,11 +4782,11 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                   disabled={uploadingDoc || !uploadDocName.trim()}
                   onClick={async () => {
                     if (!uploadDocName.trim()) {
-                      alert('Please enter a document title.');
+                      showNotice('Please enter a document title.');
                       return;
                     }
                     if (!uploadFile) {
-                      alert('Please attach a digital file before uploading.');
+                      showNotice('Please attach a digital file before uploading.');
                       return;
                     }
                     setUploadingDoc(true);
@@ -4786,14 +4815,14 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                         }
                       );
                       if (onReload) await onReload();
-                      alert('Policy document uploaded to DMS successfully (Status: Pending Verification).');
+                      showNotice('Policy document uploaded to DMS successfully (Status: Pending Verification).');
                       setShowUploadDocModal(false);
                       setUploadDocName('');
                       setUploadFile(null);
                       setUploadFileContent('');
                       setUploadDocRemarks('');
                     } catch (e: any) {
-                      alert(`Failed to upload document: ${e?.message || e}`);
+                      showNotice(`Failed to upload document: ${e?.message || e}`);
                     } finally {
                       setUploadingDoc(false);
                     }
@@ -4974,7 +5003,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                   disabled={amendSubmitting || !amendReason.trim()}
                   onClick={async () => {
                     if (!amendReason.trim()) {
-                      alert('Amendment reason is mandatory.');
+                      showNotice('Amendment reason is mandatory.');
                       return;
                     }
                     const nextAmt = Number(amendData.insuredAmount ?? selectedPolicy.insuredAmount);
@@ -4982,19 +5011,19 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                     const nextEff = (amendData.effectiveDate || selectedPolicy.effectiveDate || '').trim();
                     const nextExp = (amendData.expiryDate || selectedPolicy.expiryDate || '').trim();
                     if (!nextAmt || nextAmt <= 0) {
-                      alert('Amended insured amount must be greater than zero.');
+                      showNotice('Amended insured amount must be greater than zero.');
                       return;
                     }
                     if (!nextPrem || nextPrem <= 0) {
-                      alert('Amended annual premium must be greater than zero.');
+                      showNotice('Amended annual premium must be greater than zero.');
                       return;
                     }
                     if (!nextEff || !nextExp || nextExp <= nextEff) {
-                      alert('Amended expiry date must be strictly after the effective date.');
+                      showNotice('Amended expiry date must be strictly after the effective date.');
                       return;
                     }
                     if (nextExp < defaultEffectiveDate) {
-                      alert('Amended policy expiry date cannot be in the past.');
+                      showNotice('Amended policy expiry date cannot be in the past.');
                       return;
                     }
                     setAmendSubmitting(true);
@@ -5011,11 +5040,11 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                         amendReason.trim(),
                         serializePolicyDocuments(amendDocuments)
                       );
-                      alert('Policy amendment submitted for checker authorization.');
+                      showNotice('Policy amendment submitted for checker authorization.');
                       setShowAmendModal(false);
                       setShowDetailModal(false);
                     } catch (e: any) {
-                      alert(`Amendment failed: ${e?.message || e}`);
+                      showNotice(`Amendment failed: ${e?.message || e}`);
                     } finally {
                       setAmendSubmitting(false);
                     }
@@ -5141,44 +5170,44 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                     const finalAmount = renewAmount || selectedPolicy.insuredAmount;
                     const finalPremium = renewPremium || selectedPolicy.premium;
                     if (!renewPolicyNumber.trim()) {
-                      alert('New renewal policy number is mandatory.');
+                      showNotice('New renewal policy number is mandatory.');
                       return;
                     }
                     if (finalAmount <= 0) {
-                      alert('Renewed insured amount must be greater than 0.');
+                      showNotice('Renewed insured amount must be greater than 0.');
                       return;
                     }
                     if (finalPremium <= 0) {
-                      alert('Renewed annual premium must be greater than 0.');
+                      showNotice('Renewed annual premium must be greater than 0.');
                       return;
                     }
                     if (!renewEffectiveDate || !renewExpiryDate) {
-                      alert('New effective date and expiry date are required.');
+                      showNotice('New effective date and expiry date are required.');
                       return;
                     }
                     if (
                       renewPolicyNumber.trim().toLowerCase() ===
                       (selectedPolicy.policyNumber || '').trim().toLowerCase()
                     ) {
-                      alert('Renewal policy number must be distinct from the predecessor policy number.');
+                      showNotice('Renewal policy number must be distinct from the predecessor policy number.');
                       return;
                     }
                     if (renewExpiryDate <= renewEffectiveDate) {
-                      alert('New expiry date must be strictly after the effective date.');
+                      showNotice('New expiry date must be strictly after the effective date.');
                       return;
                     }
                     if (renewExpiryDate < defaultEffectiveDate) {
-                      alert('Renewed policy expiry date cannot be in the past.');
+                      showNotice('Renewed policy expiry date cannot be in the past.');
                       return;
                     }
                     setRenewSubmitting(true);
                     try {
                       await onRenewPolicy(selectedPolicy.id, finalAmount, finalPremium, renewExpiryDate, serializePolicyDocuments(renewDocuments), renewPolicyNumber.trim(), renewEffectiveDate);
-                      alert('Policy renewal submitted for checker authorization.');
+                      showNotice('Policy renewal submitted for checker authorization.');
                       setShowRenewModal(false);
                       setShowDetailModal(false);
                     } catch (e: any) {
-                      alert(`Renewal failed: ${e?.message || e}`);
+                      showNotice(`Renewal failed: ${e?.message || e}`);
                     } finally {
                       setRenewSubmitting(false);
                     }
@@ -5275,10 +5304,10 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                       try {
                         await onEndorsePolicy(selectedPolicy.id, endorsementNo.trim(), endorsementDesc.trim(), endorsementEffDate, endorsementDocId || undefined, serializePolicyDocuments(endorseDocuments));
                         await loadPolicyHistory(selectedPolicy.id);
-                        alert('Endorsement submitted for checker authorization.');
+                        showNotice('Endorsement submitted for checker authorization.');
                         setShowEndorseModal(false);
                       } catch (e: any) {
-                        alert(`Endorsement failed: ${e?.message || e}`);
+                        showNotice(`Endorsement failed: ${e?.message || e}`);
                       } finally {
                         setEndorseSubmitting(false);
                       }
@@ -5441,11 +5470,11 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                   disabled={replaceSubmitting || !replacementPolicy.policyNumber?.trim() || !replacementReason.trim()}
                   onClick={async () => {
                     if (!replacementPolicy.policyNumber?.trim()) {
-                      alert('New policy number is mandatory.');
+                      showNotice('New policy number is mandatory.');
                       return;
                     }
                     if (!replacementReason.trim()) {
-                      alert('Replacement reason is mandatory.');
+                      showNotice('Replacement reason is mandatory.');
                       return;
                     }
                     if (onReplacePolicy) {
@@ -5454,11 +5483,11 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                       const nextEff = (replacementPolicy.effectiveDate || defaultEffectiveDate).trim();
                       const nextExp = (replacementPolicy.expiryDate || defaultExpiryDate).trim();
                       if (!nextAmt || nextAmt <= 0 || !nextPrem || nextPrem <= 0) {
-                        alert('Replacement insured amount and annual premium must be greater than zero.');
+                        showNotice('Replacement insured amount and annual premium must be greater than zero.');
                         return;
                       }
                       if (!nextEff || !nextExp || nextExp <= nextEff || nextExp < defaultEffectiveDate) {
-                        alert('Replacement expiry date must be strictly after effective date and cannot be in the past.');
+                        showNotice('Replacement expiry date must be strictly after effective date and cannot be in the past.');
                         return;
                       }
                       setReplaceSubmitting(true);
@@ -5481,11 +5510,11 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                           status: 'Pending Approval',
                         };
                         await onReplacePolicy(selectedPolicy.id, fullReplacement, replacementReason.trim(), serializePolicyDocuments(replaceDocuments));
-                        alert('Replacement policy submitted for approval.');
+                        showNotice('Replacement policy submitted for approval.');
                         setShowReplaceModal(false);
                         setShowDetailModal(false);
                       } catch (e: any) {
-                        alert(`Replacement failed: ${e?.message || e}`);
+                        showNotice(`Replacement failed: ${e?.message || e}`);
                       } finally {
                         setReplaceSubmitting(false);
                       }
@@ -5546,18 +5575,18 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                   disabled={cancelSubmitting || !cancelReason.trim()}
                   onClick={async () => {
                     if (!cancelReason.trim()) {
-                      alert('Cancellation reason is mandatory.');
+                      showNotice('Cancellation reason is mandatory.');
                       return;
                     }
                     if (onCancelPolicy) {
                       setCancelSubmitting(true);
                       try {
                         await onCancelPolicy(selectedPolicy.id, cancelReason, serializePolicyDocuments(cancelDocuments));
-                        alert('Policy cancellation request submitted for checker authorization.');
+                        showNotice('Policy cancellation request submitted for checker authorization.');
                         setShowCancelModal(false);
                         setShowDetailModal(false);
                       } catch (e: any) {
-                        alert(`Cancellation failed: ${e?.message || e}`);
+                        showNotice(`Cancellation failed: ${e?.message || e}`);
                       } finally {
                         setCancelSubmitting(false);
                       }
@@ -5618,18 +5647,18 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                   disabled={closeSubmitting || !closeReason.trim()}
                   onClick={async () => {
                     if (!closeReason.trim()) {
-                      alert('Closure reason is mandatory.');
+                      showNotice('Closure reason is mandatory.');
                       return;
                     }
                     if (onClosePolicy) {
                       setCloseSubmitting(true);
                       try {
                         await onClosePolicy(selectedPolicy.id, closeReason, serializePolicyDocuments(closeDocuments));
-                        alert('Policy closure request submitted for checker authorization.');
+                        showNotice('Policy closure request submitted for checker authorization.');
                         setShowCloseModal(false);
                         setShowDetailModal(false);
                       } catch (e: any) {
-                        alert(`Closure failed: ${e?.message || e}`);
+                        showNotice(`Closure failed: ${e?.message || e}`);
                       } finally {
                         setCloseSubmitting(false);
                       }
@@ -5700,7 +5729,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                   disabled={resolveSubmitting || !resolutionNotes.trim()}
                   onClick={async () => {
                     if (!resolutionNotes.trim()) {
-                      alert('Resolution notes are mandatory.');
+                      showNotice('Resolution notes are mandatory.');
                       return;
                     }
                     setResolveSubmitting(true);
@@ -5710,11 +5739,11 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                       } else {
                         await cimsApi.resolveOverduePolicyCase(selectedPolicy.id, resolutionType, resolutionNotes.trim(), serializePolicyDocuments(resolveDocuments));
                       }
-                      alert('Overdue renewal case resolution submitted for checker authorization.');
+                      showNotice('Overdue renewal case resolution submitted for checker authorization.');
                       setShowResolveCaseModal(false);
                       setShowDetailModal(false);
                     } catch (e: any) {
-                      alert(`Resolution submission failed: ${e?.message || e}`);
+                      showNotice(`Resolution submission failed: ${e?.message || e}`);
                     } finally {
                       setResolveSubmitting(false);
                     }
@@ -5777,7 +5806,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                   disabled={reopenSubmitting || !reopenReason.trim()}
                   onClick={async () => {
                     if (!reopenReason.trim()) {
-                      alert('Reopening reason is mandatory.');
+                      showNotice('Reopening reason is mandatory.');
                       return;
                     }
                     setReopenSubmitting(true);
@@ -5787,11 +5816,11 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                       } else {
                         await cimsApi.reopenPolicy(selectedPolicy.id, reopenReason, currentUser.username, serializePolicyDocuments(reopenDocuments));
                       }
-                      alert('Policy reopening request submitted for checker authorization.');
+                      showNotice('Policy reopening request submitted for checker authorization.');
                       setShowReopenModal(false);
                       setShowDetailModal(false);
                     } catch (e: any) {
-                      alert(`Reopening failed: ${e?.message || e}`);
+                      showNotice(`Reopening failed: ${e?.message || e}`);
                     } finally {
                       setReopenSubmitting(false);
                     }

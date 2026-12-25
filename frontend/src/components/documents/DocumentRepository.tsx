@@ -1,3 +1,4 @@
+import { showNotice, confirmAction } from '../../utils/feedback';
 import React, { useState, useRef, useEffect } from 'react';
 import {
   FolderOpen,
@@ -805,7 +806,7 @@ export const DocumentRepository: React.FC<DocumentRepositoryProps> = ({
               className="btn-primary py-1.5 px-3 text-xs flex items-center gap-1"
             >
               <Plus className="w-3.5 h-3.5" />
-              + Upload Document
+              Upload Document
             </button>
           )}
         </div>
@@ -1160,7 +1161,7 @@ export const DocumentRepository: React.FC<DocumentRepositoryProps> = ({
                       className="text-[#00205B] border border-[#B9D3EB] bg-[#EFF5FB] hover:bg-[#DCE9F5] py-1.5 px-3 rounded-lg text-xs flex items-center gap-1 font-bold transition-colors shadow-2xs"
                     >
                       <Plus className="w-3.5 h-3.5 text-[#00205B]" />
-                      + Upload New Version (v{(selectedDoc.version || 1) + 1})
+                      Upload New Version (v{(selectedDoc.version || 1) + 1})
                     </button>
                   )}
                 </div>
@@ -1265,10 +1266,10 @@ export const DocumentRepository: React.FC<DocumentRepositoryProps> = ({
             <div className="p-4 border-t border-[#E2E8F0] bg-[#EFF5FB] flex justify-between items-center">
               <button
                 onClick={async () => {
-                  if (confirm(`Archive document ${selectedDoc.name}?`)) {
+                  if (await confirmAction(`Archive document ${selectedDoc.name}?`)) {
                     if (onArchiveDocument) await onArchiveDocument(selectedDoc.id);
                     else await cimsApi.archiveDocument(selectedDoc.id, currentUser.username);
-                    alert('Document archived.');
+                    showNotice('Document archived.');
                     setShowPreviewDrawer(false);
                     if (onRefreshData) await onRefreshData();
                     else window.location.reload();
@@ -1321,7 +1322,7 @@ export const DocumentRepository: React.FC<DocumentRepositoryProps> = ({
               onSubmit={async (e) => {
                 e.preventDefault();
                 if (!uploadEntityId) {
-                  alert('Please select a target entity.');
+                  showNotice('Please select a target entity.');
                   return;
                 }
                 const docFinalName = uploadDocName.trim() || selectedFile?.name || `${uploadDocType} Document`;
@@ -1356,7 +1357,7 @@ export const DocumentRepository: React.FC<DocumentRepositoryProps> = ({
                   };
 
                   await onUploadDocument(uploadEntityType, uploadEntityId, docFinalName, uploadDocType, uploadExpiryDate, fileDetails);
-                  alert(
+                  showNotice(
                     isUpgradingVersion
                       ? `Version v${(detectedExistingDoc!.version || 1) + 1} of "${docFinalName}" successfully committed. Previous version retained for audit.`
                       : `Document "${docFinalName}" (v1) successfully ingested into DMS.`
@@ -1367,7 +1368,7 @@ export const DocumentRepository: React.FC<DocumentRepositoryProps> = ({
                   if (onRefreshData) await onRefreshData();
                   else window.location.reload();
                 } catch (err: any) {
-                  alert(`Upload failed: ${err.message || err}`);
+                  showNotice(`Upload failed: ${err.message || err}`);
                 } finally {
                   setUploading(false);
                 }
@@ -1714,13 +1715,13 @@ export const DocumentRepository: React.FC<DocumentRepositoryProps> = ({
                   };
 
                   await cimsApi.uploadDocumentVersion(versionTargetDoc.id, payload);
-                  alert(`New version v${(versionTargetDoc.version || 1) + 1} uploaded successfully.`);
+                  showNotice(`New version v${(versionTargetDoc.version || 1) + 1} uploaded successfully.`);
                   setShowNewVersionModal(false);
                   setShowPreviewDrawer(false);
                   if (onRefreshData) await onRefreshData();
                   else window.location.reload();
                 } catch (err: any) {
-                  alert(`Version upload failed: ${err.message || err}`);
+                  showNotice(`Version upload failed: ${err.message || err}`);
                 } finally {
                   setSubmittingVersion(false);
                 }

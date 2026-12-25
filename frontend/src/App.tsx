@@ -47,6 +47,7 @@ import { Breadcrumbs } from './components/layout/Breadcrumbs';
 import { NotificationCenter } from './components/layout/NotificationCenter';
 import { SessionTimeoutModal } from './components/layout/SessionTimeoutModal';
 import { ChangePasswordModal } from './components/layout/ChangePasswordModal';
+import { FeedbackHost } from './components/common/FeedbackHost';
 import { LoginScreen } from './components/auth/LoginScreen';
 import { EmployeeOnboardingScreen } from './components/auth/EmployeeOnboardingScreen';
 import { AccessRequestsPanel } from './components/approvals/AccessRequestsPanel';
@@ -1661,6 +1662,8 @@ function AppContent() {
         onStayLoggedIn={handleStayLoggedIn}
         onLogout={handleLogout}
       />
+
+      <FeedbackHost />
     </div>
   );
 }

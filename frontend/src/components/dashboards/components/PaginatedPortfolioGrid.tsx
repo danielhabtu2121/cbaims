@@ -1,3 +1,4 @@
+import { showNotice } from '../../../utils/feedback';
 import { formatEtb, formatEtbNumber } from '../../../utils/format';
 import React, { useState, useEffect, useCallback } from 'react';
 import * as XLSX from 'xlsx';
@@ -155,7 +156,7 @@ export const PaginatedPortfolioGrid: React.FC<PaginatedPortfolioGridProps> = ({
     try {
       const rows = await fetchFilteredExportRows();
       if (!rows || rows.length === 0) {
-        alert('No portfolio records match the selected filters to export.');
+        showNotice('No portfolio records match the selected filters to export.');
         return;
       }
       const sheetRows = rows.map((r) => ({
@@ -193,7 +194,7 @@ export const PaginatedPortfolioGrid: React.FC<PaginatedPortfolioGridProps> = ({
       XLSX.utils.book_append_sheet(wb, ws, 'Portfolio Export');
       XLSX.writeFile(wb, `Dashen_CBAIMS_Portfolio_${new Date().toISOString().slice(0, 10)}.xlsx`);
     } catch (err: any) {
-      alert(err?.message || 'Failed to export Excel workbook.');
+      showNotice(err?.message || 'Failed to export Excel workbook.');
     } finally {
       setExportingFormat(null);
     }
@@ -204,7 +205,7 @@ export const PaginatedPortfolioGrid: React.FC<PaginatedPortfolioGridProps> = ({
     try {
       const rows = await fetchFilteredExportRows();
       if (!rows || rows.length === 0) {
-        alert('No portfolio records match the selected filters to export.');
+        showNotice('No portfolio records match the selected filters to export.');
         return;
       }
       const doc = new jsPDF('landscape');
@@ -258,7 +259,7 @@ export const PaginatedPortfolioGrid: React.FC<PaginatedPortfolioGridProps> = ({
 
       doc.save(`Dashen_CBAIMS_Portfolio_${new Date().toISOString().slice(0, 10)}.pdf`);
     } catch (err: any) {
-      alert(err?.message || 'Failed to generate portfolio PDF.');
+      showNotice(err?.message || 'Failed to generate portfolio PDF.');
     } finally {
       setExportingFormat(null);
     }

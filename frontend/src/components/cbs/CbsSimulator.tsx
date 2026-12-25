@@ -1,3 +1,4 @@
+import { showNotice } from '../../utils/feedback';
 import { formatEtbNumber } from '../../utils/format.ts';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
@@ -135,7 +136,7 @@ export const CbsSimulator: React.FC<CbsSimulatorProps> = ({
       await loadStatus();
       await loadCbsConfig();
     } catch (err: any) {
-      alert(`Failed to switch CBS mode: ${err.message}`);
+      showNotice(`Failed to switch CBS mode: ${err.message}`);
     } finally {
       setSwitchingMode(false);
     }
@@ -187,9 +188,9 @@ export const CbsSimulator: React.FC<CbsSimulatorProps> = ({
       await loadStatus();
       await loadCbsConfig();
       setShowConfigModal(false);
-      alert('CBS Oracle configuration updated successfully!');
+      showNotice('CBS Oracle configuration updated successfully!');
     } catch (err: any) {
-      alert(`Failed to save config: ${err.message}`);
+      showNotice(`Failed to save config: ${err.message}`);
     } finally {
       setSavingConfig(false);
     }
@@ -972,7 +973,7 @@ export const CbsSimulator: React.FC<CbsSimulatorProps> = ({
               className="btn-primary py-1.5 px-3 text-xs"
             >
               <Plus className="w-3.5 h-3.5" />
-              + Create CBS Customer
+              Create CBS Customer
             </button>
           }
         />
@@ -1017,7 +1018,7 @@ export const CbsSimulator: React.FC<CbsSimulatorProps> = ({
               className="btn-primary py-1.5 px-3 text-xs"
             >
               <Plus className="w-3.5 h-3.5" />
-              + Create CBS Facility
+              Create CBS Facility
             </button>
           }
         />
@@ -1061,7 +1062,7 @@ export const CbsSimulator: React.FC<CbsSimulatorProps> = ({
               className="btn-primary py-1.5 px-3 text-xs"
             >
               <Plus className="w-3.5 h-3.5" />
-              + Create CBS Collateral
+              Create CBS Collateral
             </button>
           }
         />

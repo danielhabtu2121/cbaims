@@ -1,3 +1,4 @@
+import { confirmAction } from '../../utils/feedback';
 import React, { useState, useEffect } from 'react';
 import {
   Settings,
@@ -1221,7 +1222,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                       <select
                         className="input-field w-full font-bold text-[#00205B]"
                         value={templateDraft.scheduleId || ''}
-                        onChange={(e) => {
+                        onChange={async (e) => {
                           const schedId = e.target.value;
                           const sched = reminderSchedules.find(s => s.id === schedId);
                           if (sched) {
@@ -1229,7 +1230,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                             const curAud = templateDraft.audience || 'Staff';
                             if (!nextAllowed.some(a => a.toLowerCase() === curAud.toLowerCase())) {
                               const hasContent = Boolean((templateDraft.subject || '').trim() || (templateDraft.body || '').trim());
-                              const ok = window.confirm(
+                              const ok = await confirmAction(
                                 `Reminder schedule "${sched.name || sched.id}" only targets ${nextAllowed.join(' and ')}. ` +
                                 `The current ${curAud} template section will no longer be available.` +
                                 (hasContent ? ' Its existing content will be preserved, not deleted.' : '') +
@@ -2030,7 +2031,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
               className="btn-primary py-1.5 px-3 text-xs"
             >
               <Plus className="w-3.5 h-3.5" />
-              + Add Business Segment
+              Add Business Segment
             </button>
           </div>
 
@@ -2125,7 +2126,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 className="btn-primary py-1.5 px-3 text-xs whitespace-nowrap"
               >
                 <Plus className="w-3.5 h-3.5" />
-                + Create New User
+                Create New User
               </button>
             </div>
           </div>
@@ -2468,7 +2469,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
               className="btn-primary py-1.5 px-3 text-xs"
             >
               <Plus className="w-3.5 h-3.5" />
-              + Add Branch
+              Add Branch
             </button>
           </div>
 
@@ -2554,7 +2555,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
               className="btn-primary py-1.5 px-3 text-xs"
             >
               <Plus className="w-3.5 h-3.5" />
-              + Add Approval Workflow
+              Add Approval Workflow
             </button>
           </div>
 
@@ -2672,7 +2673,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
               className="btn-primary py-1.5 px-3 text-xs"
             >
               <Plus className="w-3.5 h-3.5" />
-              + Add Reminder Schedule
+              Add Reminder Schedule
             </button>
           </div>
 
@@ -2757,7 +2758,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
               className="btn-primary py-1.5 px-3 text-xs"
             >
               <Plus className="w-3.5 h-3.5" />
-              + Add Approved Insurer
+              Add Approved Insurer
             </button>
           </div>
 
@@ -2862,7 +2863,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 className="btn-primary py-1.5 px-3 text-xs"
               >
                 <Plus className="w-3.5 h-3.5" />
-                + Add Taxonomy Rule
+                Add Taxonomy Rule
               </button>
             </div>
           </div>
@@ -2970,7 +2971,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
               {onDeleteAllMandatoryDocRules && mandatoryDocRules.length > 0 && (
                 <button
                   onClick={async () => {
-                    if (window.confirm(`Are you sure you want to remove ALL ${mandatoryDocRules.length} mandatory document rules? This cannot be undone.`)) {
+                    if (await confirmAction(`Are you sure you want to remove ALL ${mandatoryDocRules.length} mandatory document rules? This cannot be undone.`)) {
                       try {
                         await onDeleteAllMandatoryDocRules();
                         showToast('All mandatory document rules have been removed.');
@@ -2994,7 +2995,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 className="btn-primary py-1.5 px-3 text-xs flex items-center gap-1.5"
               >
                 <Plus className="w-3.5 h-3.5" />
-                + Add Document Rule
+                Add Document Rule
               </button>
             </div>
           </div>
@@ -3043,7 +3044,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                       {onDeleteMandatoryDocRule && (
                         <button
                           onClick={async () => {
-                            if (window.confirm(`Are you sure you want to delete mandatory document rule "${rule.documentType}" for ${rule.collateralCategory}?`)) {
+                            if (await confirmAction(`Are you sure you want to delete mandatory document rule "${rule.documentType}" for ${rule.collateralCategory}?`)) {
                               try {
                                 await onDeleteMandatoryDocRule(rule.id);
                                 showToast(`Document rule "${rule.documentType}" deleted successfully.`);
@@ -3197,7 +3198,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
               className="btn-primary py-1.5 px-3 text-xs"
             >
               <Plus className="w-3.5 h-3.5" />
-              + Add Bank Holiday
+              Add Bank Holiday
             </button>
           </div>
 
@@ -3229,7 +3230,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                       {onDeleteHoliday && (
                         <button
                           onClick={async () => {
-                            if (window.confirm(`Are you sure you want to delete bank holiday "${h.description}" (${h.holidayDate})?`)) {
+                            if (await confirmAction(`Are you sure you want to delete bank holiday "${h.description}" (${h.holidayDate})?`)) {
                               try {
                                 await onDeleteHoliday(h.id);
                                 showToast(`Bank holiday "${h.description}" deleted successfully.`);
@@ -3287,7 +3288,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
               className="btn-primary py-1.5 px-3 text-xs flex items-center gap-1.5"
             >
               <Plus className="w-3.5 h-3.5" />
-              + Add Coverage Rule
+              Add Coverage Rule
             </button>
           </div>
 
@@ -4925,7 +4926,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                   <button
                     type="button"
                     onClick={async () => {
-                      if (window.confirm(`Are you sure you want to delete mandatory document rule "${editingDocRule.documentType}"?`)) {
+                      if (await confirmAction(`Are you sure you want to delete mandatory document rule "${editingDocRule.documentType}"?`)) {
                         try {
                           await onDeleteMandatoryDocRule(editingDocRule.id!);
                           setShowDocRuleModal(false);

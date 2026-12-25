@@ -1,6 +1,7 @@
+import { showNotice } from '../../utils/feedback';
 import { formatEtbNumber } from '../../utils/format.ts';
 import React, { useState, useEffect } from 'react';
-import { CreditCard, Building2, Eye, ShieldCheck, AlertCircle, FileCheck, Layers, ArrowUpRight, Plus } from 'lucide-react';
+import { CreditCard, Building2, Eye, ShieldCheck, AlertCircle, FileCheck, Layers, ArrowUpRight, Plus, X } from 'lucide-react';
 import {
   LoanAccount,
   Customer,
@@ -64,6 +65,17 @@ export const FacilityManager: React.FC<FacilityManagerProps> = ({
   const [facPageSize, setFacPageSize] = useState<number>(25);
   const [facSearch, setFacSearch] = useState<string>('');
   const [facLoading, setFacLoading] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (!showDetailModal) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !showLinkModal) {
+        setShowDetailModal(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showDetailModal, showLinkModal]);
 
   useEffect(() => {
     setFacPage(1);
@@ -368,22 +380,32 @@ export const FacilityManager: React.FC<FacilityManagerProps> = ({
 
       {/* Facility Detail Modal */}
       {showDetailModal && selectedFacility && (
-        <div className="fixed inset-0 bg-[#00205B]/60 backdrop-blur-xs flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-xl border border-slate-200 shadow-2xl max-w-5xl w-full max-h-[92vh] flex flex-col overflow-hidden text-xs">
-            <div className="p-5 bg-gradient-to-r from-[#00205B] to-[#0E284E] text-white flex justify-between items-start shrink-0 min-w-0">
-              <div>
-                <div className="flex items-center gap-3">
-                  <h2 className="text-lg font-bold">{selectedFacility.lineCode} — {selectedFacility.facilityType}</h2>
+        <div
+          className="fixed inset-0 bg-[#00205B]/60 backdrop-blur-xs flex items-center justify-center z-50 p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowDetailModal(false);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Facility 360: ${selectedFacility.lineCode || selectedFacility.loanReference}`}
+            className="bg-white rounded-xl border border-slate-200 shadow-2xl max-w-6xl w-full max-h-[92vh] flex flex-col overflow-hidden text-xs"
+          >
+            <div className="p-5 bg-gradient-to-r from-[#00205B] to-[#0E284E] text-white flex flex-wrap justify-between items-start gap-3 shrink-0 min-w-0">
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <h2 className="text-lg font-bold break-words">{selectedFacility.lineCode} — {selectedFacility.facilityType}</h2>
                   <StatusChip label={selectedFacility.status} />
                 </div>
-                <div className="text-xs text-slate-300 mt-1 flex gap-4">
-                  <span>Loan Ref: <strong className="text-white">{selectedFacility.loanReference}</strong></span>
+                <div className="text-xs text-slate-300 mt-1 flex flex-wrap gap-x-4 gap-y-1">
+                  <span>Loan Ref: <strong className="text-white font-mono">{selectedFacility.loanReference}</strong></span>
                   <span>Segment: <strong className="text-white">{selectedFacility.segment}</strong></span>
                   <span>Branch: <strong className="text-white">{selectedFacility.branch}</strong></span>
                   <span>Currency: <strong className="text-white">{selectedFacility.lineCurrency}</strong></span>
                 </div>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 shrink-0">
                 <button
                   type="button"
                   onClick={() => {
@@ -391,14 +413,20 @@ export const FacilityManager: React.FC<FacilityManagerProps> = ({
                     setLinkModalMode('create');
                     setShowLinkModal(true);
                   }}
-                  className="btn-primary py-1.5 px-3 text-xs bg-[#D48806] hover:bg-[#b87405] text-white rounded-lg flex items-center gap-1 font-semibold shadow-xs transition-colors"
+                  className="btn-primary py-1.5 px-3 text-xs bg-[#D48806] hover:bg-[#b87405] text-white rounded-lg inline-flex items-center gap-1.5 font-semibold shadow-xs transition-colors cursor-pointer"
                   title="Allocate collateral security to this loan"
                 >
                   <Plus className="w-3.5 h-3.5" />
-                  + Allocate Collateral
+                  Allocate Collateral
                 </button>
-                <button onClick={() => setShowDetailModal(false)} className="text-slate-300 hover:text-white text-lg ml-1">
-                  ✕
+                <button
+                  type="button"
+                  onClick={() => setShowDetailModal(false)}
+                  aria-label="Close Facility 360"
+                  title="Close Facility 360"
+                  className="text-slate-300 hover:text-white hover:bg-white/10 p-1.5 rounded-lg transition-colors cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
                 </button>
               </div>
             </div>
@@ -705,7 +733,7 @@ export const FacilityManager: React.FC<FacilityManagerProps> = ({
                       className="btn-primary py-1.5 px-3 text-xs flex items-center gap-1.5"
                     >
                       <Plus className="w-3.5 h-3.5" />
-                      + Link Collateral
+                      Link Collateral
                     </button>
                   </div>
 
@@ -866,7 +894,7 @@ export const FacilityManager: React.FC<FacilityManagerProps> = ({
                                         loadSecuringCollaterals(selectedFacility.id);
                                         onRefreshData?.();
                                       } catch (err: any) {
-                                        alert(`Failed to end relationship: ${err.message || 'Error'}`);
+                                        showNotice(`Failed to end relationship: ${err.message || 'Error'}`);
                                       }
                                     }}
                                     className="py-1 px-2 text-[10px] font-semibold text-red-600 hover:text-red-800 border border-red-200 rounded"

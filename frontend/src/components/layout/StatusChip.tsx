@@ -14,21 +14,84 @@ interface StatusChipProps {
 }
 
 /**
- * A soft-tint status pill with a small color dot - the modern, low-noise pattern used
- * across today's SaaS dashboards. Color is resolved from the label when not given
- * explicitly, so existing call sites (which mostly just pass a status string) keep
- * working unchanged.
+ * Soft-tint status pill with a small color dot.
+ * Negative/inactive/warning labels are always checked before positive substrings
+ * so labels like "Inactive", "Unverified", "Uninsured", and "Partially Insured"
+ * never mis-classify as green. Exception severities (Critical/High/Medium/Low)
+ * also map to distinct visual tones.
  */
 export const StatusChip: React.FC<StatusChipProps> = ({ label, variant, size = 'sm' }) => {
   let resolvedVariant: StatusVariant = variant || 'neutral';
 
   if (!variant) {
-    const l = (label || '').toLowerCase();
-    if (l.includes('insured') && !l.includes('under') && !l.includes('un')) resolvedVariant = 'success';
-    else if (l.includes('active') || l.includes('approved') || l.includes('verified') || l.includes('synced') || l.includes('fully') || l === 'o' || l === 'a') resolvedVariant = 'success';
-    else if (l.includes('pending') || l.includes('expiring') || l.includes('under') || l.includes('draft') || l.includes('returned') || l === 'u') resolvedVariant = 'warning';
-    else if (l.includes('expired') || l.includes('uninsured') || l.includes('rejected') || l.includes('failed') || l.includes('critical') || l.includes('default') || l.includes('blocked') || l === 'r') resolvedVariant = 'danger';
-    else if (l.includes('info') || l.includes('progress') || l.includes('review')) resolvedVariant = 'info';
+    const l = (label || '').trim().toLowerCase();
+
+    // Exact short status codes & exception severities first
+    if (l === 'o' || l === 'a') resolvedVariant = 'success';
+    else if (l === 'u') resolvedVariant = 'warning';
+    else if (l === 'r') resolvedVariant = 'danger';
+    else if (l === 'critical' || l === 'high') resolvedVariant = 'danger';
+    else if (l === 'medium') resolvedVariant = 'warning';
+    else if (l === 'low') resolvedVariant = 'info';
+    // Inactive / closed / retired states (must precede 'active')
+    else if (
+      l.includes('inactive') ||
+      l.includes('disabled') ||
+      l.includes('archived') ||
+      l.includes('closed') ||
+      l.includes('released') ||
+      l.includes('cancelled') ||
+      l.includes('canceled') ||
+      l === 'recommended'
+    ) resolvedVariant = 'neutral';
+    // Hard failure / danger states (must precede 'insured' / 'approved' / 'verified')
+    else if (
+      l.includes('uninsured') ||
+      l.includes('expired') ||
+      l.includes('rejected') ||
+      l.includes('disapproved') ||
+      l.includes('failed') ||
+      l.includes('default') ||
+      l.includes('blocked') ||
+      l.includes('overdue') ||
+      l.includes('non-compliant') ||
+      l.includes('error')
+    ) resolvedVariant = 'danger';
+    // Pending / partial / warning states (must precede 'insured' / 'verified' / 'active')
+    else if (
+      l.includes('unverified') ||
+      l.includes('partially') ||
+      l.includes('under-insured') ||
+      l.includes('underinsured') ||
+      l.includes('under ') ||
+      l.includes('pending') ||
+      l.includes('expiring') ||
+      l.includes('draft') ||
+      l.includes('returned') ||
+      l.includes('stale') ||
+      l.includes('warning')
+    ) resolvedVariant = 'warning';
+    // Informational / in-progress states
+    else if (
+      l.includes('info') ||
+      l.includes('progress') ||
+      l.includes('review') ||
+      l === 'mandatory'
+    ) resolvedVariant = 'info';
+    // Positive / active / compliant states
+    else if (
+      l.includes('insured') ||
+      l.includes('adequate') ||
+      l.includes('active') ||
+      l.includes('approved') ||
+      l.includes('authorized') ||
+      l.includes('verified') ||
+      l.includes('synced') ||
+      l.includes('fully') ||
+      l.includes('valid') ||
+      l.includes('open') ||
+      l.includes('sent')
+    ) resolvedVariant = 'success';
     else resolvedVariant = 'neutral';
   }
 

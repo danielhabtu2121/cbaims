@@ -177,6 +177,7 @@ export function DataGrid<T extends Record<string, any>>({
             />
             {effectiveSearch && (
               <button
+                type="button"
                 onClick={() => {
                   if (serverSide) {
                     serverSide.onSearchChange('');
@@ -187,6 +188,7 @@ export function DataGrid<T extends Record<string, any>>({
                 }}
                 className="absolute right-2.5 top-2.5 text-slate-400 hover:text-slate-600 cursor-pointer"
                 title="Clear search"
+                aria-label="Clear search"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -243,22 +245,27 @@ export function DataGrid<T extends Record<string, any>>({
       {/* Grid Table */}
       <div className="overflow-x-auto">
         <table className="w-full text-left border-collapse text-[13px]">
-          <thead>
-            <tr className="bg-slate-50/80 border-b border-slate-200 text-slate-700 font-semibold text-xs select-none">
+          <thead className="sticky top-0 z-10">
+            <tr className="bg-slate-50 border-b border-slate-200 text-slate-700 font-semibold text-xs select-none">
               {columns.map((col, idx) => {
                 const key = col.header || String(idx);
                 if (visibleColumns[key] === false) return null;
+                const isSortable = col.sortable !== false && Boolean(col.accessorKey);
+                const isSortedCol = isSortable && sortKey === col.accessorKey;
+                const ariaSort = isSortedCol ? (sortOrder === 'asc' ? 'ascending' : 'descending') : (isSortable ? 'none' : undefined);
                 return (
                   <th
                     key={key}
-                    onClick={() => col.sortable !== false && col.accessorKey && handleSort(col.accessorKey as string)}
-                    className={`py-3 px-4 ${col.align === 'right' ? 'text-right' : col.align === 'center' ? 'text-center' : 'text-left'} ${col.sortable !== false && col.accessorKey ? 'cursor-pointer hover:bg-slate-100/80 transition-colors' : ''
+                    aria-sort={ariaSort}
+                    title={isSortable && serverSide ? 'Sorts records on the current page only' : undefined}
+                    onClick={() => isSortable && col.accessorKey && handleSort(col.accessorKey as string)}
+                    className={`py-3 px-4 ${col.align === 'right' ? 'text-right' : col.align === 'center' ? 'text-center' : 'text-left'} ${isSortable ? 'cursor-pointer hover:bg-slate-100/80 transition-colors' : ''
                       }`}
                   >
                     <div className={`inline-flex items-center gap-1.5 ${col.align === 'right' ? 'justify-end' : ''}`}>
                       <span className="font-bold text-[#00205B]">{col.header}</span>
-                      {col.sortable !== false && col.accessorKey && (
-                        <ArrowUpDown className="w-3 h-3 text-slate-400 opacity-70" />
+                      {isSortable && (
+                        <ArrowUpDown className={`w-3 h-3 ${isSortedCol ? 'text-[#D48806] opacity-100' : 'text-slate-400 opacity-70'}`} />
                       )}
                     </div>
                   </th>
@@ -305,6 +312,11 @@ export function DataGrid<T extends Record<string, any>>({
           Showing <span className="font-bold text-slate-800 tabular-nums">{totalCount > 0 ? (safePage - 1) * effectivePageSize + 1 : 0}</span> to{' '}
           <span className="font-bold text-slate-800 tabular-nums">{Math.min(safePage * effectivePageSize, totalCount)}</span> of{' '}
           <span className="font-bold text-slate-800 tabular-nums">{totalCount.toLocaleString()}</span> entries
+          {serverSide && sortKey && (
+            <span className="ml-2 px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-semibold">
+              Sorted on current page only
+            </span>
+          )}
           {serverSide?.loading && <span className="ml-2 text-[#00205B] font-medium">Loading...</span>}
         </div>
 
@@ -312,6 +324,7 @@ export function DataGrid<T extends Record<string, any>>({
           <div className="flex items-center gap-1.5">
             <span>Rows:</span>
             <select
+              aria-label="Rows per page"
               value={effectivePageSize}
               onChange={(e) => {
                 const newSize = Number(e.target.value);
@@ -334,6 +347,8 @@ export function DataGrid<T extends Record<string, any>>({
 
           <div className="flex items-center gap-1">
             <button
+              type="button"
+              aria-label="Previous page"
               onClick={() => {
                 const prev = Math.max(1, safePage - 1);
                 if (serverSide) serverSide.onPageChange(prev);
@@ -348,6 +363,8 @@ export function DataGrid<T extends Record<string, any>>({
               {safePage.toLocaleString()} / {totalPages.toLocaleString()}
             </span>
             <button
+              type="button"
+              aria-label="Next page"
               onClick={() => {
                 const next = Math.min(totalPages, safePage + 1);
                 if (serverSide) serverSide.onPageChange(next);
