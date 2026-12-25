@@ -1397,6 +1397,51 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
       ),
     },
     {
+      header: 'Collateral Allocation',
+      accessorKey: 'utilizationPercentage',
+      getValue: (c) => {
+        const net = (c.valuationAmount || 0) * (1.0 - ((c.haircut || 0) / 100.0));
+        const allocated = c.currentAllocation || 0;
+        if (net > 0) return Number(((allocated / net) * 100).toFixed(1));
+        if (allocated > 0) return null;
+        return 0;
+      },
+      cell: (c) => {
+        const net = (c.valuationAmount || 0) * (1.0 - ((c.haircut || 0) / 100.0));
+        const allocated = c.currentAllocation || 0;
+        if (net <= 0 && allocated > 0) {
+          return (
+            <span
+              className="tabular-nums font-semibold text-rose-700"
+              title="Net Security Value is 0"
+            >
+              —
+            </span>
+          );
+        }
+        const pct = net > 0 ? (allocated / net) * 100 : 0;
+        const displayPct = Math.round(pct * 10) / 10;
+        const isOverAllocated = displayPct > 100;
+        const formatted = pct.toLocaleString('en-US', {
+          minimumFractionDigits: 1,
+          maximumFractionDigits: 1,
+        });
+        return (
+          <span
+            className={`inline-flex items-center tabular-nums font-bold ${
+              isOverAllocated
+                ? 'px-2 py-0.5 rounded-full text-xs bg-rose-50 text-rose-700 border border-rose-200'
+                : pct > 0
+                  ? 'text-blue-800'
+                  : 'text-slate-500 font-semibold'
+            }`}
+          >
+            {formatted}%
+          </span>
+        );
+      },
+    },
+    {
       header: 'Ownership',
       accessorKey: 'ownerType',
       cell: (c) => (

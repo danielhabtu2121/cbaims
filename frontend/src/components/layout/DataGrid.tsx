@@ -4,6 +4,7 @@ import { Search, Download, Eye, ArrowUpDown, ChevronLeft, ChevronRight, SlidersH
 export interface ColumnDef<T> {
   header: string;
   accessorKey?: keyof T | string;
+  getValue?: (row: T) => any;
   cell?: (row: T) => React.ReactNode;
   align?: 'left' | 'center' | 'right';
   sortable?: boolean;
@@ -92,16 +93,17 @@ export function DataGrid<T extends Record<string, any>>({
   // Sort
   const sortedData = useMemo(() => {
     if (!sortKey) return filteredData;
+    const sortCol = columns.find((col) => col.accessorKey === sortKey);
     return [...filteredData].sort((a, b) => {
-      const valA = a[sortKey];
-      const valB = b[sortKey];
+      const valA = sortCol?.getValue ? sortCol.getValue(a) : a[sortKey];
+      const valB = sortCol?.getValue ? sortCol.getValue(b) : b[sortKey];
       if (valA === valB) return 0;
       if (valA === undefined || valA === null) return 1;
       if (valB === undefined || valB === null) return -1;
       const res = valA < valB ? -1 : 1;
       return sortOrder === 'asc' ? res : -res;
     });
-  }, [filteredData, sortKey, sortOrder]);
+  }, [filteredData, sortKey, sortOrder, columns]);
 
   // Pagination with safePage clamp
   const totalCount = serverSide ? serverSide.totalItems : sortedData.length;
@@ -134,7 +136,9 @@ export function DataGrid<T extends Record<string, any>>({
     const rows = sortedData.map((row) =>
       activeCols
         .map((c) => {
-          const val = c.accessorKey ? row[c.accessorKey as string] : '';
+          const val = c.getValue
+            ? c.getValue(row)
+            : (c.accessorKey ? row[c.accessorKey as string] : '');
           return `"${String(val ?? '').replace(/"/g, '""')}"`;
         })
         .join(',')
