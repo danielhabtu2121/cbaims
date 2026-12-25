@@ -100,12 +100,24 @@ public class DashboardService {
     @Autowired
     private AuthorizationScopeService authorizationScopeService;
 
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(DashboardService.class);
     private static final DateTimeFormatter DATE_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd");
     private static final DateTimeFormatter DISPLAY_DT_FMT = DateTimeFormatter.ofPattern("dd MMM yyyy HH:mm");
-    private static final long DASHBOARD_CACHE_TTL_MS = 300_000L;
+    private static final long DASHBOARD_CACHE_TTL_MS = 900_000L; // 15 min TTL with stale-while-revalidate
 
     @org.springframework.beans.factory.annotation.Value("${cims.dashboard.cache.enabled:true}")
     private boolean dashboardCacheEnabled = true;
+
+    private static final java.util.concurrent.ExecutorService SNAPSHOT_EXECUTOR =
+            java.util.concurrent.Executors.newFixedThreadPool(6, new java.util.concurrent.ThreadFactory() {
+                private final java.util.concurrent.atomic.AtomicInteger seq = new java.util.concurrent.atomic.AtomicInteger(1);
+                @Override
+                public Thread newThread(Runnable r) {
+                    Thread t = new Thread(r, "cims-dash-loader-" + seq.getAndIncrement());
+                    t.setDaemon(true);
+                    return t;
+                }
+            });
 
     private static class CachedValue<T> {
         final T value;
@@ -123,25 +135,39 @@ public class DashboardService {
         List<LoanAccount> facilities;
         List<LoanCollateralLink> links;
         List<InsurancePolicy> policies;
+        List<PolicyCollateralLink> policyCollateralLinks;
         List<OwnershipDocument> docs;
         List<CimsException> exceptions;
         List<WorkflowTask> tasks;
+        // Pre-built read-only indexes shared across all users and filter combinations
+        Map<String, LoanAccount> facilityById;
+        Map<String, Customer> customerByCif;
+        Map<String, Customer> customerByKeyUpper;
+        Map<String, Set<String>> customerSegmentsByKey;
+        Set<String> allLoanCustomerKeys;
+        Map<String, List<LoanCollateralLink>> linksByColKeyUpper;
+        Map<String, InsurancePolicy> policyById;
     }
 
     private volatile CachedValue<RawBankSnapshot> rawSnapshotCache;
     private final Object rawSnapshotLock = new Object();
+    private final java.util.concurrent.atomic.AtomicLong snapshotGeneration = new java.util.concurrent.atomic.AtomicLong(0);
+    private final java.util.concurrent.atomic.AtomicBoolean snapshotRefreshInFlight = new java.util.concurrent.atomic.AtomicBoolean(false);
 
     private final java.util.concurrent.ConcurrentHashMap<String, CachedValue<DashboardSummaryDto>> summaryCache = new java.util.concurrent.ConcurrentHashMap<>();
     private final java.util.concurrent.ConcurrentHashMap<String, CachedValue<DashboardChartDataDto>> chartsCache = new java.util.concurrent.ConcurrentHashMap<>();
     private final java.util.concurrent.ConcurrentHashMap<String, CachedValue<Map<String, Object>>> hierarchyCache = new java.util.concurrent.ConcurrentHashMap<>();
     private final java.util.concurrent.ConcurrentHashMap<String, CachedValue<ScopedDataset>> datasetCache = new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.concurrent.ConcurrentHashMap<String, CachedValue<EnterpriseRiskConcentrationDto>> riskConcentrationCache = new java.util.concurrent.ConcurrentHashMap<>();
 
     public void invalidateCache() {
+        snapshotGeneration.incrementAndGet();
         rawSnapshotCache = null;
         summaryCache.clear();
         chartsCache.clear();
         hierarchyCache.clear();
         datasetCache.clear();
+        riskConcentrationCache.clear();
     }
 
     @org.springframework.context.event.EventListener(org.springframework.boot.context.event.ApplicationReadyEvent.class)
@@ -153,18 +179,47 @@ public class DashboardService {
             try {
                 getOrLoadRawSnapshot();
             } catch (Exception ignored) {}
-        });
+        }, SNAPSHOT_EXECUTOR);
+    }
+
+    private void triggerAsyncSnapshotRefresh(long expectedGeneration) {
+        if (!snapshotRefreshInFlight.compareAndSet(false, true)) {
+            return;
+        }
+        java.util.concurrent.CompletableFuture.runAsync(() -> {
+            try {
+                RawBankSnapshot fresh = fetchRawBankSnapshot();
+                synchronized (rawSnapshotLock) {
+                    if (snapshotGeneration.get() == expectedGeneration) {
+                        rawSnapshotCache = new CachedValue<>(fresh, DASHBOARD_CACHE_TTL_MS);
+                        summaryCache.clear();
+                        chartsCache.clear();
+                        hierarchyCache.clear();
+                        datasetCache.clear();
+                        riskConcentrationCache.clear();
+                    }
+                }
+            } catch (Exception e) {
+                log.warn("Background dashboard snapshot refresh failed: {}", e.getMessage());
+            } finally {
+                snapshotRefreshInFlight.set(false);
+            }
+        }, SNAPSHOT_EXECUTOR);
     }
 
     private RawBankSnapshot getOrLoadRawSnapshot() {
         if (dashboardCacheEnabled) {
             CachedValue<RawBankSnapshot> snap = rawSnapshotCache;
-            if (snap != null && snap.isValid()) {
+            if (snap != null) {
+                if (!snap.isValid()) {
+                    // Stale-while-revalidate: serve cached snapshot immediately so HTTP requests never block & 504 on TTL expiry.
+                    triggerAsyncSnapshotRefresh(snapshotGeneration.get());
+                }
                 return snap.value;
             }
             synchronized (rawSnapshotLock) {
                 snap = rawSnapshotCache;
-                if (snap != null && snap.isValid()) {
+                if (snap != null) {
                     return snap.value;
                 }
                 RawBankSnapshot raw = fetchRawBankSnapshot();
@@ -176,13 +231,10 @@ public class DashboardService {
     }
 
     private RawBankSnapshot fetchRawBankSnapshot() {
+        long startMs = System.currentTimeMillis();
         RawBankSnapshot raw = new RawBankSnapshot();
-        raw.collaterals = collateralRepository.findAll();
-        raw.customers = customerRepository.findAll();
-        raw.facilities = loanAccountRepository.findAll();
-        raw.links = loanCollateralLinkRepository.findAll();
-        raw.policies = insurancePolicyRepository.findAll();
-        raw.docs = ownershipDocumentRepository.findAllSummaries().stream().map(s -> {
+        boolean insideTx = org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive();
+        java.util.function.Supplier<List<OwnershipDocument>> loadDocs = () -> ownershipDocumentRepository.findAllSummaries().stream().map(s -> {
             OwnershipDocument d = new OwnershipDocument();
             d.setId(s.getId());
             d.setEntityType(s.getEntityType());
@@ -197,8 +249,117 @@ public class DashboardService {
             d.setLatest(s.isLatest());
             return d;
         }).toList();
-        raw.exceptions = cimsExceptionRepository.findAll();
-        raw.tasks = workflowTaskRepository.findAll();
+        if (insideTx) {
+            // Stay on the caller's thread so uncommitted transactional writes remain visible (e.g. @Transactional tests).
+            raw.collaterals = collateralRepository.findAll();
+            raw.customers = customerRepository.findAll();
+            raw.facilities = loanAccountRepository.findAll();
+            raw.links = loanCollateralLinkRepository.findAll();
+            raw.policies = insurancePolicyRepository.findAll();
+            raw.policyCollateralLinks = policyCollateralLinkRepository != null
+                    ? policyCollateralLinkRepository.findAll() : Collections.emptyList();
+            raw.docs = loadDocs.get();
+            raw.exceptions = cimsExceptionRepository.findAll();
+            raw.tasks = workflowTaskRepository.findAll();
+        } else {
+            var colFuture = java.util.concurrent.CompletableFuture.supplyAsync(() -> collateralRepository.findAll(), SNAPSHOT_EXECUTOR);
+            var custFuture = java.util.concurrent.CompletableFuture.supplyAsync(() -> customerRepository.findAll(), SNAPSHOT_EXECUTOR);
+            var facFuture = java.util.concurrent.CompletableFuture.supplyAsync(() -> loanAccountRepository.findAll(), SNAPSHOT_EXECUTOR);
+            var linkFuture = java.util.concurrent.CompletableFuture.supplyAsync(() -> loanCollateralLinkRepository.findAll(), SNAPSHOT_EXECUTOR);
+            var polFuture = java.util.concurrent.CompletableFuture.supplyAsync(() -> insurancePolicyRepository.findAll(), SNAPSHOT_EXECUTOR);
+            var polLinkFuture = java.util.concurrent.CompletableFuture.supplyAsync(
+                    () -> policyCollateralLinkRepository != null ? policyCollateralLinkRepository.findAll() : Collections.<PolicyCollateralLink>emptyList(),
+                    SNAPSHOT_EXECUTOR);
+            var docFuture = java.util.concurrent.CompletableFuture.supplyAsync(loadDocs, SNAPSHOT_EXECUTOR);
+            var excFuture = java.util.concurrent.CompletableFuture.supplyAsync(() -> cimsExceptionRepository.findAll(), SNAPSHOT_EXECUTOR);
+            var taskFuture = java.util.concurrent.CompletableFuture.supplyAsync(() -> workflowTaskRepository.findAll(), SNAPSHOT_EXECUTOR);
+
+            try {
+                raw.collaterals = colFuture.join();
+                raw.customers = custFuture.join();
+                raw.facilities = facFuture.join();
+                raw.links = linkFuture.join();
+                raw.policies = polFuture.join();
+                raw.policyCollateralLinks = polLinkFuture.join();
+                raw.docs = docFuture.join();
+                raw.exceptions = excFuture.join();
+                raw.tasks = taskFuture.join();
+            } catch (java.util.concurrent.CompletionException ce) {
+                Throwable cause = ce.getCause();
+                if (cause instanceof RuntimeException re) throw re;
+                throw ce;
+            }
+        }
+
+        // Pre-build shared read-only indexes once per snapshot
+        Map<String, LoanAccount> facilityById = new HashMap<>(Math.max(16, raw.facilities.size() * 2));
+        Map<String, Set<String>> customerSegmentsByKey = new HashMap<>(Math.max(16, raw.customers.size() * 2));
+        for (LoanAccount f : raw.facilities) {
+            if (f.getId() != null) facilityById.put(f.getId(), f);
+            if (f.getLoanReference() != null) facilityById.put(f.getLoanReference(), f);
+            if (f.getLineCode() != null) facilityById.put(f.getLineCode(), f);
+            if (f.getCustomerId() != null && !f.getCustomerId().isBlank() && f.getSegment() != null && !f.getSegment().isBlank()) {
+                customerSegmentsByKey
+                        .computeIfAbsent(f.getCustomerId().trim().toUpperCase(Locale.ROOT), k -> new LinkedHashSet<>())
+                        .add(f.getSegment().trim());
+            }
+        }
+        Map<String, Customer> customerByCif = new HashMap<>(Math.max(16, raw.customers.size() * 2));
+        Map<String, Customer> customerByKeyUpper = new HashMap<>(Math.max(16, raw.customers.size() * 2));
+        for (Customer c : raw.customers) {
+            if (c.getCif() != null) {
+                customerByCif.put(c.getCif(), c);
+                customerByKeyUpper.putIfAbsent(c.getCif().trim().toUpperCase(Locale.ROOT), c);
+            }
+            if (c.getId() != null) {
+                customerByCif.put(c.getId(), c);
+                customerByKeyUpper.putIfAbsent(c.getId().trim().toUpperCase(Locale.ROOT), c);
+            }
+            if (c.getId() != null && c.getCif() != null) {
+                String idUp = c.getId().trim().toUpperCase(Locale.ROOT);
+                String cifUp = c.getCif().trim().toUpperCase(Locale.ROOT);
+                Set<String> fromCif = customerSegmentsByKey.get(cifUp);
+                Set<String> fromId = customerSegmentsByKey.get(idUp);
+                if (fromCif != null && !fromCif.isEmpty()) {
+                    customerSegmentsByKey.computeIfAbsent(idUp, k -> new LinkedHashSet<>()).addAll(fromCif);
+                }
+                if (fromId != null && !fromId.isEmpty()) {
+                    customerSegmentsByKey.computeIfAbsent(cifUp, k -> new LinkedHashSet<>()).addAll(fromId);
+                }
+            }
+        }
+        Set<String> allLoanCustomerKeys = new HashSet<>(Math.max(16, raw.facilities.size() * 2));
+        for (LoanAccount f : raw.facilities) {
+            if (f.getCustomerId() != null && !f.getCustomerId().isBlank()) {
+                allLoanCustomerKeys.add(f.getCustomerId().trim().toUpperCase(Locale.ROOT));
+                Customer cust = customerByCif.get(f.getCustomerId());
+                if (cust != null) {
+                    if (cust.getId() != null) allLoanCustomerKeys.add(cust.getId().trim().toUpperCase(Locale.ROOT));
+                    if (cust.getCif() != null) allLoanCustomerKeys.add(cust.getCif().trim().toUpperCase(Locale.ROOT));
+                }
+            }
+        }
+        Map<String, List<LoanCollateralLink>> linksByColKeyUpper = new HashMap<>(Math.max(16, raw.collaterals.size() * 2));
+        for (LoanCollateralLink l : raw.links) {
+            if (l.getCollateralId() != null && !l.getCollateralId().isBlank()) {
+                linksByColKeyUpper.computeIfAbsent(l.getCollateralId().trim().toUpperCase(Locale.ROOT), k -> new ArrayList<>()).add(l);
+            }
+        }
+        Map<String, InsurancePolicy> policyById = new HashMap<>(Math.max(16, raw.policies.size() * 2));
+        for (InsurancePolicy p : raw.policies) {
+            if (p.getId() != null) policyById.putIfAbsent(p.getId(), p);
+        }
+
+        raw.facilityById = facilityById;
+        raw.customerByCif = customerByCif;
+        raw.customerByKeyUpper = customerByKeyUpper;
+        raw.customerSegmentsByKey = customerSegmentsByKey;
+        raw.allLoanCustomerKeys = allLoanCustomerKeys;
+        raw.linksByColKeyUpper = linksByColKeyUpper;
+        raw.policyById = policyById;
+        log.info("Dashboard raw snapshot loaded in {}ms (customers={}, facilities={}, collaterals={}, links={}, policies={})",
+                System.currentTimeMillis() - startMs,
+                raw.customers.size(), raw.facilities.size(), raw.collaterals.size(), raw.links.size(), raw.policies.size());
         return raw;
     }
 
@@ -1068,6 +1229,8 @@ public class DashboardService {
         public Map<String, List<LoanCollateralLink>> linksByFacilityId = new HashMap<>();
         public Map<String, LoanAccount> facilityById = new HashMap<>();
         public Map<String, Customer> customerByCif = new HashMap<>();
+        public Map<String, Customer> customerByKeyUpper = new HashMap<>();
+        public Map<String, Collateral> collateralByKeyUpper = new HashMap<>();
         public Map<String, List<InsurancePolicy>> policiesByCollateralId = new HashMap<>();
         public Map<String, List<OwnershipDocument>> documentsByCollateralId = new HashMap<>();
         public Map<String, EffectiveInsuranceService.CollateralProtectionResult> evaluationsByCollateralId = new HashMap<>();
@@ -1134,37 +1297,11 @@ public class DashboardService {
         List<CimsException> allExceptions = raw.exceptions;
         List<WorkflowTask> allTasks = raw.tasks;
 
-        allFacilities.forEach(f -> {
-            if (f.getId() != null) ds.facilityById.put(f.getId(), f);
-            if (f.getLoanReference() != null) ds.facilityById.put(f.getLoanReference(), f);
-            if (f.getLineCode() != null) ds.facilityById.put(f.getLineCode(), f);
-            if (f.getCustomerId() != null && !f.getCustomerId().isBlank() && f.getSegment() != null && !f.getSegment().isBlank()) {
-                ds.customerSegmentsByKey
-                        .computeIfAbsent(f.getCustomerId().trim().toUpperCase(Locale.ROOT), k -> new LinkedHashSet<>())
-                        .add(f.getSegment().trim());
-            }
-        });
-        Map<String, Customer> customerByKeyUpper = new HashMap<>(allCustomers.size() * 2);
-        allCustomers.forEach(c -> {
-            if (c.getCif() != null) {
-                ds.customerByCif.put(c.getCif(), c);
-                customerByKeyUpper.putIfAbsent(c.getCif().trim().toUpperCase(Locale.ROOT), c);
-            }
-            if (c.getId() != null) {
-                ds.customerByCif.put(c.getId(), c);
-                customerByKeyUpper.putIfAbsent(c.getId().trim().toUpperCase(Locale.ROOT), c);
-            }
-            if (c.getId() != null && c.getCif() != null) {
-                Set<String> fromCif = ds.customerSegmentsByKey.get(c.getCif().trim().toUpperCase(Locale.ROOT));
-                Set<String> fromId = ds.customerSegmentsByKey.get(c.getId().trim().toUpperCase(Locale.ROOT));
-                if (fromCif != null && !fromCif.isEmpty()) {
-                    ds.customerSegmentsByKey.computeIfAbsent(c.getId().trim().toUpperCase(Locale.ROOT), k -> new LinkedHashSet<>()).addAll(fromCif);
-                }
-                if (fromId != null && !fromId.isEmpty()) {
-                    ds.customerSegmentsByKey.computeIfAbsent(c.getCif().trim().toUpperCase(Locale.ROOT), k -> new LinkedHashSet<>()).addAll(fromId);
-                }
-            }
-        });
+        ds.facilityById = raw.facilityById;
+        ds.customerByCif = raw.customerByCif;
+        ds.customerByKeyUpper = raw.customerByKeyUpper;
+        ds.customerSegmentsByKey = raw.customerSegmentsByKey;
+        Map<String, Customer> customerByKeyUpper = raw.customerByKeyUpper;
 
         final String scopeCpc = (scope.effectiveProcessingCenter != null && !scope.effectiveProcessingCenter.isBlank())
                 ? AuthorizationScopeService.Scope.canonicalProcessingCenter(scope.effectiveProcessingCenter)
@@ -1324,17 +1461,30 @@ public class DashboardService {
                     }
                 }
                 if (!matches) {
-                    List<LoanCollateralLink> cLinks = allLinks.stream()
-                            .filter(l -> l.getCollateralId() != null && (l.getCollateralId().equalsIgnoreCase(c.getId()) || (c.getCode() != null && l.getCollateralId().equalsIgnoreCase(c.getCode()))))
-                            .toList();
-                    for (LoanCollateralLink cl : cLinks) {
-                        String fid = cl.getFacilityId() != null ? cl.getFacilityId() : cl.getLoanAccountId();
-                        LoanAccount fac = ds.facilityById.get(fid);
-                        if (fac != null && fac.getRmUserId() != null) {
-                            String rm = fac.getRmUserId().toLowerCase();
-                            if (rm.equals(uId) || rm.equals(uName) || rm.equals(uFull)) {
-                                matches = true;
-                                break;
+                    List<LoanCollateralLink> cLinks = null;
+                    List<LoanCollateralLink> byId = c.getId() != null
+                            ? raw.linksByColKeyUpper.get(c.getId().trim().toUpperCase(Locale.ROOT)) : null;
+                    List<LoanCollateralLink> byCode = (c.getCode() != null && !c.getCode().equalsIgnoreCase(c.getId()))
+                            ? raw.linksByColKeyUpper.get(c.getCode().trim().toUpperCase(Locale.ROOT)) : null;
+                    if (byId != null && byCode != null) {
+                        cLinks = new ArrayList<>(byId.size() + byCode.size());
+                        cLinks.addAll(byId);
+                        cLinks.addAll(byCode);
+                    } else if (byId != null) {
+                        cLinks = byId;
+                    } else if (byCode != null) {
+                        cLinks = byCode;
+                    }
+                    if (cLinks != null) {
+                        for (LoanCollateralLink cl : cLinks) {
+                            String fid = cl.getFacilityId() != null ? cl.getFacilityId() : cl.getLoanAccountId();
+                            LoanAccount fac = ds.facilityById.get(fid);
+                            if (fac != null && fac.getRmUserId() != null) {
+                                String rm = fac.getRmUserId().toLowerCase();
+                                if (rm.equals(uId) || rm.equals(uName) || rm.equals(uFull)) {
+                                    matches = true;
+                                    break;
+                                }
                             }
                         }
                     }
@@ -1534,17 +1684,7 @@ public class DashboardService {
             ds.links = allLinks.stream().filter(l -> l.getCollateralId() != null && colIdentifierToId.containsKey(l.getCollateralId())).collect(Collectors.toList());
         }
 
-        Set<String> allLoanCustomerKeys = new HashSet<>();
-        for (LoanAccount f : allFacilities) {
-            if (f.getCustomerId() != null && !f.getCustomerId().isBlank()) {
-                allLoanCustomerKeys.add(f.getCustomerId().trim().toUpperCase(Locale.ROOT));
-                Customer cust = ds.customerByCif.get(f.getCustomerId());
-                if (cust != null) {
-                    if (cust.getId() != null) allLoanCustomerKeys.add(cust.getId().trim().toUpperCase(Locale.ROOT));
-                    if (cust.getCif() != null) allLoanCustomerKeys.add(cust.getCif().trim().toUpperCase(Locale.ROOT));
-                }
-            }
-        }
+        Set<String> allLoanCustomerKeys = raw.allLoanCustomerKeys;
 
         ds.customers = allCustomers.stream().filter(c -> {
             boolean inFacilityScope = (c.getId() != null && facilityCustomerKeys.contains(c.getId().trim().toUpperCase(Locale.ROOT)))
@@ -1629,11 +1769,9 @@ public class DashboardService {
                 }
             }
         }
-        if (policyCollateralLinkRepository != null) {
-            Map<String, InsurancePolicy> policyById = allPolicies.stream()
-                    .filter(p -> p.getId() != null)
-                    .collect(Collectors.toMap(InsurancePolicy::getId, p -> p, (a, b) -> a));
-            for (PolicyCollateralLink pl : policyCollateralLinkRepository.findAll()) {
+        if (raw.policyCollateralLinks != null && !raw.policyCollateralLinks.isEmpty()) {
+            Map<String, InsurancePolicy> policyById = raw.policyById;
+            for (PolicyCollateralLink pl : raw.policyCollateralLinks) {
                 if (pl.getStatus() != null && ("Cancelled".equalsIgnoreCase(pl.getStatus()) || "Inactive".equalsIgnoreCase(pl.getStatus()))) {
                     continue;
                 }
@@ -1698,6 +1836,17 @@ public class DashboardService {
             }
             return scope.isBankWide();
         }).collect(Collectors.toList());
+
+        Map<String, Collateral> collateralByKeyUpper = new HashMap<>(Math.max(16, ds.collaterals.size() * 2));
+        for (Collateral c : ds.collaterals) {
+            if (c.getId() != null && !c.getId().isBlank()) {
+                collateralByKeyUpper.putIfAbsent(c.getId().trim().toUpperCase(Locale.ROOT), c);
+            }
+            if (c.getCode() != null && !c.getCode().isBlank()) {
+                collateralByKeyUpper.putIfAbsent(c.getCode().trim().toUpperCase(Locale.ROOT), c);
+            }
+        }
+        ds.collateralByKeyUpper = collateralByKeyUpper;
 
         if (dashboardCacheEnabled && dsKey != null) {
             datasetCache.put(dsKey, new CachedValue<>(ds, DASHBOARD_CACHE_TTL_MS));
@@ -2653,7 +2802,7 @@ public class DashboardService {
         List<Map<String, Object>> topGaps = new ArrayList<>();
         for (int i = 0; i < Math.min(10, evals.size()); i++) {
             EffectiveInsuranceService.CollateralProtectionResult ev = evals.get(i);
-            Collateral c = ds.collaterals.stream().filter(col -> col.getId().equals(ev.collateralId)).findFirst().orElse(null);
+            Collateral c = ev.collateralId != null ? ds.collateralByKeyUpper.get(ev.collateralId.trim().toUpperCase(Locale.ROOT)) : null;
             Customer cust = c != null ? ds.customerByCif.get(c.getCustomerId()) : null;
             Map<String, Object> tg = new HashMap<>();
             tg.put("collateralCode", ev.collateralCode);
@@ -2933,7 +3082,7 @@ public class DashboardService {
                     item.setStatus("Action Required");
                     item.setAssignedOfficer(scope.portfolioOwner != null ? scope.portfolioOwner : "Relationship Officer");
                     Collateral linkedCol = p.getCollateralId() != null
-                            ? ds.collaterals.stream().filter(c -> c.getId().equals(p.getCollateralId())).findFirst().orElse(null)
+                            ? ds.collateralByKeyUpper.get(p.getCollateralId().trim().toUpperCase(Locale.ROOT))
                             : null;
                     item.setBranch(linkedCol != null && linkedCol.getBranch() != null ? linkedCol.getBranch() : (scope.effectiveBranch != null ? scope.effectiveBranch : (cust != null ? cust.getBranch() : "All Branches")));
                     item.setSegment(linkedCol != null && linkedCol.getOwningSegment() != null ? linkedCol.getOwningSegment() : (scope.effectiveSegment != null ? scope.effectiveSegment : (cust != null ? cust.getSegment() : "All Segments")));
@@ -2956,7 +3105,7 @@ public class DashboardService {
                     item.setStatus("Pending Renewal");
                     item.setAssignedOfficer(scope.portfolioOwner != null ? scope.portfolioOwner : "Relationship Officer");
                     Collateral linkedCol = p.getCollateralId() != null
-                            ? ds.collaterals.stream().filter(c -> c.getId().equals(p.getCollateralId())).findFirst().orElse(null)
+                            ? ds.collateralByKeyUpper.get(p.getCollateralId().trim().toUpperCase(Locale.ROOT))
                             : null;
                     item.setBranch(linkedCol != null && linkedCol.getBranch() != null ? linkedCol.getBranch() : (scope.effectiveBranch != null ? scope.effectiveBranch : (cust != null ? cust.getBranch() : "All Branches")));
                     item.setSegment(linkedCol != null && linkedCol.getOwningSegment() != null ? linkedCol.getOwningSegment() : (scope.effectiveSegment != null ? scope.effectiveSegment : (cust != null ? cust.getSegment() : "All Segments")));
@@ -3155,8 +3304,8 @@ public class DashboardService {
                 item.put("sharedAcrossSegments", sharedAcrossSegments);
 
                 Customer cust = ds.customerByCif.get(col.getCustomerId());
-                if (cust == null && ds.customers != null) {
-                    cust = ds.customers.stream().filter(c -> (c.getId() != null && c.getId().equalsIgnoreCase(col.getCustomerId())) || (c.getCif() != null && c.getCif().equalsIgnoreCase(col.getCustomerId()))).findFirst().orElse(null);
+                if (cust == null && col.getCustomerId() != null && ds.customerByKeyUpper != null) {
+                    cust = ds.customerByKeyUpper.get(col.getCustomerId().trim().toUpperCase(Locale.ROOT));
                 }
                 item.put("customerName", cust != null ? cust.getName() : "Customer " + col.getCustomerId());
                 item.put("customerId", col.getCustomerId());
@@ -3586,7 +3735,7 @@ public class DashboardService {
 
         for (int i = 0; i < Math.min(5, evaluated.size()); i++) {
             EffectiveInsuranceService.CollateralProtectionResult ev = evaluated.get(i);
-            Collateral c = ds.collaterals.stream().filter(col -> col.getId().equals(ev.collateralId)).findFirst().orElse(null);
+            Collateral c = ev.collateralId != null ? ds.collateralByKeyUpper.get(ev.collateralId.trim().toUpperCase(Locale.ROOT)) : null;
             Customer cust = c != null ? ds.customerByCif.get(c.getCustomerId()) : null;
 
             Map<String, Object> topItem = new LinkedHashMap<>();
@@ -5555,6 +5704,11 @@ public class DashboardService {
     }
 
     public EnterpriseRiskConcentrationDto getEnterpriseRiskConcentration(String userId, String segment, String district, String branch) {
+        String rcCacheKey = "RC|" + buildCacheKey(userId, segment, district, branch, null, null, null);
+        CachedValue<EnterpriseRiskConcentrationDto> cachedRc = dashboardCacheEnabled ? riskConcentrationCache.get(rcCacheKey) : null;
+        if (cachedRc != null && cachedRc.isValid()) {
+            return cachedRc.value;
+        }
         ResolvedScope scope = resolveUserScope(userId, segment, district, branch);
         ScopedDataset ds = loadScopedDataset(scope, null, null, null);
 
@@ -5665,9 +5819,9 @@ public class DashboardService {
 
             double pledgedVal = 0.0;
             for (LoanCollateralLink l : links) {
-                Collateral col = ds.collaterals.stream()
-                        .filter(c -> c.getId().equalsIgnoreCase(l.getCollateralId()) || (c.getCode() != null && c.getCode().equalsIgnoreCase(l.getCollateralId())))
-                        .findFirst().orElse(null);
+                Collateral col = l.getCollateralId() != null
+                        ? ds.collateralByKeyUpper.get(l.getCollateralId().trim().toUpperCase(Locale.ROOT))
+                        : null;
                 if (col != null) {
                     double alloc = l.getLinkedPercent() > 0 ? (l.getLinkedPercent() / 100.0) : 1.0;
                     double cNet = col.getNsv() > 0 ? col.getNsv() : (col.getValuationAmount() * 0.8);
@@ -5794,6 +5948,9 @@ public class DashboardService {
         critList.sort((a, b) -> b.getMarketValue().compareTo(a.getMarketValue()));
         dto.setCriticalExpiringCollaterals(critList.stream().limit(10).toList());
 
+        if (dashboardCacheEnabled) {
+            riskConcentrationCache.put(rcCacheKey, new CachedValue<>(dto, DASHBOARD_CACHE_TTL_MS));
+        }
         return dto;
     }
 }
