@@ -70,7 +70,7 @@ export const AuditorDashboardView: React.FC<AuditorDashboardViewProps> = ({
                 letterSpacing: '0.04em',
               }}
             >
-              Independent Audit &amp; Control (§15)
+              Independent Audit &amp; Control
             </span>
             <span style={{ fontSize: '11px', color: '#B9D3EB' }}>Read-Only Reconstruction of System Activity</span>
           </div>

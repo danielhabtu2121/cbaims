@@ -281,7 +281,7 @@ export const EmployeeOnboardingScreen: React.FC<EmployeeOnboardingScreenProps> =
           </div>
           <div>
             <div className="text-xs font-extrabold tracking-wider uppercase">DASHEN BANK — CBAIMS</div>
-            <div className="text-[10px] text-amber-300 font-semibold">Active Directory First-Time Onboarding &amp; Access Request</div>
+            <div className="text-[10px] text-amber-300 font-semibold">Employee Access Request</div>
           </div>
         </div>
         <div className="flex items-center gap-4 text-xs">
@@ -306,14 +306,13 @@ export const EmployeeOnboardingScreen: React.FC<EmployeeOnboardingScreenProps> =
         <div className="bg-blue-50 border border-blue-200 rounded-xl p-4 flex items-start gap-3 text-xs text-blue-900">
           <ShieldCheck className="w-5 h-5 text-blue-700 shrink-0 mt-0.5" />
           <div>
-            <div className="font-bold text-sm text-[#00205B]">Active Directory Identity Verified — CBAIMS Access Approval Required</div>
-            <p className="mt-1 text-blue-800">
-              Your corporate Active Directory credentials were verified, but you do not yet have an active CBAIMS profile.
-              Select your organizational unit, job role, and segment below. Normal CBAIMS modules remain restricted until the designated manager, Director, or System Administrator approves your request.
+            <div className="font-bold text-sm text-[#00205B]">Access Approval Required</div>
+            <p className="mt-0.5 text-blue-800">
+              Select your role and unit below to request CBAIMS access.
             </p>
             {(adProfile?.department || adProfile?.title) && (
-              <p className="mt-1.5 text-[11px] text-slate-600">
-                Directory Attributes Detected — Department: <strong>{adProfile.department || 'Not set in AD'}</strong> • Title: <strong>{adProfile.title || 'Not set in AD'}</strong> (review and correct below if needed)
+              <p className="mt-1 text-[11px] text-slate-600">
+                {adProfile.department || '—'}{adProfile.title ? ` • ${adProfile.title}` : ''}
               </p>
             )}
           </div>
@@ -453,7 +452,7 @@ export const EmployeeOnboardingScreen: React.FC<EmployeeOnboardingScreenProps> =
                 {accessRequest?.status === 'RETURNED' ? 'Update & Resubmit Access Request' : 'Submit CBAIMS Access Request'}
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                Identity fields are locked from Active Directory. Confirm your role, branch/sector, and segment details before submitting.
+                Confirm your role, unit, and segment before submitting.
               </p>
             </div>
 

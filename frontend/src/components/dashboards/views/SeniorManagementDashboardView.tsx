@@ -61,7 +61,7 @@ export const SeniorManagementDashboardView: React.FC<SeniorManagementDashboardVi
         <div>
           <div className="flex items-center gap-2 mb-1.5">
             <span className="bg-[#D48806]/20 text-[#D48806] border border-[#D48806]/40 text-[11px] font-bold px-2 py-0.5 rounded tracking-wide uppercase">
-              Senior Management Review (§6)
+              Senior Management Review
             </span>
             <span className="text-[11px] text-slate-300 font-medium">Operational &amp; Analytical Command</span>
           </div>
@@ -145,7 +145,7 @@ export const SeniorManagementDashboardView: React.FC<SeniorManagementDashboardVi
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
         <div className="px-5 py-4 bg-slate-50 border-b border-slate-200">
           <h3 className="text-sm font-bold text-[#00205B]">
-            Branch &amp; District Comparative Risk Table (§6)
+            Branch &amp; District Risk Comparison
           </h3>
           <p className="text-xs text-slate-500 mt-0.5">
             Comparative exposure, collateral security, insurance required, and compliance rates across branches

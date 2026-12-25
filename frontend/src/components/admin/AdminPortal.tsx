@@ -100,7 +100,7 @@ export const ADMIN_TAB_META: Record<AdminTabId, { group: string; title: string; 
   overview: { group: 'Overview', title: 'Control Center', description: 'System health, scheduled jobs, and configuration summary' },
   runtime: { group: 'Overview', title: 'Runtime Configuration', description: 'Active integration mode, runtime diagnostics, and live switches' },
   users: { group: 'Identity & Access', title: 'Users & Roles', description: 'Manage user accounts, branch and Corporate Sector assignments, and access status' },
-  'access-requests': { group: 'Identity & Access', title: 'AD Access Requests', description: 'Automatically routed Active Directory onboarding access requests and oversight' },
+  'access-requests': { group: 'Identity & Access', title: 'Access Requests', description: 'Onboarding access requests and approvals' },
   permissions: { group: 'Identity & Access', title: 'Role Permissions Matrix', description: 'Control view, create, edit, delete, and approval privileges per role and module' },
   'org-hierarchy': { group: 'Organization', title: 'Districts & Areas', description: 'Maintain district offices, Corporate Center grouping, and area hierarchies' },
   branches: { group: 'Organization', title: 'Branch Hierarchy', description: 'Configure operating branches, CBS codes, banking mode, and parent districts' },
@@ -1198,7 +1198,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                         {templateDraft.id ? 'Edit' : 'Create'} Notification Template
                       </h3>
                       <p className="text-xs text-[#5B6472]">
-                        Production templates are strictly linked to Reminder Schedules and dispatched by the automated notification engine.
+                        Linked to reminder schedules.
                       </p>
                     </div>
                     <button onClick={() => { setTemplateDraft(null); setModalError(null); }}>
@@ -1660,7 +1660,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
           <div className="flex justify-between items-center bg-white p-4 rounded-lg border border-[#E2E8F0]">
             <div>
               <h3 className="text-sm font-bold text-[#101828]">CBS Source Branch & Segment Mapping Engine</h3>
-              <p className="text-xs text-[#5B6472]">Authoritative translation of FLEXCUBE live views into canonical CBAIMS entities</p>
+              <p className="text-xs text-[#5B6472]">FLEXCUBE to CBAIMS field mappings</p>
             </div>
             <button
               onClick={() => loadOrgAndMappingData()}
@@ -1840,7 +1840,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                   <AlertCircle className="w-4 h-4 text-amber-600" />
                   Unassigned / Mapping Review Queue ({unassignedRecords.length})
                 </span>
-                <span className="text-[11px] font-normal text-amber-800">Deterministic routing held pending supervisor resolution</span>
+                <span className="text-[11px] font-normal text-amber-800">Pending supervisor resolution</span>
               </div>
               <table className="w-full text-left text-xs">
                 <thead className="bg-amber-100/50 border-b border-amber-200 text-amber-900 font-semibold">
@@ -2237,12 +2237,11 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
         <div className="space-y-4">
           <div className="bg-white p-4 rounded-lg border border-[#E2E8F0] flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h3 className="text-sm font-bold text-[#101828]">Active Directory Access Request Oversight</h3>
+              <h3 className="text-sm font-bold text-[#101828]">Access Request Oversight</h3>
               <p className="text-xs text-[#5B6472]">
-                Approvers are routed automatically using the built-in organizational hierarchy (no manual setup required).{' '}
-                AD Status:{' '}
+                Directory:{' '}
                 <strong className={adStatusInfo?.enabled ? 'text-emerald-700' : 'text-slate-600'}>
-                  {adStatusInfo?.enabled ? `Enabled (${adStatusInfo.url || 'LDAPS'})` : 'Local Mode (AD Disabled)'}
+                  {adStatusInfo?.enabled ? 'Connected' : 'Local Mode'}
                 </strong>
               </p>
             </div>
@@ -2342,7 +2341,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
         <div className="space-y-4">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 bg-white p-4 rounded-lg border border-[#E2E8F0]">
             <div>
-              <h3 className="text-sm font-bold text-[#101828]">Role × Screen Access Permission Matrix (§2.1)</h3>
+              <h3 className="text-sm font-bold text-[#101828]">Role × Screen Permission Matrix</h3>
               <p className="text-xs text-[#5B6472]">Granular permissions governing screen visibility, creation, editing, checker approval, and deletion</p>
             </div>
             <div className="flex items-center gap-3">

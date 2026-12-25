@@ -1422,7 +1422,7 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
                   ? `Pledging security for ${selectedFacility.facilityType} (${selectedFacility.loanReference}) belonging to ${selectedCustomer?.name || selectedFacility.customerId}`
                   : selectedCollateral
                     ? `Linking collateral ${selectedCollateral.code} (${selectedCollateral.type || selectedCollateral.category}) to authorized credit facilities`
-                    : 'Establish authoritative security pledge with real-time exposure & DMS compliance verification'}
+                    : 'Link collateral with live exposure & document checks'}
               </p>
             </div>
           </div>

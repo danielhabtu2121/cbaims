@@ -89,7 +89,7 @@ export const SegmentDirectorDashboardView: React.FC<SegmentDirectorDashboardView
               {isDistrictDirector ? 'District Portfolio Monitoring' : 'Head Office Business Segment'}
             </span>
             <span style={{ fontSize: '11px', color: '#B9D3EB' }}>
-              Locked Jurisdiction Policy Enforced (§7, §8)
+              Segment Overview
             </span>
           </div>
           <h1 style={{ fontSize: '20px', fontWeight: 800, margin: 0, letterSpacing: '0.3px' }}>

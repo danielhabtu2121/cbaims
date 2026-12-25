@@ -69,7 +69,7 @@ export const RelationshipOfficerView: React.FC<RelationshipOfficerViewProps> = (
             >
               Relationship Officer Workspace
             </span>
-            <span style={{ fontSize: '11px', color: '#B9D3EB' }}>Task Execution &amp; Follow-up Queue (§11)</span>
+            <span style={{ fontSize: '11px', color: '#B9D3EB' }}>Task &amp; Follow-up Queue</span>
           </div>
           <h1 style={{ fontSize: '20px', fontWeight: 800, margin: 0, letterSpacing: '0.3px', color: '#FFFFFF' }}>
             Today's Operational Task Dispatch

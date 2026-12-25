@@ -177,7 +177,7 @@ export const AccessRequestsPanel: React.FC<AccessRequestsPanelProps> = ({
             Employee Access Request Approvals
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            Active Directory employee onboarding requests routed to your organizational authority (separate from transaction approvals).
+            Employee onboarding requests assigned to your review.
           </p>
         </div>
         <button

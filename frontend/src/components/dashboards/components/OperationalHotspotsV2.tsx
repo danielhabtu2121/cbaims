@@ -145,7 +145,7 @@ export const OperationalHotspotsV2: React.FC<OperationalHotspotsV2Props> = ({
               Operational Hotspots & Priority Action Items
             </h4>
             <p className="text-xs text-slate-500">
-              Deterministic, actionable bottlenecks requiring intervention across coverage, documentation, and operations
+              Items needing review
             </p>
           </div>
         </div>

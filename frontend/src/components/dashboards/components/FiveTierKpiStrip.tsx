@@ -242,7 +242,7 @@ export const FiveTierKpiStrip: React.FC<FiveTierKpiStripProps> = ({
                 <h3 className="text-xs font-extrabold uppercase tracking-wider text-[#00205B]">
                   Portfolio Fundamentals
                 </h3>
-                <p className="text-[11px] text-slate-500">Core borrowers, lending lines, and pledged assets in scope</p>
+                <p className="text-[11px] text-slate-500">Borrowers, facilities, and pledged assets</p>
               </div>
             </div>
             <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">Tier 1</span>
@@ -335,7 +335,7 @@ export const FiveTierKpiStrip: React.FC<FiveTierKpiStripProps> = ({
                 <h3 className="text-xs font-extrabold uppercase tracking-wider text-emerald-900">
                   Insurance Protection &amp; Adequacy
                 </h3>
-                <p className="text-[11px] text-slate-500">Requirement = MAX(Outstanding Balance, Collateral Value)</p>
+                <p className="text-[11px] text-slate-500">Active cover vs required amount</p>
               </div>
             </div>
             <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200/70">Tier 2</span>
@@ -580,7 +580,7 @@ export const FiveTierKpiStrip: React.FC<FiveTierKpiStripProps> = ({
           </div>
 
           <div className="pt-2 border-t border-slate-100 text-[11px] text-slate-500">
-            Evaluated from active Mandatory Document Rules and verified vault files.
+            Required documents checklist status.
           </div>
         </section>
       </div>

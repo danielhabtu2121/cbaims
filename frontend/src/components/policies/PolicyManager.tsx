@@ -2631,7 +2631,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                       <div className="flex items-center gap-2">
                         <ShieldCheck className="w-5 h-5 text-[#00205B]" />
                         <h4 className="font-bold text-[#00205B] text-xs uppercase tracking-wide">
-                          Authoritative Insurance Compliance & Exposure Adequacy
+                          Insurance Compliance &amp; Exposure Adequacy
                         </h4>
                       </div>
                       <StatusChip
@@ -3388,7 +3388,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                       Step 1: Select Pledged Collateral Asset &amp; Derived Borrower
                     </h4>
                     <p className="text-[#5B6472] text-[11px]">
-                      Select an authorized pledged collateral asset. Borrower identity is authoritatively derived from the asset record to prevent cross-borrower collateral assignment.
+                      Select a pledged collateral asset. Borrower details are loaded automatically.
                     </p>
                   </div>
 
@@ -3659,7 +3659,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                       <div className="flex justify-between items-center border-b border-[#B9D3EB]/60 pb-1.5">
                         <div className="font-bold text-[#00205B] text-xs flex items-center gap-1.5">
                           <ShieldCheck className="w-4 h-4 text-[#00205B]" />
-                          Authoritatively Derived Customer Profile (Strict Non-Mismatch Guarantee)
+                          Linked Customer Profile
                         </div>
                         <span className="text-[10px] font-bold text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded">
                           1:1 Legal Linkage Verified

@@ -216,7 +216,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                 Collateral &amp; Asset Insurance Management
               </h2>
               <p className="text-xs sm:text-sm text-blue-200/80 leading-relaxed">
-                Centralized collateral master registry, automated CBS loan linkage, real-time insurance adequacy, and dual-control approvals for Dashen Bank credit operations.
+                Collateral registry, loan linkage, insurance monitoring, and approval workflows.
               </p>
             </div>
 
@@ -227,8 +227,8 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                   <Building2 className="w-3.5 h-3.5" />
                 </div>
                 <div>
-                  <h4 className="text-xs font-bold text-white">Collateral Perfection &amp; 360° View</h4>
-                  <p className="text-[11px] text-blue-200/70">Matrix-driven Collateral Type &amp; Category tracking with automated LTV calculations.</p>
+                  <h4 className="text-xs font-bold text-white">Collateral &amp; 360° View</h4>
+                  <p className="text-[11px] text-blue-200/70">Unified tracking with live LTV metrics.</p>
                 </div>
               </div>
 
@@ -237,8 +237,8 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                   <FileCheck className="w-3.5 h-3.5" />
                 </div>
                 <div>
-                  <h4 className="text-xs font-bold text-white">100% Insurance Adequacy</h4>
-                  <p className="text-[11px] text-blue-200/70">Continuous coverage monitoring and automated multi-tier renewal escalations.</p>
+                  <h4 className="text-xs font-bold text-white">Insurance Adequacy</h4>
+                  <p className="text-[11px] text-blue-200/70">Coverage tracking and renewal alerts.</p>
                 </div>
               </div>
 
@@ -247,8 +247,8 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                   <CheckSquare className="w-3.5 h-3.5" />
                 </div>
                 <div>
-                  <h4 className="text-xs font-bold text-white">Maker-Checker Dual Control</h4>
-                  <p className="text-[11px] text-blue-200/70">Strict segregation of duties across registration, linkage, and release.</p>
+                  <h4 className="text-xs font-bold text-white">Maker-Checker Approvals</h4>
+                  <p className="text-[11px] text-blue-200/70">Dual control across registration, linkage, and release.</p>
                 </div>
               </div>
             </div>
@@ -256,8 +256,8 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
 
           {/* Footer Regulatory Tag */}
           <div className="pt-8 mt-8 border-t border-blue-900/60 flex items-center justify-between text-[11px] text-blue-300/70">
-            <span>National Bank of Ethiopia (NBE) Compliant</span>
-            <span className="font-mono text-[10px] text-blue-400">v2.0-SECURED</span>
+            <span>Dashen Bank S.C.</span>
+            <span className="font-mono text-[10px] text-blue-400">CBAIMS</span>
           </div>
         </div>
 
@@ -270,16 +270,8 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                 Sign In to Your Account
               </h3>
               <p className="text-xs sm:text-sm text-slate-500 mt-1">
-                {policy.adEnabled
-                  ? 'Enter your Active Directory username and corporate password (or local break-glass credentials).'
-                  : 'Enter your bank credentials to access your authorized portfolio.'}
+                Enter your username and password to continue.
               </p>
-              {policy.adEnabled && (
-                <div className="mt-2.5 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-blue-50 border border-blue-200 text-[11px] font-semibold text-[#00205B]">
-                  <ShieldCheck className="w-3.5 h-3.5 text-blue-700" />
-                  <span>Active Directory Sign-In &amp; Self-Service Onboarding Enabled</span>
-                </div>
-              )}
             </div>
 
             {/* Error Banner */}
@@ -287,7 +279,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
               <div className="mb-6 p-3.5 bg-red-50 border border-red-200 text-red-800 rounded-xl text-xs flex items-start gap-3 animate-fadeIn">
                 <AlertCircle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
                 <div>
-                  <strong className="block font-bold mb-0.5 text-red-900">Authentication Alert</strong>
+                  <strong className="block font-bold mb-0.5 text-red-900">Sign-in failed</strong>
                   <span className="text-red-700 leading-relaxed">{error}</span>
                 </div>
               </div>
@@ -303,7 +295,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                 autoComplete="username"
                 value={identifier}
                 onChange={(e) => setIdentifier(e.target.value)}
-                placeholder="e.g. sysadmin or brmgr_user"
+                placeholder="Username or email"
                 leftIcon={<Mail className="w-4 h-4 text-slate-400" />}
               />
 
@@ -341,7 +333,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                     autoComplete="current-password"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    placeholder="Enter your security password"
+                    placeholder="Password"
                     className="w-full rounded-md border border-slate-300 text-sm py-2 pl-9 pr-10 bg-white text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#00205B]/20 focus:border-[#00205B] transition-all"
                   />
                   <button
@@ -378,7 +370,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
           {/* Security Notice */}
           <div className="mt-8 pt-4 border-t border-slate-100 flex items-center justify-center gap-1.5 text-xs text-slate-400 text-center">
             <Shield className="w-3.5 h-3.5 text-[#00205B]" />
-            <span>Protected Dashen Bank Banking Platform · All Sessions Fully Audited</span>
+            <span>Authorized access only</span>
           </div>
         </div>
       </div>

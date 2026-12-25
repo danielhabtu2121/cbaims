@@ -65,7 +65,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                 letterSpacing: '0.04em',
               }}
             >
-              System Administration &amp; Telemetry (§16)
+              System Administration &amp; Telemetry
             </span>
             <span style={{ fontSize: '11px', color: '#B9D3EB' }}>Live Engine &amp; Configuration State</span>
           </div>

@@ -43,7 +43,7 @@ export const KpiWhyModal: React.FC<KpiWhyModalProps> = ({
                   {explanation?.kpiTitle || kpiKey?.replace(/_/g, ' ') || 'Metric Breakdown'}
                 </h3>
                 <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#DCE9F5] text-[#173F63] border border-[#B9D3EB]">
-                  Deterministic "Why?" Engine
+                  Metric Breakdown
                 </span>
               </div>
               <div className="flex items-center gap-3 text-xs text-slate-500 mt-0.5">
@@ -67,7 +67,7 @@ export const KpiWhyModal: React.FC<KpiWhyModalProps> = ({
           {isLoading ? (
             <div className="py-16 text-center space-y-3">
               <div className="w-8 h-8 border-3 border-[#2C6295] border-t-transparent rounded-full animate-spin mx-auto" />
-              <div className="font-bold text-slate-700">Evaluating Authoritative Portfolio Rules...</div>
+              <div className="font-bold text-slate-700">Loading metric breakdown...</div>
               <div className="text-slate-400 text-[11px]">Aggregating live facilities, collateral valuations, and policy endorsements</div>
             </div>
           ) : !explanation ? (
@@ -80,7 +80,7 @@ export const KpiWhyModal: React.FC<KpiWhyModalProps> = ({
               {/* Section 1: Exact Mathematical Formula & Definition */}
               <div className="bg-slate-900 text-white rounded-xl p-4 space-y-2 shadow-inner">
                 <div className="flex items-center justify-between text-[11px] font-bold text-emerald-400 uppercase tracking-wider">
-                  <span>Authoritative Calculation Formula</span>
+                  <span>Calculation Formula</span>
                   <span className="text-slate-400 font-normal">CIMS Standard</span>
                 </div>
                 <div className="font-mono text-sm sm:text-base text-emerald-300 font-bold bg-slate-950/80 p-3 rounded-lg border border-slate-800">

@@ -1738,7 +1738,7 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                   Registration Initiation &amp; Asset Classification
                 </h4>
                 <p className="text-[#5B6472] text-[11px]">
-                  Initialize the collateral registration session and select the authoritative category and subtype.
+                  Select category and subtype.
                 </p>
               </div>
 
@@ -3557,11 +3557,8 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
               <div className="border-b border-slate-200 pb-3">
                 <h4 className="font-bold text-[#101828] text-sm flex items-center gap-2">
                   <Award className="w-4 h-4 text-[#00205B]" />
-                  Security Rank (First Degree / Second Degree)
+                  Security Rank
                 </h4>
-                <p className="text-[#5B6472] text-[11px]">
-                  Specify whether this collateral is taken first by Dashen Bank (1st Degree) or already taken by another bank with Dashen Bank as secondary (2nd Degree).
-                </p>
               </div>
 
               {/* Rank Selector */}
@@ -3576,11 +3573,8 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                 >
                   <div className="flex items-center gap-2">
                     <input type="radio" checked={securityRank === '1st'} onChange={() => { }} />
-                    <span className="font-bold text-xs text-slate-900">First-Degree Security (1st Degree Charge)</span>
+                    <span className="font-bold text-xs text-slate-900">1st Degree</span>
                   </div>
-                  <p className="text-[10px] text-slate-500 mt-1">
-                    Collateral is taken first by Dashen Bank (senior first-degree charge).
-                  </p>
                 </button>
 
                 <button
@@ -3593,11 +3587,8 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                 >
                   <div className="flex items-center gap-2">
                     <input type="radio" checked={securityRank === '2nd'} onChange={() => { }} />
-                    <span className="font-bold text-xs text-slate-900">Second-Degree Security (2nd Degree Charge)</span>
+                    <span className="font-bold text-xs text-slate-900">2nd Degree</span>
                   </div>
-                  <p className="text-[10px] text-slate-500 mt-1">
-                    Collateral is already taken in 1st degree by another bank and Dashen Bank is secondary.
-                  </p>
                 </button>
               </div>
 
@@ -3752,7 +3743,7 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                   <div className="flex items-center gap-2">
                     <span className="font-bold text-xs text-[#00205B]">Section A: Mandatory Documents (Admin-Configured Matrix)</span>
                     <span className="text-[10px] bg-blue-50 text-[#00205B] px-2 py-0.5 rounded font-semibold border border-blue-200">
-                      Single Authoritative Source
+                      Primary Source
                     </span>
                   </div>
                   <span className="text-[11px] text-amber-800 font-medium">
@@ -4753,7 +4744,7 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                         <Award className="w-3.5 h-3.5 text-[#00205B]" /> 5. Security Rank
                       </span>
                       <div className="text-[11px] text-slate-700 space-y-1">
-                        <div>Rank: <strong className="text-[#00205B]">{securityRank ? `${securityRank} Degree${securityRank === '1st' ? ' (Dashen Bank)' : ' (Secondary — External 1st Degree)'}` : 'Not selected'}</strong></div>
+                        <div>Rank: <strong className="text-[#00205B]">{securityRank ? `${securityRank} Degree` : 'Not selected'}</strong></div>
                         {securityRank === '2nd' && firstDegreeHolderName && (
                           <div>1st-Degree Holding Bank: <strong>{firstDegreeHolderName}</strong> (Bal: ETB {formatEtbNumber(firstDegreeOutstandingBalance)})</div>
                         )}
@@ -4825,7 +4816,7 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                         <div>Maker: <strong>{currentUser.username}</strong> ({currentUser.role})</div>
                         <div>Target Status: <span className="font-bold text-[#00205B]">{collateralExceptions.length > 0 ? 'Pending Exception Approval' : 'Pending Approval'}</span></div>
                         <div className="text-[10px] text-slate-500 pt-1 border-t">
-                          Checker approval required. Maker self-approval strictly prevented.
+                          Pending checker approval.
                         </div>
                       </div>
                     </div>

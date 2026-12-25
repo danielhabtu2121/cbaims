@@ -84,7 +84,7 @@ export const RelationshipHistoryModal: React.FC<RelationshipHistoryModalProps> =
                 </span>
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Authoritative audit record of allocation adjustments, linkage classification, and lifecycle events
+                Allocation adjustments, linkage changes, and lifecycle events
                 {collateralCode && ` • Collateral: ${collateralCode}`}
                 {loanReference && ` • Facility Ref: ${loanReference}`}
               </p>

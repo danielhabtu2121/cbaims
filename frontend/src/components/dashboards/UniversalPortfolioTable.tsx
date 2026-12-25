@@ -28,7 +28,7 @@ export const UniversalPortfolioTable: React.FC<UniversalPortfolioTableProps> = (
   rows,
   onNavigate,
   title = 'Universal Scoped Portfolio Risk & Compliance Matrix',
-  subtitle = 'Individual collateral and linked credit facilities within current authorized jurisdiction (§19)',
+  subtitle = 'Collaterals and linked facilities in your scope',
   isReadOnly = false,
 }) => {
   const [searchTerm, setSearchTerm] = useState('');

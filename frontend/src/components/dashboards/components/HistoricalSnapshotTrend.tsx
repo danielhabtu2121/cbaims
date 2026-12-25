@@ -111,7 +111,7 @@ export const HistoricalSnapshotTrend: React.FC<HistoricalSnapshotTrendProps> = (
               </span>
             </div>
             <p className="text-xs text-slate-500">
-              Deterministic historical tracking. Trend rendering strictly requires $\ge 2$ real snapshots (no simulated data).
+              Historical trend requires at least 2 real snapshots.
             </p>
           </div>
         </div>

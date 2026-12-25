@@ -86,7 +86,7 @@ export const ComplianceRiskView: React.FC<ComplianceRiskViewProps> = ({
             >
               {isRiskOfficer ? 'Credit Protection & Security Adequacy' : 'Regulatory & Internal Compliance Oversight'}
             </span>
-            <span style={{ fontSize: '11px', color: '#B9D3EB' }}>Second Line of Defense Scope (§12, §13)</span>
+            <span style={{ fontSize: '11px', color: '#B9D3EB' }}>Risk &amp; Compliance Scope</span>
           </div>
           <h1 style={{ fontSize: '20px', fontWeight: 800, margin: 0, letterSpacing: '0.3px' }}>
             {isRiskOfficer ? 'Bank-Wide Credit Security & Collateral Exposure Matrix' : 'Compliance Breaches & Policy Deficit Monitor'}
@@ -221,7 +221,7 @@ export const ComplianceRiskView: React.FC<ComplianceRiskViewProps> = ({
           <div style={chartHeaderStyle}>
             <div>
               <h3 style={chartTitleStyle}>Top Insurance Deficits by Customer</h3>
-              <p style={chartSubStyle}>Ranked by largest protection deficit (§5 Chart 7)</p>
+              <p style={chartSubStyle}>Ranked by largest protection deficit</p>
             </div>
             <AlertTriangle style={{ width: '18px', height: '18px', color: '#DC2626' }} />
           </div>

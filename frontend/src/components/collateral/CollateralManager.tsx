@@ -3315,7 +3315,7 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
                         </h4>
                       </div>
                       <p className="text-[11px] text-[#5B6472] mt-0.5">
-                        Authoritative evaluation comparing active insured amount against Bank-assessed insurable structure value (Primary) and aggregate secured exposure (Secondary).
+                        Evaluation comparing active cover against insurable value and secured exposure.
                       </p>
                     </div>
 
@@ -4411,7 +4411,7 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
                     <div>
                       <h4 className="font-bold text-[#101828]">Secured Core Banking Facilities &amp; Sub-Limits</h4>
                       <p className="text-[11px] text-[#5B6472]">
-                        Authoritative relationship linkages: Customer → Facility → Loan Account ↔ Collateral Asset
+                        Customer → Facility → Loan ↔ Collateral
                       </p>
                     </div>
                     {isMaker && (
@@ -4452,7 +4452,7 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
                           <tr>
                             <td colSpan={10} className="p-6 text-center text-slate-500">
                               <div className="w-5 h-5 border-2 border-blue-600 border-t-transparent rounded-full animate-spin mx-auto mb-2" />
-                              Loading authoritative secured facilities...
+                              Loading linked facilities...
                             </td>
                           </tr>
                         ) : (!m3SecuredSummary?.securedFacilities || m3SecuredSummary.securedFacilities.length === 0) ? (
@@ -5464,14 +5464,14 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
                 </div>
               </div>
               <div className="pt-2 border-t border-slate-200 space-y-2">
-                <label className="block font-semibold text-[#101828]">Security Rank (First-Degree / Second-Degree)</label>
+                <label className="block font-semibold text-[#101828]">Security Rank</label>
                 <select
                   value={maintainFields.collateralRank || '1st'}
                   onChange={(e) => setMaintainFields({ ...maintainFields, collateralRank: e.target.value })}
                   className="w-full p-2 border border-[#E2E8F0] rounded font-semibold bg-white"
                 >
-                  <option value="1st">First-Degree Security (1st Degree Charge — Dashen Bank)</option>
-                  <option value="2nd">Second-Degree Security (2nd Degree Charge — External 1st Degree)</option>
+                  <option value="1st">1st Degree</option>
+                  <option value="2nd">2nd Degree</option>
                 </select>
                 {maintainFields.collateralRank === '2nd' && (
                   <div className="p-2.5 bg-purple-50 border border-purple-200 rounded space-y-2">
@@ -6460,7 +6460,7 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
             </div>
 
             <div className="p-3 bg-blue-50/80 border border-blue-200 rounded-lg text-blue-950 text-[11px] space-y-1">
-              <strong>Maker-Checker Governance Notice:</strong> Release requests are evaluated across all linked facilities (BR-03). Approval strictly requires all 5 conditions (A-E) to pass. Once approved, CBS linkage removal must be recorded manually.
+              All release conditions must pass before approval. Record CBS linkage removal after approval.
             </div>
 
             <div className="space-y-3">

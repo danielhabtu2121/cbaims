@@ -55,7 +55,7 @@ export const ReadOnlyDashboardView: React.FC<ReadOnlyDashboardViewProps> = ({
                 letterSpacing: '0.04em',
               }}
             >
-              Read-Only Inspector Scope (§17)
+              Read-Only View
             </span>
             <span style={{ fontSize: '11px', color: '#B9D3EB' }}>Transaction Actions Restricted</span>
           </div>

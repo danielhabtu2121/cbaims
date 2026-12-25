@@ -1108,7 +1108,7 @@ export const ExceptionManager: React.FC<ExceptionManagerProps> = ({
               <div className="cims-card p-4 border-[#E2E8F0] space-y-3">
                 <div className="text-[11px] font-bold uppercase text-[#00205B] tracking-wider flex items-center justify-between">
                   <span>Section 2: Affected Business Context</span>
-                  <span className="text-[10px] text-[#5B6472] font-normal">Click links to navigate to authoritative CIMS records</span>
+                  <span className="text-[10px] text-[#5B6472] font-normal">Select a link to view details</span>
                 </div>
                 <div className="grid grid-cols-2 gap-3 text-xs">
                   {selectedExc.customerCif && (

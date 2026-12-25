@@ -100,7 +100,7 @@ export const BranchManagerDashboardView: React.FC<BranchManagerDashboardViewProp
               Branch Operational Command
             </span>
             <span style={{ fontSize: '11px', color: '#B9D3EB' }}>
-              Corporate Center / Branch Scope Enforced (§9)
+              Branch Overview
             </span>
           </div>
           <h1 style={{ fontSize: '20px', fontWeight: 800, margin: 0, letterSpacing: '0.3px', color: '#FFFFFF' }}>

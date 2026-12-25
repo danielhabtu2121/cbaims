@@ -76,7 +76,7 @@ export const DocumentOfficerView: React.FC<DocumentOfficerViewProps> = ({
                 letterSpacing: '0.04em',
               }}
             >
-              Collateral Documentation Management (§14)
+              Collateral Documentation Management
             </span>
             <span style={{ fontSize: '11px', color: '#B9D3EB' }}>DMS &amp; Physical Vault Verification Scope</span>
           </div>

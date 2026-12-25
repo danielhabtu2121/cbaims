@@ -566,7 +566,7 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
     checks.push({
       title: 'Maker-Checker Segregation of Duties',
       category: 'Governance',
-      checked: 'Segregation of duties check enforcing the Four-Eyes Principle (§2.1 Dual Control Matrix). Maker cannot self-authorize.',
+      checked: 'Maker cannot approve their own submission.',
       found: `Maker ID: ${task.makerId || 'Unknown'} | Current Reviewer: ${currentUser.username} (${currentUser.role}).`,
       result: isMakerSelf ? 'FAILED' : 'PASSED',
       nextStep: isMakerSelf
@@ -2568,7 +2568,7 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
                   <ShieldAlert className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
                   <div>
                     <div className="font-bold text-xs uppercase tracking-wider text-amber-900">
-                      Four-Eyes Segregation of Duties Enforced (§2.1 Dual Control Matrix)
+                      Segregation of Duties Enforced
                     </div>
                     <p className="text-xs mt-1 text-amber-800 leading-relaxed">
                       You initiated this request as <strong>Maker ({selectedTask.makerId})</strong>. Under banking dual-control regulations and NBE compliance directives, you are strictly prohibited from self-authorizing your own transactions. An independent checker (such as a Branch Manager or Collateral Checker) must review and authorize this submission.
@@ -3210,7 +3210,7 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
                         <div className="flex items-center justify-between pb-1 border-b border-slate-200">
                           <span className="font-bold text-[#00205B]">Security Rank &amp; Charge Priority</span>
                           <span className={`px-2 py-0.5 rounded font-bold text-[10px] ${rank === '2nd' ? 'bg-purple-100 text-purple-800' : 'bg-blue-100 text-blue-800'}`}>
-                            {rank === '2nd' ? 'Second-Degree Security (2nd Degree Charge)' : 'First-Degree Security (1st Degree Charge)'}
+                            {rank === '2nd' ? '2nd Degree' : '1st Degree'}
                           </span>
                         </div>
                         {rank === '2nd' ? (

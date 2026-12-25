@@ -1684,7 +1684,7 @@ export const ReportCatalog: React.FC<ReportCatalogProps> = ({
             <div className="p-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between text-xs text-slate-600">
               <span className="font-semibold">
                 {loadingServerReport
-                  ? 'Refreshing authoritative backend report dataset...'
+                  ? 'Refreshing report data...'
                   : <>Showing <strong className="text-[#00205B]">{currentReportResult.rows.length}</strong> records in scope</>}
               </span>
               <span className="text-[11px] text-slate-500 font-medium">Live Portfolio Report — Dashen Bank CBAIMS</span>

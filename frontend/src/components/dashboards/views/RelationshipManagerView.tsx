@@ -79,7 +79,7 @@ export const RelationshipManagerView: React.FC<RelationshipManagerViewProps> = (
             >
               {isSeniorRM ? 'Senior RM Portfolio' : 'Relationship Manager Command'}
             </span>
-            <span style={{ fontSize: '11px', color: '#B9D3EB' }}>Personal Assigned Portfolio Scope (§10)</span>
+            <span style={{ fontSize: '11px', color: '#B9D3EB' }}>Assigned Portfolio</span>
           </div>
           <h1 style={{ fontSize: '20px', fontWeight: 800, margin: 0, letterSpacing: '0.3px', color: '#FFFFFF' }}>
             {summary.scopeBanner?.displayScope || 'My Customer Portfolio'}

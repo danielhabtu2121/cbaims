@@ -658,8 +658,8 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
           <div className="flex items-center gap-2">
             <Layers className="w-5 h-5 text-indigo-600" />
             <div>
-              <h4 className="font-bold text-sm text-[#101828]">Shared Collateral Analytics (§26)</h4>
-              <p className="text-xs text-[#5B6472]">Cross-facility and cross-segment collateral assets with single-counted market valuation</p>
+              <h4 className="font-bold text-sm text-[#101828]">Shared Collateral Analytics</h4>
+              <p className="text-xs text-[#5B6472]">Cross-facility and cross-segment collateral assets</p>
             </div>
           </div>
           <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-indigo-50 text-indigo-800 border border-indigo-200">
@@ -1005,7 +1005,7 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
                   <div className="flex items-center justify-between mb-3">
                     <div className="flex items-center gap-2">
                       <BarChart3 className="w-4 h-4 text-[#2C6295]" />
-                      <h4 className="font-bold text-sm text-[#101828]">Exposure vs Insurance Protection (§15)</h4>
+                      <h4 className="font-bold text-sm text-[#101828]">Exposure vs Insurance Protection</h4>
                     </div>
                     <span className="text-[11px] text-[#5B6472]">ETB Millions</span>
                   </div>
@@ -1046,9 +1046,9 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
                 <div className="flex items-center justify-between mb-3">
                   <div className="flex items-center gap-2">
                     <Clock className="w-4 h-4 text-[#2C6295]" />
-                    <h4 className="font-bold text-sm text-[#101828]">Policy Expiry & Renewal Pipeline (§17)</h4>
+                    <h4 className="font-bold text-sm text-[#101828]">Policy Expiry & Renewal Pipeline</h4>
                   </div>
-                  <span className="text-[11px] text-[#5B6472]">Authoritative Effective Policy Lifecycle</span>
+                  <span className="text-[11px] text-[#5B6472]">Active Policies</span>
                 </div>
                 <div className="h-56 w-full">
                   <ResponsiveContainer width="100%" height="100%">
@@ -1079,7 +1079,7 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
                   <div className="flex items-center justify-between flex-wrap gap-2">
                     <div className="flex items-center gap-2">
                       <Shield className="w-4 h-4 text-[#1F4E7A]" />
-                      <h4 className="font-bold text-sm text-[#101828]">Insurance Company Exposure & Concentration (§18 & §36)</h4>
+                      <h4 className="font-bold text-sm text-[#101828]">Insurance Company Exposure & Concentration</h4>
                     </div>
                     <span className="text-xs font-semibold text-slate-500">
                       Configured Concentration Limit: {data.insurerExposure[0]?.configuredLimit ?? 30}%
@@ -1157,7 +1157,7 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
                   <div className="flex items-center justify-between mb-3">
                     <div className="flex items-center gap-2">
                       <PieChartIcon className="w-4 h-4 text-[#2C6295]" />
-                      <h4 className="font-bold text-sm text-[#101828]">Collateral Category Distribution (§19)</h4>
+                      <h4 className="font-bold text-sm text-[#101828]">Collateral Category Distribution</h4>
                     </div>
                     <span className="text-[11px] text-[#5B6472]">Taxonomy Assets</span>
                   </div>
@@ -1199,7 +1199,7 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
                   <div className="flex items-center justify-between mb-3">
                     <div className="flex items-center gap-2">
                       <BarChart3 className="w-4 h-4 text-[#2C6295]" />
-                      <h4 className="font-bold text-sm text-[#101828]">Collateral Type Exposure (§20)</h4>
+                      <h4 className="font-bold text-sm text-[#101828]">Collateral Type Exposure</h4>
                     </div>
                     <span className="text-[11px] text-[#5B6472]">Secured Exposure by Asset Type</span>
                   </div>
@@ -1235,7 +1235,7 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
                   <div className="flex items-center justify-between mb-3">
                     <div className="flex items-center gap-2">
                       <Clock className="w-4 h-4 text-[#2C6295]" />
-                      <h4 className="font-bold text-sm text-[#101828]">Policy Ageing Analysis (§21)</h4>
+                      <h4 className="font-bold text-sm text-[#101828]">Policy Ageing Analysis</h4>
                     </div>
                     <span className="text-[11px] text-[#5B6472]">Age since Effective Date</span>
                   </div>
@@ -1267,9 +1267,9 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
                   <div className="flex items-center justify-between mb-3">
                     <div className="flex items-center gap-2">
                       <FileCheck className="w-4 h-4 text-[#2C6295]" />
-                      <h4 className="font-bold text-sm text-[#101828]">Documentation Integrity Health (§25)</h4>
+                      <h4 className="font-bold text-sm text-[#101828]">Documentation Health</h4>
                     </div>
-                    <span className="text-[11px] text-[#5B6472]">Mandatory Rule Satisfaction</span>
+                    <span className="text-[11px] text-[#5B6472]">Required Documents</span>
                   </div>
                   <div className="h-56 w-full flex items-center justify-center">
                     {data.documentationHealth && data.documentationHealth.length > 0 ? (
@@ -1305,8 +1305,8 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
               {/* SECTION 10: Segment Comparison Breakdown Table (§22) */}
               <div className="bg-white border border-[#E2E8F0] rounded-xl p-5 shadow-xs">
                 <div className="flex items-center justify-between mb-3">
-                  <h4 className="font-bold text-sm text-[#101828]">Bank-Wide Cross-Segment Performance Matrix (§22)</h4>
-                  <span className="text-xs text-slate-500 font-medium">Click row to drill into segment</span>
+                  <h4 className="font-bold text-sm text-[#101828]">Segment Performance</h4>
+                  <span className="text-xs text-slate-500 font-medium">Select a segment to drill down</span>
                 </div>
                 <div className="overflow-x-auto">
                   <table className="w-full text-xs text-left">
@@ -1376,7 +1376,7 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2">
                       <User className="w-4 h-4 text-[#2C6295]" />
-                      <h4 className="font-bold text-sm text-[#101828]">Relationship Manager Portfolio Compliance (§23)</h4>
+                      <h4 className="font-bold text-sm text-[#101828]">Relationship Manager Compliance</h4>
                     </div>
                     <span className="text-[11px] text-[#5B6472]">{data.rmCompliance.length} Officers Monitored</span>
                   </div>
