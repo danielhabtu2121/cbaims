@@ -93,7 +93,7 @@ export const EnterpriseRiskConcentrationSuite: React.FC<EnterpriseRiskConcentrat
       {/* 1. Executive Multi-Tier Risk & Protection Strip */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
         {/* Card 1: Total Credit Outstanding Exposure */}
-        <div className="bg-white border border-[#E2E8F0] rounded-xl p-4 shadow-xs relative overflow-hidden">
+        <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-[0_1px_3px_rgba(15,23,42,0.04)] relative overflow-hidden hover:shadow-md transition-all">
           <div className="flex items-center justify-between text-xs text-slate-500 font-medium">
             <span>Total Credit Facilities</span>
             <CreditCard className="w-4 h-4 text-[#1F4E7A]" />
@@ -108,7 +108,7 @@ export const EnterpriseRiskConcentrationSuite: React.FC<EnterpriseRiskConcentrat
         </div>
 
         {/* Card 2: Single-Counted Pledged Collateral */}
-        <div className="bg-white border border-[#E2E8F0] rounded-xl p-4 shadow-xs relative overflow-hidden">
+        <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-[0_1px_3px_rgba(15,23,42,0.04)] relative overflow-hidden hover:shadow-md transition-all">
           <div className="flex items-center justify-between text-xs text-slate-500 font-medium">
             <span>Pledged Collateral (Single-Counted)</span>
             <Shield className="w-4 h-4 text-emerald-700" />

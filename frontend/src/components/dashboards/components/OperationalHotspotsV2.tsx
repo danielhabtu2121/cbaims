@@ -133,7 +133,7 @@ export const OperationalHotspotsV2: React.FC<OperationalHotspotsV2Props> = ({
   };
 
   return (
-    <div className={`bg-white border border-slate-200 rounded-xl p-5 shadow-xs space-y-4 ${className}`}>
+    <div className={`bg-white border border-slate-200/80 rounded-2xl p-5 shadow-[0_1px_3px_rgba(15,23,42,0.04)] space-y-4 ${className}`}>
       {/* Header */}
       <div className="flex items-center justify-between flex-wrap gap-3">
         <div className="flex items-center gap-2.5">
@@ -167,7 +167,9 @@ export const OperationalHotspotsV2: React.FC<OperationalHotspotsV2Props> = ({
             }`}
           >
             All Items
-            <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-slate-200 text-slate-800">
+            <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-extrabold ${
+              activeTab === 'ALL' ? 'bg-white/20 text-white' : 'bg-slate-200 text-slate-800'
+            }`}>
               {counts.ALL}
             </span>
           </button>

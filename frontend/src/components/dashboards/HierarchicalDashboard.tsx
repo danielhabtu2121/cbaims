@@ -87,20 +87,31 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
   onRefreshTelemetry,
   refreshVersion = 0,
 }) => {
-  // Determine initial drill level based on role and organizational metadata (no hardcoded fallbacks)
+  // Determine initial drill level based on role, processing center, and organizational metadata
   const initialSetup = useMemo(() => {
-    const role = currentUser.role;
-    const defaultSegment = propSelectedSegment || currentUser.segment || (segments[0]?.name || '');
-    const defaultDistrict = currentUser.district || currentUser.branch || (branches[0]?.parentDistrictId || '');
+    const roleTokens = (currentUser.role || '').split(',').map((r) => r.trim().toUpperCase()).filter(Boolean);
+    const hasRole = (...codes: string[]) => roleTokens.some((r) => codes.includes(r));
+    const isBankWideGov = hasRole('EXEC', 'SYSADMIN', 'RDONLY')
+      || (hasRole('AUDITOR', 'AUDIT', 'RISK', 'COMPLIANCE') && !currentUser.districtId && (!currentUser.district || currentUser.district === 'Head Office'));
+
+    // Corporate Sectors (DMTS/MFG_AGR/INTL_TRADE/INSTITUTIONAL), Corporate Center, and IFB Corporate:
+    // Load the unit-scoped view directly instead of falling into an empty geographic district/branch.
+    if (!isBankWideGov && currentUser.processingCenter) {
+      return { level: 'DISTRICT' as DrillLevel, district: 'ALL', segment: 'ALL' };
+    }
+
+    const defaultSegment = currentUser.segment || propSelectedSegment || (segments[0]?.name || '');
+    const defaultDistrict = currentUser.districtId || currentUser.district || currentUser.branch || (branches[0]?.parentDistrictId || '');
     const defaultBranch = currentUser.branch || (branches[0]?.name || '');
 
-    if (role === 'HODEPT') {
+    if (hasRole('HODEPT')) {
       return { level: 'SEGMENT' as DrillLevel, segment: defaultSegment };
     }
-    if (role === 'DISTDIR' || role === 'SRMGMT') {
-      return { level: 'DISTRICT' as DrillLevel, district: defaultDistrict, segment: defaultSegment };
+    if (hasRole('DISTDIR', 'SRMGMT')) {
+      // Geographic District Directors oversee ALL segments within their district (never default-lock to one segment).
+      return { level: 'DISTRICT' as DrillLevel, district: defaultDistrict, segment: 'ALL' };
     }
-    if (role === 'BRMGR' || ['RM', 'RO', 'SRM', 'BRM', 'CRO', 'BRO'].includes(role)) {
+    if (hasRole('BRMGR', 'RM', 'RO', 'SRM', 'BRM', 'CRO', 'BRO')) {
       return { level: 'BRANCH' as DrillLevel, branch: defaultBranch, segment: 'ALL' };
     }
     return { level: 'BANK' as DrillLevel, segment: 'ALL' };
@@ -108,12 +119,20 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
 
   // Drill State
   const [currentLevel, setCurrentLevel] = useState<DrillLevel>(initialSetup.level);
-  const [selectedSegment, setSelectedSegment] = useState<string>(initialSetup.segment || (segments[0]?.name || ''));
+  const [selectedSegment, setSelectedSegment] = useState<string>(initialSetup.segment || 'ALL');
   const [selectedBankingType, setSelectedBankingType] = useState<string>(
-    currentUser.bankingType && currentUser.bankingType !== 'ALL' ? currentUser.bankingType : 'ALL'
+    currentUser.processingCenter === 'IFB_CORPORATE'
+      ? 'IFB'
+      : currentUser.bankingType && currentUser.bankingType !== 'ALL'
+        ? currentUser.bankingType
+        : 'ALL'
   );
   const [expandedBankingType, setExpandedBankingType] = useState<string | null>(
-    currentUser.bankingType && currentUser.bankingType !== 'ALL' ? currentUser.bankingType : null
+    currentUser.processingCenter === 'IFB_CORPORATE'
+      ? 'IFB'
+      : currentUser.bankingType && currentUser.bankingType !== 'ALL'
+        ? currentUser.bankingType
+        : null
   );
   const [selectedDistrict, setSelectedDistrict] = useState<string>(initialSetup.district || '');
   const [selectedArea, setSelectedArea] = useState<string>('');
@@ -271,8 +290,10 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
   };
 
   const renderBankingTypeCards = (bankingTypes: any[], context: 'BANK' | 'DISTRICT' | 'BRANCH') => {
-    const upperRole = (currentUser.role || '').toUpperCase();
-    const isDistrictOrHoUser = ['DISTDIR', 'SRMGMT', 'HODEPT', 'EXEC', 'SYSADMIN', 'RISK', 'COMPLIANCE', 'AUDITOR'].includes(upperRole);
+    const roleTokens = (currentUser.role || '').split(',').map((r) => r.trim().toUpperCase());
+    const isDistrictOrHoUser = roleTokens.some((r) =>
+      ['DISTDIR', 'SRMGMT', 'HODEPT', 'EXEC', 'SYSADMIN', 'RISK', 'COMPLIANCE', 'AUDITOR'].includes(r)
+    );
     if (!isDistrictOrHoUser || context === 'BRANCH') return null;
     if (!bankingTypes || bankingTypes.length === 0) return null;
     return (
@@ -302,13 +323,14 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
             return (
               <div
                 key={bt.bankingType}
-                className={`bg-white border-2 rounded-xl p-5 shadow-xs transition-all space-y-4 ${isSelected
+                className={`relative overflow-hidden bg-white border rounded-2xl p-5 shadow-[0_1px_3px_rgba(15,23,42,0.04)] transition-all duration-200 space-y-4 ${isSelected
                     ? isIfb
-                      ? 'border-emerald-500 ring-2 ring-emerald-100'
-                      : 'border-[#2C6295] ring-2 ring-blue-100'
-                    : 'border-[#E2E8F0]'
+                      ? 'border-emerald-500 ring-2 ring-emerald-100 shadow-md'
+                      : 'border-[#00205B] ring-2 ring-blue-100 shadow-md'
+                    : 'border-slate-200/80 hover:shadow-md'
                   }`}
               >
+                <div className={`absolute top-0 left-0 right-0 h-[3px] ${isIfb ? 'bg-emerald-600' : 'bg-[#00205B]'}`} />
                 <div
                   onClick={() => {
                     const next = selectedBankingType === bt.bankingType ? 'ALL' : bt.bankingType;
@@ -441,7 +463,10 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
         crumbs.push({ label: selectedSegment, level: 'SEGMENT' as DrillLevel });
       }
       if (['DISTRICT', 'AREA', 'BRANCH', 'CUSTOMER', 'FACILITY', 'COLLATERAL', 'POLICY'].includes(currentLevel) && selectedDistrict) {
-        crumbs.push({ label: selectedDistrict, level: 'DISTRICT' as DrillLevel });
+        const distLabel = selectedDistrict === 'ALL'
+          ? (data?.scopeBanner?.displayScope || data?.districtName || currentUser.processingCenter?.replace(/_/g, ' ') || 'All Districts')
+          : (data?.districtName || selectedDistrict);
+        crumbs.push({ label: distLabel, level: 'DISTRICT' as DrillLevel });
       }
       if (['AREA'].includes(currentLevel) && selectedArea) {
         crumbs.push({ label: selectedArea, level: 'AREA' as DrillLevel });
@@ -476,6 +501,9 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
     selectedCollateralId,
     selectedPolicyId,
     currentUser.role,
+    currentUser.processingCenter,
+    data?.districtName,
+    data?.scopeBanner?.displayScope,
   ]);
 
   const handleCrumbClick = (level: DrillLevel) => {
@@ -764,16 +792,16 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
     <div className="space-y-4">
       {/* Enterprise Scope & Freshness Header */}
       <EnterpriseScopeHeader
-        scopeLevel={currentLevel}
+        scopeLevel={data?.scopeBanner?.scopeLevel || (currentUser.processingCenter ? 'PROCESSING_CENTER' : currentLevel)}
         displayScope={
           currentLevel === 'BANK'
             ? 'Bank-Wide Overview'
             : currentLevel === 'SEGMENT'
-              ? `${selectedSegment} Segment`
+              ? `${selectedSegment && selectedSegment !== 'ALL' ? selectedSegment : data?.segmentName || 'Segment'} Segment`
               : currentLevel === 'DISTRICT'
-                ? `${selectedDistrict} District`
+                ? data?.scopeBanner?.displayScope || (currentUser.processingCenter ? currentUser.processingCenter.replace(/_/g, ' ') : `${data?.districtName || selectedDistrict} District`)
                 : currentLevel === 'BRANCH'
-                  ? `${selectedBranch} Branch`
+                  ? data?.scopeBanner?.displayScope || `${data?.branchName || selectedBranch} Branch`
                   : currentLevel === 'CUSTOMER'
                     ? `Customer CIF ${selectedCif}`
                     : `${currentLevel} View`
@@ -784,6 +812,9 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
         cbsSyncStatus={data?.cbsSyncStatus || data?.scopeBanner?.cbsSyncStatus || data?.summary?.scopeBanner?.cbsSyncStatus || 'Not Available'}
         cbsLastSyncedAt={data?.cbsLastSyncedAt || data?.scopeBanner?.cbsLastSyncedAt || data?.summary?.scopeBanner?.cbsLastSyncedAt}
         cbsFreshnessMessage={data?.scopeBanner?.cbsFreshnessMessage || data?.summary?.scopeBanner?.cbsFreshnessMessage}
+        scopeBoundaryDescription={data?.scopeBanner?.scopeBoundaryDescription || data?.summary?.scopeBanner?.scopeBoundaryDescription}
+        scopedBranchesCount={data?.scopeBanner?.scopedBranchesCount ?? data?.summary?.scopeBanner?.scopedBranchesCount}
+        authorizedBranchesCount={data?.scopeBanner?.authorizedBranchesCount ?? data?.summary?.scopeBanner?.authorizedBranchesCount}
         onRefresh={async () => {
           cimsApi.invalidateState();
           await loadLevelData();
@@ -793,20 +824,20 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
       />
 
       {/* Dynamic Breadcrumb Bar */}
-      <div className="bg-white border border-[#E2E8F0] rounded-xl p-3 shadow-xs flex items-center justify-between flex-wrap gap-2">
-        <div className="flex items-center gap-1.5 text-xs text-[#5B6472] overflow-x-auto py-1">
-          <Layers className="w-4 h-4 text-[#2C6295] shrink-0 mr-1" />
+      <div className="bg-white/95 backdrop-blur-xs border border-slate-200/80 rounded-2xl px-4 py-2.5 shadow-[0_1px_3px_rgba(15,23,42,0.04)] flex items-center justify-between flex-wrap gap-2">
+        <div className="flex items-center gap-1.5 text-xs text-slate-500 overflow-x-auto py-0.5">
+          <Layers className="w-4 h-4 text-[#00205B] shrink-0 mr-1" />
           {breadcrumbs.map((crumb, idx) => {
             const isLast = idx === breadcrumbs.length - 1;
             return (
               <React.Fragment key={idx}>
-                {idx > 0 && <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />}
+                {idx > 0 && <ChevronRight className="w-3.5 h-3.5 text-slate-300 shrink-0" />}
                 <button
                   onClick={() => !isLast && handleCrumbClick(crumb.level)}
                   disabled={isLast}
-                  className={`font-semibold transition-colors px-1.5 py-0.5 rounded ${isLast
-                    ? 'text-[#1F4E7A] bg-[#EFF5FB] cursor-default font-bold'
-                    : 'text-[#5B6472] hover:text-[#2C6295] hover:bg-slate-100 cursor-pointer'
+                  className={`transition-all px-2.5 py-1 rounded-lg ${isLast
+                    ? 'text-white bg-[#00205B] cursor-default font-bold shadow-xs'
+                    : 'text-slate-600 font-semibold hover:text-[#00205B] hover:bg-slate-100 cursor-pointer'
                     }`}
                 >
                   {crumb.label}
@@ -823,7 +854,7 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
                 const prev = breadcrumbs[breadcrumbs.length - 2];
                 if (prev) handleCrumbClick(prev.level);
               }}
-              className="px-2.5 py-1 text-xs font-semibold text-[#101828] bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded flex items-center gap-1 transition-all"
+              className="px-3 py-1.5 text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-200 rounded-lg flex items-center gap-1.5 transition-all cursor-pointer"
             >
               <ArrowLeft className="w-3.5 h-3.5" /> Back Up
             </button>
@@ -831,7 +862,7 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
           <button
             onClick={loadLevelData}
             disabled={isLoading}
-            className="p-1.5 text-xs text-slate-600 hover:text-[#2C6295] hover:bg-slate-100 border border-[#E2E8F0] rounded transition-all"
+            className="p-1.5 text-xs text-slate-600 hover:text-[#00205B] hover:bg-slate-100 border border-slate-200 rounded-lg transition-all cursor-pointer"
             title="Refresh Level Data"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
@@ -850,12 +881,25 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
         onDrillToCollateral={drillToCollateral}
       />
 
-      {/* Loading & Error State */}
+      {/* Loading Skeleton & Error State */}
       {isLoading && (
-        <div className="p-12 bg-white border border-[#E2E8F0] rounded-xl text-center space-y-3 shadow-xs">
-          <RefreshCw className="w-8 h-8 text-[#2C6295] animate-spin mx-auto" />
-          <div className="text-sm font-bold text-[#101828]">Loading {currentLevel.toLowerCase()} analytics...</div>
-          <div className="text-xs text-[#5B6472]">Portfolio summary across organizational hierarchy</div>
+        <div className="space-y-4 animate-pulse" aria-busy="true" aria-label={`Loading ${currentLevel.toLowerCase()} analytics`}>
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
+            {[0, 1, 2, 3].map((i) => (
+              <div key={i} className="bg-white border border-slate-200/80 rounded-2xl p-4 space-y-3">
+                <div className="h-3.5 w-28 bg-slate-200 rounded" />
+                <div className="h-7 w-36 bg-slate-200 rounded" />
+                <div className="h-2.5 w-44 bg-slate-100 rounded" />
+              </div>
+            ))}
+          </div>
+          <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+            <div className="h-44 bg-white border border-slate-200/80 rounded-2xl p-5" />
+            <div className="h-44 bg-white border border-slate-200/80 rounded-2xl p-5" />
+          </div>
+          <div className="text-center text-xs text-slate-400 font-medium">
+            Loading {currentLevel.toLowerCase()} analytics...
+          </div>
         </div>
       )}
 
@@ -1724,11 +1768,12 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
                 <h3 className="text-base font-bold text-[#101828] mb-3">Branches & Corporate Centers</h3>
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                   {data.branches?.map((brn: any) => (
-                    <div
-                      key={brn.branchName}
-                      onClick={() => drillToBranch(brn.branchName)}
-                      className="bg-white border-2 border-[#E2E8F0] hover:border-[#3E7AB0] rounded-xl p-5 shadow-xs hover:shadow-md cursor-pointer transition-all group flex flex-col justify-between"
-                    >
+                      <div
+                        key={brn.branchName}
+                        onClick={() => drillToBranch(brn.branchName)}
+                        className="relative overflow-hidden bg-white border border-slate-200/80 hover:border-[#00205B]/40 rounded-2xl p-5 shadow-[0_1px_3px_rgba(15,23,42,0.04)] hover:shadow-md hover:-translate-y-0.5 cursor-pointer transition-all duration-200 group flex flex-col justify-between"
+                      >
+                        <div className="absolute top-0 left-0 right-0 h-[3px] bg-[#00205B]/80 group-hover:bg-[#D48806] transition-colors" />
                       <div>
                         <div className="flex items-center justify-between mb-2">
                           <span className="p-2 bg-slate-100 text-slate-700 rounded-lg group-hover:bg-[#2C6295] group-hover:text-white transition-colors">

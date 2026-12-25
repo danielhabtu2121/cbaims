@@ -215,8 +215,17 @@ public class DashboardService {
     }
 
     private String buildCacheKey(String userId, String segment, String district, String branch, String category, String status, String expiry) {
+        String effectiveActor = (userId != null && !userId.isBlank()) ? userId.trim() : "";
+        if (effectiveActor.isEmpty() && authorizationScopeService != null) {
+            User actor = authorizationScopeService.currentUser();
+            if (actor != null) {
+                effectiveActor = actor.getId() != null && !actor.getId().isBlank()
+                        ? actor.getId()
+                        : (actor.getUsername() != null ? actor.getUsername() : "");
+            }
+        }
         return String.join("|",
-                userId != null ? userId : "",
+                effectiveActor,
                 currentRequestedBankingType(),
                 segment != null ? segment : "",
                 district != null ? district : "",
@@ -454,20 +463,14 @@ public class DashboardService {
                 if (explicitGovDist != null) {
                     scope.scopeLevel = "DISTRICT";
                     scope.isBankWide = false;
-                    scope.allowedSegments = userAssignedSegments.isEmpty() ? allSegments : userAssignedSegments;
-                    if (reqSegment != null && !reqSegment.equalsIgnoreCase("ALL")) {
-                        if (scope.allowedSegments.stream().noneMatch(s -> isSegmentMatch(s, reqSegment))) {
-                            throw new IllegalArgumentException("Access Denied: User is not authorized for segment: " + reqSegment);
-                        }
-                        scope.effectiveSegment = reqSegment;
-                    } else {
-                        scope.effectiveSegment = userAssignedSegments.size() == 1 ? userAssignedSegments.get(0) : null;
-                    }
+                    // District oversight covers all segments within the assigned district (matches AuthorizationScopeService).
+                    scope.allowedSegments = allSegments;
+                    scope.effectiveSegment = (reqSegment != null && !reqSegment.equalsIgnoreCase("ALL")) ? reqSegment : null;
                     if (reqDistrict != null && !reqDistrict.equalsIgnoreCase("ALL") && !isSameDistrictName(reqDistrict, explicitGovDist)) {
                         throw new IllegalArgumentException("Access Denied: Officer is locked to district '" + explicitGovDist + "', cannot access district: " + reqDistrict);
                     }
                     scope.effectiveDistrict = explicitGovDist;
-                    scope.lockedSegment = userAssignedSegments.size() == 1;
+                    scope.lockedSegment = false;
                     scope.lockedDistrict = true;
                     if (reqBranch != null && !reqBranch.equalsIgnoreCase("ALL")) {
                         if (isBranchInDistrict(reqBranch, explicitGovDist)) {
@@ -544,15 +547,9 @@ public class DashboardService {
             case "SRMGMT":
                 scope.scopeLevel = "DISTRICT";
                 scope.isBankWide = false;
-                scope.allowedSegments = userAssignedSegments.isEmpty() ? allSegments : userAssignedSegments;
-                if (reqSegment != null && !reqSegment.equalsIgnoreCase("ALL")) {
-                    if (scope.allowedSegments.stream().noneMatch(s -> isSegmentMatch(s, reqSegment))) {
-                        throw new IllegalArgumentException("Access Denied: User is not authorized for segment: " + reqSegment);
-                    }
-                    scope.effectiveSegment = reqSegment;
-                } else {
-                    scope.effectiveSegment = userAssignedSegments.size() == 1 ? userAssignedSegments.get(0) : null;
-                }
+                // Geographic District Directors oversee all operating segments within their district (matches AuthorizationScopeService).
+                scope.allowedSegments = allSegments;
+                scope.effectiveSegment = (reqSegment != null && !reqSegment.equalsIgnoreCase("ALL")) ? reqSegment : null;
                 String resolvedDist = resolveUserAssignedDistrict(user);
                 final String assignedDistrict = (resolvedDist != null && !resolvedDist.isBlank()) ? resolvedDist : user.getDistrict();
                 if (assignedDistrict == null || assignedDistrict.isBlank()) {
@@ -562,7 +559,7 @@ public class DashboardService {
                     throw new IllegalArgumentException("Access Denied: District officer is locked to district '" + assignedDistrict + "', cannot access district: " + reqDistrict);
                 }
                 scope.effectiveDistrict = assignedDistrict;
-                scope.lockedSegment = userAssignedSegments.size() == 1;
+                scope.lockedSegment = false;
                 scope.lockedDistrict = true;
 
                 if (reqBranch != null && !reqBranch.equalsIgnoreCase("ALL")) {
@@ -990,25 +987,40 @@ public class DashboardService {
     private static Set<String> buildCustomerIdSet(List<Customer> customers) {
         Set<String> ids = new HashSet<>(customers.size() * 2);
         for (Customer c : customers) {
-            if (c.getId() != null) ids.add(c.getId().toUpperCase(Locale.ROOT));
-            if (c.getCif() != null) ids.add(c.getCif().toUpperCase(Locale.ROOT));
+            if (c.getId() != null) ids.add(c.getId().trim().toUpperCase(Locale.ROOT));
+            if (c.getCif() != null) ids.add(c.getCif().trim().toUpperCase(Locale.ROOT));
         }
         return ids;
+    }
+
+    private static boolean exceptionMatchesScope(CimsException e, Set<String> colIdsUpper, Set<String> custIdsUpper, Set<String> facIdsUpper) {
+        if (e == null) return false;
+        if (e.getEntityId() != null) {
+            String eid = e.getEntityId().trim().toUpperCase(Locale.ROOT);
+            if (colIdsUpper.contains(eid) || custIdsUpper.contains(eid) || facIdsUpper.contains(eid)) return true;
+        }
+        if (e.getCollateralId() != null && colIdsUpper.contains(e.getCollateralId().trim().toUpperCase(Locale.ROOT))) return true;
+        if (e.getCustomerId() != null && custIdsUpper.contains(e.getCustomerId().trim().toUpperCase(Locale.ROOT))) return true;
+        if (e.getFacilityId() != null && facIdsUpper.contains(e.getFacilityId().trim().toUpperCase(Locale.ROOT))) return true;
+        return false;
     }
 
     public static String normalizeSegmentName(String segment) {
         if (segment == null || segment.isBlank()) return "";
         String s = segment.trim();
-        if (s.equalsIgnoreCase("IFB") || s.equalsIgnoreCase("Interest-Free") || s.equalsIgnoreCase("Interest-Free Banking") || s.equalsIgnoreCase("Interest Free Banking") || s.equalsIgnoreCase("Interest-Free Banking (IFB)")) {
+        String u = s.toUpperCase(Locale.ROOT);
+        if (u.equals("IFB") || u.equals("INTEREST-FREE") || u.equals("INTEREST-FREE BANKING")
+                || u.equals("INTEREST FREE BANKING") || u.equals("INTEREST-FREE BANKING (IFB)")) {
             return "Interest-Free Banking (IFB)";
         }
-        if (s.equalsIgnoreCase("MSME") || s.equalsIgnoreCase("SME") || s.equalsIgnoreCase("MSME Banking")) {
+        if (u.equals("MSME") || u.equals("SME") || u.equals("MSME BANKING") || u.equals("MSME BANKING CUSTOMERS")) {
             return "MSME Banking";
         }
-        if (s.equalsIgnoreCase("Retail") || s.equalsIgnoreCase("Retail Banking")) {
+        if (u.equals("RETAIL") || u.equals("MRETAIL") || u.equals("RETAIL BANKING")
+                || u.equals("RETAIL BANKING CUSTOMERS") || u.equals("2RETAIL BANKING CUSTOMERS")) {
             return "Retail Banking";
         }
-        if (s.equalsIgnoreCase("Corporate") || s.equalsIgnoreCase("Corporate Banking")) {
+        if (u.equals("CORPORATE") || u.equals("CORPORATE BANKING") || u.equals("CORPORATE BANKING CUSTOMERS")) {
             return "Corporate Banking";
         }
         return s;
@@ -1132,9 +1144,16 @@ public class DashboardService {
                         .add(f.getSegment().trim());
             }
         });
+        Map<String, Customer> customerByKeyUpper = new HashMap<>(allCustomers.size() * 2);
         allCustomers.forEach(c -> {
-            if (c.getCif() != null) ds.customerByCif.put(c.getCif(), c);
-            if (c.getId() != null) ds.customerByCif.put(c.getId(), c);
+            if (c.getCif() != null) {
+                ds.customerByCif.put(c.getCif(), c);
+                customerByKeyUpper.putIfAbsent(c.getCif().trim().toUpperCase(Locale.ROOT), c);
+            }
+            if (c.getId() != null) {
+                ds.customerByCif.put(c.getId(), c);
+                customerByKeyUpper.putIfAbsent(c.getId().trim().toUpperCase(Locale.ROOT), c);
+            }
             if (c.getId() != null && c.getCif() != null) {
                 Set<String> fromCif = ds.customerSegmentsByKey.get(c.getCif().trim().toUpperCase(Locale.ROOT));
                 Set<String> fromId = ds.customerSegmentsByKey.get(c.getId().trim().toUpperCase(Locale.ROOT));
@@ -1151,6 +1170,7 @@ public class DashboardService {
                 ? AuthorizationScopeService.Scope.canonicalProcessingCenter(scope.effectiveProcessingCenter)
                 : null;
         Map<String, String> colIdentifierToId = new HashMap<>();
+        Map<String, String> colIdentifierToIdUpper = new HashMap<>();
         Set<String> scopedCollateralIdentifiers = new HashSet<>();
         Set<String> scopedCustomerIdentifiers = new HashSet<>();
         if (scopeCpc != null) {
@@ -1173,9 +1193,11 @@ public class DashboardService {
                 if (f.getId() != null) pcFacilityLookupKeys.add(f.getId().trim().toUpperCase(Locale.ROOT));
                 if (f.getLoanReference() != null) pcFacilityLookupKeys.add(f.getLoanReference().trim().toUpperCase(Locale.ROOT));
                 if (f.getLineCode() != null) pcFacilityLookupKeys.add(f.getLineCode().trim().toUpperCase(Locale.ROOT));
+                if (f.getAccountNumber() != null) pcFacilityLookupKeys.add(f.getAccountNumber().trim().toUpperCase(Locale.ROOT));
                 if (f.getCustomerId() != null && !f.getCustomerId().isBlank()) {
-                    pcFacilityCustomerKeys.add(f.getCustomerId().trim().toUpperCase(Locale.ROOT));
-                    Customer cust = ds.customerByCif.get(f.getCustomerId());
+                    String custKeyUpper = f.getCustomerId().trim().toUpperCase(Locale.ROOT);
+                    pcFacilityCustomerKeys.add(custKeyUpper);
+                    Customer cust = customerByKeyUpper.get(custKeyUpper);
                     if (cust != null) {
                         if (cust.getId() != null) pcFacilityCustomerKeys.add(cust.getId().trim().toUpperCase(Locale.ROOT));
                         if (cust.getCif() != null) pcFacilityCustomerKeys.add(cust.getCif().trim().toUpperCase(Locale.ROOT));
@@ -1215,15 +1237,17 @@ public class DashboardService {
             for (Collateral c : ds.collaterals) {
                 if (c.getId() != null) {
                     colIdentifierToId.put(c.getId(), c.getId());
+                    colIdentifierToIdUpper.put(c.getId().trim().toUpperCase(Locale.ROOT), c.getId());
                     scopedCollateralIdentifiers.add(c.getId());
                 }
                 if (c.getCode() != null) {
                     colIdentifierToId.put(c.getCode(), c.getId());
+                    colIdentifierToIdUpper.put(c.getCode().trim().toUpperCase(Locale.ROOT), c.getId());
                     scopedCollateralIdentifiers.add(c.getCode());
                 }
                 if (c.getCustomerId() != null) {
                     scopedCustomerIdentifiers.add(c.getCustomerId());
-                    Customer cust = ds.customerByCif.get(c.getCustomerId());
+                    Customer cust = customerByKeyUpper.get(c.getCustomerId().trim().toUpperCase(Locale.ROOT));
                     if (cust != null) {
                         if (cust.getId() != null) scopedCustomerIdentifiers.add(cust.getId());
                         if (cust.getCif() != null) scopedCustomerIdentifiers.add(cust.getCif());
@@ -1231,7 +1255,9 @@ public class DashboardService {
                 }
             }
             for (LoanCollateralLink link : allLinks) {
-                String canonColId = colIdentifierToId.get(link.getCollateralId());
+                String canonColId = link.getCollateralId() != null
+                        ? colIdentifierToIdUpper.get(link.getCollateralId().trim().toUpperCase(Locale.ROOT))
+                        : null;
                 if (canonColId != null) {
                     ds.linksByCollateralId.computeIfAbsent(canonColId, k -> new ArrayList<>()).add(link);
                 }
@@ -1242,7 +1268,7 @@ public class DashboardService {
                     ds.linksByFacilityId.computeIfAbsent(link.getLoanAccountId(), k -> new ArrayList<>()).add(link);
                 }
             }
-            ds.links = allLinks.stream().filter(l -> l.getCollateralId() != null && colIdentifierToId.containsKey(l.getCollateralId())).collect(Collectors.toList());
+            ds.links = allLinks.stream().filter(l -> l.getCollateralId() != null && colIdentifierToIdUpper.containsKey(l.getCollateralId().trim().toUpperCase(Locale.ROOT))).collect(Collectors.toList());
 
             ds.customers = allCustomers.stream().filter(c ->
                     (c.getId() != null && pcFacilityCustomerKeys.contains(c.getId().trim().toUpperCase(Locale.ROOT)))
@@ -1269,7 +1295,10 @@ public class DashboardService {
 
             if (scope.effectiveDistrict != null && !scope.effectiveDistrict.equalsIgnoreCase("ALL")) {
                 String colBranch = c.getBranch();
-                if (colBranch == null || colBranch.isBlank() || !isBranchInDistrict(colBranch, scope.effectiveDistrict)) return false;
+                String colDist = c.getDistrict();
+                boolean branchOk = colBranch != null && !colBranch.isBlank() && isBranchInDistrict(colBranch, scope.effectiveDistrict);
+                boolean distOk = colDist != null && !colDist.isBlank() && isSameDistrictName(colDist, scope.effectiveDistrict);
+                if (!branchOk && !distOk) return false;
             }
 
             if (scope.effectiveBranch != null && !scope.effectiveBranch.equalsIgnoreCase("ALL")) {
@@ -1457,19 +1486,22 @@ public class DashboardService {
                             : com.bank.cims.service.cbs.CbsMapper.resolveBankingTypeFromCif(c.getCustomerId());
                     if (!scope.effectiveBankingType.equalsIgnoreCase(cBt)) continue;
                 }
-                if (scope.effectiveSegment != null && !scope.effectiveSegment.equalsIgnoreCase("ALL")) {
-                    if (c.getOwningSegment() == null || !isSegmentMatch(c.getOwningSegment(), scope.effectiveSegment)) continue;
-                }
-                if (scope.effectiveDistrict != null && !scope.effectiveDistrict.equalsIgnoreCase("ALL")) {
-                    boolean branchOk = c.getBranch() != null && !c.getBranch().isBlank() && isBranchInDistrict(c.getBranch(), scope.effectiveDistrict);
-                    boolean distOk = c.getDistrict() != null && !c.getDistrict().isBlank() && isSameDistrictName(c.getDistrict(), scope.effectiveDistrict);
-                    if (!branchOk && !distOk) continue;
-                }
-                if (scope.effectiveBranch != null && !scope.effectiveBranch.equalsIgnoreCase("ALL")) {
-                    if (c.getBranch() == null || !c.getBranch().equalsIgnoreCase(scope.effectiveBranch)) continue;
-                }
                 boolean linkedToFac = (c.getId() != null && facilityLinkedColKeys.contains(c.getId().trim().toUpperCase(Locale.ROOT)))
                         || (c.getCode() != null && facilityLinkedColKeys.contains(c.getCode().trim().toUpperCase(Locale.ROOT)));
+                if (scope.effectiveSegment != null && !scope.effectiveSegment.equalsIgnoreCase("ALL")) {
+                    boolean segBlank = c.getOwningSegment() == null || c.getOwningSegment().isBlank();
+                    if (!(linkedToFac && segBlank) && (segBlank || !isSegmentMatch(c.getOwningSegment(), scope.effectiveSegment))) continue;
+                }
+                if (scope.effectiveDistrict != null && !scope.effectiveDistrict.equalsIgnoreCase("ALL")) {
+                    boolean branchBlank = c.getBranch() == null || c.getBranch().isBlank();
+                    boolean branchOk = !branchBlank && isBranchInDistrict(c.getBranch(), scope.effectiveDistrict);
+                    boolean distOk = c.getDistrict() != null && !c.getDistrict().isBlank() && isSameDistrictName(c.getDistrict(), scope.effectiveDistrict);
+                    if (!branchOk && !distOk && !(linkedToFac && branchBlank)) continue;
+                }
+                if (scope.effectiveBranch != null && !scope.effectiveBranch.equalsIgnoreCase("ALL")) {
+                    boolean branchBlank = c.getBranch() == null || c.getBranch().isBlank();
+                    if (!(linkedToFac && branchBlank) && (branchBlank || !isSameBranch(c.getBranch(), scope.effectiveBranch))) continue;
+                }
                 boolean ownedByFacCust = c.getCustomerId() != null && facilityCustomerKeys.contains(c.getCustomerId().trim().toUpperCase(Locale.ROOT));
                 if (linkedToFac || ownedByFacCust) {
                     ds.collaterals.add(c);
@@ -1633,9 +1665,22 @@ public class DashboardService {
         }
         ds.documents = allDocs.stream().filter(d -> d.getCollateralId() != null && colIdentifierToId.containsKey(d.getCollateralId())).collect(Collectors.toList());
 
-        ds.exceptions = allExceptions.stream().filter(e -> 
-            (e.getEntityId() != null && (scopedCollateralIdentifiers.contains(e.getEntityId()) || allScopedCustomerIds.contains(e.getEntityId()) || scopedFacilityIds.contains(e.getEntityId())))
-        ).collect(Collectors.toList());
+        Set<String> scopedColIdsUpper = scopedCollateralIdentifiers.stream()
+                .filter(Objects::nonNull).map(s -> s.trim().toUpperCase(Locale.ROOT)).collect(Collectors.toSet());
+        Set<String> scopedCustIdsUpper = allScopedCustomerIds.stream()
+                .filter(Objects::nonNull).map(s -> s.trim().toUpperCase(Locale.ROOT)).collect(Collectors.toSet());
+        Set<String> scopedFacIdsUpper = scopedFacilityIds.stream()
+                .filter(Objects::nonNull).map(s -> s.trim().toUpperCase(Locale.ROOT)).collect(Collectors.toSet());
+        ds.exceptions = allExceptions.stream().filter(e -> {
+            if (e.getEntityId() != null) {
+                String eid = e.getEntityId().trim().toUpperCase(Locale.ROOT);
+                if (scopedColIdsUpper.contains(eid) || scopedCustIdsUpper.contains(eid) || scopedFacIdsUpper.contains(eid)) return true;
+            }
+            if (e.getCollateralId() != null && scopedColIdsUpper.contains(e.getCollateralId().trim().toUpperCase(Locale.ROOT))) return true;
+            if (e.getCustomerId() != null && scopedCustIdsUpper.contains(e.getCustomerId().trim().toUpperCase(Locale.ROOT))) return true;
+            if (e.getFacilityId() != null && scopedFacIdsUpper.contains(e.getFacilityId().trim().toUpperCase(Locale.ROOT))) return true;
+            return false;
+        }).collect(Collectors.toList());
 
         // STRICT TASK SCOPING (Fixes previous leak): tasks must match scoped entity IDs or be explicitly assigned to user's branch
         ds.tasks = allTasks.stream().filter(t -> {
@@ -3964,10 +4009,10 @@ public class DashboardService {
             List<Collateral> segColls = ds.collaterals.stream()
                     .filter(c -> isSegmentMatch(seg, c.getOwningSegment()))
                     .toList();
-            Set<String> segColIds = new HashSet<>();
+            Set<String> segColIdsUpper = new HashSet<>();
             for (Collateral c : segColls) {
-                if (c.getId() != null) segColIds.add(c.getId());
-                if (c.getCode() != null) segColIds.add(c.getCode());
+                if (c.getId() != null) segColIdsUpper.add(c.getId().trim().toUpperCase(Locale.ROOT));
+                if (c.getCode() != null) segColIdsUpper.add(c.getCode().trim().toUpperCase(Locale.ROOT));
             }
 
             List<LoanAccount> segFacs = ds.facilities.stream()
@@ -3979,12 +4024,14 @@ public class DashboardService {
                     .toList();
 
             List<InsurancePolicy> segPols = ds.policies.stream()
-                    .filter(p -> p.getCollateralId() != null && segColIds.contains(p.getCollateralId()))
+                    .filter(p -> p.getCollateralId() != null && segColIdsUpper.contains(p.getCollateralId().trim().toUpperCase(Locale.ROOT)))
                     .toList();
 
             Set<String> segCustIds = buildCustomerIdSet(segCusts);
+            Set<String> segFacIdsUpper = segFacs.stream().map(LoanAccount::getId).filter(Objects::nonNull)
+                    .map(s -> s.trim().toUpperCase(Locale.ROOT)).collect(Collectors.toSet());
             List<CimsException> segExcs = ds.exceptions.stream()
-                    .filter(e -> e.getEntityId() != null && (segColIds.contains(e.getEntityId()) || segCustIds.contains(e.getEntityId().toUpperCase(Locale.ROOT))))
+                    .filter(e -> exceptionMatchesScope(e, segColIdsUpper, segCustIds, segFacIdsUpper))
                     .toList();
 
             BigDecimal segExp = segFacs.stream().map(f -> BigDecimal.valueOf(f.getOutstandingBalance())).reduce(BigDecimal.ZERO, BigDecimal::add);
@@ -4103,21 +4150,27 @@ public class DashboardService {
 
         for (String distName : distinctDistrictNames) {
             List<Collateral> distColls = ds.collaterals.stream()
-                    .filter(c -> isBranchInDistrict(c.getBranch(), distName))
+                    .filter(c -> isBranchInDistrict(c.getBranch(), distName) || (c.getDistrict() != null && isSameDistrictName(c.getDistrict(), distName)))
                     .toList();
-            Set<String> distColIds = distColls.stream().map(Collateral::getId).collect(Collectors.toSet());
+            Set<String> distColIdsUpper = new HashSet<>();
+            for (Collateral c : distColls) {
+                if (c.getId() != null) distColIdsUpper.add(c.getId().trim().toUpperCase(Locale.ROOT));
+                if (c.getCode() != null) distColIdsUpper.add(c.getCode().trim().toUpperCase(Locale.ROOT));
+            }
 
             List<LoanAccount> distFacs = ds.facilities.stream()
-                    .filter(f -> isBranchInDistrict(f.getBranch(), distName))
+                    .filter(f -> isBranchInDistrict(f.getBranch(), distName) || (f.getDistrict() != null && isSameDistrictName(f.getDistrict(), distName)))
                     .toList();
 
             List<Customer> distCusts = ds.customers.stream()
-                    .filter(c -> isBranchInDistrict(c.getBranch(), distName))
+                    .filter(c -> isBranchInDistrict(c.getBranch(), distName) || (c.getDistrict() != null && isSameDistrictName(c.getDistrict(), distName)))
                     .toList();
 
             Set<String> distCustIds = buildCustomerIdSet(distCusts);
+            Set<String> distFacIdsUpper = distFacs.stream().map(LoanAccount::getId).filter(Objects::nonNull)
+                    .map(s -> s.trim().toUpperCase(Locale.ROOT)).collect(Collectors.toSet());
             List<CimsException> distExcs = ds.exceptions.stream()
-                    .filter(e -> e.getEntityId() != null && (distColIds.contains(e.getEntityId()) || distCustIds.contains(e.getEntityId().toUpperCase(Locale.ROOT))))
+                    .filter(e -> exceptionMatchesScope(e, distColIdsUpper, distCustIds, distFacIdsUpper))
                     .toList();
 
             BigDecimal distExp = distFacs.stream().map(f -> BigDecimal.valueOf(f.getOutstandingBalance())).reduce(BigDecimal.ZERO, BigDecimal::add);
@@ -4197,24 +4250,50 @@ public class DashboardService {
         }
         if (district == null || district.isBlank() || district.equalsIgnoreCase("ALL")) {
             ResolvedScope tempScope = resolveUserScope(userId, null, null, null);
-            district = tempScope.effectiveDistrict != null ? tempScope.effectiveDistrict : (!tempScope.allowedDistricts.isEmpty() ? tempScope.allowedDistricts.iterator().next() : null);
-            if (district == null) {
-                throw new IllegalArgumentException("District parameter is required.");
+            if (tempScope.effectiveProcessingCenter != null && !tempScope.effectiveProcessingCenter.isBlank()) {
+                district = "ALL";
+            } else {
+                district = tempScope.effectiveDistrict != null ? tempScope.effectiveDistrict : (!tempScope.allowedDistricts.isEmpty() ? tempScope.allowedDistricts.iterator().next() : null);
+                if (district == null) {
+                    throw new IllegalArgumentException("District parameter is required.");
+                }
             }
         }
         String effDist = district;
         String effSeg = (segment != null && !segment.isBlank() && !segment.equalsIgnoreCase("ALL")) ? segment : null;
         ResolvedScope scope = resolveUserScope(userId, effSeg, effDist, "ALL");
-        final String targetDist = scope.effectiveDistrict != null ? scope.effectiveDistrict : effDist;
+        final boolean isCpcScope = scope.effectiveProcessingCenter != null && !scope.effectiveProcessingCenter.isBlank();
+        final String targetDist = isCpcScope
+                ? AuthorizationScopeService.Scope.processingCenterDisplayName(scope.effectiveProcessingCenter)
+                : (scope.effectiveDistrict != null ? scope.effectiveDistrict : effDist);
         final String targetSeg = scope.effectiveSegment;
         ScopedDataset ds = loadScopedDataset(scope, null, null, null);
 
         List<Branch> allBranches = branchRepository.findAll();
-        List<Branch> districtBranches = allBranches.stream()
-                .filter(b -> isBranchInDistrict(b.getName(), targetDist) && !"DistrictOffice".equalsIgnoreCase(b.getType()) && !"HeadOffice".equalsIgnoreCase(b.getType()))
-                .toList();
+        List<Branch> districtBranches;
+        if (isCpcScope) {
+            Set<String> activeBranchNamesUpper = new LinkedHashSet<>();
+            ds.facilities.forEach(f -> {
+                if (f.getBranch() != null && !f.getBranch().isBlank()) {
+                    activeBranchNamesUpper.add(resolveCanonicalBranchName(f.getBranch()).toUpperCase(Locale.ROOT));
+                }
+            });
+            ds.collaterals.forEach(c -> {
+                if (c.getBranch() != null && !c.getBranch().isBlank()) {
+                    activeBranchNamesUpper.add(resolveCanonicalBranchName(c.getBranch()).toUpperCase(Locale.ROOT));
+                }
+            });
+            districtBranches = allBranches.stream()
+                    .filter(b -> !"DistrictOffice".equalsIgnoreCase(b.getType()) && b.getName() != null
+                            && activeBranchNamesUpper.contains(b.getName().trim().toUpperCase(Locale.ROOT)))
+                    .toList();
+        } else {
+            districtBranches = allBranches.stream()
+                    .filter(b -> isBranchInDistrict(b.getName(), targetDist) && !"DistrictOffice".equalsIgnoreCase(b.getType()) && !"HeadOffice".equalsIgnoreCase(b.getType()))
+                    .toList();
+        }
 
-        if (districtBranches.isEmpty()) {
+        if (districtBranches.isEmpty() && !isCpcScope && ds.facilities.isEmpty() && ds.collaterals.isEmpty()) {
             Map<String, Object> emptyRes = new LinkedHashMap<>();
             emptyRes.put("scopeLevel", "DISTRICT");
             emptyRes.put("districtName", targetDist);
@@ -4243,21 +4322,27 @@ public class DashboardService {
         List<Map<String, Object>> branchList = new ArrayList<>();
         for (Branch b : districtBranches) {
             List<Collateral> brColls = ds.collaterals.stream()
-                    .filter(c -> b.getName().equalsIgnoreCase(c.getBranch()))
+                    .filter(c -> isSameBranch(c.getBranch(), b.getName()))
                     .toList();
-            Set<String> brColIds = brColls.stream().map(Collateral::getId).collect(Collectors.toSet());
+            Set<String> brColIdsUpper = new HashSet<>();
+            for (Collateral c : brColls) {
+                if (c.getId() != null) brColIdsUpper.add(c.getId().trim().toUpperCase(Locale.ROOT));
+                if (c.getCode() != null) brColIdsUpper.add(c.getCode().trim().toUpperCase(Locale.ROOT));
+            }
 
             List<LoanAccount> brFacs = ds.facilities.stream()
-                    .filter(f -> b.getName().equalsIgnoreCase(f.getBranch()))
+                    .filter(f -> isSameBranch(f.getBranch(), b.getName()))
                     .toList();
 
             List<Customer> brCusts = ds.customers.stream()
-                    .filter(c -> b.getName().equalsIgnoreCase(c.getBranch()))
+                    .filter(c -> isSameBranch(c.getBranch(), b.getName()))
                     .toList();
 
             Set<String> brCustIds = buildCustomerIdSet(brCusts);
+            Set<String> brFacIdsUpper = brFacs.stream().map(LoanAccount::getId).filter(Objects::nonNull)
+                    .map(s -> s.trim().toUpperCase(Locale.ROOT)).collect(Collectors.toSet());
             List<CimsException> brExcs = ds.exceptions.stream()
-                    .filter(e -> e.getEntityId() != null && (brColIds.contains(e.getEntityId()) || brCustIds.contains(e.getEntityId().toUpperCase(Locale.ROOT))))
+                    .filter(e -> exceptionMatchesScope(e, brColIdsUpper, brCustIds, brFacIdsUpper))
                     .toList();
 
             BigDecimal brExp = brFacs.stream().map(f -> BigDecimal.valueOf(f.getOutstandingBalance())).reduce(BigDecimal.ZERO, BigDecimal::add);
@@ -4572,26 +4657,26 @@ public class DashboardService {
         Map<String, List<LoanAccount>> facsByCust = new HashMap<>();
         for (LoanAccount f : ds.facilities) {
             if (f.getCustomerId() != null) {
-                facsByCust.computeIfAbsent(f.getCustomerId().toUpperCase(Locale.ROOT), k -> new ArrayList<>()).add(f);
+                facsByCust.computeIfAbsent(f.getCustomerId().trim().toUpperCase(Locale.ROOT), k -> new ArrayList<>()).add(f);
             }
         }
         Map<String, List<Collateral>> colsByCust = new HashMap<>();
         for (Collateral col : ds.collaterals) {
             if (col.getCustomerId() != null) {
-                colsByCust.computeIfAbsent(col.getCustomerId().toUpperCase(Locale.ROOT), k -> new ArrayList<>()).add(col);
+                colsByCust.computeIfAbsent(col.getCustomerId().trim().toUpperCase(Locale.ROOT), k -> new ArrayList<>()).add(col);
             }
         }
         Map<String, List<InsurancePolicy>> polsByCust = new HashMap<>();
         for (InsurancePolicy p : ds.policies) {
             if (p.getCustomerId() != null) {
-                polsByCust.computeIfAbsent(p.getCustomerId().toUpperCase(Locale.ROOT), k -> new ArrayList<>()).add(p);
+                polsByCust.computeIfAbsent(p.getCustomerId().trim().toUpperCase(Locale.ROOT), k -> new ArrayList<>()).add(p);
             }
         }
 
         List<Map<String, Object>> customerList = new ArrayList<>();
         for (Customer c : ds.customers) {
-            String idKey = c.getId() != null ? c.getId().toUpperCase(Locale.ROOT) : "";
-            String cifKey = c.getCif() != null ? c.getCif().toUpperCase(Locale.ROOT) : "";
+            String idKey = c.getId() != null ? c.getId().trim().toUpperCase(Locale.ROOT) : "";
+            String cifKey = c.getCif() != null ? c.getCif().trim().toUpperCase(Locale.ROOT) : "";
             List<LoanAccount> cFacs = new ArrayList<>(facsByCust.getOrDefault(idKey, Collections.emptyList()));
             if (!cifKey.isEmpty() && !cifKey.equals(idKey)) cFacs.addAll(facsByCust.getOrDefault(cifKey, Collections.emptyList()));
             List<Collateral> cCols = new ArrayList<>(colsByCust.getOrDefault(idKey, Collections.emptyList()));
@@ -4631,7 +4716,7 @@ public class DashboardService {
         res.put("branchName", effBranch);
         final String targetBranchName = effBranch;
         String branchBankingMode = branchRepository.findAll().stream()
-                .filter(b -> b.getName() != null && b.getName().equalsIgnoreCase(targetBranchName))
+                .filter(b -> b.getName() != null && isSameBranch(b.getName(), targetBranchName))
                 .map(Branch::getBankingMode)
                 .findFirst()
                 .orElse("HYBRID");

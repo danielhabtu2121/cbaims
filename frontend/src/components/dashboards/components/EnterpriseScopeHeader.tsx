@@ -1,5 +1,5 @@
 import React from 'react';
-import { RefreshCw, Calendar, Clock, Database, ShieldCheck, MapPin, Building2, CheckCircle2, AlertCircle } from 'lucide-react';
+import { RefreshCw, Calendar, Clock, Database, MapPin, ShieldCheck } from 'lucide-react';
 
 interface EnterpriseScopeHeaderProps {
   scopeLevel: string;
@@ -34,85 +34,105 @@ export const EnterpriseScopeHeader: React.FC<EnterpriseScopeHeaderProps> = ({
   onRefresh,
   isLoading = false,
 }) => {
-  const hasSuccessfulCbsSync = !!cbsLastSyncedAt && cbsSyncStatus?.toLowerCase() !== 'not available' && cbsSyncStatus?.toLowerCase() !== 'failed';
+  const hasSuccessfulCbsSync =
+    !!cbsLastSyncedAt &&
+    cbsSyncStatus?.toLowerCase() !== 'not available' &&
+    cbsSyncStatus?.toLowerCase() !== 'failed';
+
+  const friendlyLevel = (scopeLevel || 'BANK_WIDE').replace(/_/g, ' ');
 
   return (
-    <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 shadow-xs space-y-3 text-slate-800">
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-        {/* Left: Scope identification & Level badge */}
-        <div className="space-y-1">
+    <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#00205B] via-[#0B2E6F] to-[#123D8B] text-white shadow-md border border-[#001845] border-b-[3px] border-b-[#D48806]">
+      {/* Subtle ambient highlight */}
+      <div
+        className="pointer-events-none absolute -top-24 -right-24 w-80 h-80 rounded-full opacity-20"
+        style={{ background: 'radial-gradient(circle, #D48806 0%, transparent 70%)' }}
+      />
+      <div
+        className="pointer-events-none absolute -bottom-20 left-1/3 w-96 h-48 rounded-full opacity-10"
+        style={{ background: 'radial-gradient(circle, #60A5FA 0%, transparent 70%)' }}
+      />
+
+      <div className="relative z-10 px-5 sm:px-6 py-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        {/* Left: Scope title & authorization hierarchy */}
+        <div className="space-y-2 min-w-0">
           <div className="flex items-center gap-2 flex-wrap">
-            <span className="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold uppercase bg-[#EFF5FB] text-[#1F4E7A] border border-[#B9D3EB]">
-              {scopeLevel || 'BANK_WIDE'}
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider bg-[#D48806] text-white shadow-xs">
+              <ShieldCheck className="w-3 h-3" />
+              {friendlyLevel}
             </span>
-            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700 border border-slate-200">
-              Role: {authorizedRole || 'Executive'}
+            <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-white/12 text-blue-100 border border-white/15 backdrop-blur-xs">
+              {authorizedRole || 'Executive'}
             </span>
-            <span className="text-xs text-slate-400">•</span>
-            <div className="flex items-center gap-1 text-slate-600 text-xs">
-              <MapPin className="w-3.5 h-3.5 text-slate-400" />
-              <strong className="text-slate-900">{displayScope || 'Bank-Wide Overview'}</strong>
-            </div>
+            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-100/80">
+              <MapPin className="w-3 h-3 text-[#FBBF24]" />
+              Dashen Bank • Collateral &amp; Insurance Control Center
+            </span>
           </div>
 
-          <div className="text-xs text-slate-500 font-medium">
-            {scopeBoundaryDescription || (
-              scopedBranchesCount !== undefined
-                ? `Authorized scope boundary: ${scopedBranchesCount} scoped ${scopedBranchesCount === 1 ? 'branch' : 'branches'}${authorizedBranchesCount ? ` of ${authorizedBranchesCount} permitted` : ''}${totalBranchesCount ? ` (${totalBranchesCount} total bank branches)` : ''}`
-                : 'Full Bank-Wide aggregated portfolio intelligence across all business segments and operating districts.'
-            )}
-          </div>
+          <h2 className="text-xl sm:text-2xl font-extrabold tracking-tight text-white truncate">
+            {displayScope || 'Bank-Wide Overview'}
+          </h2>
+
+          <p className="text-xs text-blue-100/85 font-medium max-w-3xl">
+            {scopeBoundaryDescription ||
+              (scopedBranchesCount !== undefined
+                ? `Authorized boundary: ${scopedBranchesCount} scoped ${scopedBranchesCount === 1 ? 'branch' : 'branches'}${
+                    authorizedBranchesCount ? ` of ${authorizedBranchesCount} permitted` : ''
+                  }${totalBranchesCount ? ` (${totalBranchesCount} bank-wide branches)` : ''}`
+                : 'Real-time portfolio exposure, collateral protection, and insurance compliance intelligence.')}
+          </p>
         </div>
 
-        {/* Right: 3-Timestamp strip, CBS Freshness, and Refresh Action (§6: Current Scope, As-Of, Last Refreshed, CBS Data Freshness) */}
-        <div className="flex items-center gap-3 flex-wrap self-start md:self-auto text-xs">
-          {/* CBS Data Freshness Indicator (§6: NEVER fabricate CBS freshness) */}
+        {/* Right: Telemetry pills + Refresh button */}
+        <div className="flex items-center gap-2 flex-wrap self-start lg:self-auto text-[11px]">
           <div
-            className={`flex items-center gap-1.5 px-3 py-1 rounded-full border text-[11px] font-bold transition-all ${
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border font-semibold backdrop-blur-xs transition-all ${
               hasSuccessfulCbsSync
-                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                : 'bg-amber-50 text-amber-800 border-amber-200'
+                ? 'bg-emerald-500/20 text-emerald-100 border-emerald-400/35'
+                : 'bg-amber-400/20 text-amber-100 border-amber-300/35'
             }`}
-            title={cbsFreshnessMessage || (hasSuccessfulCbsSync ? `CBS Last Successful Sync: ${cbsLastSyncedAt}` : 'No successful CBS synchronization recorded')}
+            title={
+              cbsFreshnessMessage ||
+              (hasSuccessfulCbsSync
+                ? `CBS Last Successful Sync: ${cbsLastSyncedAt}`
+                : 'No successful CBS synchronization recorded')
+            }
           >
-            <Database className="w-3.5 h-3.5" />
-            <span className={`w-1.5 h-1.5 rounded-full ${hasSuccessfulCbsSync ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'}`} />
-            <span>
-              {hasSuccessfulCbsSync ? (
-                <>
-                  <span className="text-[10px] font-medium text-emerald-700">CBS Last Sync: </span>
-                  {cbsLastSyncedAt}
-                </>
-              ) : (
-                <>
-                  <span className="text-[10px] font-medium text-amber-700">CBS Freshness: </span>
-                  {cbsFreshnessMessage || 'Not synchronized'}
-                </>
-              )}
+            <Database className="w-3.5 h-3.5 shrink-0" />
+            <span
+              className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                hasSuccessfulCbsSync ? 'bg-emerald-400 animate-pulse' : 'bg-amber-300'
+              }`}
+            />
+            <span className="truncate max-w-[210px]">
+              {hasSuccessfulCbsSync ? `CBS: ${cbsLastSyncedAt}` : cbsFreshnessMessage || 'CBS: Not synced'}
             </span>
           </div>
 
-          {/* As of Date */}
-          <div className="flex items-center gap-1 text-slate-600 bg-slate-50 px-2.5 py-1 rounded-lg border border-slate-200">
-            <Calendar className="w-3.5 h-3.5 text-slate-400" />
-            <span>As Of: <strong className="text-slate-800">{asOfDate || new Date().toISOString().split('T')[0]}</strong></span>
+          <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/10 border border-white/15 text-blue-50 backdrop-blur-xs">
+            <Calendar className="w-3.5 h-3.5 text-blue-200 shrink-0" />
+            <span>
+              As of <strong className="font-bold text-white">{asOfDate || new Date().toISOString().split('T')[0]}</strong>
+            </span>
           </div>
 
-          {/* Last Refreshed */}
-          <div className="flex items-center gap-1 text-slate-600 bg-slate-50 px-2.5 py-1 rounded-lg border border-slate-200">
-            <Clock className="w-3.5 h-3.5 text-slate-400" />
-            <span>Last Refreshed: <strong className="text-slate-800">{lastRefresh || new Date().toLocaleTimeString()}</strong></span>
+          <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/10 border border-white/15 text-blue-50 backdrop-blur-xs">
+            <Clock className="w-3.5 h-3.5 text-blue-200 shrink-0" />
+            <strong className="font-bold text-white tabular-nums">
+              {lastRefresh || new Date().toLocaleTimeString()}
+            </strong>
           </div>
 
-          {/* Manual Refresh Trigger */}
           {onRefresh && (
             <button
               onClick={onRefresh}
               disabled={isLoading}
-              className="p-1.5 text-slate-600 hover:text-[#2C6295] hover:bg-slate-100 border border-slate-200 rounded-lg transition-all shadow-xs"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white text-[#00205B] hover:bg-blue-50 font-bold text-xs shadow-sm transition-all cursor-pointer disabled:opacity-60"
               title="Refresh Scope Telemetry"
             >
-              <RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin text-[#2C6295]' : ''}`} />
+              <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
+              <span className="hidden sm:inline">Refresh</span>
             </button>
           )}
         </div>

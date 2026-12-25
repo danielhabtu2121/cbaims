@@ -1,10 +1,11 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
-  AlertCircle,
   RefreshCw,
   Shield,
   Lock,
   WifiOff,
+  LayoutGrid,
+  Table2,
 } from 'lucide-react';
 import {
   UserSession,
@@ -25,9 +26,7 @@ import {
   LoanCollateralLink,
 } from '../../types';
 import { cimsApi } from '../../api/cimsApi';
-import { ScopeBanner } from './ScopeBanner';
 import { HierarchicalDashboard } from './HierarchicalDashboard';
-import { UniversalPortfolioTable } from './UniversalPortfolioTable';
 import { PaginatedPortfolioGrid } from './components/PaginatedPortfolioGrid';
 
 interface DashboardContainerProps {
@@ -59,29 +58,35 @@ export const DashboardContainer: React.FC<DashboardContainerProps> = ({
   segments = [],
   branches = [],
   taxonomies = [],
-  systemParameters = [],
   onNavigate,
-  onApproveTask,
-  onRejectTask,
   refreshVersion = 0,
 }) => {
-  const activeSegment = selectedSegment || currentUser.segment || (segments[0]?.name || '');
+  // Only lock initial segment for HODEPT users; District, Branch, and Processing Center users
+  // must default to ALL so records across segments inside their authorized scope are never hidden.
+  const roleTokens = useMemo(
+    () => (currentUser.role || '').split(',').map((r) => r.trim().toUpperCase()).filter(Boolean),
+    [currentUser.role]
+  );
+  const isHoDeptOnly = roleTokens.includes('HODEPT') && !currentUser.processingCenter;
+  const activeSegment =
+    selectedSegment || (isHoDeptOnly ? currentUser.segment || segments[0]?.name || 'ALL' : 'ALL');
+
   const [activeTab, setActiveTab] = useState<'hierarchy' | 'portfolio'>('hierarchy');
   // Filter States (§4)
-  const [filterDistrict, setFilterDistrict] = useState('ALL');
-  const [filterBranch, setFilterBranch] = useState('ALL');
-  const [filterCategory, setFilterCategory] = useState('ALL');
-  const [filterStatus, setFilterStatus] = useState('ALL');
-  const [filterExpiry, setFilterExpiry] = useState('ALL');
+  const [filterDistrict] = useState('ALL');
+  const [filterBranch] = useState('ALL');
+  const [filterCategory] = useState('ALL');
+  const [filterStatus] = useState('ALL');
+  const [filterExpiry] = useState('ALL');
 
   // Async Telemetry States
-  const [summary, setSummary] = useState<DashboardSummary | null>(null);
-  const [charts, setCharts] = useState<DashboardChartData | null>(null);
-  const [portfolioRows, setPortfolioRows] = useState<DashboardPortfolioRow[]>([]);
-  const [workQueue, setWorkQueue] = useState<DashboardWorkQueueItem[]>([]);
+  const [, setSummary] = useState<DashboardSummary | null>(null);
+  const [, setCharts] = useState<DashboardChartData | null>(null);
+  const [, setPortfolioRows] = useState<DashboardPortfolioRow[]>([]);
+  const [, setWorkQueue] = useState<DashboardWorkQueueItem[]>([]);
 
   // Request State (§27 Empty vs Error Handling)
-  const [isLoading, setIsLoading] = useState(false);
+  const [, setIsLoading] = useState(false);
   const [errorStatus, setErrorStatus] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -89,7 +94,6 @@ export const DashboardContainer: React.FC<DashboardContainerProps> = ({
     if (force) {
       cimsApi.invalidateState();
     }
-    // When viewing the 9-level hierarchical drilldown without portfolio tab, skip role-view queries
     if (activeTab === 'hierarchy' && !force) {
       setIsLoading(false);
       return;
@@ -160,68 +164,32 @@ export const DashboardContainer: React.FC<DashboardContainerProps> = ({
     }
   }, [fetchDashboardData, activeTab, refreshVersion]);
 
-  const handleExportCsv = () => {
-    const url = cimsApi.getDashboardExportUrl({
-      userId: currentUser.userId || currentUser.username,
-      segment: activeSegment,
-      district: filterDistrict,
-      branch: filterBranch,
-      category: filterCategory,
-      status: filterStatus,
-      expiry: filterExpiry,
-    });
-    window.open(url, '_blank');
-  };
-
   // Render Error State (§27)
   if (errorStatus) {
     return (
-      <div style={{ padding: '32px 20px', maxWidth: '1400px', margin: '0 auto' }}>
-        <div
-          style={{
-            backgroundColor: '#FEF2F2',
-            border: '1px solid #F87171',
-            borderRadius: '10px',
-            padding: '24px',
-            display: 'flex',
-            alignItems: 'flex-start',
-            gap: '16px',
-            color: '#991B1B',
-          }}
-        >
-          {errorStatus === 'UNAUTHORIZED' ? (
-            <Lock style={{ width: '28px', height: '28px', flexShrink: 0, color: '#DC2626' }} />
-          ) : (
-            <WifiOff style={{ width: '28px', height: '28px', flexShrink: 0, color: '#DC2626' }} />
-          )}
-          <div style={{ flex: 1 }}>
-            <h3 style={{ fontSize: '16px', fontWeight: 800, margin: 0 }}>
+      <div className="p-6 max-w-[1480px] mx-auto">
+        <div className="bg-rose-50 border border-rose-200 rounded-2xl p-6 flex items-start gap-4 text-rose-900 shadow-xs">
+          <div className="p-2.5 bg-rose-100 rounded-xl shrink-0">
+            {errorStatus === 'UNAUTHORIZED' ? (
+              <Lock className="w-6 h-6 text-rose-600" />
+            ) : (
+              <WifiOff className="w-6 h-6 text-rose-600" />
+            )}
+          </div>
+          <div className="flex-1 min-w-0">
+            <h3 className="text-base font-extrabold">
               {errorStatus === 'UNAUTHORIZED'
                 ? 'Access Denied by Security Policy'
                 : errorStatus === 'BACKEND_UNAVAILABLE'
                 ? 'Service Temporarily Unavailable'
                 : 'Dashboard Data Load Error'}
             </h3>
-            <p style={{ fontSize: '13px', margin: '6px 0 16px 0', color: '#7F1D1D' }}>
-              {errorMessage}
-            </p>
+            <p className="text-xs sm:text-sm mt-1 mb-4 text-rose-800/90">{errorMessage}</p>
             <button
-              onClick={() => fetchDashboardData()}
-              style={{
-                backgroundColor: '#DC2626',
-                color: '#FFFFFF',
-                border: 'none',
-                borderRadius: '6px',
-                padding: '8px 16px',
-                fontSize: '12px',
-                fontWeight: 700,
-                cursor: 'pointer',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '6px',
-              }}
+              onClick={() => fetchDashboardData(true)}
+              className="inline-flex items-center gap-2 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold px-4 py-2 rounded-lg transition-colors shadow-xs"
             >
-              <RefreshCw style={{ width: '14px', height: '14px' }} />
+              <RefreshCw className="w-3.5 h-3.5" />
               <span>Retry Request</span>
             </button>
           </div>
@@ -230,95 +198,62 @@ export const DashboardContainer: React.FC<DashboardContainerProps> = ({
     );
   }
 
-  // Fallback initial scope data while loading
-  const scopeBannerData = summary?.scopeBanner || {
-    displayScope: `${activeSegment || 'Bank Scope'}`,
-    scopeLevel: 'BANK_WIDE',
-    authorizedRole: currentUser.role,
-    segment: activeSegment,
-    availableSegments: segments.map((s) => s.name),
-    district: filterDistrict !== 'ALL' ? filterDistrict : 'All Districts',
-    branch: filterBranch !== 'ALL' ? filterBranch : 'All Branches',
-    lockedSegment: false,
-    lockedDistrict: false,
-    lockedBranch: false,
-    serverDate: new Date().toISOString().split('T')[0],
-    lastRefresh: new Date().toLocaleTimeString(),
-  };
-
-  const defaultSummary: DashboardSummary = summary || {
-    scopeBanner: scopeBannerData,
-    totalOutstandingExposure: 0,
-    totalCollateralMarketValue: 0,
-    totalNetSecurityValue: 0,
-    totalInsuranceRequired: 0,
-    totalValidActiveInsurance: 0,
-    totalInsuranceGap: 0,
-    insuranceCoveragePct: 0,
-    expiredPoliciesCount: 0,
-    policiesExpiringWithin30Days: 0,
-    openExceptionsCount: 0,
-    pendingApprovalsCount: 0,
-    activeCollateralsCount: 0,
-    totalCustomersCount: 0,
-    totalFacilitiesCount: 0,
-    totalBranchesCount: 0,
-    missingDocumentsCount: 0,
-    pendingDocumentVerificationsCount: 0,
-    returnedTasksCount: 0,
-    overrideCount: 0,
-    insurerConcentrationMaxPct: 0,
-    systemDate: new Date().toISOString().split('T')[0],
-    lastRefreshTimestamp: new Date().toLocaleTimeString(),
-  };
-
-  const defaultCharts: DashboardChartData = charts || {
-    complianceDonut: [],
-    exposureVsProtection: [],
-    districtRanking: [],
-    branchRanking: [],
-    expiryPipeline: [],
-    collateralCategoryDistribution: [],
-    topInsuranceGaps: [],
-    workflowFunnel: [],
-    documentationHealth: [],
-    ownershipDistribution: [],
-  };
-
-  const role = currentUser.role || 'RDONLY';
+  const userInitials = (currentUser.name || currentUser.username || 'U')
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((p) => p[0]?.toUpperCase() || '')
+    .join('');
 
   return (
-    <div style={{ padding: '24px 20px', maxWidth: '1440px', margin: '0 auto' }}>
-      {/* Authoritative Dashboard Shell Navigation */}
-      <div className="flex items-center justify-between mb-6 border-b border-slate-200 pb-3 flex-wrap gap-3">
-        <div className="flex items-center gap-2 bg-slate-100 p-1 rounded-xl border border-slate-200/80">
+    <div className="px-4 sm:px-6 py-5 max-w-[1480px] mx-auto space-y-5">
+      {/* Modern Top Navigation Bar */}
+      <div className="flex items-center justify-between flex-wrap gap-3 bg-white border border-slate-200/80 rounded-2xl px-4 py-2.5 shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
+        <div className="flex items-center gap-1.5 bg-slate-100/90 p-1 rounded-xl border border-slate-200/70">
           <button
             onClick={() => setActiveTab('hierarchy')}
-            className={`px-4 py-2 text-xs font-bold rounded-lg transition-all select-none ${
+            className={`inline-flex items-center gap-2 px-4 py-2 text-xs font-bold rounded-lg transition-all select-none cursor-pointer ${
               activeTab === 'hierarchy'
-                ? 'bg-[#00205B] text-white shadow-xs'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
+                ? 'bg-[#00205B] text-white shadow-sm'
+                : 'text-slate-600 hover:text-[#00205B] hover:bg-white/80'
             }`}
           >
-            Management Dashboard
+            <LayoutGrid className="w-3.5 h-3.5" />
+            <span>Management Dashboard</span>
           </button>
           <button
             onClick={() => setActiveTab('portfolio')}
-            className={`px-4 py-2 text-xs font-bold rounded-lg transition-all select-none ${
+            className={`inline-flex items-center gap-2 px-4 py-2 text-xs font-bold rounded-lg transition-all select-none cursor-pointer ${
               activeTab === 'portfolio'
-                ? 'bg-[#00205B] text-white shadow-xs'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
+                ? 'bg-[#00205B] text-white shadow-sm'
+                : 'text-slate-600 hover:text-[#00205B] hover:bg-white/80'
             }`}
           >
-            Universal Portfolio Table
+            <Table2 className="w-3.5 h-3.5" />
+            <span>Universal Portfolio Table</span>
           </button>
         </div>
 
-        <div className="text-xs text-slate-500 font-medium flex items-center gap-1.5">
-          <Shield className="w-3.5 h-3.5 text-[#00205B]" />
-          <span>Authorized Scope:</span>
-          <strong className="text-slate-900 font-bold">{currentUser.name}</strong>
-          <span className="text-[#D48806] font-semibold">({currentUser.roleName || currentUser.role})</span>
+        <div className="flex items-center gap-2.5 text-xs">
+          <div className="w-7 h-7 rounded-full bg-[#00205B]/10 text-[#00205B] font-extrabold flex items-center justify-center text-[11px] shrink-0">
+            {userInitials || 'U'}
+          </div>
+          <div className="leading-tight">
+            <div className="flex items-center gap-1.5">
+              <span className="font-bold text-slate-900">{currentUser.name}</span>
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-[#B4690E] border border-amber-200/80">
+                <Shield className="w-2.5 h-2.5" />
+                {currentUser.roleName || currentUser.role}
+              </span>
+            </div>
+            <div className="text-[11px] text-slate-500">
+              {currentUser.processingCenter
+                ? `Unit: ${currentUser.processingCenter.replace(/_/g, ' ')}`
+                : currentUser.district && currentUser.district !== 'Head Office'
+                ? `District: ${currentUser.district}`
+                : currentUser.branch || 'Head Office'}
+            </div>
+          </div>
         </div>
       </div>
 
