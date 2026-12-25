@@ -271,12 +271,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   return (
     <aside
-      className={`h-full flex flex-col justify-between shrink-0 select-none bg-[#0B1220] text-slate-100 border-r border-slate-800/90 transition-all duration-200 z-30 shadow-lg ${
-        collapsed ? 'w-16' : 'w-64'
+      className={`h-full flex flex-col justify-between shrink-0 select-none bg-[#00205B] text-white border-r border-[#143666] transition-all duration-200 z-30 shadow-md ${
+        collapsed ? 'w-16' : 'w-60'
       }`}
     >
       {/* Brand Header */}
-      <div className="h-14 flex items-center px-3.5 border-b border-slate-800/90 bg-[#070C16] shrink-0">
+      <div className="h-14 flex items-center px-3.5 border-b border-[#143666] bg-[#07152B]/80 shrink-0">
         <div className="flex items-center gap-2.5 min-w-0">
           <div className="w-8 h-8 rounded-lg bg-white p-1 flex items-center justify-center shrink-0 shadow-xs">
             <img src="/dashen-logo.png" alt="Dashen Bank Logo" className="w-full h-full object-contain" />
@@ -286,8 +286,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <span className="text-[12px] font-extrabold tracking-wider text-white uppercase block leading-tight">
                 DASHEN BANK
               </span>
-              <span className="text-[10px] text-[#F59E0B] font-bold tracking-widest uppercase block truncate">
-                CBAIMS
+              <span className="text-[10px] text-[#D48806] font-semibold tracking-tight block truncate">
+                CBAIMS ENTERPRISE
               </span>
             </div>
           )}
@@ -295,13 +295,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
       </div>
 
       {/* Scrollable Navigation Item List */}
-      <div className="flex-1 overflow-y-auto overflow-x-hidden custom-scrollbar-dark py-3 px-2.5 space-y-4">
+      <div className="flex-1 overflow-y-auto overflow-x-hidden custom-scrollbar-dark py-3 px-2 space-y-4">
         {sections.map((sec) => {
           const itemsInSection = visibleItems.filter((i) => i.section === sec);
           return (
-            <div key={sec} className="space-y-0.5">
+            <div key={sec} className="space-y-1">
               {!collapsed && (
-                <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 px-2.5 pb-1 select-none">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-blue-200/90 px-2.5 py-1 select-none">
                   {sec}
                 </div>
               )}
@@ -313,29 +313,29 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     <button
                       key={item.id}
                       onClick={() => onNavigate(item.id)}
-                      className={`w-full flex items-center justify-between py-2 px-2.5 rounded-lg text-[12.5px] font-medium transition-all group cursor-pointer ${
+                      className={`w-full flex items-center justify-between py-2 px-2.5 rounded-lg text-xs font-semibold transition-all group ${
                         isActive
-                          ? 'bg-slate-800/95 text-white font-semibold border-l-2 border-[#D48806] shadow-xs'
-                          : 'text-slate-300 hover:bg-slate-800/50 hover:text-white border-l-2 border-transparent'
+                          ? 'bg-white/15 text-white font-bold border-l-3 border-[#D48806] shadow-xs'
+                          : 'text-blue-100 hover:bg-white/10 hover:text-white border-l-3 border-transparent'
                       } ${collapsed ? 'justify-center px-0' : ''}`}
                       title={collapsed ? item.label : undefined}
                     >
                       <div className="flex items-center gap-2.5 min-w-0">
                         <Icon
                           className={`w-4 h-4 shrink-0 transition-colors ${
-                            isActive ? 'text-[#F59E0B]' : 'text-slate-400 group-hover:text-slate-200'
+                            isActive ? 'text-[#D48806]' : 'text-blue-200 group-hover:text-white'
                           }`}
                         />
                         {!collapsed && (
-                          <span className="truncate tracking-tight">{item.label}</span>
+                          <span className="truncate text-[12.5px] tracking-tight">{item.label}</span>
                         )}
                       </div>
 
                       {!collapsed && item.badgeCount !== undefined && item.badgeCount > 0 && (
                         <span
-                          className={`text-[10px] font-mono font-bold px-1.5 py-0 rounded-full shrink-0 ml-1 shadow-xs ${
+                          className={`text-[10px] font-mono font-bold px-1.5 py-0.2 rounded-full shrink-0 ml-1 shadow-xs ${
                             item.id === 'exceptions'
-                              ? 'bg-rose-500 text-white'
+                              ? 'bg-red-500 text-white'
                               : 'bg-[#D48806] text-white'
                           }`}
                         >
@@ -352,16 +352,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
       </div>
 
       {/* Pinned Collapse Toggle Footer */}
-      <div className="shrink-0 p-2.5 border-t border-slate-800/90 bg-[#070C16] flex items-center justify-between">
+      <div className="shrink-0 p-2.5 border-t border-[#143666] bg-[#07152B]/90 flex items-center justify-between">
         {!collapsed && (
-          <div className="flex items-center gap-2 text-[10.5px] text-slate-400 font-medium pl-1">
-            <span className="w-2 h-2 rounded-full bg-emerald-400 inline-block" />
-            <span>Online</span>
+          <div className="flex items-center gap-2 text-[11px] text-blue-200/70 font-medium pl-1">
+            <span className="w-2 h-2 rounded-full bg-emerald-400 inline-block animate-pulse" />
+            <span className="text-[10.5px]">Production Online</span>
           </div>
         )}
         <button
           onClick={onToggleCollapse}
-          className={`flex items-center gap-1.5 text-slate-400 hover:text-white hover:bg-slate-800 rounded-md p-1.5 transition-colors text-xs cursor-pointer ${
+          className={`flex items-center gap-1.5 text-blue-200/80 hover:text-white hover:bg-[#143666] rounded-md p-1.5 transition-colors text-xs ${
             collapsed ? 'w-full justify-center' : ''
           }`}
           title={collapsed ? 'Expand Sidebar' : 'Collapse Sidebar'}

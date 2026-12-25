@@ -207,15 +207,15 @@ export const DashboardContainer: React.FC<DashboardContainerProps> = ({
 
   return (
     <div className="px-4 sm:px-6 py-5 max-w-[1480px] mx-auto space-y-5">
-      {/* Top Navigation Bar matching Admin Console */}
-      <div className="flex items-center justify-between flex-wrap gap-3 bg-white border border-slate-200/90 rounded-xl px-4 py-2.5 shadow-xs">
-        <div className="flex items-center gap-1 bg-slate-50 p-1 rounded-lg border border-slate-200/80">
+      {/* Modern Top Navigation Bar */}
+      <div className="flex items-center justify-between flex-wrap gap-3 bg-white border border-slate-200/80 rounded-2xl px-4 py-2.5 shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
+        <div className="flex items-center gap-1.5 bg-slate-100/90 p-1 rounded-xl border border-slate-200/70">
           <button
             onClick={() => setActiveTab('hierarchy')}
-            className={`inline-flex items-center gap-2 px-3.5 py-1.5 text-xs font-semibold rounded-md transition-all select-none cursor-pointer ${
+            className={`inline-flex items-center gap-2 px-4 py-2 text-xs font-bold rounded-lg transition-all select-none cursor-pointer ${
               activeTab === 'hierarchy'
-                ? 'bg-[#0B1220] text-white shadow-xs'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-white'
+                ? 'bg-[#00205B] text-white shadow-sm'
+                : 'text-slate-600 hover:text-[#00205B] hover:bg-white/80'
             }`}
           >
             <LayoutGrid className="w-3.5 h-3.5" />
@@ -223,19 +223,19 @@ export const DashboardContainer: React.FC<DashboardContainerProps> = ({
           </button>
           <button
             onClick={() => setActiveTab('portfolio')}
-            className={`inline-flex items-center gap-2 px-3.5 py-1.5 text-xs font-semibold rounded-md transition-all select-none cursor-pointer ${
+            className={`inline-flex items-center gap-2 px-4 py-2 text-xs font-bold rounded-lg transition-all select-none cursor-pointer ${
               activeTab === 'portfolio'
-                ? 'bg-[#0B1220] text-white shadow-xs'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-white'
+                ? 'bg-[#00205B] text-white shadow-sm'
+                : 'text-slate-600 hover:text-[#00205B] hover:bg-white/80'
             }`}
           >
             <Table2 className="w-3.5 h-3.5" />
-            <span>Portfolio Table</span>
+            <span>Universal Portfolio Table</span>
           </button>
         </div>
 
         <div className="flex items-center gap-2.5 text-xs">
-          <div className="w-7 h-7 rounded-full bg-[#0B1220] text-[#F59E0B] font-bold flex items-center justify-center text-[11px] shrink-0">
+          <div className="w-7 h-7 rounded-full bg-[#00205B]/10 text-[#00205B] font-extrabold flex items-center justify-center text-[11px] shrink-0">
             {userInitials || 'U'}
           </div>
           <div className="leading-tight">

@@ -622,7 +622,7 @@ export const CollateralEnrichmentModal: React.FC<CollateralEnrichmentModalProps>
     <div className="fixed inset-0 bg-[#00205B]/60 backdrop-blur-xs flex items-center justify-center z-50 p-4">
       <div className="bg-white rounded-xl border border-slate-200 shadow-2xl max-w-4xl w-full max-h-[92vh] flex flex-col overflow-hidden text-xs">
         {/* Header */}
-        <div className="p-4 bg-[#0B1220] text-white flex items-center justify-between shrink-0 border-b border-slate-800">
+        <div className="p-4 bg-gradient-to-r from-[#00205B] to-[#0E284E] text-white flex items-center justify-between shrink-0">
           <div>
             <div className="flex items-center gap-2">
               <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-500/30 text-blue-200 border border-blue-400/40">

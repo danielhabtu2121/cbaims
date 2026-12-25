@@ -312,47 +312,54 @@ export const TopBar: React.FC<TopBarProps> = ({
     .toUpperCase();
 
   return (
-    <header className="h-14 bg-white text-slate-800 flex items-center justify-between px-4 sm:px-6 border-b border-slate-200 sticky top-0 z-40 select-none shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+    <header className="h-14 bg-[#00205B] text-white flex items-center justify-between px-4 sm:px-6 border-b border-[#143666] sticky top-0 z-40 select-none shadow-xs">
       {/* Left side: Segment Chip / Scope Selector */}
-      <div className="flex items-center gap-2.5">
+      <div className="flex items-center gap-3">
         {canSelectSegment ? (
-          <div className="flex items-center gap-2 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-lg px-2.5 py-1 transition-colors">
+          <div className="flex items-center gap-2 bg-white/10 hover:bg-white/15 border border-white/20 rounded-lg px-2.5 py-1 shadow-xs transition-colors">
             <Globe className="w-3.5 h-3.5 text-[#D48806] shrink-0" />
-            <span className="text-[11px] text-slate-500 font-semibold hidden sm:inline">Segment:</span>
+            <span className="text-[11px] text-blue-200 font-semibold hidden sm:inline">Segment:</span>
             <select
               value={selectedSegment}
               onChange={(e) => onSelectSegment(e.target.value)}
-              className="bg-transparent text-slate-900 text-xs font-semibold cursor-pointer outline-none focus:ring-0 border-none py-0.5 pr-2"
-              title="Filter by Business Segment"
+              className="bg-transparent text-white text-xs font-semibold cursor-pointer outline-none focus:ring-0 border-none py-0.5 pr-2"
+              title="Filter entire application data by Business Segment"
             >
               {bankWide && (
-                <option value="ALL" className="bg-white text-slate-900">
-                  All Segments
+                <option value="ALL" className="bg-[#00205B] text-white">
+                  All Authorized Segments
                 </option>
               )}
               {segmentOptions.map((seg) => (
-                <option key={seg} value={seg} className="bg-white text-slate-900">
+                <option key={seg} value={seg} className="bg-[#00205B] text-white">
                   {seg}
                 </option>
               ))}
             </select>
           </div>
         ) : (
-          <div className="flex items-center gap-2 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1 text-xs text-slate-800">
+          <div
+            title="Authorized Segment (Locked to Your Assigned Role & Jurisdiction Scope)"
+            className="flex items-center gap-2 bg-white/10 border border-white/20 rounded-lg px-2.5 py-1 text-xs text-white shadow-xs"
+          >
             <Building className="w-3.5 h-3.5 text-[#D48806] shrink-0" />
-            <span className="font-semibold text-slate-900">{currentUser.segment || selectedSegment || 'Corporate Banking'}</span>
+            <span className="hidden sm:inline text-[11px] font-medium text-blue-200">Segment:</span>
+            <span className="font-semibold text-white">{currentUser.segment || selectedSegment || 'Corporate Banking'}</span>
+            <span className="text-[10px] text-blue-200/80" title="Organizational scope locked">🔒</span>
           </div>
         )}
 
-        <div className="hidden lg:flex items-center gap-1.5 text-[11px] text-slate-500 bg-slate-50 border border-slate-200/80 rounded-lg px-2.5 py-1">
-          <Building2 className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-          <span className="font-semibold text-slate-700">{currentUser.processingCenter ? currentUser.processingCenter.replace(/_/g, ' ') : (currentUser.district || 'Head Office')}</span>
-          {currentUser.branch && currentUser.branch !== 'Head Office' && (
-            <>
-              <span className="text-slate-300">/</span>
-              <span className="text-slate-600">{currentUser.branch}</span>
-            </>
-          )}
+        {/* Authorized organizational hierarchy from the backend user assignment. */}
+        <div
+          className="hidden lg:flex items-center gap-1.5 text-[10px] text-blue-100/90 bg-white/5 border border-white/10 rounded-lg px-2.5 py-1"
+          title="Your authorized scope: District Office → Branches → Customers"
+        >
+          <Building2 className="w-3 h-3 text-[#D48806] shrink-0" />
+          <span className="font-semibold">{currentUser.district || 'Head Office'}</span>
+          <span className="text-blue-300">→</span>
+          <span className="font-semibold">{currentUser.branch || 'All Branches'}</span>
+          <span className="text-blue-300">→</span>
+          <span>Customers in scope</span>
         </div>
       </div>
 
@@ -362,10 +369,10 @@ export const TopBar: React.FC<TopBarProps> = ({
         className="flex-1 max-w-md mx-4 sm:mx-8 relative"
       >
         <div className="relative flex items-center">
-          <Search className="absolute left-3 w-4 h-4 text-slate-400 pointer-events-none" />
+          <Search className="absolute left-3 w-4 h-4 text-blue-200 pointer-events-none" />
           <input
             type="text"
-            placeholder="Search CIF, facility, collateral, policy..."
+            placeholder="Search CIF, Facility, Collateral, Policy, Document..."
             value={searchQuery}
             onFocus={() => setIsFlyoutOpen(true)}
             onChange={(e) => {
@@ -374,7 +381,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               if (onGlobalSearch) onGlobalSearch(e.target.value);
             }}
             onKeyDown={handleKeyDown}
-            className="w-full bg-slate-50 hover:bg-slate-100/80 focus:bg-white border border-slate-200 focus:border-[#0B1220] focus:ring-2 focus:ring-[#0B1220]/10 rounded-lg py-1.5 pl-9 pr-9 text-xs text-slate-900 placeholder:text-slate-400 transition-all outline-none"
+            className="w-full bg-white/10 hover:bg-white/15 focus:bg-white/20 border border-white/20 hover:border-white/30 focus:border-[#D48806] focus:ring-2 focus:ring-[#D48806]/25 rounded-lg py-1.5 pl-9 pr-9 text-xs text-white placeholder:text-white/60 transition-all outline-none"
           />
           {searchQuery && (
             <button
@@ -383,7 +390,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                 setIsFlyoutOpen(false);
                 if (onGlobalSearch) onGlobalSearch('');
               }}
-              className="absolute right-2.5 text-slate-400 hover:text-slate-700 p-0.5 rounded transition-colors"
+              className="absolute right-2.5 text-blue-200 hover:text-white p-0.5 rounded transition-colors"
               title="Clear search"
             >
               <X className="w-3.5 h-3.5" />
@@ -617,19 +624,19 @@ export const TopBar: React.FC<TopBarProps> = ({
       </div>
 
       {/* Right side: Action Badges & User Profile Menu */}
-      <div className="flex items-center gap-1.5 sm:gap-2">
+      <div className="flex items-center gap-2 sm:gap-3">
         {/* Approvals Quick Access Button */}
         {(currentUser.canApprove || currentUser.role) && (
           <button
             type="button"
             onClick={() => onOpenApprovals()}
-            className="relative p-2 text-slate-600 hover:text-[#0B1220] hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
+            className="relative p-2 text-white/90 hover:text-white hover:bg-white/10 rounded-lg transition-colors cursor-pointer"
             title="Approvals Inbox"
             aria-label="Approvals Inbox"
           >
             <CheckSquare className="w-4 h-4 pointer-events-none" />
             {pendingApprovalCount > 0 && (
-              <span className="pointer-events-none absolute top-1 right-1 bg-[#D48806] text-white text-[9px] font-bold rounded-full px-1.5 py-0 leading-tight shadow-xs">
+              <span className="pointer-events-none absolute top-1 right-1 bg-[#D48806] text-white text-[9px] font-bold rounded-full px-1.5 py-0.2 leading-tight shadow-xs">
                 {pendingApprovalCount}
               </span>
             )}
@@ -640,38 +647,36 @@ export const TopBar: React.FC<TopBarProps> = ({
         <button
           type="button"
           onClick={() => onOpenNotifications()}
-          className="relative p-2 text-slate-600 hover:text-[#0B1220] hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
+          className="relative p-2 text-white/90 hover:text-white hover:bg-white/10 rounded-lg transition-colors cursor-pointer"
           title="Notification Center"
           aria-label="Notification Center"
         >
           <Bell className="w-4 h-4 pointer-events-none" />
           {unreadNotificationCount > 0 && (
-            <span className="pointer-events-none absolute top-1 right-1 bg-rose-500 text-white text-[9px] font-bold rounded-full px-1.5 py-0 leading-tight shadow-xs">
+            <span className="pointer-events-none absolute top-1 right-1 bg-red-500 text-white text-[9px] font-bold rounded-full px-1.5 py-0.2 leading-tight shadow-xs animate-pulse">
               {unreadNotificationCount}
             </span>
           )}
         </button>
 
-        <div className="h-6 w-px bg-slate-200 mx-1 hidden sm:block" />
-
         {/* User Profile Chip & Dropdown */}
         <div ref={userMenuRef} className="relative">
           <button
             onClick={() => setShowUserMenu(!showUserMenu)}
-            className="flex items-center gap-2 px-2 py-1 rounded-lg hover:bg-slate-100 transition-colors text-left cursor-pointer"
+            className="flex items-center gap-2.5 px-2.5 py-1 rounded-lg hover:bg-white/10 transition-colors text-left"
             aria-expanded={showUserMenu}
           >
             {/* Initials Avatar */}
-            <div className="w-8 h-8 rounded-full bg-[#0B1220] text-[#F59E0B] flex items-center justify-center font-bold text-xs shadow-xs">
+            <div className="w-8 h-8 rounded-full bg-gradient-to-tr from-[#1B4580] to-[#25589E] border border-blue-300/40 text-white flex items-center justify-center font-bold text-xs shadow-xs">
               {userInitials}
             </div>
 
             <div className="hidden md:block leading-tight">
-              <div className="text-xs font-bold text-slate-900 truncate max-w-[130px]">{currentUser.name}</div>
-              <div className="text-[10px] text-slate-500 font-semibold">{currentUser.role}</div>
+              <div className="text-xs font-bold text-white truncate max-w-[120px]">{currentUser.name}</div>
+              <div className="text-[10px] text-[#D48806] font-semibold">{currentUser.role}</div>
             </div>
 
-            <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+            <ChevronDown className="w-3.5 h-3.5 text-blue-200" />
           </button>
 
           {/* User Menu Dropdown */}

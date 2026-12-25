@@ -57,7 +57,7 @@ export const SeniorManagementDashboardView: React.FC<SeniorManagementDashboardVi
   return (
     <div className="flex flex-col gap-6">
       {/* Header Banner with Reporting Shortcuts */}
-      <div className="bg-white rounded-xl px-5 py-4 text-slate-900 flex flex-wrap items-center justify-between gap-4 shadow-xs border border-slate-200/90">
+      <div className="bg-gradient-to-r from-[#00205B] to-[#0E284E] rounded-xl p-6 text-white flex flex-wrap items-center justify-between gap-4 shadow-sm border border-[#00205B]">
         <div>
           <div className="flex items-center gap-2 mb-1.5">
             <span className="bg-[#D48806]/20 text-[#D48806] border border-[#D48806]/40 text-[11px] font-bold px-2 py-0.5 rounded tracking-wide uppercase">

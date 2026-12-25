@@ -1639,7 +1639,7 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
     <div className="fixed inset-0 bg-[#00205B]/70 backdrop-blur-xs flex items-center justify-center z-50 p-4">
       <div className="bg-white rounded-xl border border-slate-200 shadow-2xl max-w-5xl w-full max-h-[95vh] flex flex-col overflow-hidden text-xs">
         {/* Modal Top Header */}
-        <div className="px-5 py-3.5 bg-[#0B1220] text-white flex justify-between items-center border-b border-slate-800">
+        <div className="px-5 py-3.5 bg-gradient-to-r from-[#00205B] to-[#0E284E] text-white flex justify-between items-center border-b border-[#00205B]">
           <div className="flex items-center gap-3">
             <div className="p-2 bg-white/10 rounded-lg shadow-inner border border-white/15">
               <Building className="w-5 h-5 text-[#D48806]" />

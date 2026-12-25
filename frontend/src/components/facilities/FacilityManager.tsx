@@ -392,7 +392,7 @@ export const FacilityManager: React.FC<FacilityManagerProps> = ({
             aria-label={`Facility 360: ${selectedFacility.lineCode || selectedFacility.loanReference}`}
             className="bg-white rounded-xl border border-slate-200 shadow-2xl max-w-6xl w-full max-h-[92vh] flex flex-col overflow-hidden text-xs"
           >
-            <div className="p-5 bg-[#0B1220] text-white flex flex-wrap justify-between items-start gap-3 shrink-0 min-w-0 border-b border-slate-800">
+            <div className="p-5 bg-gradient-to-r from-[#00205B] to-[#0E284E] text-white flex flex-wrap justify-between items-start gap-3 shrink-0 min-w-0">
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2.5">
                   <h2 className="text-lg font-bold break-words">{selectedFacility.lineCode} — {selectedFacility.facilityType}</h2>

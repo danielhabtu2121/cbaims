@@ -2020,55 +2020,55 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
 
   return (
     <div className="p-6 space-y-6">
-      {/* 4-Screen Navigation Sub-Tabs matching Admin Console */}
-      <div className="flex flex-wrap items-center justify-between gap-3 p-2 bg-white rounded-xl border border-slate-200/90 shadow-xs text-xs">
-        <div className="flex flex-wrap items-center gap-1 bg-slate-50 p-1 rounded-lg border border-slate-200/80">
+      {/* 4-Screen Navigation Sub-Tabs (Section 4) */}
+      <div className="flex flex-wrap items-center justify-between gap-3 p-1.5 bg-slate-100 rounded-xl border border-slate-200 text-xs">
+        <div className="flex flex-wrap items-center gap-1">
           <button
             type="button"
             onClick={() => setMainSubTab('overview')}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md font-semibold transition-all cursor-pointer ${mainSubTab === 'overview'
-              ? 'bg-[#0B1220] text-white shadow-xs'
-              : 'text-slate-600 hover:text-slate-900 hover:bg-white'
+            className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg font-bold transition-all ${mainSubTab === 'overview'
+              ? 'bg-[#00205B] text-white shadow-xs'
+              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
               }`}
           >
-            <Layers className="w-3.5 h-3.5" />
-            Collateral Overview
+            <Layers className="w-4 h-4" />
+            1. Collateral Overview
           </button>
 
           <button
             type="button"
             onClick={() => setMainSubTab('cbaims')}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md font-semibold transition-all cursor-pointer ${mainSubTab === 'cbaims'
-              ? 'bg-[#0B1220] text-white shadow-xs'
-              : 'text-slate-600 hover:text-slate-900 hover:bg-white'
+            className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg font-bold transition-all ${mainSubTab === 'cbaims'
+              ? 'bg-[#00205B] text-white shadow-xs'
+              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
               }`}
           >
-            <ShieldCheck className="w-3.5 h-3.5 text-emerald-500" />
-            CBAIMS Registered
+            <ShieldCheck className="w-4 h-4 text-emerald-400" />
+            2. CBAIMS Registered Collateral
           </button>
 
           <button
             type="button"
             onClick={() => setMainSubTab('cbs')}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md font-semibold transition-all cursor-pointer ${mainSubTab === 'cbs'
-              ? 'bg-[#0B1220] text-white shadow-xs'
-              : 'text-slate-600 hover:text-slate-900 hover:bg-white'
+            className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg font-bold transition-all ${mainSubTab === 'cbs'
+              ? 'bg-[#00205B] text-white shadow-xs'
+              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
               }`}
           >
-            <Database className="w-3.5 h-3.5 text-blue-500" />
-            CBS Synced
+            <Database className="w-4 h-4 text-blue-400" />
+            3. CBS Synced Collateral
           </button>
 
           <button
             type="button"
             onClick={() => setMainSubTab('quality')}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md font-semibold transition-all cursor-pointer ${mainSubTab === 'quality'
-              ? 'bg-[#0B1220] text-white shadow-xs'
-              : 'text-slate-600 hover:text-slate-900 hover:bg-white'
+            className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg font-bold transition-all ${mainSubTab === 'quality'
+              ? 'bg-[#00205B] text-white shadow-xs'
+              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
               }`}
           >
-            <AlertTriangle className="w-3.5 h-3.5 text-amber-500" />
-            Data Quality
+            <AlertTriangle className="w-4 h-4 text-amber-400" />
+            4. Data Quality & Enrichment
           </button>
         </div>
 
@@ -2233,7 +2233,7 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
             className="bg-white rounded-xl border border-slate-200 shadow-2xl max-w-6xl 2xl:max-w-7xl w-full max-h-[92vh] flex flex-col overflow-hidden text-xs min-w-0"
           >
             {/* Header */}
-            <div className="p-4 sm:p-5 bg-[#0B1220] text-white flex flex-col xl:flex-row xl:items-center justify-between gap-3 min-w-0 shrink-0 border-b border-slate-800">
+            <div className="p-4 sm:p-5 bg-gradient-to-r from-[#00205B] to-[#0E284E] text-white flex flex-col xl:flex-row xl:items-center justify-between gap-3 min-w-0 shrink-0">
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-3">
                   <h2 className="text-lg font-bold">
@@ -5034,7 +5034,7 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
         <div className="fixed inset-0 bg-[#00205B]/60 backdrop-blur-xs flex items-center justify-center z-50 p-4">
           <div className="bg-white rounded-xl border border-slate-200 shadow-2xl max-w-lg w-full overflow-hidden text-xs">
             {/* Header */}
-            <div className="p-4 bg-[#0B1220] text-white flex justify-between items-center border-b border-slate-800">
+            <div className="p-4 bg-gradient-to-r from-[#00205B] to-[#0E284E] text-white flex justify-between items-center">
               <div className="flex items-center gap-2">
                 <Shield className="w-4 h-4 text-[#D48806]" />
                 <div>
@@ -5203,7 +5203,7 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
       {showVerifyOwnerModal && verifyingOwner && selectedCol && (
         <div className="fixed inset-0 bg-[#00205B]/60 backdrop-blur-xs flex items-center justify-center z-50 p-4">
           <div className="bg-white rounded-xl border border-slate-200 shadow-xl max-w-md w-full overflow-hidden text-xs">
-            <div className="p-4 bg-[#0B1220] text-white flex justify-between items-center border-b border-slate-800">
+            <div className="p-4 bg-gradient-to-r from-[#00205B] to-[#0E284E] text-white flex justify-between items-center">
               <div>
                 <h3 className="text-sm font-bold">Owner Legal Verification</h3>
                 <p className="text-[11px] text-slate-300">
@@ -5285,7 +5285,7 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
       {showUploadDocModal && selectedCol && (
         <div className="fixed inset-0 bg-[#00205B]/60 backdrop-blur-xs flex items-center justify-center z-50 p-4">
           <div className="bg-white rounded-xl border border-slate-200 shadow-xl max-w-md w-full overflow-hidden text-xs">
-            <div className="p-4 bg-[#0B1220] text-white flex justify-between items-center border-b border-slate-800">
+            <div className="p-4 bg-gradient-to-r from-[#00205B] to-[#0E284E] text-white flex justify-between items-center">
               <div>
                 <h3 className="text-sm font-bold">Upload Document (DMS)</h3>
                 <p className="text-[11px] text-slate-300">{selectedCol.code} — Attach to Repository</p>
@@ -5372,7 +5372,7 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
       {showMaintainModal && selectedCol && (
         <div className="fixed inset-0 bg-[#00205B]/60 backdrop-blur-xs flex items-center justify-center z-50 p-4">
           <div className="bg-white rounded-xl border border-slate-200 shadow-xl max-w-md w-full overflow-hidden text-xs">
-            <div className="p-4 bg-[#0B1220] text-white flex justify-between items-center border-b border-slate-800">
+            <div className="p-4 bg-gradient-to-r from-[#00205B] to-[#0E284E] text-white flex justify-between items-center">
               <div>
                 <h3 className="text-sm font-bold">Maintain Collateral Details</h3>
                 <p className="text-[11px] text-slate-300">{selectedCol.code} — Maker Amendment</p>
@@ -5563,7 +5563,7 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
       {showTransferModal && selectedCol && (
         <div className="fixed inset-0 bg-[#00205B]/60 backdrop-blur-xs flex items-center justify-center z-50 p-4">
           <div className="bg-white rounded-xl border border-slate-200 shadow-xl max-w-md w-full overflow-hidden text-xs">
-            <div className="p-4 bg-[#0B1220] text-white flex justify-between items-center border-b border-slate-800">
+            <div className="p-4 bg-gradient-to-r from-[#00205B] to-[#0E284E] text-white flex justify-between items-center">
               <div>
                 <h3 className="text-sm font-bold">Transfer Collateral Segment</h3>
                 <p className="text-[11px] text-slate-300">{selectedCol.code} — Ownership Segment Transfer</p>
@@ -5632,7 +5632,7 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
       {showReleaseModal && selectedCol && releaseCheck && (
         <div className="fixed inset-0 bg-[#00205B]/60 backdrop-blur-xs flex items-center justify-center z-50 p-4">
           <div className="bg-white rounded-xl border border-slate-200 shadow-xl max-w-md w-full overflow-hidden text-xs">
-            <div className="p-4 bg-[#0B1220] text-white flex justify-between items-center border-b border-slate-800">
+            <div className="p-4 bg-gradient-to-r from-[#00205B] to-[#0E284E] text-white flex justify-between items-center">
               <div>
                 <h3 className="text-sm font-bold">Release Security Obligation</h3>
                 <p className="text-[11px] text-slate-300">{selectedCol.code} — Settlement & Release Engine</p>
@@ -5725,7 +5725,7 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
       {showOwnershipChangeModal && selectedCol && (
         <div className="fixed inset-0 bg-[#00205B]/60 backdrop-blur-xs flex items-center justify-center z-50 p-4">
           <div className="bg-white rounded-xl border border-slate-200 shadow-2xl max-w-lg w-full overflow-hidden text-xs">
-            <div className="p-4 bg-[#0B1220] text-white flex justify-between items-center border-b border-slate-800">
+            <div className="p-4 bg-gradient-to-r from-[#00205B] to-[#0E284E] text-white flex justify-between items-center">
               <div>
                 <h3 className="text-sm font-bold flex items-center gap-1.5">
                   <UserCheck className="w-4 h-4 text-[#D48806]" />

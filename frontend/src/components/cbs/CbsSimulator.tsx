@@ -603,27 +603,31 @@ export const CbsSimulator: React.FC<CbsSimulatorProps> = ({
     <div className="p-6 space-y-6">
       {/* Dynamic CBS Environment Banner (Simulator vs Real Oracle CBS) */}
       {(liveStatus?.cbsMode || cbsConfig?.mode) === 'REAL' ? (
-        <div className="bg-white border border-slate-200/90 rounded-xl px-5 py-4 flex flex-wrap items-center justify-between gap-4 shadow-xs">
-          <div className="flex items-start gap-3.5 min-w-0">
-            <div className="w-10 h-10 rounded-xl bg-[#0B1220] text-emerald-400 flex items-center justify-center shrink-0 shadow-xs">
-              <Server className="w-5 h-5" />
+        <div
+          style={{
+            backgroundColor: '#F0FDF4',
+            border: '1px solid #86EFAC',
+            borderRadius: '8px',
+            padding: '14px 18px',
+            color: '#0F172A',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '12px',
+          }}
+        >
+          <Server style={{ width: '24px', height: '24px', color: '#16A34A', flexShrink: 0 }} />
+          <div style={{ flex: 1 }}>
+            <div className="flex items-center gap-2">
+              <strong style={{ fontSize: '13px', color: '#15803D' }}>
+                🟢 Production CBS Oracle Flexcube Mode Active
+              </strong>
+              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 border border-emerald-200">
+                LIVE CBS READ-ONLY
+              </span>
             </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                <span>Integration</span>
-                <span className="text-slate-300">/</span>
-                <span className="text-emerald-700">Live CBS</span>
-              </div>
-              <div className="flex items-center gap-2 mt-0.5 flex-wrap">
-                <h1 className="text-lg font-extrabold text-slate-900 tracking-tight">CBS Integration &amp; Sync</h1>
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
-                  Read-Only Live
-                </span>
-              </div>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Oracle Flexcube synchronization active.
-              </p>
-            </div>
+            <p style={{ fontSize: '12px', color: '#334155', margin: '2px 0 0 0' }}>
+              Connected to CBS Oracle at <code>10.41.30.114:1521/FCUBUAT</code> (Schema: <code>FCUBSLIVE</code>).
+            </p>
           </div>
           <div className="flex items-center gap-2">
             <button
@@ -655,27 +659,33 @@ export const CbsSimulator: React.FC<CbsSimulatorProps> = ({
           </div>
         </div>
       ) : (
-        <div className="bg-white border border-slate-200/90 rounded-xl px-5 py-4 flex flex-wrap items-center justify-between gap-4 shadow-xs">
-          <div className="flex items-start gap-3.5 min-w-0">
-            <div className="w-10 h-10 rounded-xl bg-[#0B1220] text-[#D48806] flex items-center justify-center shrink-0 shadow-xs">
-              <Database className="w-5 h-5" />
+        <div
+          style={{
+            backgroundColor: '#FFF6DF',
+            border: '1px solid #B8860B',
+            borderRadius: '8px',
+            padding: '14px 18px',
+            color: '#0F172A',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '12px',
+          }}
+        >
+          <AlertTriangle style={{ width: '24px', height: '24px', color: '#B8860B', flexShrink: 0 }} />
+          <div style={{ flex: 1 }}>
+            <div className="flex items-center gap-2">
+              <strong style={{ fontSize: '13px', color: '#B8860B' }}>
+                ⚠ Simulated CBS Environment (Core Banking Stand-in)
+              </strong>
+              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-200">
+                SIMULATOR
+              </span>
             </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                <span>Integration</span>
-                <span className="text-slate-300">/</span>
-                <span className="text-amber-700">Simulator</span>
-              </div>
-              <div className="flex items-center gap-2 mt-0.5 flex-wrap">
-                <h1 className="text-lg font-extrabold text-slate-900 tracking-tight">CBS Integration &amp; Sync</h1>
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
-                  Simulator Mode
-                </span>
-              </div>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Test core banking records and sync actions.
-              </p>
-            </div>
+            <p style={{ fontSize: '12px', color: '#5B6B82', margin: '2px 0 0 0' }}>
+              Data entered here represents mock core-banking source data for development &amp; testing.
+              The integration boundary follows the single <code>CbsAdapter</code> contract. Use <strong>Sync</strong> on any record or{' '}
+              <strong>Sync All Pending</strong> to push into CIMS canonical tables.
+            </p>
           </div>
           <div className="flex items-center gap-2">
             <button

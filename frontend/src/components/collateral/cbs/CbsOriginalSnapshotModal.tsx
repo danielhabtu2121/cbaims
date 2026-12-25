@@ -74,7 +74,7 @@ export const CbsOriginalSnapshotModal: React.FC<CbsOriginalSnapshotModalProps> =
     <div className="fixed inset-0 bg-[#00205B]/60 backdrop-blur-xs flex items-center justify-center z-50 p-4">
       <div className="bg-white rounded-xl border border-slate-200 shadow-2xl max-w-4xl w-full max-h-[92vh] flex flex-col overflow-hidden text-xs">
         {/* Header */}
-        <div className="p-4 bg-[#0B1220] text-white flex items-center justify-between shrink-0 border-b border-slate-800">
+        <div className="p-4 bg-gradient-to-r from-[#00205B] to-[#0E284E] text-white flex items-center justify-between shrink-0">
           <div>
             <div className="flex items-center gap-2">
               <Database className="w-4 h-4 text-blue-300" />

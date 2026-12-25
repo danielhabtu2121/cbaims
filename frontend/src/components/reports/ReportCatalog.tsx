@@ -1390,26 +1390,14 @@ export const ReportCatalog: React.FC<ReportCatalogProps> = ({
       {/* Tab 1: Catalog */}
       {activeTab === 'catalog' && (
         <div className="space-y-4">
-          <div className="flex items-center justify-between bg-white px-5 py-4 rounded-xl border border-slate-200/90 shadow-xs">
-            <div className="flex items-start gap-3.5 min-w-0">
-              <div className="w-10 h-10 rounded-xl bg-[#0B1220] text-[#D48806] flex items-center justify-center shrink-0 shadow-xs">
-                <FileText className="w-5 h-5" />
-              </div>
-              <div className="min-w-0">
-                <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                  <span>Analytics</span>
-                  <span className="text-slate-300">/</span>
-                  <span className="text-[#00205B]">Reports</span>
-                </div>
-                <div className="flex items-center gap-2.5 mt-0.5">
-                  <h2 className="text-lg font-extrabold text-slate-900 tracking-tight">Report Catalog</h2>
-                  <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-slate-100 text-slate-700 border border-slate-200 tabular-nums">
-                    {reportDefinitions.length}
-                  </span>
-                </div>
-                <p className="text-xs text-slate-500 mt-0.5">Standard portfolio, audit, and regulatory reports.</p>
-              </div>
+          <div className="flex items-center justify-between bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
+            <div>
+              <h2 className="font-extrabold text-sm text-[#00205B]">Centralized CBAIMS Audit & Regulatory Catalog</h2>
+              <p className="text-xs text-slate-500 mt-0.5">Select any of the {reportDefinitions.length} standard portfolio reports to view live data, execute multi-dimensional filters, and export to Excel or PDF.</p>
             </div>
+            <span className="px-3 py-1 bg-amber-50 text-[#00205B] text-xs font-bold rounded-lg border border-amber-200 shadow-2xs">
+              {reportDefinitions.length} Ready Reports
+            </span>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

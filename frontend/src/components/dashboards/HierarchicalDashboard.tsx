@@ -323,13 +323,14 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
             return (
               <div
                 key={bt.bankingType}
-                className={`bg-white border rounded-xl p-5 shadow-xs transition-all space-y-4 ${isSelected
+                className={`relative overflow-hidden bg-white border rounded-2xl p-5 shadow-[0_1px_3px_rgba(15,23,42,0.04)] transition-all duration-200 space-y-4 ${isSelected
                     ? isIfb
-                      ? 'border-emerald-500 ring-1 ring-emerald-200'
-                      : 'border-[#0B1220] ring-1 ring-slate-300'
-                    : 'border-slate-200/90 hover:border-slate-300'
+                      ? 'border-emerald-500 ring-2 ring-emerald-100 shadow-md'
+                      : 'border-[#00205B] ring-2 ring-blue-100 shadow-md'
+                    : 'border-slate-200/80 hover:shadow-md'
                   }`}
               >
+                <div className={`absolute top-0 left-0 right-0 h-[3px] ${isIfb ? 'bg-emerald-600' : 'bg-[#00205B]'}`} />
                 <div
                   onClick={() => {
                     const next = selectedBankingType === bt.bankingType ? 'ALL' : bt.bankingType;
@@ -834,9 +835,9 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
                 <button
                   onClick={() => !isLast && handleCrumbClick(crumb.level)}
                   disabled={isLast}
-                  className={`transition-all px-2.5 py-1 rounded-md ${isLast
-                    ? 'text-white bg-[#0B1220] cursor-default font-semibold shadow-xs'
-                    : 'text-slate-600 font-medium hover:text-slate-900 hover:bg-slate-100 cursor-pointer'
+                  className={`transition-all px-2.5 py-1 rounded-lg ${isLast
+                    ? 'text-white bg-[#00205B] cursor-default font-bold shadow-xs'
+                    : 'text-slate-600 font-semibold hover:text-[#00205B] hover:bg-slate-100 cursor-pointer'
                     }`}
                 >
                   {crumb.label}
@@ -1770,8 +1771,9 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
                       <div
                         key={brn.branchName}
                         onClick={() => drillToBranch(brn.branchName)}
-                        className="bg-white border border-slate-200/90 hover:border-[#0B1220]/40 rounded-xl p-5 shadow-xs hover:shadow-sm cursor-pointer transition-all group flex flex-col justify-between"
+                        className="relative overflow-hidden bg-white border border-slate-200/80 hover:border-[#00205B]/40 rounded-2xl p-5 shadow-[0_1px_3px_rgba(15,23,42,0.04)] hover:shadow-md hover:-translate-y-0.5 cursor-pointer transition-all duration-200 group flex flex-col justify-between"
                       >
+                        <div className="absolute top-0 left-0 right-0 h-[3px] bg-[#00205B]/80 group-hover:bg-[#D48806] transition-colors" />
                       <div>
                         <div className="flex items-center justify-between mb-2">
                           <span className="p-2 bg-slate-100 text-slate-700 rounded-lg group-hover:bg-[#2C6295] group-hover:text-white transition-colors">

@@ -1,5 +1,4 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import { ConsoleHeader } from '../common/ConsoleHeader';
 import {
   History,
   Eye,
@@ -434,16 +433,7 @@ export const AuditTrailViewer: React.FC<AuditTrailViewerProps> = ({ auditLogs, c
   const currentActionStyle = selectedLog ? getActionBadgeStyle(selectedLog.actionType) : null;
 
   return (
-    <div className="p-4 sm:p-6 space-y-5">
-      <ConsoleHeader
-        icon={History}
-        group="Analytics"
-        section="Audit"
-        title="Audit Trail"
-        count={totalAuditCount}
-        description="System activity and change history."
-      />
-
+    <div className="p-4 sm:p-6 space-y-6">
       {/* KPI Overview Cards */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4">
         <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs flex items-center gap-3">
