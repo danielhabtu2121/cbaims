@@ -105,11 +105,10 @@ const MetricCard: React.FC<MetricCardProps> = ({
   return (
     <div
       onClick={onClick}
-      className={`group relative overflow-hidden bg-white border border-slate-200/80 rounded-2xl p-4 shadow-[0_1px_3px_rgba(15,23,42,0.04)] transition-all duration-200 ${s.hover} ${
-        onClick ? 'cursor-pointer hover:-translate-y-0.5 hover:shadow-md' : 'hover:shadow-sm'
+      className={`group bg-white border border-slate-200/90 rounded-xl p-4 shadow-xs transition-all ${s.hover} ${
+        onClick ? 'cursor-pointer hover:shadow-sm' : ''
       }`}
     >
-      <div className={`absolute top-0 left-0 right-0 h-[3px] ${s.bar} opacity-85`} />
       <div className="flex items-start justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
           <div className={`p-1.5 rounded-lg shrink-0 ${s.iconBg}`}>{icon}</div>
@@ -131,10 +130,7 @@ const MetricCard: React.FC<MetricCardProps> = ({
         )}
       </div>
 
-      <div
-        className={`mt-3 text-xl sm:text-2xl font-extrabold tracking-tight tabular-nums truncate ${s.value}`}
-        title={title}
-      >
+      <div className={`mt-2.5 text-2xl font-black tracking-tight tabular-nums truncate ${s.value}`} title={title}>
         {value}
       </div>
 

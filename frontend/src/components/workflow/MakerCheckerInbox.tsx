@@ -1405,19 +1405,20 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
         </div>
       )}
 
-      {/* Top Header & Metrics Bar */}
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
-        <div>
-          <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-[#00205B] flex items-center justify-center text-white shadow-sm">
-              <CheckSquare className="w-5 h-5 text-blue-200" />
+      {/* Top Header Bar matching Admin Console */}
+      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-white px-5 py-4 rounded-xl border border-slate-200/90 shadow-xs">
+        <div className="flex items-start gap-3.5 min-w-0">
+          <div className="w-10 h-10 rounded-xl bg-[#0B1220] text-[#D48806] flex items-center justify-center shrink-0 shadow-xs">
+            <CheckSquare className="w-5 h-5" />
+          </div>
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+              <span>Governance</span>
+              <span className="text-slate-300">/</span>
+              <span className="text-[#00205B]">Approvals</span>
             </div>
-            <div>
-              <h1 className="text-xl font-bold text-[#00205B]">Checker Approval Work Queue</h1>
-              <p className="text-xs text-slate-500">
-                Four-Eyes Dual Control: Independent verification, automated rule checks, and audit trails
-              </p>
-            </div>
+            <h1 className="text-lg font-extrabold text-slate-900 tracking-tight mt-0.5">Checker Approval Work Queue</h1>
+            <p className="text-xs text-slate-500 mt-0.5">Independent verification and approval decisions</p>
           </div>
         </div>
 

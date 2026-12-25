@@ -1278,18 +1278,17 @@ function AppContent() {
 
           {/* Active Business Segment Scope Indicator */}
           {effectiveSegment !== 'ALL' && (
-            <div className="mx-6 mt-3 px-4 py-2 bg-blue-50 border border-blue-200 rounded-lg flex items-center justify-between text-xs text-blue-900 shadow-xs">
+            <div className="mx-6 mt-3 px-4 py-2 bg-white border border-slate-200 rounded-xl flex items-center justify-between text-xs text-slate-700 shadow-xs">
               <div className="flex items-center gap-2">
-                <span className="font-semibold text-blue-700">Active Segment Filter:</span>
-                <span className="font-bold bg-blue-100 text-blue-800 px-2 py-0.5 rounded border border-blue-300">{effectiveSegment}</span>
-                <span className="text-blue-600 text-[11px]">(All master records, loans, collateral, and policies are scoped to this business unit)</span>
+                <span className="font-semibold text-slate-500">Segment:</span>
+                <span className="font-bold bg-slate-100 text-[#00205B] px-2.5 py-0.5 rounded-full border border-slate-200">{effectiveSegment}</span>
               </div>
               {currentUser.bankWide === true && (
                 <button
                   onClick={() => setSelectedSegment('ALL')}
-                  className="text-[11px] font-semibold text-blue-700 hover:text-blue-900 underline hover:no-underline"
+                  className="text-[11px] font-semibold text-[#00205B] hover:underline cursor-pointer"
                 >
-                  View All Segments (Bank-Wide)
+                  View All Segments
                 </button>
               )}
             </div>

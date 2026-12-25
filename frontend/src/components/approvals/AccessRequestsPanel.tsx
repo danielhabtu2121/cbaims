@@ -17,6 +17,7 @@ import {
   OrganizationalUnit,
   UserSession,
 } from '../../types';
+import { ConsoleHeader } from '../common/ConsoleHeader';
 import { cimsApi } from '../../api/cimsApi';
 import { UserFormFields, buildNormalizedUserPayload } from '../admin/UserFormFields';
 
@@ -169,26 +170,25 @@ export const AccessRequestsPanel: React.FC<AccessRequestsPanelProps> = ({
   };
 
   return (
-    <div className="space-y-4">
-      <div className="bg-white rounded-xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-3 shadow-xs">
-        <div>
-          <h2 className="text-base font-bold text-[#00205B] flex items-center gap-2">
-            <UserCheck className="w-4 h-4 text-blue-700" />
-            Employee Access Request Approvals
-          </h2>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Employee onboarding requests assigned to your review.
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={loadPending}
-          className="btn-secondary text-xs py-1.5 px-3 flex items-center gap-1.5"
-        >
-          <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-          Refresh Queue
-        </button>
-      </div>
+    <div className="p-6 space-y-5">
+      <ConsoleHeader
+        icon={UserCheck}
+        group="Governance"
+        section="Access"
+        title="Access Request Approvals"
+        count={requests.length}
+        description="Employee onboarding requests assigned to your review."
+        rightContent={
+          <button
+            type="button"
+            onClick={loadPending}
+            className="btn-secondary text-xs py-1.5 px-3 flex items-center gap-1.5 cursor-pointer"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+            Refresh Queue
+          </button>
+        }
+      />
 
       {error && (
         <div className="p-3 bg-red-50 border border-red-200 text-red-700 text-xs rounded-lg flex items-center gap-2">

@@ -603,7 +603,7 @@ export const NotificationManager: React.FC<NotificationManagerProps> = ({
         <div className="fixed inset-0 bg-[#00205B]/60 backdrop-blur-xs flex justify-end z-50">
           <div className="bg-white w-full max-w-lg h-full shadow-2xl flex flex-col overflow-hidden text-xs">
             {/* Header */}
-            <div className="p-5 bg-gradient-to-r from-[#00205B] to-[#0E284E] text-white flex justify-between items-start">
+            <div className="p-5 bg-[#0B1220] text-white flex justify-between items-start border-b border-slate-800">
               <div>
                 <div className="flex items-center gap-2.5">
                   <span

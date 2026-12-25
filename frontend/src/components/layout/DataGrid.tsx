@@ -150,12 +150,22 @@ export function DataGrid<T extends Record<string, any>>({
   };
 
   return (
-    <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-      {/* Header bar */}
-      <div className="p-4 border-b border-slate-200 bg-white flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
-          {title && <h2 className="text-base font-bold text-[#00205B]">{title}</h2>}
-          {subtitle && <p className="text-xs text-slate-500 mt-0.5">{subtitle}</p>}
+    <div className="bg-white rounded-xl border border-slate-200/90 shadow-xs overflow-hidden">
+      {/* Header bar matching Admin Console */}
+      <div className="px-5 py-4 border-b border-slate-200/80 bg-white flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="flex items-center gap-3 min-w-0">
+          {title && (
+            <div className="w-1.5 h-8 rounded-full bg-[#0B1220] shrink-0" />
+          )}
+          <div className="min-w-0">
+            <div className="flex items-center gap-2.5 flex-wrap">
+              {title && <h2 className="text-base font-extrabold text-slate-900 tracking-tight">{title}</h2>}
+              <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-slate-100 text-slate-700 border border-slate-200 tabular-nums">
+                {totalCount.toLocaleString()}
+              </span>
+            </div>
+            {subtitle && <p className="text-xs text-slate-500 mt-0.5">{subtitle}</p>}
+          </div>
         </div>
         <div className="flex items-center flex-wrap gap-2.5">
           {actions}

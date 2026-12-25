@@ -581,7 +581,7 @@ export const CustomerManager: React.FC<CustomerManagerProps> = ({
         size="4xl"
         zIndexClass="z-50"
         ariaLabel={selectedCustomer ? `Customer 360: ${selectedCustomer.name}` : 'Customer 360'}
-        headerClassName="p-5 bg-gradient-to-r from-[#00205B] to-[#0E284E] text-white flex items-start justify-between gap-3 shrink-0"
+        headerClassName="p-5 bg-[#0B1220] text-white flex items-start justify-between gap-3 shrink-0 border-b border-slate-800"
         bodyClassName="flex flex-col flex-1 min-h-0 overflow-hidden"
         title={
           selectedCustomer ? (
@@ -1663,7 +1663,7 @@ export const CustomerManager: React.FC<CustomerManagerProps> = ({
         size="lg"
         zIndexClass="z-[70]"
         ariaLabel={selected360Policy ? `Policy preview: ${selected360Policy.policyNumber}` : 'Policy preview'}
-        headerClassName="bg-gradient-to-r from-[#00205B] to-[#0E284E] text-white p-4 flex justify-between items-start gap-3 shrink-0"
+        headerClassName="bg-[#0B1220] text-white p-4 flex justify-between items-start gap-3 shrink-0 border-b border-slate-800"
         title={
           selected360Policy ? (
             <span className="flex flex-wrap items-center gap-2 text-white">
@@ -1806,7 +1806,7 @@ export const CustomerManager: React.FC<CustomerManagerProps> = ({
         size="md"
         zIndexClass="z-[60]"
         ariaLabel="Maintain Customer Details"
-        headerClassName="p-4 bg-gradient-to-r from-[#00205B] to-[#0E284E] text-white flex justify-between items-center shrink-0"
+        headerClassName="p-4 bg-[#0B1220] text-white flex justify-between items-center shrink-0 border-b border-slate-800"
         title={<span className="text-sm font-bold text-white">Maintain Customer Details</span>}
         subtitle={
           selectedCustomer ? (
