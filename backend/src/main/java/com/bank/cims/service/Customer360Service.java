@@ -1,12 +1,13 @@
 package com.bank.cims.service;
 
 import com.bank.cims.dto.Customer360Dto;
-import com.bank.cims.dto.ExposureAdequacySummaryDto;
+import com.bank.cims.dto.OwnershipDocumentSummaryDto;
 import com.bank.cims.model.*;
 import com.bank.cims.repository.*;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -17,6 +18,7 @@ import java.util.stream.Collectors;
 public class Customer360Service {
 
     private static final Logger log = LoggerFactory.getLogger(Customer360Service.class);
+    private static final int MAX_AUDIT_HISTORY = 500;
 
     @Autowired private CustomerRepository customerRepository;
     @Autowired private LoanAccountRepository loanAccountRepository;
@@ -44,231 +46,227 @@ public class Customer360Service {
         Customer360Dto dto = new Customer360Dto();
         dto.setCustomer(customer);
 
-        Set<String> customerIdentifiers = new HashSet<>();
-        if (customer.getId() != null) customerIdentifiers.add(customer.getId().trim().toLowerCase());
-        if (customer.getCif() != null) customerIdentifiers.add(customer.getCif().trim().toLowerCase());
-        if (customer.getName() != null) customerIdentifiers.add(customer.getName().trim().toLowerCase());
+        Set<String> customerKeysUpper = new LinkedHashSet<>();
+        addUpperKey(customerKeysUpper, customer.getId());
+        addUpperKey(customerKeysUpper, customer.getCif());
+        addUpperKey(customerKeysUpper, customer.getName());
 
-        // 1. Resolve Facilities: Direct customer facilities + CIF match
+        // 1. Resolve Facilities with a single indexed query (no findAll scan)
         Map<String, LoanAccount> facilityMap = new LinkedHashMap<>();
-        if (customer.getId() != null) {
-            for (LoanAccount la : loanAccountRepository.findByCustomerId(customer.getId())) {
-                facilityMap.put(la.getId(), la);
-            }
-        }
-        if (customer.getCif() != null) {
-            for (LoanAccount la : loanAccountRepository.findByCustomerId(customer.getCif())) {
-                facilityMap.put(la.getId(), la);
-            }
-        }
-        // Also check if any facility has borrower CIF matching
-        if (customer.getCif() != null) {
-            for (LoanAccount la : loanAccountRepository.findAll()) {
-                if (la.getCustomerId() != null && customerIdentifiers.contains(la.getCustomerId().trim().toLowerCase())) {
+        if (!customerKeysUpper.isEmpty()) {
+            for (LoanAccount la : loanAccountRepository.findByCustomerKeysUpper(customerKeysUpper)) {
+                if (la.getId() != null) {
                     facilityMap.put(la.getId(), la);
                 }
             }
         }
         List<LoanAccount> facilities = new ArrayList<>(facilityMap.values());
+        AuthorizationScopeService.Scope scope = null;
         if (authorizationScopeService != null && authorizationScopeService.currentUser() != null) {
-            AuthorizationScopeService.Scope scope = authorizationScopeService.currentScope();
+            scope = authorizationScopeService.currentScope();
             if (scope.isRestricted() && !scope.isBankWide()) {
+                AuthorizationScopeService.Scope activeScope = scope;
                 facilities = facilities.stream()
-                        .filter(f -> scope.allowsFacility(f, Set.of()))
+                        .filter(f -> activeScope.allowsFacility(f, Set.of()))
                         .collect(Collectors.toList());
             }
         }
         dto.setFacilities(facilities);
 
-        // 2. Full Relationship Traversal for Collaterals (Shared & Third-Party)
-        // A customer can be linked to collateral:
-        //  a) As legal owner (customerId == customer.id or cif, or CollateralOwner has customer's CIF)
-        //  b) As borrower securing their facility via LoanCollateralLink (even if owned by a 3rd party!)
+        // 2. Full Relationship Traversal for Collaterals (Shared & Third-Party), batched without N+1 queries
         Map<String, Collateral> deduplicatedCollaterals = new LinkedHashMap<>();
 
         // (a) Directly owned collaterals
-        if (customer.getId() != null) {
-            for (Collateral c : collateralRepository.findByCustomerId(customer.getId())) {
-                deduplicatedCollaterals.put(c.getId(), c);
-            }
-        }
-        if (customer.getCif() != null) {
-            for (Collateral c : collateralRepository.findByCustomerId(customer.getCif())) {
-                deduplicatedCollaterals.put(c.getId(), c);
-            }
-        }
-        // Check CollateralOwner records
-        for (CollateralOwner co : collateralOwnerRepository.findAll()) {
-            if (co.getCif() != null && customerIdentifiers.contains(co.getCif().trim().toLowerCase())) {
-                if (co.getCollateralId() != null) {
-                    collateralRepository.findById(co.getCollateralId()).ifPresent(c -> deduplicatedCollaterals.put(c.getId(), c));
+        if (!customerKeysUpper.isEmpty()) {
+            for (Collateral c : collateralRepository.findByCustomerKeysUpper(customerKeysUpper)) {
+                if (c.getId() != null) {
+                    deduplicatedCollaterals.put(c.getId(), c);
                 }
             }
         }
 
-        // (b) Traversal via Facility -> LoanCollateralLink -> Collateral
-        Set<String> facilityIds = facilities.stream().map(LoanAccount::getId).filter(Objects::nonNull).collect(Collectors.toSet());
-        Set<String> facilityAccountNumbers = facilities.stream().map(LoanAccount::getAccountNumber).filter(Objects::nonNull).collect(Collectors.toSet());
+        // Co-owner / third-party owner records matching customer's CIF / identifiers
+        Set<String> missingCollateralIds = new LinkedHashSet<>();
+        if (!customerKeysUpper.isEmpty()) {
+            for (CollateralOwner co : collateralOwnerRepository.findByCifKeysUpper(customerKeysUpper)) {
+                if (co.getCollateralId() != null && !deduplicatedCollaterals.containsKey(co.getCollateralId())) {
+                    missingCollateralIds.add(co.getCollateralId());
+                }
+            }
+        }
+
+        // (b) Traversal via Facility -> LoanCollateralLink -> Collateral (batched IN queries)
+        Set<String> facilityIds = facilities.stream()
+                .map(LoanAccount::getId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toCollection(LinkedHashSet::new));
+        Set<String> facilityAccountNumbers = facilities.stream()
+                .map(LoanAccount::getAccountNumber)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toCollection(LinkedHashSet::new));
 
         Map<String, LoanCollateralLink> linkMap = new LinkedHashMap<>();
-
-        for (LoanAccount fac : facilities) {
-            List<LoanCollateralLink> links = loanCollateralLinkRepository.findByLoanAccountId(fac.getId());
-            if (links.isEmpty() && fac.getAccountNumber() != null) {
-                links = loanCollateralLinkRepository.findByLoanAccountId(fac.getAccountNumber());
-            }
-            for (LoanCollateralLink link : links) {
-                linkMap.put(link.getId(), link);
+        if (!facilityIds.isEmpty()) {
+            Set<String> matchedFacilityIds = new HashSet<>();
+            for (LoanCollateralLink link : loanCollateralLinkRepository.findByLoanAccountIdIn(facilityIds)) {
+                if (link.getId() != null) linkMap.put(link.getId(), link);
+                if (link.getLoanAccountId() != null) matchedFacilityIds.add(link.getLoanAccountId());
                 if (link.getCollateralId() != null && !deduplicatedCollaterals.containsKey(link.getCollateralId())) {
-                    collateralRepository.findById(link.getCollateralId()).ifPresent(c -> deduplicatedCollaterals.put(c.getId(), c));
+                    missingCollateralIds.add(link.getCollateralId());
+                }
+            }
+            Set<String> fallbackAccountNumbers = new LinkedHashSet<>();
+            for (LoanAccount fac : facilities) {
+                if ((fac.getId() == null || !matchedFacilityIds.contains(fac.getId()))
+                        && fac.getAccountNumber() != null && !fac.getAccountNumber().isBlank()) {
+                    fallbackAccountNumbers.add(fac.getAccountNumber());
+                }
+            }
+            if (!fallbackAccountNumbers.isEmpty()) {
+                for (LoanCollateralLink link : loanCollateralLinkRepository.findByLoanAccountIdIn(fallbackAccountNumbers)) {
+                    if (link.getId() != null) linkMap.put(link.getId(), link);
+                    if (link.getCollateralId() != null && !deduplicatedCollaterals.containsKey(link.getCollateralId())) {
+                        missingCollateralIds.add(link.getCollateralId());
+                    }
                 }
             }
         }
 
-        // Also fetch all links for the deduplicated collaterals to display every facility secured by shared assets
-        for (Collateral c : deduplicatedCollaterals.values()) {
-            for (LoanCollateralLink l : loanCollateralLinkRepository.findByCollateralId(c.getId())) {
-                linkMap.put(l.getId(), l);
+        // Batch-load all collaterals referenced via CollateralOwner or LoanCollateralLink
+        if (!missingCollateralIds.isEmpty()) {
+            for (Collateral c : collateralRepository.findAllById(missingCollateralIds)) {
+                if (c.getId() != null) {
+                    deduplicatedCollaterals.put(c.getId(), c);
+                }
+            }
+        }
+
+        // Batch-fetch all links for the deduplicated collaterals to display every facility secured by shared assets
+        if (!deduplicatedCollaterals.isEmpty()) {
+            for (LoanCollateralLink l : loanCollateralLinkRepository.findByCollateralIdIn(deduplicatedCollaterals.keySet())) {
+                if (l.getId() != null) {
+                    linkMap.put(l.getId(), l);
+                }
             }
         }
 
         List<Collateral> collateralsList = new ArrayList<>(deduplicatedCollaterals.values());
-        if (authorizationScopeService != null && authorizationScopeService.currentUser() != null) {
-            AuthorizationScopeService.Scope scope = authorizationScopeService.currentScope();
-            if (scope.isRestricted() && !scope.isBankWide()) {
-                Set<String> linkedToScopedFacility = new HashSet<>();
-                if (scope.isProcessingCenterScoped()) {
-                    for (LoanCollateralLink l : linkMap.values()) {
-                        if (l.getStatus() != null && "RELEASED".equalsIgnoreCase(l.getStatus().trim())) continue;
-                        boolean facMatch = (l.getLoanAccountId() != null && facilityIds.contains(l.getLoanAccountId()))
-                                || (l.getLoanAccountId() != null && facilityAccountNumbers.contains(l.getLoanAccountId()));
-                        if (facMatch && l.getCollateralId() != null) {
-                            linkedToScopedFacility.add(l.getCollateralId().trim().toLowerCase(Locale.ROOT));
-                        }
+        if (scope != null && scope.isRestricted() && !scope.isBankWide()) {
+            Set<String> linkedToScopedFacility = new HashSet<>();
+            if (scope.isProcessingCenterScoped()) {
+                for (LoanCollateralLink l : linkMap.values()) {
+                    if (l.getStatus() != null && "RELEASED".equalsIgnoreCase(l.getStatus().trim())) continue;
+                    boolean facMatch = (l.getLoanAccountId() != null && facilityIds.contains(l.getLoanAccountId()))
+                            || (l.getLoanAccountId() != null && facilityAccountNumbers.contains(l.getLoanAccountId()));
+                    if (facMatch && l.getCollateralId() != null) {
+                        linkedToScopedFacility.add(l.getCollateralId().trim().toLowerCase(Locale.ROOT));
                     }
                 }
-                collateralsList = collateralsList.stream()
-                        .filter(c -> scope.allowsCollateral(c, Set.of())
-                                || (scope.isProcessingCenterScoped()
-                                    && ((c.getId() != null && linkedToScopedFacility.contains(c.getId().trim().toLowerCase(Locale.ROOT)))
-                                        || (c.getCode() != null && linkedToScopedFacility.contains(c.getCode().trim().toLowerCase(Locale.ROOT))))))
-                        .collect(Collectors.toList());
-                Set<String> visibleColKeys = collateralsList.stream()
-                        .flatMap(c -> java.util.stream.Stream.of(c.getId(), c.getCode()))
-                        .filter(Objects::nonNull)
-                        .collect(Collectors.toSet());
-                linkMap.entrySet().removeIf(e -> e.getValue().getCollateralId() != null && !visibleColKeys.contains(e.getValue().getCollateralId()));
             }
+            AuthorizationScopeService.Scope activeScope = scope;
+            collateralsList = collateralsList.stream()
+                    .filter(c -> activeScope.allowsCollateral(c, Set.of())
+                            || (activeScope.isProcessingCenterScoped()
+                                && ((c.getId() != null && linkedToScopedFacility.contains(c.getId().trim().toLowerCase(Locale.ROOT)))
+                                    || (c.getCode() != null && linkedToScopedFacility.contains(c.getCode().trim().toLowerCase(Locale.ROOT))))))
+                    .collect(Collectors.toList());
+            Set<String> visibleColKeys = collateralsList.stream()
+                    .flatMap(c -> java.util.stream.Stream.of(c.getId(), c.getCode()))
+                    .filter(Objects::nonNull)
+                    .collect(Collectors.toSet());
+            linkMap.entrySet().removeIf(e -> e.getValue().getCollateralId() != null && !visibleColKeys.contains(e.getValue().getCollateralId()));
         }
         dto.setCollaterals(collateralsList);
         dto.setCollateralFacilityLinks(new ArrayList<>(linkMap.values()));
 
-        // 3. Resolve Insurance Policies across customer, collaterals, and facilities
-        Set<String> collateralIds = collateralsList.stream()
-                .flatMap(c -> java.util.stream.Stream.of(c.getId(), c.getCode()))
-                .filter(Objects::nonNull)
-                .map(String::trim)
-                .map(String::toLowerCase)
-                .collect(Collectors.toSet());
+        // 3. Resolve Insurance Policies via indexed customer and collateral queries (no findAll scan)
+        Set<String> collateralIdsLower = new LinkedHashSet<>();
+        Set<String> collateralIdsUpper = new LinkedHashSet<>();
+        for (Collateral c : collateralsList) {
+            addLowerAndUpperKey(collateralIdsLower, collateralIdsUpper, c.getId());
+            addLowerAndUpperKey(collateralIdsLower, collateralIdsUpper, c.getCode());
+        }
 
         Map<String, InsurancePolicy> policyMap = new LinkedHashMap<>();
-        for (InsurancePolicy p : insurancePolicyRepository.findAll()) {
-            boolean matched = false;
-            if (p.getCustomerId() != null && customerIdentifiers.contains(p.getCustomerId().trim().toLowerCase())) {
-                matched = true;
-            } else if (p.getCollateralId() != null && collateralIds.contains(p.getCollateralId().trim().toLowerCase())) {
-                matched = true;
+        if (!customerKeysUpper.isEmpty()) {
+            for (InsurancePolicy p : insurancePolicyRepository.findByCustomerKeysUpper(customerKeysUpper)) {
+                if (p.getId() != null) policyMap.put(p.getId(), p);
             }
-            if (matched && p.getId() != null) {
-                policyMap.put(p.getId(), p);
+        }
+        if (!collateralIdsUpper.isEmpty()) {
+            for (InsurancePolicy p : insurancePolicyRepository.findByCollateralKeysUpper(collateralIdsUpper)) {
+                if (p.getId() != null) policyMap.put(p.getId(), p);
             }
         }
         List<InsurancePolicy> policies = new ArrayList<>(policyMap.values());
-        if (authorizationScopeService != null && authorizationScopeService.currentUser() != null) {
-            AuthorizationScopeService.Scope scope = authorizationScopeService.currentScope();
-            if (scope.isRestricted() && !scope.isBankWide()) {
-                policies = policies.stream()
-                        .filter(p -> p.getCollateralId() != null && collateralIds.contains(p.getCollateralId().trim().toLowerCase()))
-                        .collect(Collectors.toList());
-            }
+        if (scope != null && scope.isRestricted() && !scope.isBankWide()) {
+            policies = policies.stream()
+                    .filter(p -> p.getCollateralId() != null && collateralIdsLower.contains(p.getCollateralId().trim().toLowerCase(Locale.ROOT)))
+                    .collect(Collectors.toList());
         }
         dto.setInsurancePolicies(policies);
 
-        // 4. Resolve Documents
-        Set<String> entityIdsForDocs = new HashSet<>(customerIdentifiers);
-        entityIdsForDocs.addAll(facilityIds);
-        entityIdsForDocs.addAll(collateralIds);
+        // 4. Resolve Documents using summary projections (no file_content BLOB loading, no findAllSummaries scan)
+        Set<String> facilityIdsUpper = new LinkedHashSet<>();
+        for (String fid : facilityIds) {
+            addUpperKey(facilityIdsUpper, fid);
+        }
+
+        Set<String> entityIdsForDocsUpper = new LinkedHashSet<>(customerKeysUpper);
+        entityIdsForDocsUpper.addAll(facilityIdsUpper);
+        entityIdsForDocsUpper.addAll(collateralIdsUpper);
 
         Map<String, OwnershipDocument> docMap = new LinkedHashMap<>();
-        for (Collateral c : collateralsList) {
-            for (OwnershipDocument doc : ownershipDocumentRepository.findByCollateralId(c.getId())) {
-                docMap.put(doc.getId(), doc);
+        if (!collateralIdsUpper.isEmpty()) {
+            for (OwnershipDocumentSummaryDto s : ownershipDocumentRepository.findSummariesByCollateralKeysUpper(collateralIdsUpper)) {
+                if (s.getId() != null) docMap.put(s.getId(), toSummaryDocument(s));
             }
         }
-        for (com.bank.cims.dto.OwnershipDocumentSummaryDto s : ownershipDocumentRepository.findAllSummaries()) {
-            if (s.getEntityId() != null && entityIdsForDocs.contains(s.getEntityId().trim().toLowerCase())) {
-                OwnershipDocument doc = new OwnershipDocument();
-                doc.setId(s.getId());
-                doc.setEntityType(s.getEntityType());
-                doc.setEntityId(s.getEntityId());
-                doc.setCollateralId(s.getCollateralId());
-                doc.setName(s.getName());
-                doc.setType(s.getType());
-                doc.setVerificationStatus(s.getVerificationStatus());
-                doc.setStatus(s.getStatus());
-                doc.setExpiryDate(s.getExpiryDate());
-                doc.setVersion(s.getVersion());
-                doc.setLatest(s.isLatest());
-                docMap.put(doc.getId(), doc);
+        if (!entityIdsForDocsUpper.isEmpty()) {
+            for (OwnershipDocumentSummaryDto s : ownershipDocumentRepository.findSummariesByEntityKeysUpper(entityIdsForDocsUpper)) {
+                if (s.getId() != null) docMap.put(s.getId(), toSummaryDocument(s));
             }
         }
         dto.setDocuments(new ArrayList<>(docMap.values()));
 
-        // 5. Workflow and Approvals
-        Set<String> policyIds = policies.stream()
-                .flatMap(p -> java.util.stream.Stream.of(p.getId(), p.getPolicyNumber()))
-                .filter(Objects::nonNull)
-                .map(String::toLowerCase)
-                .collect(Collectors.toSet());
+        // 5. Workflow and Approvals (single indexed pending query)
+        Set<String> policyIdsUpper = new LinkedHashSet<>();
+        for (InsurancePolicy p : policies) {
+            addUpperKey(policyIdsUpper, p.getId());
+            addUpperKey(policyIdsUpper, p.getPolicyNumber());
+        }
 
-        List<WorkflowTask> pending = workflowTaskRepository.findAll().stream()
-                .filter(t -> "Pending".equalsIgnoreCase(t.getStatus()))
-                .filter(t -> {
-                    if (t.getEntityId() == null) return false;
-                    String eid = t.getEntityId().trim().toLowerCase();
-                    return customerIdentifiers.contains(eid)
-                            || facilityIds.contains(eid)
-                            || collateralIds.contains(eid)
-                            || policyIds.contains(eid);
-                })
-                .toList();
+        Set<String> allEntityKeysUpper = new LinkedHashSet<>(entityIdsForDocsUpper);
+        allEntityKeysUpper.addAll(policyIdsUpper);
+
+        List<WorkflowTask> pending = allEntityKeysUpper.isEmpty()
+                ? List.of()
+                : workflowTaskRepository.findPendingByEntityKeysUpper(allEntityKeysUpper);
         dto.setPendingApprovals(pending);
 
-        // 6. Exceptions
-        List<CimsException> exceptions = cimsExceptionRepository.findAll().stream()
-                .filter(e -> {
-                    if (e.getCustomerId() != null && customerIdentifiers.contains(e.getCustomerId().trim().toLowerCase())) return true;
-                    if (e.getEntityId() != null) {
-                        String eid = e.getEntityId().trim().toLowerCase();
-                        if (customerIdentifiers.contains(eid) || facilityIds.contains(eid) || collateralIds.contains(eid)) return true;
-                    }
-                    if (e.getCollateralId() != null && collateralIds.contains(e.getCollateralId().trim().toLowerCase())) return true;
-                    return false;
-                })
-                .toList();
-        dto.setExceptions(exceptions);
+        // 6. Exceptions (indexed lookup across customerId, entityId, collateralId)
+        Map<String, CimsException> exceptionMap = new LinkedHashMap<>();
+        if (!customerKeysUpper.isEmpty()) {
+            for (CimsException e : cimsExceptionRepository.findByCustomerKeysUpper(customerKeysUpper)) {
+                if (e.getId() != null) exceptionMap.put(e.getId(), e);
+            }
+        }
+        if (!entityIdsForDocsUpper.isEmpty()) {
+            for (CimsException e : cimsExceptionRepository.findByEntityKeysUpper(entityIdsForDocsUpper)) {
+                if (e.getId() != null) exceptionMap.put(e.getId(), e);
+            }
+        }
+        if (!collateralIdsUpper.isEmpty()) {
+            for (CimsException e : cimsExceptionRepository.findByCollateralKeysUpper(collateralIdsUpper)) {
+                if (e.getId() != null) exceptionMap.put(e.getId(), e);
+            }
+        }
+        dto.setExceptions(new ArrayList<>(exceptionMap.values()));
 
-        // 7. Audit History
-        List<AuditLog> audits = auditLogRepository.findTop500ByOrderByTimestampDesc().stream()
-                .filter(a -> {
-                    if (a.getEntityId() == null) return false;
-                    String eid = a.getEntityId().trim().toLowerCase();
-                    return customerIdentifiers.contains(eid)
-                            || facilityIds.contains(eid)
-                            || collateralIds.contains(eid)
-                            || policyIds.contains(eid);
-                })
-                .toList();
+        // 7. Audit History (indexed per customer entities instead of filtering global last 500 rows)
+        List<AuditLog> audits = allEntityKeysUpper.isEmpty()
+                ? List.of()
+                : auditLogRepository.findRecentByEntityKeysUpper(allEntityKeysUpper, PageRequest.of(0, MAX_AUDIT_HISTORY));
         dto.setAuditHistory(audits);
 
         // 8. Exposure Adequacy Summary
@@ -281,5 +279,43 @@ public class Customer360Service {
         }
 
         return dto;
+    }
+
+    private static void addUpperKey(Set<String> target, String raw) {
+        if (raw != null && !raw.isBlank()) {
+            target.add(raw.trim().toUpperCase(Locale.ROOT));
+        }
+    }
+
+    private static void addLowerAndUpperKey(Set<String> lowerTarget, Set<String> upperTarget, String raw) {
+        if (raw != null && !raw.isBlank()) {
+            String trimmed = raw.trim();
+            lowerTarget.add(trimmed.toLowerCase(Locale.ROOT));
+            upperTarget.add(trimmed.toUpperCase(Locale.ROOT));
+        }
+    }
+
+    private static OwnershipDocument toSummaryDocument(OwnershipDocumentSummaryDto s) {
+        OwnershipDocument doc = new OwnershipDocument();
+        doc.setId(s.getId());
+        doc.setEntityType(s.getEntityType());
+        doc.setEntityId(s.getEntityId());
+        doc.setCollateralId(s.getCollateralId());
+        doc.setName(s.getName());
+        doc.setType(s.getType());
+        doc.setFileName(s.getFileName());
+        doc.setFileSize(s.getFileSize());
+        doc.setContentType(s.getContentType());
+        doc.setUploadDate(s.getUploadDate());
+        doc.setUploadedAt(s.getUploadedAt());
+        doc.setUploadedBy(s.getUploadedBy());
+        doc.setDmsRef(s.getDmsRef());
+        doc.setRemarks(s.getRemarks());
+        doc.setVerificationStatus(s.getVerificationStatus());
+        doc.setStatus(s.getStatus());
+        doc.setExpiryDate(s.getExpiryDate());
+        doc.setVersion(s.getVersion());
+        doc.setLatest(s.isLatest());
+        return doc;
     }
 }

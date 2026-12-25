@@ -15,6 +15,9 @@ import java.util.Optional;
 public interface CollateralRepository extends JpaRepository<Collateral, String> {
     List<Collateral> findByCustomerId(String customerId);
     List<Collateral> findByCustomerIdIn(Collection<String> customerIds);
+
+    @Query("SELECT c FROM Collateral c WHERE c.customerId IS NOT NULL AND UPPER(TRIM(c.customerId)) IN :custKeys")
+    List<Collateral> findByCustomerKeysUpper(@Param("custKeys") Collection<String> custKeys);
     List<Collateral> findByOwningSegment(String owningSegment);
     List<Collateral> findByOwningSegmentIn(Collection<String> owningSegments);
     List<Collateral> findByBranch(String branch);

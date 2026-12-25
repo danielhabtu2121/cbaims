@@ -52,6 +52,12 @@ public interface OwnershipDocumentRepository extends JpaRepository<OwnershipDocu
     @Query("SELECT new com.bank.cims.dto.OwnershipDocumentSummaryDto(d.id, d.entityType, d.entityId, d.collateralId, d.name, d.type, d.fileName, COALESCE(d.fileSize, 0L), d.contentType, d.uploadDate, d.uploadedAt, d.uploadedBy, d.dmsRef, d.remarks, d.verificationStatus, d.status, d.expiryDate, COALESCE(d.version, 1), COALESCE(d.isLatest, true)) FROM OwnershipDocument d WHERE d.collateralId IN :collateralIds")
     List<OwnershipDocumentSummaryDto> findSummariesByCollateralIdIn(@Param("collateralIds") Collection<String> collateralIds);
 
+    @Query("SELECT new com.bank.cims.dto.OwnershipDocumentSummaryDto(d.id, d.entityType, d.entityId, d.collateralId, d.name, d.type, d.fileName, COALESCE(d.fileSize, 0L), d.contentType, d.uploadDate, d.uploadedAt, d.uploadedBy, d.dmsRef, d.remarks, d.verificationStatus, d.status, d.expiryDate, COALESCE(d.version, 1), COALESCE(d.isLatest, true)) FROM OwnershipDocument d WHERE d.collateralId IS NOT NULL AND UPPER(TRIM(d.collateralId)) IN :keys")
+    List<OwnershipDocumentSummaryDto> findSummariesByCollateralKeysUpper(@Param("keys") Collection<String> keys);
+
+    @Query("SELECT new com.bank.cims.dto.OwnershipDocumentSummaryDto(d.id, d.entityType, d.entityId, d.collateralId, d.name, d.type, d.fileName, COALESCE(d.fileSize, 0L), d.contentType, d.uploadDate, d.uploadedAt, d.uploadedBy, d.dmsRef, d.remarks, d.verificationStatus, d.status, d.expiryDate, COALESCE(d.version, 1), COALESCE(d.isLatest, true)) FROM OwnershipDocument d WHERE d.entityId IS NOT NULL AND UPPER(TRIM(d.entityId)) IN :keys")
+    List<OwnershipDocumentSummaryDto> findSummariesByEntityKeysUpper(@Param("keys") Collection<String> keys);
+
     @Query("SELECT new com.bank.cims.dto.OwnershipDocumentSummaryDto(d.id, d.entityType, d.entityId, d.collateralId, d.name, d.type, d.verificationStatus, d.status, d.expiryDate, COALESCE(d.version, 1), COALESCE(d.isLatest, true), d.dmsRef, d.fileName, CASE WHEN (d.fileContent IS NOT NULL AND d.fileContent <> '') THEN true ELSE false END) FROM OwnershipDocument d")
     List<OwnershipDocumentSummaryDto> findAllScanSummaries();
 

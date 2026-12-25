@@ -217,8 +217,7 @@ public class BankOrganizationAndCustomer360IntegrationTest {
         fac2.setApprovedLimit(5000000.0);
         fac2.setSegment("Corporate Banking");
         fac2.setBranch("Merkato Branch");
-        when(loanAccountRepository.findByCustomerId("cust-corp-1")).thenReturn(List.of(fac1, fac2));
-        when(loanAccountRepository.findByCustomerId("000001004")).thenReturn(List.of(fac1, fac2));
+        when(loanAccountRepository.findByCustomerKeysUpper(anyCollection())).thenReturn(List.of(fac1, fac2));
 
         // Shared Collateral Asset (securing both fac1 and fac2)
         Collateral sharedCol = new Collateral();
@@ -229,7 +228,6 @@ public class BankOrganizationAndCustomer360IntegrationTest {
         sharedCol.setValuationAmount(25000000.0);
         sharedCol.setCustomerId("cust-corp-1");
         sharedCol.setOwnerType("Borrower-owned");
-        when(collateralRepository.findById("col-shared-1")).thenReturn(Optional.of(sharedCol));
 
         // Third-Party Collateral Asset (owned by third party, securing fac1)
         Collateral thirdPartyCol = new Collateral();
@@ -240,7 +238,7 @@ public class BankOrganizationAndCustomer360IntegrationTest {
         thirdPartyCol.setValuationAmount(8000000.0);
         thirdPartyCol.setCustomerId("external-owner-cif");
         thirdPartyCol.setOwnerType("Third-party-owned");
-        when(collateralRepository.findById("col-thirdparty-2")).thenReturn(Optional.of(thirdPartyCol));
+        when(collateralRepository.findAllById(anyCollection())).thenReturn(List.of(sharedCol, thirdPartyCol));
 
         // Links: fac1 secured by sharedCol (link1) and thirdPartyCol (link2)
         LoanCollateralLink link1 = new LoanCollateralLink();
@@ -262,10 +260,8 @@ public class BankOrganizationAndCustomer360IntegrationTest {
         link3.setCollateralId("col-shared-1");
         link3.setAllocatedAmount(4000000.0);
 
-        when(loanCollateralLinkRepository.findByLoanAccountId("fac-1")).thenReturn(List.of(link1, link2));
-        when(loanCollateralLinkRepository.findByLoanAccountId("fac-2")).thenReturn(List.of(link3));
-        when(loanCollateralLinkRepository.findByCollateralId("col-shared-1")).thenReturn(List.of(link1, link3));
-        when(loanCollateralLinkRepository.findByCollateralId("col-thirdparty-2")).thenReturn(List.of(link2));
+        when(loanCollateralLinkRepository.findByLoanAccountIdIn(anyCollection())).thenReturn(List.of(link1, link2, link3));
+        when(loanCollateralLinkRepository.findByCollateralIdIn(anyCollection())).thenReturn(List.of(link1, link2, link3));
 
         // Insurance Policy attached to shared collateral
         InsurancePolicy policy = new InsurancePolicy();
@@ -273,7 +269,7 @@ public class BankOrganizationAndCustomer360IntegrationTest {
         policy.setPolicyNumber("POL-FIRE-001");
         policy.setCollateralId("col-shared-1");
         policy.setStatus("Active");
-        when(insurancePolicyRepository.findAll()).thenReturn(List.of(policy));
+        when(insurancePolicyRepository.findByCollateralKeysUpper(anyCollection())).thenReturn(List.of(policy));
 
         // Execute Customer 360 query
         Customer360Dto dto = customer360Service.getCustomer360("000001004");
@@ -300,6 +296,14 @@ public class BankOrganizationAndCustomer360IntegrationTest {
         // 4. Policy: Attached to shared collateral
         assertEquals(1, dto.getInsurancePolicies().size());
         assertEquals("POL-FIRE-001", dto.getInsurancePolicies().get(0).getPolicyNumber());
+
+        // 5. Performance guard: no full-table scans allowed in Customer 360
+        verify(loanAccountRepository, never()).findAll();
+        verify(collateralOwnerRepository, never()).findAll();
+        verify(insurancePolicyRepository, never()).findAll();
+        verify(ownershipDocumentRepository, never()).findAllSummaries();
+        verify(workflowTaskRepository, never()).findAll();
+        verify(cimsExceptionRepository, never()).findAll();
     }
 
     @Test

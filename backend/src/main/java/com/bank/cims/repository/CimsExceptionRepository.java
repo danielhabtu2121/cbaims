@@ -29,6 +29,15 @@ public interface CimsExceptionRepository extends JpaRepository<CimsException, St
     List<CimsException> findByCollateralIdAndStatusIn(String collateralId, Collection<String> statuses);
     List<CimsException> findByPolicyId(String policyId);
 
+    @Query("SELECT e FROM CimsException e WHERE e.customerId IS NOT NULL AND UPPER(TRIM(e.customerId)) IN :custKeys")
+    List<CimsException> findByCustomerKeysUpper(@Param("custKeys") Collection<String> custKeys);
+
+    @Query("SELECT e FROM CimsException e WHERE e.entityId IS NOT NULL AND UPPER(TRIM(e.entityId)) IN :entityKeys")
+    List<CimsException> findByEntityKeysUpper(@Param("entityKeys") Collection<String> entityKeys);
+
+    @Query("SELECT e FROM CimsException e WHERE e.collateralId IS NOT NULL AND UPPER(TRIM(e.collateralId)) IN :colKeys")
+    List<CimsException> findByCollateralKeysUpper(@Param("colKeys") Collection<String> colKeys);
+
     Optional<CimsException> findFirstByEntityTypeAndEntityIdAndExceptionType(String entityType, String entityId, String exceptionType);
     Optional<CimsException> findFirstByEntityTypeAndEntityIdAndExceptionTypeAndStatusIn(String entityType, String entityId, String exceptionType, Collection<String> statuses);
     boolean existsByEntityTypeAndEntityIdAndExceptionTypeAndStatusIn(String entityType, String entityId, String exceptionType, Collection<String> statuses);

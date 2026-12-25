@@ -15,6 +15,9 @@ import java.util.Optional;
 public interface LoanAccountRepository extends JpaRepository<LoanAccount, String> {
     List<LoanAccount> findByCustomerId(String customerId);
     List<LoanAccount> findByCustomerIdIn(Collection<String> customerIds);
+
+    @Query("SELECT l FROM LoanAccount l WHERE l.customerId IS NOT NULL AND UPPER(TRIM(l.customerId)) IN :custKeys")
+    List<LoanAccount> findByCustomerKeysUpper(@Param("custKeys") Collection<String> custKeys);
     List<LoanAccount> findByBranch(String branch);
     List<LoanAccount> findByBranchIn(Collection<String> branches);
     List<LoanAccount> findBySegment(String segment);
