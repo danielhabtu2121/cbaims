@@ -232,6 +232,7 @@ export interface Customer {
   recordStat?: 'U' | 'O' | 'R' | string;
   authStat?: 'U' | 'A' | 'R' | string;
   draftPayloadJson?: string;
+  requiresEsgReview?: boolean;
 }
 
 export interface LoanAccount {
@@ -453,6 +454,7 @@ export interface Collateral {
   authStat?: 'U' | 'A' | 'R' | string;
   owners?: CollateralOwner[];
   documents?: OwnershipDocument[];
+  requiresEsgReview?: boolean;
   // 1st / 2nd Degree Collateral Prioritization & Mortgage Registration
   collateralRank?: '1st' | '2nd' | string;
   isFirstDegreeInternal?: boolean;
@@ -1117,6 +1119,7 @@ export interface InsurancePolicy {
   recordStat?: 'U' | 'O' | 'R' | string;
   authStat?: 'U' | 'A' | 'R' | string;
   draftPayloadJson?: string;
+  requiresEsgReview?: boolean;
 }
 
 export interface InsuranceComplianceDto {
@@ -1189,6 +1192,17 @@ export interface WorkflowTask {
   assignedApproverName?: string;
   parentTaskId?: string;
   resumeStageOrder?: number;
+  requiresEsgReview?: boolean;
+  esgReviewStatus?: string;
+  esgReviewedBy?: string;
+  esgReviewedAt?: string;
+  esgReviewComments?: string;
+  preservedCheckerRole?: string;
+  preservedCheckerUserId?: string;
+  preservedCheckerName?: string;
+  preservedStageOrder?: number;
+  preservedTotalStages?: number;
+  preservedStageName?: string;
   actorIds?: string[];
   approvalHistory?: ApprovalHistory[];
 }
@@ -2205,6 +2219,22 @@ export interface CollateralCandidateDto {
   linkedFacilityCount?: number;
   linkedFacilityCodes?: string[];
   legalOwners?: string[];
+  branch?: string;
+  inOwnScope?: boolean;
+  crossBranchRestricted?: boolean;
+}
+
+export interface CrossBranchCollateralSummaryDto {
+  id: string;
+  code: string;
+  category: string;
+  type?: string;
+  registeredBranch?: string;
+  availableValue: number;
+  currency: string;
+  utilizationStatus: string;
+  available: boolean;
+  inOwnScope: boolean;
 }
 
 export interface CollateralFacilityLinkDto {
@@ -2292,6 +2322,7 @@ export interface CollateralFacilityLinkDto {
   modNo?: number;
   changeReason?: string;
   draftPayloadJson?: string;
+  requiresEsgReview?: boolean;
 
   // Link-level Charge Priority & Ownership Separation
   collateralRank?: string;
@@ -2384,6 +2415,7 @@ export interface RelationshipRequestDto {
   status?: string;
   isDraft?: boolean;
   draftPayloadJson?: string;
+  requiresEsgReview?: boolean;
   submitWithException?: boolean;
   exceptionType?: string;
   exceptionReason?: string;

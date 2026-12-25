@@ -74,6 +74,7 @@ import {
   InsuranceCoverageRule,
   InsuranceException,
   CollateralReleaseRequest,
+  CrossBranchCollateralSummaryDto,
 } from '../../types';
 import { canApproveAction, canMutate, isReadOnlyUser } from '../../auth/session';
 import { DataGrid, ColumnDef } from '../layout/DataGrid';
@@ -238,8 +239,25 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
   const [submittingManualCbs, setSubmittingManualCbs] = useState(false);
 
   // Top-Level Sub-Tabs (Section 4)
-  const [mainSubTab, setMainSubTab] = useState<'overview' | 'cbaims' | 'cbs' | 'quality'>('overview');
+  const [mainSubTab, setMainSubTab] = useState<'overview' | 'cbaims' | 'cbs' | 'quality' | 'cross-branch'>('overview');
   const [filterOrigin, setFilterOrigin] = useState<'ALL' | 'CBAIMS_REGISTERED' | 'CBS_IMPORTED'>('ALL');
+  const [crossBranchQuery, setCrossBranchQuery] = useState('');
+  const [crossBranchCategory, setCrossBranchCategory] = useState('');
+  const [crossBranchResults, setCrossBranchResults] = useState<CrossBranchCollateralSummaryDto[]>([]);
+  const [loadingCrossBranch, setLoadingCrossBranch] = useState(false);
+
+  const loadCrossBranchDiscovery = async (q?: string, cat?: string) => {
+    setLoadingCrossBranch(true);
+    try {
+      const list = await cimsApi.discoverCrossBranchCollaterals(q ?? crossBranchQuery, cat ?? crossBranchCategory);
+      setCrossBranchResults(Array.isArray(list) ? list : []);
+    } catch (e) {
+      console.warn('Cross-branch collateral discovery failed:', e);
+      setCrossBranchResults([]);
+    } finally {
+      setLoadingCrossBranch(false);
+    }
+  };
 
   // CBS Modals State
   const [showEnrichmentModal, setShowEnrichmentModal] = useState(false);
@@ -274,9 +292,8 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
   const loadActiveReleaseRequest = async (colId: string) => {
     setLoadingReleaseReq(true);
     try {
-      const allReqs = await cimsApi.getAllReleaseRequests();
-      const found = allReqs?.find((r: any) => r.collateralId === colId && r.approvalStatus !== 'REJECTED');
-      setActiveReleaseReq(found || null);
+      const latest = await cimsApi.getReleaseRequestByCollateral(colId);
+      setActiveReleaseReq(latest && latest.approvalStatus !== 'REJECTED' ? latest : null);
     } catch (e) {
       console.warn('Failed to load release requests:', e);
     } finally {
@@ -2115,6 +2132,21 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
             <AlertTriangle className="w-4 h-4 text-amber-400" />
             4. Data Quality & Enrichment
           </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setMainSubTab('cross-branch');
+              void loadCrossBranchDiscovery();
+            }}
+            className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg font-bold transition-all ${mainSubTab === 'cross-branch'
+              ? 'bg-[#00205B] text-white shadow-xs'
+              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
+              }`}
+          >
+            <Search className="w-4 h-4 text-blue-600" />
+            5. Cross-Branch Discovery
+          </button>
         </div>
 
         {mainSubTab === 'overview' && (
@@ -2170,6 +2202,91 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
           }}
           onRefreshData={onRefreshData}
         />
+      ) : mainSubTab === 'cross-branch' ? (
+        <div className="cims-card p-4 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
+            <div>
+              <h3 className="text-sm font-bold text-[#00205B]">Cross-Branch Collateral Availability Discovery</h3>
+              <p className="text-[11px] text-slate-500">
+                Discover active collaterals across all branches for facility utilization. Out-of-branch results display only collateral reference, category/type, registered branch, and available value.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <input
+                type="text"
+                value={crossBranchQuery}
+                onChange={(e) => setCrossBranchQuery(e.target.value)}
+                placeholder="Search collateral reference or type..."
+                className="px-3 py-1.5 border border-slate-300 rounded-lg bg-white min-w-[240px]"
+              />
+              <input
+                type="text"
+                value={crossBranchCategory}
+                onChange={(e) => setCrossBranchCategory(e.target.value)}
+                placeholder="Category (optional)"
+                className="px-3 py-1.5 border border-slate-300 rounded-lg bg-white w-40"
+              />
+              <button
+                type="button"
+                onClick={() => void loadCrossBranchDiscovery()}
+                disabled={loadingCrossBranch}
+                className="btn-primary py-1.5 px-3 text-xs flex items-center gap-1"
+              >
+                <Search className="w-3.5 h-3.5" />
+                {loadingCrossBranch ? 'Searching…' : 'Search'}
+              </button>
+            </div>
+          </div>
+
+          <div className="overflow-x-auto border border-slate-200 rounded-lg">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-[#EFF5FB] border-b border-slate-200 text-slate-600 font-semibold">
+                <tr>
+                  <th className="p-2.5">Collateral Reference No.</th>
+                  <th className="p-2.5">Category &amp; Type</th>
+                  <th className="p-2.5">Registered Branch</th>
+                  <th className="p-2.5 text-right">Available Collateral Value</th>
+                  <th className="p-2.5">Availability Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {loadingCrossBranch ? (
+                  <tr>
+                    <td colSpan={5} className="p-6 text-center text-slate-500">Searching across branches…</td>
+                  </tr>
+                ) : crossBranchResults.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="p-6 text-center text-slate-500">No matching active collaterals found.</td>
+                  </tr>
+                ) : (
+                  crossBranchResults.map((item) => (
+                    <tr key={item.id} className="hover:bg-slate-50">
+                      <td className="p-2.5 font-mono font-bold text-[#00205B]">
+                        {item.code}
+                        <span className={`ml-2 px-1.5 py-0.5 rounded text-[10px] font-semibold ${item.inOwnScope ? 'bg-blue-100 text-blue-800' : 'bg-amber-100 text-amber-900'}`}>
+                          {item.inOwnScope ? 'Own Scope' : 'Cross-Branch'}
+                        </span>
+                      </td>
+                      <td className="p-2.5">
+                        <div className="font-semibold text-slate-900">{item.category}</div>
+                        {item.type && item.type !== item.category && (
+                          <div className="text-[11px] text-slate-500">{item.type}</div>
+                        )}
+                      </td>
+                      <td className="p-2.5 font-semibold text-slate-700">{item.registeredBranch || '—'}</td>
+                      <td className="p-2.5 text-right font-bold tabular-nums text-emerald-700">
+                        {item.currency || 'ETB'} {formatEtbNumber(Number(item.availableValue || 0))}
+                      </td>
+                      <td className="p-2.5">
+                        <StatusChip label={item.available ? (item.utilizationStatus || 'Available') : (item.utilizationStatus || 'Fully Utilized')} />
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
       ) : (
         <>
           {/* 1st / 2nd Degree Mortgage Priority Quick Filter Bar */}
@@ -3183,6 +3300,70 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
                       );
                     })()}
                   </div>
+
+                  {/* Title Deed & Ownership Documents Quick Access (#8) */}
+                  {(() => {
+                    const deedDocs = colDocs.filter((d) => {
+                      const label = `${d.type || ''} ${d.name || ''} ${d.fileName || ''}`.toLowerCase();
+                      return label.includes('title deed') || label.includes('ownership') || label.includes('lhc') || label.includes('deed');
+                    });
+                    const displayDocs = deedDocs.length > 0 ? deedDocs : colDocs;
+                    return (
+                      <div className="cims-card p-4 space-y-2.5">
+                        <div className="flex items-center justify-between border-b border-[#E2E8F0] pb-1.5">
+                          <h4 className="font-bold text-[#101828] text-xs flex items-center gap-1.5">
+                            <FileBadge className="w-4 h-4 text-[#00205B]" />
+                            <span>Title Deed &amp; Ownership Documents ({deedDocs.length > 0 ? deedDocs.length : colDocs.length})</span>
+                          </h4>
+                          <button
+                            type="button"
+                            onClick={() => setActiveTab('documents')}
+                            className="text-[11px] font-semibold text-blue-700 hover:underline cursor-pointer"
+                          >
+                            Open Full DMS Tab →
+                          </button>
+                        </div>
+                        {displayDocs.length === 0 ? (
+                          <div className="text-xs text-[#5B6472] py-2">
+                            No Title Deed or DMS ownership documents attached yet.
+                          </div>
+                        ) : (
+                          <div className="space-y-1.5">
+                            {displayDocs.map((d) => (
+                              <div key={d.id} className="flex flex-wrap items-center justify-between gap-2 p-2 bg-[#F8FAFC] border border-slate-200 rounded-lg text-xs">
+                                <div className="flex items-center gap-2 min-w-0">
+                                  <FileText className="w-4 h-4 text-[#2C6295] shrink-0" />
+                                  <div className="min-w-0">
+                                    <div className="font-semibold text-[#00205B] truncate">{d.name || d.fileName || d.type}</div>
+                                    <div className="text-[10px] text-[#5B6472]">{d.type}{d.fileName ? ` • ${d.fileName}` : ''}</div>
+                                  </div>
+                                </div>
+                                <div className="flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setDocPreviewTarget(d);
+                                      setShowDocPreviewModal(true);
+                                    }}
+                                    className="btn-ghost py-0.5 px-2 text-[11px] text-[#00205B] border border-slate-200 hover:bg-white rounded inline-flex items-center gap-1 font-semibold"
+                                  >
+                                    <Eye className="w-3 h-3" /> View
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => void cimsApi.downloadDocument(d.id, d.fileName || `${d.name || 'document'}.pdf`).catch((err: any) => showNotice(`Download failed: ${err?.message || err}`))}
+                                    className="btn-ghost py-0.5 px-2 text-[11px] text-emerald-700 border border-emerald-200 hover:bg-emerald-50 rounded inline-flex items-center gap-1 font-semibold"
+                                  >
+                                    <Download className="w-3 h-3" /> Download
+                                  </button>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
                 </div>
               )}
 
@@ -3970,7 +4151,7 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
                           </div>
 
                           {/* Condition D */}
-                          <div className="p-3 rounded-lg border border-slate-200 bg-white space-y-1">
+                          <div className="p-3 rounded-lg border border-slate-200 bg-white space-y-1 md:col-span-2">
                             <div className="flex items-center justify-between">
                               <strong className="text-slate-800 flex items-center gap-1.5">
                                 <ShieldAlert className="w-4 h-4 text-amber-600" />
@@ -3979,18 +4160,6 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
                               <StatusChip label={preReleaseImpact.conditionDExceptionsAndClaimsPassed ? 'PASSED' : preReleaseImpact.conditionD_InsuranceExceptionsAndClaims?.status || 'BLOCKED'} />
                             </div>
                             <p className="text-[11px] text-slate-600">{preReleaseImpact.conditionDDetails || preReleaseImpact.conditionD_InsuranceExceptionsAndClaims?.message || 'No unresolved insurance exceptions or pending claims permitted.'}</p>
-                          </div>
-
-                          {/* Condition E */}
-                          <div className="p-3 rounded-lg border border-slate-200 bg-white space-y-1 md:col-span-2">
-                            <div className="flex items-center justify-between">
-                              <strong className="text-slate-800 flex items-center gap-1.5">
-                                <FileCheck className="w-4 h-4 text-indigo-600" />
-                                Condition E: Release Documents in DMS
-                              </strong>
-                              <StatusChip label={preReleaseImpact.conditionEReleaseDocumentsFiled ? 'PASSED' : preReleaseImpact.conditionE_ReleaseDocuments?.status || 'BLOCKED'} />
-                            </div>
-                            <p className="text-[11px] text-slate-600">{preReleaseImpact.conditionEDetails || preReleaseImpact.conditionE_ReleaseDocuments?.message || 'Mandatory release deeds and approvals must be filed in DMS.'}</p>
                           </div>
                         </div>
                       </div>
@@ -4127,8 +4296,8 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
                             </div>
 
                             <div className="text-right text-xs">
-                              <span className="text-slate-500 block">DMS Release Deed:</span>
-                              <strong className="font-mono text-slate-800">{activeReleaseReq.supportingDocumentIds || activeReleaseReq.dmsDocumentReference || 'Verified in DMS'}</strong>
+                              <span className="text-slate-500 block">Supporting DMS Ref (Optional):</span>
+                              <strong className="font-mono text-slate-800">{activeReleaseReq.supportingDocumentIds || activeReleaseReq.dmsDocumentReference || 'Not required / None attached'}</strong>
                             </div>
                           </div>
 
@@ -4881,14 +5050,14 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
                                   >
                                     <Eye className="w-3 h-3" /> Preview
                                   </button>
-                                  <a
-                                    href={`/api/documents/${encodeURIComponent(d.id)}/download?userId=${encodeURIComponent(currentUser?.username || 'USER')}`}
-                                    download={d.fileName || `${d.name}.pdf`}
+                                  <button
+                                    type="button"
+                                    onClick={() => void cimsApi.downloadDocument(d.id, d.fileName || `${d.name || 'document'}.pdf`).catch((err: any) => showNotice(`Download failed: ${err?.message || err}`))}
                                     className="btn-ghost py-0.5 px-2 text-[11px] text-emerald-700 hover:text-emerald-900 border border-emerald-200 hover:bg-emerald-50 rounded inline-flex items-center gap-1 font-semibold"
                                     title="Download Document File"
                                   >
                                     <Download className="w-3 h-3" /> Download
-                                  </a>
+                                  </button>
                                 </div>
                               </td>
                             </tr>
@@ -6052,12 +6221,7 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
               link.click();
               document.body.removeChild(link);
             } else {
-              const link = document.createElement('a');
-              link.href = `/api/documents/${encodeURIComponent(doc.id)}/download`;
-              link.download = doc.fileName || `${doc.name}.pdf`;
-              document.body.appendChild(link);
-              link.click();
-              document.body.removeChild(link);
+              void cimsApi.downloadDocument(doc.id, doc.fileName || `${doc.name || 'document'}.pdf`).catch((err: any) => showNotice(`Download failed: ${err?.message || err}`));
             }
           }}
         />
@@ -6536,10 +6700,31 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
               </div>
 
               <div>
-                <label className="font-semibold text-slate-700 block mb-1">Business Reason for Early Release *</label>
+                <label className="font-semibold text-slate-700 block mb-1">Business Reason for Collateral Release *</label>
+                <select
+                  value={
+                    ['Facility fully settled', 'Loan paid off / closed early', 'Collateral substitution approved', 'Restructuring / security reduction'].includes(releaseReason)
+                      ? releaseReason
+                      : releaseReason
+                        ? 'Other'
+                        : ''
+                  }
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setReleaseReason(val === 'Other' ? '' : val);
+                  }}
+                  className="w-full p-2 border border-slate-300 rounded bg-white text-xs font-semibold mb-1.5"
+                >
+                  <option value="">-- Select Release Reason --</option>
+                  <option value="Facility fully settled">Facility fully settled</option>
+                  <option value="Loan paid off / closed early">Loan paid off / closed early</option>
+                  <option value="Collateral substitution approved">Collateral substitution approved</option>
+                  <option value="Restructuring / security reduction">Restructuring / security reduction</option>
+                  <option value="Other">Custom / Other Reason</option>
+                </select>
                 <textarea
                   rows={2}
-                  placeholder="e.g. Loan #LN-99210 fully settled; substitute collateral registered under COL-88129; borrower request approved by Credit Committee…"
+                  placeholder="Enter or refine the collateral release reason..."
                   value={releaseReason}
                   onChange={(e) => setReleaseReason(e.target.value)}
                   className="w-full p-2 border border-slate-300 rounded"
@@ -6547,17 +6732,14 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
               </div>
 
               <div>
-                <label className="font-semibold text-slate-700 block mb-1">DMS Release Deed / Approval Document Reference *</label>
+                <label className="font-semibold text-slate-700 block mb-1">Supporting DMS Document Reference (Optional)</label>
                 <input
                   type="text"
-                  placeholder="e.g. DOC-REL-DEED-2026-091"
+                  placeholder="Optional supporting DMS reference..."
                   value={releaseDmsDocId}
                   onChange={(e) => setReleaseDmsDocId(e.target.value)}
                   className="w-full p-2 border border-slate-300 rounded font-mono"
                 />
-                <span className="text-[10px] text-slate-500 block mt-0.5">
-                  Condition E requirement: Release document must be uploaded to DMS.
-                </span>
               </div>
             </div>
 
@@ -6572,15 +6754,15 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
               </button>
               <button
                 type="button"
-                disabled={isReadOnly || submittingEarlyRelease || !releaseReason.trim() || !releaseDmsDocId.trim()}
+                disabled={isReadOnly || submittingEarlyRelease || !releaseReason.trim()}
                 onClick={async () => {
                   setSubmittingEarlyRelease(true);
                   try {
                     await cimsApi.submitEarlyReleaseRequest({
                       collateralId: selectedCol.id,
                       proposedFacilityIds: releaseFacilityId ? [releaseFacilityId] : undefined,
-                      reason: releaseReason,
-                      dmsDocumentReference: releaseDmsDocId,
+                      reason: releaseReason.trim(),
+                      dmsDocumentReference: releaseDmsDocId.trim() || undefined,
                     });
                     showNotice('✓ Early collateral release request created and routed for checker approval.');
                     setShowEarlyReleaseModal(false);

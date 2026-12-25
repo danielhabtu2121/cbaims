@@ -1559,6 +1559,24 @@ export const cimsApi = {
     return requestJson<any>(`${API_BASE}/documents/${encodeURIComponent(docId)}/preview`);
   },
 
+  async downloadDocument(docId: string, suggestedFileName?: string): Promise<void> {
+    const res = await authenticatedFetch(`${API_BASE}/documents/download/${encodeURIComponent(docId)}`, {
+      headers: authHeaders(),
+    });
+    if (!res.ok) {
+      throw new Error(`Failed to download document (HTTP ${res.status})`);
+    }
+    const blob = await res.blob();
+    const url = window.URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = suggestedFileName || `document-${docId}`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.URL.revokeObjectURL(url);
+  },
+
   async fetchDocumentHistory(docId: string): Promise<{
     rootDocumentId: string;
     documentName: string;
@@ -2259,9 +2277,21 @@ export const cimsApi = {
     return requestJson<FacilityCollateralSummaryDto>(`${API_BASE}/facilities/${encodeURIComponent(facilityId)}/collaterals`);
   },
 
-  async getEligibleCollateralsForFacility(facilityId: string, userId?: string): Promise<CollateralCandidateDto[]> {
-    const q = userId ? `?userId=${encodeURIComponent(userId)}` : '';
-    return requestJson<CollateralCandidateDto[]>(`${API_BASE}/facilities/${encodeURIComponent(facilityId)}/eligible-collaterals${q}`);
+  async getEligibleCollateralsForFacility(facilityId: string, userId?: string, includeCrossBranch = false): Promise<CollateralCandidateDto[]> {
+    const q = new URLSearchParams();
+    if (userId) q.append('userId', userId);
+    if (includeCrossBranch) q.append('includeCrossBranch', 'true');
+    const qs = q.toString() ? `?${q.toString()}` : '';
+    return requestJson<CollateralCandidateDto[]>(`${API_BASE}/facilities/${encodeURIComponent(facilityId)}/eligible-collaterals${qs}`);
+  },
+
+  async discoverCrossBranchCollaterals(query?: string, category?: string, onlyAvailable = false): Promise<any[]> {
+    const q = new URLSearchParams();
+    if (query) q.append('query', query);
+    if (category) q.append('category', category);
+    if (onlyAvailable) q.append('onlyAvailable', 'true');
+    const qs = q.toString() ? `?${q.toString()}` : '';
+    return requestJson<any[]>(`${API_BASE}/collaterals/cross-branch-discovery${qs}`);
   },
 
   async getEligibleFacilitiesForCollateral(collateralId: string, targetCustomerId?: string, userId?: string): Promise<LoanAccount[]> {
@@ -2461,6 +2491,18 @@ export const cimsApi = {
 
   async getAllReleaseRequests(): Promise<any[]> {
     return requestJson<any[]>(`${API_BASE}/collateral-release/requests`);
+  },
+
+  async getReleaseRequestByCollateral(collateralId: string): Promise<any | null> {
+    const res = await requestJson<any>(`${API_BASE}/collateral-release/collateral/${encodeURIComponent(collateralId)}`);
+    return res && res.id ? res : null;
+  },
+
+  async resubmitReleaseRequest(id: string, payload: any): Promise<any> {
+    return requestJson<any>(`${API_BASE}/collateral-release/requests/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
   },
 
   async getReleaseRequestById(id: string): Promise<any> {

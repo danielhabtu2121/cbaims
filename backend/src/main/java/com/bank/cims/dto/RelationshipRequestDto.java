@@ -54,8 +54,12 @@ public class RelationshipRequestDto {
     private String exceptionReason;
     private String exceptionComments;
     private String exceptionTargetDate;
+    private boolean requiresEsgReview = false;
 
     public RelationshipRequestDto() {}
+
+    public boolean isRequiresEsgReview() { return requiresEsgReview; }
+    public void setRequiresEsgReview(boolean requiresEsgReview) { this.requiresEsgReview = requiresEsgReview; }
 
     public boolean isFinalSubmission() { return finalSubmission; }
     public void setFinalSubmission(boolean finalSubmission) { this.finalSubmission = finalSubmission; }

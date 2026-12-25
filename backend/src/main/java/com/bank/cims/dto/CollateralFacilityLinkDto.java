@@ -112,6 +112,7 @@ public class CollateralFacilityLinkDto {
     private int modNo = 1;
     private String changeReason;
     private String draftPayloadJson;
+    private boolean requiresEsgReview = false;
 
     public CollateralFacilityLinkDto() {}
 
@@ -380,4 +381,6 @@ public class CollateralFacilityLinkDto {
     public void setPriorChargeDeduction(double priorChargeDeduction) { this.priorChargeDeduction = priorChargeDeduction; }
     public double getAvailableSecurityForRank() { return availableSecurityForRank; }
     public void setAvailableSecurityForRank(double availableSecurityForRank) { this.availableSecurityForRank = availableSecurityForRank; }
+    public boolean isRequiresEsgReview() { return requiresEsgReview; }
+    public void setRequiresEsgReview(boolean requiresEsgReview) { this.requiresEsgReview = requiresEsgReview; }
 }

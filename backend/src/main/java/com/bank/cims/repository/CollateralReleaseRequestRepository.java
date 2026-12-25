@@ -10,6 +10,8 @@ import java.util.Optional;
 @Repository
 public interface CollateralReleaseRequestRepository extends JpaRepository<CollateralReleaseRequest, String> {
     List<CollateralReleaseRequest> findByCollateralId(String collateralId);
+    List<CollateralReleaseRequest> findByCollateralIdOrderByCreatedAtDesc(String collateralId);
     List<CollateralReleaseRequest> findByStatus(String status);
     Optional<CollateralReleaseRequest> findFirstByCollateralIdAndStatus(String collateralId, String status);
+    Optional<CollateralReleaseRequest> findFirstByCollateralIdOrderByCreatedAtDesc(String collateralId);
 }

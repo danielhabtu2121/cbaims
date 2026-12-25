@@ -169,6 +169,7 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
   const [validating, setValidating] = useState<boolean>(false);
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [requiresEsgReview, setRequiresEsgReview] = useState<boolean>(false);
 
   const isPreselectedCollateral = Boolean(preselectedCollateralId);
   const isPreselectedFacility = Boolean(preselectedFacilityId || preselectedLoanAccountId);
@@ -214,6 +215,7 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
     setValidationResult(null);
     setFacilityScope('all_bank');
     setWizardStep(1);
+    setRequiresEsgReview(false);
     setConsentDocumentRef('');
     setSubmitWithException(false);
     setShowExceptionForm(false);
@@ -245,6 +247,7 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
           setSelectedLoanAccountId(existingLink.loanAccountId || '');
           setAllocatedAmount(existingLink.allocatedAmount || 0);
           setLinkageType(existingLink.linkageType || 'Primary');
+          setRequiresEsgReview(Boolean(existingLink.requiresEsgReview));
           setEffectiveDate(existingLink.effectiveDate || new Date().toISOString().split('T')[0]);
           setEndDate(existingLink.endDate || '');
           setUtilOrder(existingLink.utilOrder || 1);
@@ -313,6 +316,9 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
                 if (typeof draftMeta.submitWithException === 'boolean') {
                   setSubmitWithException(draftMeta.submitWithException);
                   setShowExceptionForm(draftMeta.submitWithException);
+                }
+                if (typeof draftMeta.requiresEsgReview === 'boolean') {
+                  setRequiresEsgReview(draftMeta.requiresEsgReview);
                 }
                 if (draftMeta.exceptionType) setExceptionType(String(draftMeta.exceptionType));
                 if (draftMeta.exceptionFailedRequirement) setExceptionFailedRequirement(String(draftMeta.exceptionFailedRequirement));
@@ -387,7 +393,7 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
     const userId = currentUser?.userId || currentUser?.username || undefined;
 
     cimsApi
-      .getEligibleCollateralsForFacility(facId, userId)
+      .getEligibleCollateralsForFacility(facId, userId, true)
       .then((cands) => {
         if (active && Array.isArray(cands)) {
           setCandidateCollaterals(cands);
@@ -408,15 +414,34 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
     };
   }, [isOpen, isPreselectedFacility, preselectedFacilityId, preselectedLoanAccountId, selectedLoanAccountId, candidateReloadCounter, currentUser?.userId, currentUser?.username]);
 
-  // Selected collateral
+  // Selected collateral (supports both in-scope full records and restricted cross-branch candidates)
+  const selectedCandidate = useMemo(() => {
+    const cid = selectedCollateralId || preselectedCollateralId;
+    if (!cid) return null;
+    return candidateCollaterals.find((c) => c.id === cid || c.code === cid) || null;
+  }, [candidateCollaterals, selectedCollateralId, preselectedCollateralId]);
+
   const selectedCollateral = useMemo(() => {
     if (preselectedCollateral) return preselectedCollateral;
     const cid = selectedCollateralId || preselectedCollateralId;
     if (!cid) return null;
-    return (
-      collaterals.find((c) => c.id === cid || c.code === cid) || null
-    );
-  }, [collaterals, selectedCollateralId, preselectedCollateral, preselectedCollateralId]);
+    const localCol = collaterals.find((c) => c.id === cid || c.code === cid);
+    if (localCol) return localCol;
+    if (selectedCandidate) {
+      return {
+        id: selectedCandidate.id,
+        code: selectedCandidate.code,
+        category: selectedCandidate.category,
+        type: selectedCandidate.type,
+        branch: selectedCandidate.branch || '',
+        valuationAmount: Number(selectedCandidate.netCollateralValue || 0),
+        haircut: 0,
+        status: 'Active',
+        customerId: '',
+      } as Collateral;
+    }
+    return null;
+  }, [collaterals, selectedCollateralId, preselectedCollateral, preselectedCollateralId, selectedCandidate]);
 
   // Strict customer-isolated credit facilities
   const availableFacilities = useMemo(() => {
@@ -767,6 +792,20 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
     return existingCoCollaterals.reduce((sum, sc) => sum + Number(sc.allocatedAmount || 0), 0);
   }, [existingCoCollaterals]);
 
+  const facilityAlreadyHasPrimary = useMemo(() => {
+    return existingCoCollaterals.some((sc) => {
+      const st = String(sc.status || '').toLowerCase();
+      const isLive = !st || st === 'active' || st.includes('pending');
+      return isLive && String(sc.linkageType || '').trim().toLowerCase() === 'primary';
+    });
+  }, [existingCoCollaterals]);
+
+  useEffect(() => {
+    if (facilityAlreadyHasPrimary && linkageType === 'Primary') {
+      setLinkageType('Secondary');
+    }
+  }, [facilityAlreadyHasPrimary, linkageType]);
+
   // Facility outstanding exposure
   const facilityOutstandingExposure = useMemo(() => {
     return Number(selectedFacility?.outstandingBalance ?? selectedFacility?.approvedLimit ?? 0);
@@ -1024,6 +1063,7 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
       exceptionReason: submitWithException ? exceptionReason : undefined,
       exceptionComments: submitWithException ? exceptionComments : undefined,
       exceptionTargetDate: submitWithException ? exceptionTargetDate : undefined,
+      requiresEsgReview,
     };
 
     let active = true;
@@ -1222,10 +1262,12 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
       status: 'Draft',
       isDraft: true,
       finalSubmission: false,
+      requiresEsgReview,
       draftPayloadJson: JSON.stringify({
         allocationMode,
         facilityScope,
         targetCustomerId,
+        requiresEsgReview,
         relationshipToBorrower: isThirdParty ? (relationshipToBorrower || 'Guarantor') : undefined,
         pledgeAgreementRef: isThirdParty ? (pledgeAgreementRef || undefined) : undefined,
         consentInfo: isThirdParty ? (consentInfo || undefined) : undefined,
@@ -1357,6 +1399,7 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
       exceptionReason: submitWithException ? exceptionReason : undefined,
       exceptionComments: submitWithException ? exceptionComments : undefined,
       exceptionTargetDate: submitWithException ? exceptionTargetDate : undefined,
+      requiresEsgReview,
     };
 
     setSubmitting(true);
@@ -1674,7 +1717,9 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
                           const isFullyAllocated = cand.candidateStatus === 'FULLY_ALLOCATED' || Number(cand.availableCapacity || 0) <= 0.01;
                           return (
                             <option key={cand.id} value={cand.id} disabled={!cand.eligible}>
-                              {cand.code} — {cand.type || cand.category} | Owner: {cand.legalOwnerNames || cand.customerName} | {isFullyAllocated ? 'FULLY ALLOCATED (0 ETB avail)' : `Avail: ETB ${formatEtbNumber(Number(cand.availableCapacity || 0))}`} {!cand.eligible && !isFullyAllocated ? `(${cand.ineligibilityReason || 'Ineligible'})` : ''}
+                              {cand.crossBranchRestricted
+                                ? `${cand.code} — ${cand.type || cand.category} | Branch: ${cand.branch || 'Other Branch'} | ${isFullyAllocated ? 'FULLY ALLOCATED (0 ETB avail)' : `Avail: ETB ${formatEtbNumber(Number(cand.availableCapacity || 0))}`}`
+                                : `${cand.code} — ${cand.type || cand.category} | Owner: ${cand.legalOwnerNames || cand.customerName} | ${isFullyAllocated ? 'FULLY ALLOCATED (0 ETB avail)' : `Avail: ETB ${formatEtbNumber(Number(cand.availableCapacity || 0))}`} ${!cand.eligible && !isFullyAllocated ? `(${cand.ineligibilityReason || 'Ineligible'})` : ''}`}
                             </option>
                           );
                         })}
@@ -1698,9 +1743,19 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
                               </span>
                             </div>
                             <div className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5 flex flex-wrap gap-x-3 gap-y-0.5">
-                              <span>Owner: <strong>{selectedCollateral.owners?.[0]?.name || selectedCustomer?.name || 'Borrower'}</strong></span>
-                              <span>NSV: <strong>ETB {formatEtbNumber(netCollateralValue)}</strong></span>
-                              <span>Avail: <strong className="text-emerald-700 dark:text-emerald-400">ETB {formatEtbNumber(availableCollateralCapacity)}</strong></span>
+                              {selectedCandidate?.crossBranchRestricted ? (
+                                <>
+                                  <span>Registered Branch: <strong>{selectedCollateral.branch || selectedCandidate.branch || 'Other Branch'}</strong></span>
+                                  <span>Available Value: <strong className="text-emerald-700 dark:text-emerald-400">ETB {formatEtbNumber(availableCollateralCapacity)}</strong></span>
+                                  <span className="text-amber-700 font-semibold">Cross-Branch Restricted View</span>
+                                </>
+                              ) : (
+                                <>
+                                  <span>Owner: <strong>{selectedCollateral.owners?.[0]?.name || selectedCustomer?.name || 'Borrower'}</strong></span>
+                                  <span>NSV: <strong>ETB {formatEtbNumber(netCollateralValue)}</strong></span>
+                                  <span>Avail: <strong className="text-emerald-700 dark:text-emerald-400">ETB {formatEtbNumber(availableCollateralCapacity)}</strong></span>
+                                </>
+                              )}
                             </div>
                           </div>
                         </div>
@@ -1795,24 +1850,35 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
                                     <div className="text-[10px] text-slate-500">{cand.category}</div>
                                   </td>
                                   <td className="p-2.5">
-                                    <div className="font-medium text-slate-900 dark:text-white">
-                                      {cand.legalOwnerNames || cand.customerName || 'Borrower'}
-                                    </div>
-                                    <div className="flex items-center gap-1 mt-0.5">
-                                      <span
-                                        className={`px-1.5 py-0.2 rounded text-[10px] font-bold ${cand.thirdParty
-                                            ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/60 dark:text-amber-300'
-                                            : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-300'
-                                          }`}
-                                      >
-                                        {cand.thirdParty
-                                          ? `Third-Party: ${cand.ownerRelationship || 'Guarantor'}`
-                                          : 'Borrower-Owned'}
-                                      </span>
-                                    </div>
+                                    {cand.crossBranchRestricted ? (
+                                      <div className="space-y-0.5">
+                                        <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-900">
+                                          Cross-Branch: {cand.branch || 'Other Branch'}
+                                        </span>
+                                        <div className="text-[10px] text-slate-400">Restricted details masked</div>
+                                      </div>
+                                    ) : (
+                                      <>
+                                        <div className="font-medium text-slate-900 dark:text-white">
+                                          {cand.legalOwnerNames || cand.customerName || 'Borrower'}
+                                        </div>
+                                        <div className="flex items-center gap-1 mt-0.5">
+                                          <span
+                                            className={`px-1.5 py-0.2 rounded text-[10px] font-bold ${cand.thirdParty
+                                                ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/60 dark:text-amber-300'
+                                                : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-300'
+                                              }`}
+                                          >
+                                            {cand.thirdParty
+                                              ? `Third-Party: ${cand.ownerRelationship || 'Guarantor'}`
+                                              : 'Borrower-Owned'}
+                                          </span>
+                                        </div>
+                                      </>
+                                    )}
                                   </td>
                                   <td className="p-2.5 text-right tabular-nums font-semibold text-slate-900 dark:text-white">
-                                    ETB {formatEtbNumber(Number(cand.netCollateralValue || 0))}
+                                    {cand.crossBranchRestricted ? '—' : `ETB ${formatEtbNumber(Number(cand.netCollateralValue || 0))}`}
                                   </td>
                                   <td className="p-2.5 text-right tabular-nums font-bold text-emerald-700 dark:text-emerald-400">
                                     ETB {formatEtbNumber(Number(cand.availableCapacity || 0))}
@@ -3013,18 +3079,30 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
 
                         <div>
                           <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">
-                            Linkage Relationship (Auto-Determined)
+                            Linkage Relationship *
                           </label>
-                          <div className="w-full px-3 py-2 text-xs rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 font-semibold flex items-center justify-between">
-                            <span>
-                              {mode === 'edit' && existingLink?.linkageType
-                                ? existingLink.linkageType
-                                : 'Auto-Assigned (Primary for 1st facility, Secondary thereafter)'}
-                            </span>
-                            <span className="text-[10px] px-2 py-0.5 rounded bg-blue-100 text-blue-800 font-bold">
-                              System Enforced
-                            </span>
-                          </div>
+                          <select
+                            value={facilityAlreadyHasPrimary ? 'Secondary' : linkageType}
+                            onChange={(e) => {
+                              const nextType = e.target.value;
+                              if (facilityAlreadyHasPrimary && nextType === 'Primary') {
+                                setLinkageType('Secondary');
+                                return;
+                              }
+                              setLinkageType(nextType);
+                            }}
+                            className="w-full px-3 py-2 text-xs rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 focus:ring-2 focus:ring-blue-500 text-slate-900 dark:text-white font-semibold"
+                          >
+                            <option value="Primary" disabled={facilityAlreadyHasPrimary}>
+                              Primary {facilityAlreadyHasPrimary ? '(Unavailable — facility already has a Primary collateral)' : ''}
+                            </option>
+                            <option value="Secondary">Secondary</option>
+                          </select>
+                          {facilityAlreadyHasPrimary && (
+                            <p className="text-[10px] text-amber-700 dark:text-amber-400 font-semibold mt-1">
+                              This facility already has a Primary collateral linkage; additional linkages must be Secondary.
+                            </p>
+                          )}
                         </div>
 
                         <div>
@@ -3271,6 +3349,25 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
                 </div>
               )}
             </>
+          )}
+
+          {selectedCollateral && selectedFacility && (
+            <div className="p-3 bg-[#F8FAFC] dark:bg-slate-800/60 border border-[#E2E8F0] dark:border-slate-700 rounded-xl">
+              <label className="flex items-start gap-2.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={requiresEsgReview}
+                  onChange={(e) => setRequiresEsgReview(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 rounded border-slate-300 text-[#00205B] focus:ring-[#00205B]"
+                />
+                <div className="text-xs">
+                  <span className="font-bold text-slate-900 dark:text-white">Requires ESG Risk Review</span>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                    Select this option if this transaction requires ESG review by the Risk Department.
+                  </p>
+                </div>
+              </label>
+            </div>
           )}
 
           {/* Stepper Navigation Footer & Action Buttons */}

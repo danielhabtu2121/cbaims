@@ -332,6 +332,14 @@ public class CimsController {
                 .toList();
     }
 
+    @GetMapping("/collaterals/cross-branch-discovery")
+    public ResponseEntity<List<CrossBranchCollateralSummaryDto>> discoverCrossBranchCollaterals(
+            @RequestParam(required = false) String query,
+            @RequestParam(required = false) String category,
+            @RequestParam(required = false, defaultValue = "false") boolean onlyAvailable) {
+        return ResponseEntity.ok(cimsService.discoverCrossBranchCollaterals(query, category, onlyAvailable));
+    }
+
     @GetMapping("/config/system-date")
     public ResponseEntity<Map<String, String>> getSystemDate() {
         return ResponseEntity.ok(Map.of("systemDate", cimsService.getSimulatedSystemDate()));

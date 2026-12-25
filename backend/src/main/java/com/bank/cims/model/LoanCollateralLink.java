@@ -219,6 +219,9 @@ public class LoanCollateralLink {
     @Column(name = "draft_payload_json", columnDefinition = "TEXT")
     private String draftPayloadJson;
 
+    @Column(name = "requires_esg_review")
+    private boolean requiresEsgReview = false;
+
     public LoanCollateralLink() {}
 
     public LoanCollateralLink(String id, String loanAccountId, String collateralId, double allocatedAmount) {
@@ -394,6 +397,8 @@ public class LoanCollateralLink {
     public void setConsentDocumentRef(String consentDocumentRef) { this.consentDocumentRef = consentDocumentRef; }
     public String getDraftPayloadJson() { return draftPayloadJson; }
     public void setDraftPayloadJson(String draftPayloadJson) { this.draftPayloadJson = draftPayloadJson; }
+    public boolean isRequiresEsgReview() { return requiresEsgReview; }
+    public void setRequiresEsgReview(boolean requiresEsgReview) { this.requiresEsgReview = requiresEsgReview; }
 
     public boolean isEffectiveActive() {
         String stat = this.status != null ? this.status : this.relationshipStatus;

@@ -6,6 +6,8 @@ import com.bank.cims.repository.*;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -97,6 +99,29 @@ public class InsuranceAdequacyService {
         dto.setCollateralCode(collateral.getCode());
         dto.setCollateralType(collateral.getType());
         dto.setBusinessSegment(collateral.getOwningSegment());
+
+        boolean isMandatory = effectiveInsuranceService == null
+                || effectiveInsuranceService.isInsuranceMandatory(collateral.getCategory(), collateral.getType());
+        if (!isMandatory) {
+            dto.setBankAssessedValue(collateral.getValuationAmount());
+            dto.setBankAssessedInsurableValue(0.0);
+            dto.setRequiredCoveragePercentage(0.0);
+            dto.setRequiredCoverageAmount(0.0);
+            dto.setPrimaryTestStatus("Not Required");
+            dto.setPrimaryTestPassed(true);
+            dto.setPrimaryCoverageRatio(100.0);
+            dto.setSecondaryTestStatus("Not Required");
+            dto.setSecondaryTestPassed(true);
+            dto.setOverallAdequacyStatus("Not Required");
+            dto.setCalculationExplanation("Insurance is not mandatory for collateral category '"
+                    + collateral.getCategory() + "' / '" + (collateral.getType() != null ? collateral.getType() : "") + "'.");
+            if ("Active".equalsIgnoreCase(collateral.getStatus()) || "Approved".equalsIgnoreCase(collateral.getStatus())) {
+                collateral.setInsuranceStatus("Not Required");
+                collateral.setNetInsuranceCoveragePct(100.0);
+                collateralRepository.save(collateral);
+            }
+            return dto;
+        }
 
         // 1. Bank-Assessed Valuation and Insurable Portion
         double assessedVal = collateral.getValuationAmount();
@@ -279,17 +304,21 @@ public class InsuranceAdequacyService {
             }
         }
 
-        dto.setAggregateSecuredExposure(aggregateExposure);
+        boolean isSecondDegree = "2nd".equalsIgnoreCase(collateral.getCollateralRank());
+        double effectiveExposure = isSecondDegree
+                ? (Math.max(0.0, collateral.getFirstDegreeOutstandingBalance()) + aggregateExposure)
+                : aggregateExposure;
+        dto.setAggregateSecuredExposure(effectiveExposure);
         dto.setHasMissingOrStaleBalances(missingBalances);
 
         // Secondary Test Evaluation
-        if (aggregateExposure > 0) {
-            double sRatio = Math.round((totalInsured / aggregateExposure) * 1000.0) / 10.0;
+        if (effectiveExposure > 0) {
+            double sRatio = Math.round((totalInsured / effectiveExposure) * 1000.0) / 10.0;
             dto.setSecondaryCoverageRatio(sRatio);
-            if (totalInsured + 1e-6 < aggregateExposure) {
+            if (totalInsured + 1e-6 < effectiveExposure) {
                 dto.setSecondaryTestStatus("Underinsured");
                 dto.setSecondaryTestPassed(false);
-            } else if (totalInsured > aggregateExposure * (1.0 + tolerancePct / 100.0) + 1e-6) {
+            } else if (totalInsured > effectiveExposure * (1.0 + tolerancePct / 100.0) + 1e-6) {
                 dto.setSecondaryTestStatus("Over insured");
                 dto.setSecondaryTestPassed(true);
             } else {
@@ -429,7 +458,9 @@ public class InsuranceAdequacyService {
         if ("Active".equalsIgnoreCase(collateral.getStatus()) || "Approved".equalsIgnoreCase(collateral.getStatus())) {
             collateral.setInsuredAmount(totalInsured);
             collateral.setInsuranceStatus(overallStatus);
-            collateral.setNetInsuranceCoveragePct(dto.getPrimaryCoverageRatio() != null ? dto.getPrimaryCoverageRatio() : 0.0);
+            double effectiveReq = Math.max(requiredCoverageAmt, effectiveExposure);
+            double covRatio = effectiveReq > 0 ? Math.round((totalInsured / effectiveReq) * 1000.0) / 10.0 : 100.0;
+            collateral.setNetInsuranceCoveragePct(covRatio);
             collateralRepository.save(collateral);
         }
 
@@ -597,5 +628,112 @@ public class InsuranceAdequacyService {
         evaluateAdequacy(saved.getCollateralId());
 
         return saved;
+    }
+
+    /**
+     * One-time startup reconciliation for #2: ensures persisted collateral insuranceStatus,
+     * insuredAmount, and netInsuranceCoveragePct match EffectiveInsuranceService calculations on existing data.
+     */
+    @EventListener(ApplicationReadyEvent.class)
+    public void recalculateActiveCollateralsOnStartup() {
+        if (effectiveInsuranceService == null || collateralRepository == null
+                || insurancePolicyRepository == null || loanCollateralLinkRepository == null
+                || loanAccountRepository == null) {
+            return;
+        }
+        try {
+            List<Collateral> allCols = collateralRepository.findAll();
+            if (allCols.isEmpty()) {
+                return;
+            }
+            List<InsurancePolicy> allPolicies = insurancePolicyRepository.findAll();
+            if (policyCollateralAllocationService != null && !allPolicies.isEmpty()) {
+                policyCollateralAllocationService.populateAllocations(allPolicies);
+            }
+            List<LoanCollateralLink> allLinks = loanCollateralLinkRepository.findAll();
+            List<LoanAccount> allLoans = loanAccountRepository.findAll();
+
+            Map<String, LoanAccount> loanById = new HashMap<>();
+            Map<String, LoanAccount> loanByRef = new HashMap<>();
+            for (LoanAccount la : allLoans) {
+                if (la.getId() != null) loanById.put(la.getId().trim().toLowerCase(Locale.ROOT), la);
+                if (la.getLoanReference() != null) loanByRef.put(la.getLoanReference().trim().toLowerCase(Locale.ROOT), la);
+            }
+
+            Map<String, List<LoanCollateralLink>> linksByFacility = new HashMap<>();
+            Map<String, List<LoanCollateralLink>> linksByCol = new HashMap<>();
+            for (LoanCollateralLink l : allLinks) {
+                if (l.getLoanAccountId() != null) {
+                    linksByFacility.computeIfAbsent(l.getLoanAccountId().trim().toLowerCase(Locale.ROOT), k -> new ArrayList<>()).add(l);
+                }
+                if (l.getCollateralId() != null) {
+                    linksByCol.computeIfAbsent(l.getCollateralId().trim().toLowerCase(Locale.ROOT), k -> new ArrayList<>()).add(l);
+                }
+            }
+
+            LocalDate today = LocalDate.now();
+            List<Collateral> updated = new ArrayList<>();
+            for (Collateral col : allCols) {
+                if (col == null || col.getId() == null) continue;
+                String st = col.getStatus() != null ? col.getStatus().trim().toLowerCase(Locale.ROOT) : "";
+                if ("released".equals(st) || "rejected".equals(st) || "deleted".equals(st)) {
+                    continue;
+                }
+                String colIdLower = col.getId().trim().toLowerCase(Locale.ROOT);
+                String colCodeLower = col.getCode() != null ? col.getCode().trim().toLowerCase(Locale.ROOT) : "";
+
+                List<LoanCollateralLink> colLinks = new ArrayList<>(linksByCol.getOrDefault(colIdLower, Collections.emptyList()));
+                if (!colCodeLower.isEmpty() && !colCodeLower.equals(colIdLower)) {
+                    colLinks.addAll(linksByCol.getOrDefault(colCodeLower, Collections.emptyList()));
+                }
+
+                List<LoanAccount> facList = new ArrayList<>();
+                Set<String> seenLoanIds = new HashSet<>();
+                for (LoanCollateralLink l : colLinks) {
+                    if (l.getLoanAccountId() == null) continue;
+                    String key = l.getLoanAccountId().trim().toLowerCase(Locale.ROOT);
+                    LoanAccount la = loanById.getOrDefault(key, loanByRef.get(key));
+                    if (la != null && la.getId() != null && seenLoanIds.add(la.getId())) {
+                        facList.add(la);
+                    }
+                }
+
+                List<InsurancePolicy> colPols = new ArrayList<>();
+                for (InsurancePolicy p : allPolicies) {
+                    boolean direct = (p.getCollateralId() != null && (p.getCollateralId().equalsIgnoreCase(col.getId())
+                            || (col.getCode() != null && p.getCollateralId().equalsIgnoreCase(col.getCode()))));
+                    boolean alloc = p.getCollateralAllocations() != null && p.getCollateralAllocations().stream()
+                            .anyMatch(a -> col.getId().equalsIgnoreCase(a.getCollateralId()));
+                    if (direct || alloc) {
+                        colPols.add(p);
+                    }
+                }
+
+                EffectiveInsuranceService.CollateralProtectionResult eff = effectiveInsuranceService.evaluateCollateral(
+                        col, colLinks, facList, colPols, today, linksByFacility);
+                if (eff == null) continue;
+
+                double nextInsured = Math.round(eff.effectiveInsurance * 100.0) / 100.0;
+                double nextPct = Math.round(eff.coveragePercentage * 100.0) / 100.0;
+                String nextStatus = eff.adequacyStatus;
+                boolean changed = Math.abs(col.getInsuredAmount() - nextInsured) > 0.01
+                        || Math.abs(col.getNetInsuranceCoveragePct() - nextPct) > 0.01
+                        || (nextStatus != null && !nextStatus.equals(col.getInsuranceStatus()));
+                if (changed) {
+                    col.setInsuredAmount(nextInsured);
+                    col.setNetInsuranceCoveragePct(nextPct);
+                    if (nextStatus != null) {
+                        col.setInsuranceStatus(nextStatus);
+                    }
+                    updated.add(col);
+                }
+            }
+            if (!updated.isEmpty()) {
+                collateralRepository.saveAll(updated);
+                log.info("Recalculated insurance status/coverage for {} collateral record(s) at startup.", updated.size());
+            }
+        } catch (Exception ex) {
+            log.warn("Startup collateral insurance recalculation skipped/failed safely: {}", ex.getMessage());
+        }
     }
 }

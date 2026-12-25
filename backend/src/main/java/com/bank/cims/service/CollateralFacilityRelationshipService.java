@@ -673,10 +673,14 @@ public class CollateralFacilityRelationshipService {
     }
 
     public List<CollateralCandidateDto> getEligibleCollateralsForFacility(String facilityId) {
-        return getEligibleCollateralsForFacility(facilityId, null);
+        return getEligibleCollateralsForFacility(facilityId, null, false);
     }
 
     public List<CollateralCandidateDto> getEligibleCollateralsForFacility(String facilityId, String userId) {
+        return getEligibleCollateralsForFacility(facilityId, userId, false);
+    }
+
+    public List<CollateralCandidateDto> getEligibleCollateralsForFacility(String facilityId, String userId, boolean includeCrossBranch) {
         LoanAccount facility = resolveFacility(facilityId);
         if (facility == null) {
             throw new IllegalArgumentException("Credit facility not found: " + facilityId);
@@ -733,6 +737,18 @@ public class CollateralFacilityRelationshipService {
                     null, qf.segFilter, qf.btFilter, null, qf.applyBranchFilter, qf.branchFilter, qf.pcFilter, false, true, org.springframework.data.domain.PageRequest.of(0, 200)
             ).getContent()) {
                 candidateColMap.putIfAbsent(c.getId(), c);
+            }
+            if (includeCrossBranch) {
+                for (Collateral c : collateralRepository.searchActiveCollateralsForCrossBranchDiscovery(
+                        null, org.springframework.data.domain.PageRequest.of(0, 150))) {
+                    if (effScope != null && effScope.effectiveBankingType != null
+                            && !"ALL".equalsIgnoreCase(effScope.effectiveBankingType)
+                            && c.getBankingType() != null && !c.getBankingType().isBlank()
+                            && !effScope.effectiveBankingType.equalsIgnoreCase(c.getBankingType())) {
+                        continue;
+                    }
+                    candidateColMap.putIfAbsent(c.getId(), c);
+                }
             }
         }
 
@@ -867,9 +883,31 @@ public class CollateralFacilityRelationshipService {
                 continue;
             }
 
-            // 3. User Scope Check (enforces branch, district, segment, and fail-closed empty allowedBranches)
-            if (!isCandidateInUserScope(effScope, c.getBranch(), c.getOwningSegment())) {
+            // 3. User Scope Check (enforces branch/segment visibility; when includeCrossBranch=true, masks out-of-branch details)
+            boolean inOwnBranchScope = isCandidateInUserScope(effScope, c.getBranch(), c.getOwningSegment());
+            if (!inOwnBranchScope && !includeCrossBranch) {
                 continue;
+            }
+            dto.setBranch(c.getBranch());
+            dto.setInOwnScope(inOwnBranchScope);
+            if (!inOwnBranchScope) {
+                dto.setCrossBranchRestricted(true);
+                // Strictly hide confidential customer/owner/asset details outside the registering branch (#5)
+                dto.setDescription(null);
+                dto.setCustomerId(null);
+                dto.setCustomerName(null);
+                dto.setCustomerCif(null);
+                dto.setOwnershipType(null);
+                dto.setLegalOwnerNames(null);
+                dto.setLegalOwners(Collections.emptyList());
+                dto.setOwnerRelationship(null);
+                dto.setValuationAmount(0.0);
+                dto.setHaircut(0.0);
+                dto.setNetCollateralValue(0.0);
+                dto.setCurrentAllocation(0.0);
+                dto.setUtilizationPct(0.0);
+                dto.setLinkedFacilityCodes(Collections.emptyList());
+                dto.setLinkedFacilityCount(0);
             }
 
             // 4. Ownership & Third-Party Rules (Relationship-specific determination)
@@ -1743,6 +1781,24 @@ public class CollateralFacilityRelationshipService {
             }
         }
 
+        // Rule 8: Facility-level Primary / Secondary Collateral Linkage Rule (#7)
+        boolean explicitPrimaryRequested = "Primary".equalsIgnoreCase(req.getLinkageType());
+        if (explicitPrimaryRequested && facilityAlreadyHasPrimaryLink(loan, req.getId())) {
+            String msg = "Primary Linkage Rule Violation: Facility '"
+                    + (loan.getLoanReference() != null ? loan.getLoanReference() : loan.getId())
+                    + "' already has an active or pending Primary collateral linkage. Subsequent collateral linkages for this facility must be designated as Secondary.";
+            ValidationCheckItemDto check = new ValidationCheckItemDto(
+                    "VAL-REL-PRIMARY", "Primary Collateral Linkage Rule", "Governance", false, false,
+                    msg, null, "High"
+            );
+            check.setSeverity("HARD_STOP");
+            result.addCheck(check);
+            result.setValid(false);
+            result.setCanProceed(false);
+            result.setOverallDecision("BLOCKED");
+            result.getBlockingMessages().add(msg);
+        }
+
         result.setDuplicate(isDuplicate);
         result.setThirdPartyRequired(isThirdParty);
         result.setFirstDegreeRequired(!isSecondDegreeLink);
@@ -1863,14 +1919,18 @@ public class CollateralFacilityRelationshipService {
             req.setExceptionType("Capacity Overflow");
         }
 
-        // Check user portfolio authorization scope (Section 7 & 12) - must fail closed
+        // Check user portfolio authorization scope (Section 7 & 12) - must fail closed on target facility,
+        // while allowing authorized utilization of Active cross-branch collaterals (#5)
         if (userId != null && !userId.isBlank() && dashboardService != null) {
             try {
                 DashboardService.ResolvedScope scope = dashboardService.resolveUserScope(userId, null, null, null);
                 if (scope != null && !scope.isBankWide()) {
                     dashboardService.checkLeafEntityAccess(scope, loan.getBranch(), loan.getSegment());
-                    if (lockedCol.getBranch() != null || lockedCol.getOwningSegment() != null) {
-                        dashboardService.checkLeafEntityAccess(scope, lockedCol.getBranch(), lockedCol.getOwningSegment());
+                    if (scope.effectiveBankingType != null && !"ALL".equalsIgnoreCase(scope.effectiveBankingType)
+                            && lockedCol.getBankingType() != null && !lockedCol.getBankingType().isBlank()
+                            && !scope.effectiveBankingType.equalsIgnoreCase(lockedCol.getBankingType())) {
+                        throw new IllegalArgumentException("Cross-banking-type collateral utilization ("
+                                + lockedCol.getBankingType() + " collateral vs " + scope.effectiveBankingType + " user scope) is not permitted.");
                     }
                 }
             } catch (IllegalArgumentException e) {
@@ -1878,6 +1938,13 @@ public class CollateralFacilityRelationshipService {
             } catch (Exception ex) {
                 throw new IllegalStateException("Portfolio Scope Enforcement Error: Failed to resolve or verify user branch/segment scope. Access denied: " + ex.getMessage());
             }
+        }
+        String colStat = lockedCol.getStatus() != null ? lockedCol.getStatus().trim() : "";
+        if (!isDraft && (!"Active".equalsIgnoreCase(colStat) && !"Approved".equalsIgnoreCase(colStat)
+                && !"Verified".equalsIgnoreCase(colStat) && !"Registered".equalsIgnoreCase(colStat)
+                && !"Partially Allocated".equalsIgnoreCase(colStat))) {
+            throw new IllegalArgumentException("Collateral '" + (lockedCol.getCode() != null ? lockedCol.getCode() : lockedCol.getId())
+                    + "' is in '" + colStat + "' status and cannot be utilized for facility linkage.");
         }
 
         String linkId = req.getId() != null && !req.getId().isBlank() ? req.getId() : "LNK-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase();
@@ -1889,7 +1956,9 @@ public class CollateralFacilityRelationshipService {
         link.setCustomerId(loan.getCustomerId());
         link.setAllocatedAmount(req.getAllocatedAmount());
         link.setLinkedAmount(req.getAllocatedAmount());
-        link.setLinkageType(resolveAutomaticLinkageType(lockedCol, loan.getId(), linkId));
+        link.setLinkageType("Secondary".equalsIgnoreCase(req.getLinkageType())
+                ? "Secondary"
+                : resolveAutomaticLinkageType(lockedCol, loan.getId(), linkId));
         link.setUtilOrder(req.getUtilOrder() > 0 ? req.getUtilOrder() : 1);
         link.setReinstateOrder(req.getReinstateOrder() > 0 ? req.getReinstateOrder() : 1);
         link.setEffectiveDate(req.getEffectiveDate() != null ? req.getEffectiveDate() : LocalDate.now().toString());
@@ -1987,6 +2056,7 @@ public class CollateralFacilityRelationshipService {
         link.setAuthStat(authStat);
         link.setRecordStat(recordStat);
         link.setModNo(1);
+        link.setRequiresEsgReview(req.isRequiresEsgReview());
         link.setDraftPayloadJson(isDraft ? req.getDraftPayloadJson() : null);
         if (!isDraft && !submitWithException && isAutomated) {
             link.setCheckerId(userId != null ? userId : "SYSTEM");
@@ -2145,7 +2215,9 @@ public class CollateralFacilityRelationshipService {
         // Update fields
         link.setAllocatedAmount(req.getAllocatedAmount());
         link.setLinkedAmount(req.getAllocatedAmount());
-        link.setLinkageType(resolveAutomaticLinkageType(lockedCol, loan.getId(), link.getId()));
+        link.setLinkageType("Secondary".equalsIgnoreCase(req.getLinkageType())
+                ? "Secondary"
+                : resolveAutomaticLinkageType(lockedCol, loan.getId(), link.getId()));
         if (req.getUtilOrder() > 0) link.setUtilOrder(req.getUtilOrder());
         if (req.getReinstateOrder() > 0) link.setReinstateOrder(req.getReinstateOrder());
         if (req.getEffectiveDate() != null) link.setEffectiveDate(req.getEffectiveDate());
@@ -2185,6 +2257,7 @@ public class CollateralFacilityRelationshipService {
         }
         if (req.getRelationshipContext() != null) link.setRelationshipContext(req.getRelationshipContext());
         if (req.isThirdPartyPledge() || "Third-party".equalsIgnoreCase(link.getRelationshipContext())) link.setThirdParty(true);
+        link.setRequiresEsgReview(req.isRequiresEsgReview());
 
         link.setModNo(link.getModNo() + 1);
 
@@ -2809,6 +2882,7 @@ public class CollateralFacilityRelationshipService {
         dto.setModNo(link.getModNo());
         dto.setChangeReason(link.getChangeReason());
         dto.setDraftPayloadJson(link.getDraftPayloadJson());
+        dto.setRequiresEsgReview(link.isRequiresEsgReview());
 
         dto.setCollateralRank(link.getCollateralRank() != null ? link.getCollateralRank() : "1st");
         dto.setFirstDegreeInternal(link.isFirstDegreeInternal());
@@ -3139,7 +3213,10 @@ public class CollateralFacilityRelationshipService {
 
                 LoanCollateralLink link = activeLinksByLoanId.get(loan.getId());
                 String lType;
-                if (link != null && isLiveLinkForPrimaryDetermination(link)) {
+                boolean facilityHasPrimary = facilityAlreadyHasPrimaryLink(loan, link != null ? link.getId() : null);
+                if (facilityHasPrimary) {
+                    lType = "Secondary";
+                } else if (link != null && isLiveLinkForPrimaryDetermination(link)) {
                     if ("Primary".equalsIgnoreCase(link.getLinkageType())) {
                         lType = "Primary";
                     } else if (!primaryAlreadyAssigned) {
@@ -3396,10 +3473,39 @@ public class CollateralFacilityRelationshipService {
     }
 
     /**
-     * Automatically resolves 'Primary' when the collateral has no other live linkages
-     * (excluding Draft, Rejected, Released, Historical, Ended, Cancelled), or 'Secondary' otherwise.
+     * Checks whether the given credit facility already has an active or pending Primary collateral linkage.
+     */
+    public boolean facilityAlreadyHasPrimaryLink(LoanAccount loan, String excludedLinkId) {
+        if (loan == null) return false;
+        List<LoanCollateralLink> facLinks = new ArrayList<>();
+        if (loan.getId() != null) {
+            facLinks.addAll(loanCollateralLinkRepository.findByLoanAccountId(loan.getId()));
+        }
+        if (loan.getLineCode() != null && !loan.getLineCode().isBlank() && !loan.getLineCode().equalsIgnoreCase(loan.getId())) {
+            for (LoanCollateralLink fl : loanCollateralLinkRepository.findByFacilityId(loan.getLineCode())) {
+                if (facLinks.stream().noneMatch(x -> x.getId().equalsIgnoreCase(fl.getId()))) {
+                    facLinks.add(fl);
+                }
+            }
+        }
+        return facLinks.stream()
+                .filter(Objects::nonNull)
+                .filter(l -> excludedLinkId == null || !excludedLinkId.equalsIgnoreCase(l.getId()))
+                .filter(this::isLiveLinkForPrimaryDetermination)
+                .anyMatch(l -> "Primary".equalsIgnoreCase(l.getLinkageType()));
+    }
+
+    /**
+     * Automatically resolves 'Primary' when neither the target facility nor the collateral already
+     * has an active or pending Primary/live linkage; resolves 'Secondary' otherwise (#7).
      */
     public String resolveAutomaticLinkageType(Collateral collateral, String targetLoanAccountId, String excludedLinkId) {
+        if (targetLoanAccountId != null && !targetLoanAccountId.isBlank()) {
+            LoanAccount targetLoan = resolveFacility(targetLoanAccountId);
+            if (targetLoan != null && facilityAlreadyHasPrimaryLink(targetLoan, excludedLinkId)) {
+                return "Secondary";
+            }
+        }
         if (collateral == null) return "Primary";
         List<LoanCollateralLink> existingLinks = new ArrayList<>();
         if (collateral.getId() != null) {

@@ -43,7 +43,6 @@ import {
 } from 'recharts';
 import { UserSession, BusinessSegment, Branch, CollateralTaxonomy, KpiExplanation } from '../../types';
 import { cimsApi } from '../../api/cimsApi';
-import { EnterpriseScopeHeader } from './components/EnterpriseScopeHeader';
 import { FiveTierKpiStrip } from './components/FiveTierKpiStrip';
 import { OperationalHotspotsV2 } from './components/OperationalHotspotsV2';
 import { HistoricalSnapshotTrend } from './components/HistoricalSnapshotTrend';
@@ -790,39 +789,6 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
 
   return (
     <div className="space-y-4">
-      {/* Enterprise Scope & Freshness Header */}
-      <EnterpriseScopeHeader
-        scopeLevel={data?.scopeBanner?.scopeLevel || (currentUser.processingCenter ? 'PROCESSING_CENTER' : currentLevel)}
-        displayScope={
-          currentLevel === 'BANK'
-            ? 'Bank-Wide Overview'
-            : currentLevel === 'SEGMENT'
-              ? `${selectedSegment && selectedSegment !== 'ALL' ? selectedSegment : data?.segmentName || 'Segment'} Segment`
-              : currentLevel === 'DISTRICT'
-                ? data?.scopeBanner?.displayScope || (currentUser.processingCenter ? currentUser.processingCenter.replace(/_/g, ' ') : `${data?.districtName || selectedDistrict} District`)
-                : currentLevel === 'BRANCH'
-                  ? data?.scopeBanner?.displayScope || `${data?.branchName || selectedBranch} Branch`
-                  : currentLevel === 'CUSTOMER'
-                    ? `Customer CIF ${selectedCif}`
-                    : `${currentLevel} View`
-        }
-        authorizedRole={currentUser.role}
-        asOfDate={data?.asOfDate || data?.scopeBanner?.asOfDate || data?.summary?.scopeBanner?.asOfDate || data?.summary?.systemDate || new Date().toISOString().split('T')[0]}
-        lastRefresh={data?.lastRefreshed || data?.scopeBanner?.lastRefresh || data?.summary?.scopeBanner?.lastRefresh || data?.summary?.lastRefreshTimestamp || new Date().toLocaleTimeString()}
-        cbsSyncStatus={data?.cbsSyncStatus || data?.scopeBanner?.cbsSyncStatus || data?.summary?.scopeBanner?.cbsSyncStatus || 'Not Available'}
-        cbsLastSyncedAt={data?.cbsLastSyncedAt || data?.scopeBanner?.cbsLastSyncedAt || data?.summary?.scopeBanner?.cbsLastSyncedAt}
-        cbsFreshnessMessage={data?.scopeBanner?.cbsFreshnessMessage || data?.summary?.scopeBanner?.cbsFreshnessMessage}
-        scopeBoundaryDescription={data?.scopeBanner?.scopeBoundaryDescription || data?.summary?.scopeBanner?.scopeBoundaryDescription}
-        scopedBranchesCount={data?.scopeBanner?.scopedBranchesCount ?? data?.summary?.scopeBanner?.scopedBranchesCount}
-        authorizedBranchesCount={data?.scopeBanner?.authorizedBranchesCount ?? data?.summary?.scopeBanner?.authorizedBranchesCount}
-        onRefresh={async () => {
-          cimsApi.invalidateState();
-          await loadLevelData();
-          if (onRefreshTelemetry) onRefreshTelemetry();
-        }}
-        isLoading={isLoading}
-      />
-
       {/* Dynamic Breadcrumb Bar */}
       <div className="bg-white/95 backdrop-blur-xs border border-slate-200/80 rounded-2xl px-4 py-2.5 shadow-[0_1px_3px_rgba(15,23,42,0.04)] flex items-center justify-between flex-wrap gap-2">
         <div className="flex items-center gap-1.5 text-xs text-slate-500 overflow-x-auto py-0.5">
@@ -860,7 +826,11 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
             </button>
           )}
           <button
-            onClick={loadLevelData}
+            onClick={async () => {
+              cimsApi.invalidateState();
+              await loadLevelData();
+              if (onRefreshTelemetry) onRefreshTelemetry();
+            }}
             disabled={isLoading}
             className="p-1.5 text-xs text-slate-600 hover:text-[#00205B] hover:bg-slate-100 border border-slate-200 rounded-lg transition-all cursor-pointer"
             title="Refresh Level Data"

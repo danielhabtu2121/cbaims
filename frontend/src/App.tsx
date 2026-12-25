@@ -1392,6 +1392,7 @@ function AppContent() {
                 documents={scopedDocuments}
                 systemParameters={systemParameters}
                 taxonomies={taxonomies}
+                mandatoryDocRules={mandatoryDocRules}
                 currentUser={effectiveUserSession}
                 initialPolicyId={targetPolicyId}
                 initialDraftPolicy={editingPolicyDraft}

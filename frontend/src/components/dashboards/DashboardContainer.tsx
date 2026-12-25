@@ -1,7 +1,6 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   RefreshCw,
-  Shield,
   Lock,
   WifiOff,
   LayoutGrid,
@@ -198,13 +197,6 @@ export const DashboardContainer: React.FC<DashboardContainerProps> = ({
     );
   }
 
-  const userInitials = (currentUser.name || currentUser.username || 'U')
-    .split(/\s+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((p) => p[0]?.toUpperCase() || '')
-    .join('');
-
   return (
     <div className="px-4 sm:px-6 py-5 max-w-[1480px] mx-auto space-y-5">
       {/* Modern Top Navigation Bar */}
@@ -232,28 +224,6 @@ export const DashboardContainer: React.FC<DashboardContainerProps> = ({
             <Table2 className="w-3.5 h-3.5" />
             <span>Universal Portfolio Table</span>
           </button>
-        </div>
-
-        <div className="flex items-center gap-2.5 text-xs">
-          <div className="w-7 h-7 rounded-full bg-[#00205B]/10 text-[#00205B] font-extrabold flex items-center justify-center text-[11px] shrink-0">
-            {userInitials || 'U'}
-          </div>
-          <div className="leading-tight">
-            <div className="flex items-center gap-1.5">
-              <span className="font-bold text-slate-900">{currentUser.name}</span>
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-[#B4690E] border border-amber-200/80">
-                <Shield className="w-2.5 h-2.5" />
-                {currentUser.roleName || currentUser.role}
-              </span>
-            </div>
-            <div className="text-[11px] text-slate-500">
-              {currentUser.processingCenter
-                ? `Unit: ${currentUser.processingCenter.replace(/_/g, ' ')}`
-                : currentUser.district && currentUser.district !== 'Head Office'
-                ? `District: ${currentUser.district}`
-                : currentUser.branch || 'Head Office'}
-            </div>
-          </div>
         </div>
       </div>
 

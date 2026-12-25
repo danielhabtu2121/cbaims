@@ -62,6 +62,31 @@ public class EarlyReleaseController {
         return ResponseEntity.ok(earlyCollateralReleaseService.submitReleaseRequest(dto, actor.getUsername()));
     }
 
+    @GetMapping("/collateral/{collateralId}")
+    public ResponseEntity<?> getLatestReleaseForCollateral(@PathVariable String collateralId) {
+        return earlyCollateralReleaseService.getLatestReleaseRequestForCollateral(collateralId)
+                .<ResponseEntity<?>>map(ResponseEntity::ok)
+                .orElseGet(() -> ResponseEntity.ok(java.util.Collections.emptyMap()));
+    }
+
+    @PutMapping("/requests/{id}")
+    public ResponseEntity<CollateralReleaseRequest> updateAndResubmitReleaseRequest(
+            @PathVariable String id,
+            @RequestBody EarlyReleaseSubmissionDto dto) {
+        User actor = requireActor();
+        cimsService.assertUserPermission(actor.getUsername(), "Collateral Release", "EDIT");
+        return ResponseEntity.ok(earlyCollateralReleaseService.resubmitReleaseRequest(id, dto, actor.getUsername()));
+    }
+
+    @PostMapping("/requests/{id}/resubmit")
+    public ResponseEntity<CollateralReleaseRequest> resubmitReleaseRequest(
+            @PathVariable String id,
+            @RequestBody EarlyReleaseSubmissionDto dto) {
+        User actor = requireActor();
+        cimsService.assertUserPermission(actor.getUsername(), "Collateral Release", "EDIT");
+        return ResponseEntity.ok(earlyCollateralReleaseService.resubmitReleaseRequest(id, dto, actor.getUsername()));
+    }
+
     @GetMapping("/requests")
     public ResponseEntity<List<CollateralReleaseRequest>> getAllReleaseRequests() {
         return ResponseEntity.ok(earlyCollateralReleaseService.getAllReleaseRequests());

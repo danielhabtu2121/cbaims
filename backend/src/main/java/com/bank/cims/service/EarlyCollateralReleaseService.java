@@ -69,6 +69,10 @@ public class EarlyCollateralReleaseService {
     @Autowired
     private WorkflowAuthorizationService workflowAuthorizationService;
 
+    @Autowired(required = false)
+    @org.springframework.context.annotation.Lazy
+    private WorkflowExecutionService workflowExecutionService;
+
     private User requireApprovalActor() {
         User actor = authorizationScopeService.currentUser();
         if (actor == null || !actor.isActive()
@@ -247,8 +251,23 @@ public class EarlyCollateralReleaseService {
         if (cimsExceptionRepository != null) {
             Set<String> linkedPolicyIds = insurancePolicyRepository.findByCollateralId(collateral.getId()).stream()
                     .map(InsurancePolicy::getId)
+                    .filter(Objects::nonNull)
                     .collect(Collectors.toSet());
-            List<CimsException> openCimsExceptions = cimsExceptionRepository.findAll().stream()
+            Set<String> lookupEntityKeys = new LinkedHashSet<>();
+            if (collateral.getId() != null) lookupEntityKeys.add(collateral.getId().trim().toUpperCase(Locale.ROOT));
+            if (collateral.getCode() != null) lookupEntityKeys.add(collateral.getCode().trim().toUpperCase(Locale.ROOT));
+            for (String pid : linkedPolicyIds) lookupEntityKeys.add(pid.trim().toUpperCase(Locale.ROOT));
+
+            Map<String, CimsException> candidateMap = new LinkedHashMap<>();
+            if (!lookupEntityKeys.isEmpty()) {
+                for (CimsException e : cimsExceptionRepository.findByEntityKeysUpper(lookupEntityKeys)) {
+                    candidateMap.putIfAbsent(e.getId(), e);
+                }
+                for (CimsException e : cimsExceptionRepository.findByCollateralKeysUpper(lookupEntityKeys)) {
+                    candidateMap.putIfAbsent(e.getId(), e);
+                }
+            }
+            List<CimsException> openCimsExceptions = candidateMap.values().stream()
                     .filter(e -> {
                         boolean matchesCollateral = collateral.getId().equalsIgnoreCase(e.getEntityId())
                                 || (collateral.getCode() != null && collateral.getCode().equalsIgnoreCase(e.getEntityId()))
@@ -299,54 +318,9 @@ public class EarlyCollateralReleaseService {
             assessment.setConditionDDetails("Passed: No unresolved insurance exceptions and no pending insurance claims.");
         }
 
-        // Condition E — Release Documents Filed in DMS
-        List<String> colKeys = new ArrayList<>();
-        if (collateral.getId() != null) colKeys.add(collateral.getId());
-        if (collateral.getCode() != null && !collateral.getCode().equals(collateral.getId())) colKeys.add(collateral.getCode());
-        List<com.bank.cims.dto.OwnershipDocumentSummaryDto> docs = colKeys.isEmpty()
-                ? List.of()
-                : ownershipDocumentRepository.findSummariesByCollateralIdIn(colKeys);
-        List<String> filedDocIds = new ArrayList<>();
-        boolean hasReleaseDoc = false;
-        boolean hasUnverifiedReleaseDoc = false;
-        assessment.getRequiredDocumentTypes().add("Collateral Release Authorization / Credit Approval");
-
-        for (com.bank.cims.dto.OwnershipDocumentSummaryDto d : docs) {
-            if (!"Archived".equalsIgnoreCase(d.getStatus())) {
-                if (d.getId() == null || d.getId().isBlank()) continue;
-                String dType = d.getType() != null ? d.getType().toLowerCase() : "";
-                String dName = d.getName() != null ? d.getName().toLowerCase() : "";
-                if (dType.contains("release") || dName.contains("release") || dType.contains("discharge") || dName.contains("discharge")) {
-                    if ("Verified".equalsIgnoreCase(d.getVerificationStatus())) {
-                        hasReleaseDoc = true;
-                        filedDocIds.add(d.getId());
-                    } else {
-                        hasUnverifiedReleaseDoc = true;
-                    }
-                }
-            }
-        }
-
-        assessment.setFiledDmsDocIds(filedDocIds);
-        boolean allAffectedSettled = !allAffectedFacilities.isEmpty()
-                && !hasUnverifiedReleaseDoc
-                && (currentAggExposure <= 0.01
-                || allAffectedFacilities.stream().allMatch(f ->
-                        f.getOutstandingBalance() <= 0.01
-                        || "Closed".equalsIgnoreCase(f.getStatus())
-                        || "Settled".equalsIgnoreCase(f.getStatus())));
-
-        if (hasReleaseDoc) {
-            assessment.setConditionEReleaseDocumentsFiled(true);
-            assessment.setConditionEDetails("Passed: Verified release document present in DMS (Ref: " + String.join(", ", filedDocIds) + ").");
-        } else if (allAffectedSettled) {
-            assessment.setConditionEReleaseDocumentsFiled(true);
-            assessment.setConditionEDetails("Passed: Associated financing is fully settled; separate DMS release authorization document is not required.");
-        } else {
-            assessment.setConditionEReleaseDocumentsFiled(false);
-            assessment.getMissingDocumentTypes().add("Collateral Release Authorization Form / DMS Discharge Document");
-            assessment.setConditionEDetails("FAILED: Mandatory collateral release authorization document is not filed or verified in DMS.");
-        }
+        // Condition E — DMS release authorization document requirement removed per approved release process (#6A)
+        assessment.setConditionEReleaseDocumentsFiled(true);
+        assessment.setConditionEDetails("Not required: DMS collateral release document requirement removed per approved release process.");
 
         // Overall Block Evaluation
         boolean isHardBlocked = false;
@@ -361,10 +335,6 @@ public class EarlyCollateralReleaseService {
         if (!assessment.isConditionDExceptionsAndClaimsPassed()) {
             isHardBlocked = true;
             assessment.getBlockingReasons().add("Condition D: Unresolved insurance exceptions or pending insurance claims exist on this collateral.");
-        }
-        if (!assessment.isConditionEReleaseDocumentsFiled()) {
-            isHardBlocked = true;
-            assessment.getBlockingReasons().add("Condition E: Required collateral release authorization document is not filed in DMS.");
         }
 
         assessment.setHardBlocked(isHardBlocked);
@@ -454,13 +424,14 @@ public class EarlyCollateralReleaseService {
 
         // Update collateral
         collateral.setActiveReleaseRequestId(saved.getId());
+        collateral.setStatus("Release Pending");
         collateralRepository.save(collateral);
 
         // Submit to the checker role configured on the Administration > Workflow Approval Hierarchy screen.
         String approverRole = roleHierarchyService.resolveApproverRole("PROC_COLLATERAL_RELEASE", "APPROVE_COLLATERAL_RELEASE");
         WorkflowTask task = cimsService.submitToWorkflow("COLLATERAL_RELEASE", "Collateral Release", saved.getId(),
                 "APPROVE_COLLATERAL_RELEASE", "{\"releaseRequestId\":\"" + saved.getId() + "\",\"collateralCode\":\"" + collateral.getCode() + "\"}",
-                "Early Release Request: " + saved.getReason(), requesterId, approverRole);
+                saved.getReason().trim(), requesterId, approverRole);
 
         saved.setWorkflowTaskId(task.getId());
         collateralReleaseRequestRepository.save(saved);
@@ -674,6 +645,98 @@ public class EarlyCollateralReleaseService {
         }
 
         return collateralReleaseRequestRepository.save(request);
+    }
+
+    /**
+     * Allows original RO maker to edit and resubmit a RETURNED collateral release request (#6C).
+     */
+    @Transactional
+    public CollateralReleaseRequest resubmitReleaseRequest(String requestId, EarlyReleaseSubmissionDto dto, String makerId) {
+        User actor = authorizationScopeService.currentUser();
+        String effectiveMaker = (actor != null && actor.getUsername() != null && !actor.getUsername().isBlank())
+                ? actor.getUsername()
+                : makerId;
+        if (effectiveMaker == null || effectiveMaker.isBlank()) {
+            throw new IllegalArgumentException("Authenticated maker identity is required to resubmit a release request.");
+        }
+        CollateralReleaseRequest request = collateralReleaseRequestRepository.findById(requestId)
+                .orElseThrow(() -> new IllegalArgumentException("Release request not found: " + requestId));
+        assertReleaseAccess(request);
+
+        if (!"RETURNED".equalsIgnoreCase(request.getStatus())) {
+            throw new IllegalStateException("Only RETURNED collateral release requests can be edited and resubmitted (current status: " + request.getStatus() + ").");
+        }
+        if (request.getRequesterId() != null && !request.getRequesterId().equalsIgnoreCase(effectiveMaker)) {
+            throw new IllegalStateException("Only the original maker (" + request.getRequesterId() + ") can edit and resubmit this returned release request.");
+        }
+        if (dto == null || dto.getReason() == null || dto.getReason().trim().isBlank()) {
+            throw new IllegalArgumentException("Release reason is mandatory when resubmitting a collateral release request.");
+        }
+
+        Collateral collateral = collateralRepository.findById(request.getCollateralId())
+                .or(() -> collateralRepository.findByCode(request.getCollateralId()))
+                .orElseThrow(() -> new IllegalArgumentException("Collateral not found: " + request.getCollateralId()));
+
+        List<String> targetFacs = dto.getFacilityIds() != null && !dto.getFacilityIds().isEmpty()
+                ? dto.getFacilityIds()
+                : ("ALL".equalsIgnoreCase(request.getFacilityIds()) ? null : Arrays.asList(request.getFacilityIds().split(",")));
+
+        PreReleaseImpactAssessmentDto assessment = performPreReleaseImpactAssessment(collateral.getId(), targetFacs);
+        if (assessment.isHardBlocked()) {
+            throw new IllegalStateException("Release resubmission blocked:\n• " + String.join("\n• ", assessment.getBlockingReasons()));
+        }
+
+        if (dto.getFacilityIds() != null) {
+            request.setFacilityIds(dto.getFacilityIds().isEmpty() ? "ALL" : String.join(",", dto.getFacilityIds()));
+        }
+        if (dto.getReleaseType() != null && !dto.getReleaseType().isBlank()) {
+            request.setReleaseType(dto.getReleaseType());
+        }
+        request.setReason(dto.getReason().trim());
+        if (dto.getSupportingDocumentIds() != null) {
+            request.setSupportingDocumentIds(String.join(",", dto.getSupportingDocumentIds()));
+        }
+        request.setStatus("PENDING_APPROVAL");
+        request.setBlocked(false);
+        request.setBlockReasons(null);
+        request.setUpdatedAt(LocalDateTime.now().toString());
+        try {
+            request.setImpactAssessmentJson(MAPPER.writeValueAsString(assessment));
+        } catch (Exception ignored) {}
+
+        CollateralReleaseRequest saved = collateralReleaseRequestRepository.save(request);
+        collateral.setActiveReleaseRequestId(saved.getId());
+        collateral.setStatus("Release Pending");
+        collateralRepository.save(collateral);
+
+        if (workflowExecutionService != null && saved.getWorkflowTaskId() != null && !saved.getWorkflowTaskId().isBlank()) {
+            workflowExecutionService.resubmitTask(saved.getWorkflowTaskId(), effectiveMaker, saved.getReason());
+        } else {
+            String approverRole = roleHierarchyService.resolveApproverRole("PROC_COLLATERAL_RELEASE", "APPROVE_COLLATERAL_RELEASE");
+            WorkflowTask task = cimsService.submitToWorkflow("COLLATERAL_RELEASE", "Collateral Release", saved.getId(),
+                    "APPROVE_COLLATERAL_RELEASE", "{\"releaseRequestId\":\"" + saved.getId() + "\",\"collateralCode\":\"" + collateral.getCode() + "\"}",
+                    saved.getReason(), effectiveMaker, approverRole);
+            saved.setWorkflowTaskId(task.getId());
+            saved = collateralReleaseRequestRepository.save(saved);
+        }
+
+        cimsService.logAudit(effectiveMaker, "MAKER", "RESUBMIT_COLLATERAL_RELEASE", "CollateralReleaseRequest",
+                saved.getId(), "Status", "Returned", "Pending Approval",
+                "Corrected and resubmitted collateral release request for " + collateral.getCode() + ": " + saved.getReason());
+
+        return saved;
+    }
+
+    public Optional<CollateralReleaseRequest> getLatestReleaseRequestForCollateral(String collateralId) {
+        Collateral col = collateralRepository.findById(collateralId)
+                .or(() -> collateralRepository.findByCode(collateralId))
+                .orElse(null);
+        if (col == null) return Optional.empty();
+        AuthorizationScopeService.Scope scope = authorizationScopeService.currentScope();
+        if (!scope.isBankWide() && !scope.allowsCollateral(col, col.getCustomerId() != null ? Set.of(col.getCustomerId()) : Set.of())) {
+            throw new IllegalStateException("Access denied: collateral " + collateralId + " is outside your assigned branch/segment scope.");
+        }
+        return collateralReleaseRequestRepository.findFirstByCollateralIdOrderByCreatedAtDesc(col.getId());
     }
 
     public List<CollateralReleaseRequest> getAllReleaseRequests() {

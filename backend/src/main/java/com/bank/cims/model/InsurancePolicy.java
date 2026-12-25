@@ -9,7 +9,7 @@ public class InsurancePolicy {
     @Id
     private String id;
 
-    @Column(name = "policy_number", nullable = false, unique = true)
+    @Column(name = "policy_number", nullable = false)
     private String policyNumber;
 
     @Column(name = "collateral_id")
@@ -255,6 +255,9 @@ public class InsurancePolicy {
     @Column(name = "processing_center")
     private String processingCenter;
 
+    @Column(name = "requires_esg_review")
+    private boolean requiresEsgReview = false;
+
     public java.util.List<OwnershipDocument> getDocuments() { return documents; }
     public void setDocuments(java.util.List<OwnershipDocument> documents) { this.documents = documents; }
 
@@ -269,4 +272,7 @@ public class InsurancePolicy {
 
     public String getProcessingCenter() { return processingCenter; }
     public void setProcessingCenter(String processingCenter) { this.processingCenter = processingCenter; }
+
+    public boolean isRequiresEsgReview() { return requiresEsgReview; }
+    public void setRequiresEsgReview(boolean requiresEsgReview) { this.requiresEsgReview = requiresEsgReview; }
 }

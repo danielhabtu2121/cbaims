@@ -89,6 +89,39 @@ public class WorkflowTask {
     @Column(name = "resume_stage_order")
     private Integer resumeStageOrder;
 
+    @Column(name = "requires_esg_review")
+    private boolean requiresEsgReview = false;
+
+    @Column(name = "esg_review_status")
+    private String esgReviewStatus;
+
+    @Column(name = "esg_reviewed_by")
+    private String esgReviewedBy;
+
+    @Column(name = "esg_reviewed_at")
+    private String esgReviewedAt;
+
+    @Column(name = "esg_review_comments", columnDefinition = "TEXT")
+    private String esgReviewComments;
+
+    @Column(name = "preserved_checker_role")
+    private String preservedCheckerRole;
+
+    @Column(name = "preserved_checker_user_id")
+    private String preservedCheckerUserId;
+
+    @Column(name = "preserved_checker_name")
+    private String preservedCheckerName;
+
+    @Column(name = "preserved_stage_order")
+    private Integer preservedStageOrder;
+
+    @Column(name = "preserved_total_stages")
+    private Integer preservedTotalStages;
+
+    @Column(name = "preserved_stage_name")
+    private String preservedStageName;
+
     @Transient
     private java.util.List<String> actorIds = new java.util.ArrayList<>();
 
@@ -153,6 +186,28 @@ public class WorkflowTask {
     public void setParentTaskId(String parentTaskId) { this.parentTaskId = parentTaskId; }
     public Integer getResumeStageOrder() { return resumeStageOrder; }
     public void setResumeStageOrder(Integer resumeStageOrder) { this.resumeStageOrder = resumeStageOrder; }
+    public boolean isRequiresEsgReview() { return requiresEsgReview; }
+    public void setRequiresEsgReview(boolean requiresEsgReview) { this.requiresEsgReview = requiresEsgReview; }
+    public String getEsgReviewStatus() { return esgReviewStatus; }
+    public void setEsgReviewStatus(String esgReviewStatus) { this.esgReviewStatus = esgReviewStatus; }
+    public String getEsgReviewedBy() { return esgReviewedBy; }
+    public void setEsgReviewedBy(String esgReviewedBy) { this.esgReviewedBy = esgReviewedBy; }
+    public String getEsgReviewedAt() { return esgReviewedAt; }
+    public void setEsgReviewedAt(String esgReviewedAt) { this.esgReviewedAt = esgReviewedAt; }
+    public String getEsgReviewComments() { return esgReviewComments; }
+    public void setEsgReviewComments(String esgReviewComments) { this.esgReviewComments = esgReviewComments; }
+    public String getPreservedCheckerRole() { return preservedCheckerRole; }
+    public void setPreservedCheckerRole(String preservedCheckerRole) { this.preservedCheckerRole = preservedCheckerRole; }
+    public String getPreservedCheckerUserId() { return preservedCheckerUserId; }
+    public void setPreservedCheckerUserId(String preservedCheckerUserId) { this.preservedCheckerUserId = preservedCheckerUserId; }
+    public String getPreservedCheckerName() { return preservedCheckerName; }
+    public void setPreservedCheckerName(String preservedCheckerName) { this.preservedCheckerName = preservedCheckerName; }
+    public Integer getPreservedStageOrder() { return preservedStageOrder; }
+    public void setPreservedStageOrder(Integer preservedStageOrder) { this.preservedStageOrder = preservedStageOrder; }
+    public Integer getPreservedTotalStages() { return preservedTotalStages; }
+    public void setPreservedTotalStages(Integer preservedTotalStages) { this.preservedTotalStages = preservedTotalStages; }
+    public String getPreservedStageName() { return preservedStageName; }
+    public void setPreservedStageName(String preservedStageName) { this.preservedStageName = preservedStageName; }
     public java.util.List<String> getActorIds() { return actorIds; }
     public void setActorIds(java.util.List<String> actorIds) { this.actorIds = actorIds; }
     public java.util.List<ApprovalHistory> getApprovalHistory() { return approvalHistory; }

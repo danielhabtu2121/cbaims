@@ -371,6 +371,9 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
     return cats[0] || 'Building';
   });
   const [regStatus, setRegStatus] = useState<string>(() => initialDraft?.status || 'Draft');
+  const [requiresEsgReview, setRequiresEsgReview] = useState<boolean>(
+    () => Boolean(draftState.requiresEsgReview ?? initialDraft?.requiresEsgReview ?? false)
+  );
 
   // Borrower Selection (Page 2)
   const [borrowerSearchQuery, setBorrowerSearchQuery] = useState<string>('');
@@ -1161,6 +1164,7 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
         facilityAllocations,
         facilityLinkageTypes,
         collateralExceptions,
+        requiresEsgReview,
       })
       : undefined;
 
@@ -1229,6 +1233,7 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
       bankNotedAsSecondMortgagee: bankNotedAsSecondMortgagee,
       identifierSource: 'CIMS_WIZARD',
       draftPayloadJson,
+      requiresEsgReview,
       // Asset details
       ...assetDetails,
     };
@@ -4303,7 +4308,328 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
           )}
 
           {/* =========================================================================
-              STEP 3B: EXCEPTION REQUEST AND MANAGEMENT
+              STEP 3B: FINAL REVIEW AND SUBMISSION (TOP SECTION)
+              ========================================================================= */}
+          {currentStep === 3 && (
+            <div className="space-y-4">
+              <div className="border-b border-slate-200 pb-3 flex justify-between items-center">
+                <div>
+                  <h4 className="font-bold text-[#101828] text-sm flex items-center gap-2">
+                    <Award className="w-4 h-4 text-[#00205B]" />
+                    Comprehensive Final Review &amp; Maker-Checker Submission
+                  </h4>
+                  <p className="text-[#5B6472] text-[11px]">
+                    Verify all registration data across classification, borrower, legal ownership, valuation, security rank, facilities, and documents.
+                  </p>
+                </div>
+              </div>
+
+              {submissionResult ? (
+                <div className="p-6 bg-emerald-50 border border-emerald-200 rounded-lg text-center space-y-3">
+                  <CheckCircle2 className="w-12 h-12 text-emerald-600 mx-auto" />
+                  <h4 className="font-bold text-emerald-900 text-base">Collateral Successfully Registered!</h4>
+                  <p className="text-emerald-800 text-xs max-w-lg mx-auto">{submissionResult.message}</p>
+                  <div className="p-3 bg-white rounded border border-emerald-200 text-slate-700 text-xs max-w-md mx-auto space-y-1">
+                    <div><strong>Asset Code:</strong> {submissionResult.collateral?.code}</div>
+                    <div>
+                      <strong>Status:</strong>{' '}
+                      <span className={`font-bold ${submissionResult.submissionType === 'EXCEPTION_BASED' ? 'text-amber-700' : 'text-emerald-700'}`}>
+                        {submissionResult.collateral?.status || (submissionResult.submissionType === 'EXCEPTION_BASED' ? 'Pending Exception Approval' : 'Pending Approval')}
+                      </span>
+                    </div>
+                    <div><strong>Submission Type:</strong> <span className="font-semibold">{submissionResult.submissionType || 'NORMAL'}</span></div>
+                    {submissionResult.exceptionsCount ? (
+                      <div><strong>Exceptions Created:</strong> <span className="font-bold text-amber-700">{submissionResult.exceptionsCount} request(s)</span></div>
+                    ) : null}
+                    <div><strong>Workflow Task ID:</strong> <span className="font-mono text-[#00205B]">{submissionResult.workflowTaskId || 'Pending Checker'}</span></div>
+                    <div><strong>Segregation of Duties:</strong> Awaiting independent four-eyes authorization by Checker / Approver.</div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    disabled={isSubmittingFinal}
+                    className="px-5 py-2 bg-[#00205B] text-white rounded-lg font-bold hover:bg-[#00205B] text-xs shadow-md disabled:opacity-60"
+                  >
+                    Close Wizard
+                  </button>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {/* Optional ESG Risk Review (#4) */}
+                  <label className="flex items-start gap-3 p-3.5 rounded-lg border border-slate-200 bg-slate-50/80 hover:bg-slate-50 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={requiresEsgReview}
+                      onChange={(e) => setRequiresEsgReview(e.target.checked)}
+                      className="mt-0.5 w-4 h-4 text-[#00205B] rounded border-slate-300"
+                    />
+                    <div className="text-xs">
+                      <div className="font-bold text-[#101828]">Requires ESG Risk Review</div>
+                      <p className="text-[11px] text-[#5B6472] mt-0.5">
+                        Select this option if this transaction requires ESG review by the Risk Department.
+                      </p>
+                    </div>
+                  </label>
+
+                  {/* Executive Submission Compliance Banner */}
+                  {(() => {
+                    const outstandingDocuments = dynamicDocumentChecklist.filter(
+                      (item) => item.isMandatory && !documentsList.some((d) => docTypeMatches(item.type, d.type) && (d.fileContent || d.fileName))
+                    );
+                    const unhandledMandatoryDocs = outstandingDocuments.filter(
+                      (item) => !collateralExceptions.some(
+                        (e) => (item.ruleId && e.ruleId === item.ruleId) || docTypeMatches(item.type, e.failedRequirement) || docTypeMatches(item.type, e.documentType)
+                      )
+                    );
+                    const isCapacityBlocked = isAllocationOverflow && !collateralExceptions.some((e) => e.failedRequirement?.toLowerCase().includes('capacity') || e.exceptionType?.toLowerCase().includes('capacity'));
+
+                    if (isCapacityBlocked) {
+                      return (
+                        <div className="p-3 bg-red-50 border border-red-300 rounded-lg flex items-start justify-between gap-3 text-red-900">
+                          <div className="flex items-start gap-2.5">
+                            <XCircle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
+                            <div>
+                              <h5 className="font-bold text-xs">Submission Blocked: Facility Allocation Exceeds Available Collateral Value</h5>
+                              <p className="text-[11px] text-red-800 mt-0.5">
+                                Total allocated security (ETB {formatEtbNumber(totalAllocated)}) exceeds available collateral value (net value ETB {formatEtbNumber(netCollateralValue)} + location value ETB {formatEtbNumber(locationValue)} = ETB {formatEtbNumber(collateralValueForAllocation)}) by ETB {formatEtbNumber(totalAllocated - collateralValueForAllocation)}.
+                              </p>
+                              <p className="text-[10px] text-red-600 mt-1">
+                                Adjust facility allocations in Step 2 or request a Collateral Capacity Overflow Waiver below.
+                              </p>
+                            </div>
+                          </div>
+                          <button type="button" onClick={() => setCurrentStep(2)} className="px-3 py-1 bg-red-600 text-white rounded font-bold hover:bg-red-700 text-xs shrink-0 shadow-xs">
+                            Go to Step 2 →
+                          </button>
+                        </div>
+                      );
+                    }
+
+                    if (unhandledMandatoryDocs.length > 0) {
+                      return (
+                        <div className="p-3 bg-red-50 border border-red-300 rounded-lg flex items-start justify-between gap-3 text-red-900">
+                          <div className="flex items-start gap-2.5">
+                            <XCircle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
+                            <div>
+                              <h5 className="font-bold text-xs">Submission Blocked: Missing Admin-Assigned Mandatory Document(s)</h5>
+                              <p className="text-[11px] text-red-800 mt-0.5">
+                                The following mandatory documents configured by Admin Policy must be attached or covered by an authorized exception request before submission:
+                              </p>
+                              <ul className="list-disc list-inside mt-1 space-y-0.5 text-[11px] font-semibold text-red-800">
+                                {unhandledMandatoryDocs.map((doc, i) => <li key={i}>{doc.name}</li>)}
+                              </ul>
+                            </div>
+                          </div>
+                          <button type="button" onClick={() => setCurrentStep(2)} className="px-3 py-1 bg-red-600 text-white rounded font-bold hover:bg-red-700 text-xs shrink-0 shadow-xs">
+                            Go to Step 2 →
+                          </button>
+                        </div>
+                      );
+                    }
+
+                    if (collateralExceptions.length > 0) {
+                      return (
+                        <div className="p-3 bg-amber-50 border border-amber-300 rounded-lg flex items-start gap-2.5 text-amber-900">
+                          <Shield className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+                          <div className="flex-1">
+                            <h5 className="font-bold text-xs flex items-center gap-1.5">
+                              <span>Exception-Based Submission Mode</span>
+                              <span className="px-1.5 py-0.2 bg-amber-200 text-amber-900 rounded text-[10px] font-bold">
+                                {collateralExceptions.length} Exception(s)
+                              </span>
+                            </h5>
+                            <p className="text-[11px] text-amber-800 mt-0.5">
+                              This registration includes {collateralExceptions.length} justified exception request(s) and will be routed to the Admin-configured approver with status Pending Exception Approval.
+                            </p>
+                            <div className="mt-1.5 flex flex-wrap gap-1.5">
+                              {collateralExceptions.map((exc, i) => (
+                                <span key={i} className="inline-flex items-center gap-1 px-2 py-0.5 bg-white border border-amber-300 rounded text-[10px] font-medium text-amber-800">
+                                  <Shield className="w-2.5 h-2.5 text-amber-600" />
+                                  <span>{exc.failedRequirement}: {exc.reason} ({exc.validityDays || 30} days)</span>
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    }
+
+                    return (
+                      <div className="p-3 bg-emerald-50 border border-emerald-300 rounded-lg flex items-center gap-2.5 text-emerald-900">
+                        <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
+                        <div>
+                          <h5 className="font-bold text-xs">All Admin-configured mandatory documents are attached</h5>
+                          <p className="text-[11px] text-emerald-800 mt-0.5">
+                            The registration will be submitted for {requiresEsgReview ? 'ESG Risk Review (Risk Dept) followed by ' : 'standard '}Maker-Checker authorization with status Pending Approval.
+                          </p>
+                        </div>
+                      </div>
+                    );
+                  })()}
+                  {/* Summary Grid Cards (9 Comprehensive Sections) */}
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                    {/* Card 1: Initiation */}
+                    <div className="p-3 bg-white border border-slate-200 rounded-lg shadow-xs">
+                      <span className="font-bold text-[#00205B] text-xs flex items-center gap-1 border-b pb-1 mb-2">
+                        <Shield className="w-3.5 h-3.5 text-[#00205B]" /> 1. Registration Initiation
+                      </span>
+                      <div className="space-y-1 text-[11px] text-slate-700">
+                        <div>Ref: <strong className="font-mono">{regCode}</strong></div>
+                        <div>Date: <strong>{regDate}</strong></div>
+                        <div>Collateral Type: <strong>{selectedType}</strong></div>
+                        <div>Collateral Category: <strong>{selectedCategory}</strong></div>
+                        <div>Branch: <strong>{selectedBranch}</strong></div>
+                        <div>Segment: <strong>{selectedSegment}</strong></div>
+                      </div>
+                    </div>
+
+                    {/* Card 2: Borrower */}
+                    <div className="p-3 bg-white border border-slate-200 rounded-lg shadow-xs">
+                      <span className="font-bold text-[#00205B] text-xs flex items-center gap-1 border-b pb-1 mb-2">
+                        <User className="w-3.5 h-3.5 text-[#00205B]" /> 2. Borrower Information
+                      </span>
+                      <div className="space-y-1 text-[11px] text-slate-700">
+                        <div>Name: <strong>{selectedBorrower?.name || 'N/A'}</strong></div>
+                        <div>CIF: <strong className="font-mono">{selectedBorrower?.cif || selectedBorrower?.id || 'N/A'}</strong></div>
+                        <div>Type: <strong>{selectedBorrower?.customerType || 'Corporate'}</strong></div>
+                        <div>TIN: <strong className="font-mono">{selectedBorrower?.taxIdNo || 'N/A'}</strong></div>
+                      </div>
+                    </div>
+
+                    {/* Card 3: Legal Owner */}
+                    <div className="p-3 bg-white border border-slate-200 rounded-lg shadow-xs">
+                      <span className="font-bold text-[#00205B] text-xs flex items-center gap-1 border-b pb-1 mb-2">
+                        <Users className="w-3.5 h-3.5 text-[#00205B]" /> 3. Legal Collateral Owner
+                      </span>
+                      <div className="text-[11px] text-slate-700 space-y-1">
+                        <div>Ownership Type: <strong className="text-[#00205B]">{ownershipType}</strong></div>
+                        {ownershipType === 'Borrower-owned' && (
+                          <div>Owner: Same as borrower (100% share)</div>
+                        )}
+                        {ownershipType === 'Third-party-owned' && (
+                          <div>
+                            Owner: <strong>{tpIsExistingCustomer ? selectedTpCustomer?.name : tpOwnerForm.name}</strong> | Rel: <strong>{tpOwnerForm.relationshipToBorrower}</strong>
+                          </div>
+                        )}
+                        {ownershipType === 'Jointly-owned' && (
+                          <div>Joint Co-Owners: {jointOwners.map((o) => `${o.name} (${o.percentage}%)`).join(', ')}</div>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Card 4: Valuation & NSV */}
+                    <div className="p-3 bg-white border border-slate-200 rounded-lg shadow-xs">
+                      <span className="font-bold text-[#00205B] text-xs flex items-center gap-1 border-b pb-1 mb-2">
+                        <DollarSign className="w-3.5 h-3.5 text-[#00205B]" /> 4. Valuation &amp; Net Value
+                      </span>
+                      <div className="space-y-1 text-[11px] text-slate-700">
+                        <div>Assessed: <strong>ETB {formatEtbNumber(bankAssessedValue)}</strong></div>
+                        {showLandValuation && (
+                          <div>Location / Land Value: <strong>ETB {formatEtbNumber(locationValue)}</strong></div>
+                        )}
+                        <div>Haircut: <strong>{haircutPct}%</strong></div>
+                        <div className="pt-1 border-t border-slate-100 flex justify-between font-bold">
+                          <span>Available Capacity:</span>
+                          <span className="font-mono text-[#00205B]">ETB {formatEtbNumber(collateralValueForAllocation)}</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Card 5: Security Rank */}
+                    <div className="p-3 bg-white border border-slate-200 rounded-lg shadow-xs">
+                      <span className="font-bold text-[#00205B] text-xs flex items-center gap-1 border-b pb-1 mb-2">
+                        <Award className="w-3.5 h-3.5 text-[#00205B]" /> 5. Security Rank
+                      </span>
+                      <div className="text-[11px] text-slate-700 space-y-1">
+                        <div>Rank: <strong className="text-[#00205B]">{securityRank ? `${securityRank} Degree` : 'Not selected'}</strong></div>
+                        {securityRank === '2nd' && firstDegreeHolderName && (
+                          <div>1st-Degree Holding Bank: <strong>{firstDegreeHolderName}</strong> (Bal: ETB {formatEtbNumber(firstDegreeOutstandingBalance)})</div>
+                        )}
+                        {bankNotedAsSecondMortgagee && (
+                          <div className="text-emerald-700 font-bold">✓ Dashen Bank noted as 2nd mortgagee in registry</div>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Card 6: Mandatory Documents */}
+                    <div className="p-3 bg-white border border-slate-200 rounded-lg shadow-xs">
+                      <span className="font-bold text-[#00205B] text-xs flex items-center gap-1 border-b pb-1 mb-2">
+                        <FileText className="w-3.5 h-3.5 text-[#00205B]" /> 6. Mandatory Documents Compliance
+                      </span>
+                      <div className="text-[11px] text-slate-700 space-y-1">
+                        <div>Admin Rules: <strong>{dynamicDocumentChecklist.filter(d => d.isMandatory).length} configured</strong></div>
+                        <div>Attached: <strong>{documentsList.filter(d => d.isMandatory && (d.fileContent || d.fileName)).length}</strong> (Pending Verification)</div>
+                        {collateralExceptions.length > 0 && (
+                          <div className="text-amber-700 font-semibold">
+                            Exceptions: <strong>{collateralExceptions.length}</strong> (Awaiting Approval)
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Card 7: Other Supporting Documents */}
+                    <div className="p-3 bg-white border border-slate-200 rounded-lg shadow-xs">
+                      <span className="font-bold text-[#00205B] text-xs flex items-center gap-1 border-b pb-1 mb-2">
+                        <FileText className="w-3.5 h-3.5 text-blue-600" /> 7. Supporting Documents (Ad-Hoc)
+                      </span>
+                      <div className="text-[11px] text-slate-700 space-y-1">
+                        <div>Auxiliary Attached: <strong>{supportingDocumentsList.length}</strong></div>
+                        {supportingDocumentsList.length > 0 ? (
+                          <div className="flex flex-wrap gap-1 mt-1 max-h-16 overflow-y-auto">
+                            {supportingDocumentsList.map((sd, i) => (
+                              <span key={i} className="px-1.5 py-0.5 bg-blue-50 text-blue-800 rounded text-[10px] border border-blue-200 font-medium truncate max-w-[120px]" title={sd.name}>
+                                {sd.name}
+                              </span>
+                            ))}
+                          </div>
+                        ) : (
+                          <div className="text-slate-400 italic text-[10px]">None attached (optional)</div>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Card 8: Facilities & Cross-Collateralization */}
+                    <div className="p-3 bg-white border border-slate-200 rounded-lg shadow-xs">
+                      <span className="font-bold text-[#00205B] text-xs flex items-center gap-1 border-b pb-1 mb-2">
+                        <Link2 className="w-3.5 h-3.5 text-[#00205B]" /> 8. Facilities &amp; Allocation
+                      </span>
+                      <div className="text-[11px] text-slate-700 space-y-1">
+                        <div>Linked Accounts: <strong>{selectedFacilityIds.length}</strong></div>
+                        <div>Total Allocated: <strong className="font-mono text-[#00205B]">ETB {formatEtbNumber(totalAllocated)}</strong></div>
+                        {isAllocationOverflow ? (
+                          <div className="text-red-600 font-bold">Overflow: ETB {formatEtbNumber(totalAllocated - collateralValueForAllocation)}</div>
+                        ) : (
+                          <div className="text-emerald-700 font-semibold">Remaining: ETB {formatEtbNumber(remainingCapacity)}</div>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Card 9: Dual-Control Routing */}
+                    <div className="p-3 bg-white border border-slate-200 rounded-lg shadow-xs">
+                      <span className="font-bold text-[#00205B] text-xs flex items-center gap-1 border-b pb-1 mb-2">
+                        <Shield className="w-3.5 h-3.5 text-emerald-600" /> 9. Segregation of Duties
+                      </span>
+                      <div className="text-[11px] text-slate-700 space-y-1">
+                        <div>Maker: <strong>{currentUser.username}</strong> ({currentUser.role})</div>
+                        <div>Target Status: <span className="font-bold text-[#00205B]">{collateralExceptions.length > 0 ? 'Pending Exception Approval' : 'Pending Approval'}</span></div>
+                        {requiresEsgReview && (
+                          <div className="text-[10px] font-semibold text-indigo-700">
+                            ESG Risk Review: Risk Dept stage prior to Checker
+                          </div>
+                        )}
+                        <div className="text-[10px] text-slate-500 pt-1 border-t">
+                          Pending checker approval.
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* =========================================================================
+              STEP 3C: EXCEPTION REQUEST AND MANAGEMENT (BOTTOM SECTION PER #3)
               ========================================================================= */}
           {currentStep === 3 && (
             <div className="space-y-4">
@@ -4520,306 +4846,6 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                       <Shield className="w-3.5 h-3.5" />
                       <span>{isSubmittingException ? 'Submitting Exception...' : 'Save & Route Exception to Risk Approver'}</span>
                     </button>
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* =========================================================================
-              STEP 3C: FINAL REVIEW AND SUBMISSION
-              ========================================================================= */}
-          {currentStep === 3 && (
-            <div className="space-y-4">
-              <div className="border-b border-slate-200 pb-3 flex justify-between items-center">
-                <div>
-                  <h4 className="font-bold text-[#101828] text-sm flex items-center gap-2">
-                    <Award className="w-4 h-4 text-[#00205B]" />
-                    Comprehensive Final Review &amp; Maker-Checker Submission
-                  </h4>
-                  <p className="text-[#5B6472] text-[11px]">
-                    Verify all registration data across classification, borrower, legal ownership, valuation, security rank, facilities, and documents.
-                  </p>
-                </div>
-              </div>
-
-              {submissionResult ? (
-                <div className="p-6 bg-emerald-50 border border-emerald-200 rounded-lg text-center space-y-3">
-                  <CheckCircle2 className="w-12 h-12 text-emerald-600 mx-auto" />
-                  <h4 className="font-bold text-emerald-900 text-base">Collateral Successfully Registered!</h4>
-                  <p className="text-emerald-800 text-xs max-w-lg mx-auto">{submissionResult.message}</p>
-                  <div className="p-3 bg-white rounded border border-emerald-200 text-slate-700 text-xs max-w-md mx-auto space-y-1">
-                    <div><strong>Asset Code:</strong> {submissionResult.collateral?.code}</div>
-                    <div>
-                      <strong>Status:</strong>{' '}
-                      <span className={`font-bold ${submissionResult.submissionType === 'EXCEPTION_BASED' ? 'text-amber-700' : 'text-emerald-700'}`}>
-                        {submissionResult.collateral?.status || (submissionResult.submissionType === 'EXCEPTION_BASED' ? 'Pending Exception Approval' : 'Pending Approval')}
-                      </span>
-                    </div>
-                    <div><strong>Submission Type:</strong> <span className="font-semibold">{submissionResult.submissionType || 'NORMAL'}</span></div>
-                    {submissionResult.exceptionsCount ? (
-                      <div><strong>Exceptions Created:</strong> <span className="font-bold text-amber-700">{submissionResult.exceptionsCount} request(s)</span></div>
-                    ) : null}
-                    <div><strong>Workflow Task ID:</strong> <span className="font-mono text-[#00205B]">{submissionResult.workflowTaskId || 'Pending Checker'}</span></div>
-                    <div><strong>Segregation of Duties:</strong> Awaiting independent four-eyes authorization by Checker / Approver.</div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={onClose}
-                    disabled={isSubmittingFinal}
-                    className="px-5 py-2 bg-[#00205B] text-white rounded-lg font-bold hover:bg-[#00205B] text-xs shadow-md disabled:opacity-60"
-                  >
-                    Close Wizard
-                  </button>
-                </div>
-              ) : (
-                <div className="space-y-3">
-                  {/* Executive Submission Compliance Banner */}
-                  {(() => {
-                    const outstandingDocuments = dynamicDocumentChecklist.filter(
-                      (item) => item.isMandatory && !documentsList.some((d) => docTypeMatches(item.type, d.type) && (d.fileContent || d.fileName))
-                    );
-                    const unhandledMandatoryDocs = outstandingDocuments.filter(
-                      (item) => !collateralExceptions.some(
-                        (e) => (item.ruleId && e.ruleId === item.ruleId) || docTypeMatches(item.type, e.failedRequirement) || docTypeMatches(item.type, e.documentType)
-                      )
-                    );
-                    const isCapacityBlocked = isAllocationOverflow && !collateralExceptions.some((e) => e.failedRequirement?.toLowerCase().includes('capacity') || e.exceptionType?.toLowerCase().includes('capacity'));
-
-                    if (isCapacityBlocked) {
-                      return (
-                        <div className="p-3 bg-red-50 border border-red-300 rounded-lg flex items-start justify-between gap-3 text-red-900">
-                          <div className="flex items-start gap-2.5">
-                            <XCircle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
-                            <div>
-                              <h5 className="font-bold text-xs">Submission Blocked: Facility Allocation Exceeds Available Collateral Value</h5>
-                              <p className="text-[11px] text-red-800 mt-0.5">
-                                Total allocated security (ETB {formatEtbNumber(totalAllocated)}) exceeds available collateral value (net value ETB {formatEtbNumber(netCollateralValue)} + location value ETB {formatEtbNumber(locationValue)} = ETB {formatEtbNumber(collateralValueForAllocation)}) by ETB {formatEtbNumber(totalAllocated - collateralValueForAllocation)}.
-                              </p>
-                              <p className="text-[10px] text-red-600 mt-1">
-                                Adjust facility allocations in Step 2 or request a Collateral Capacity Overflow Waiver above.
-                              </p>
-                            </div>
-                          </div>
-                          <button type="button" onClick={() => setCurrentStep(2)} className="px-3 py-1 bg-red-600 text-white rounded font-bold hover:bg-red-700 text-xs shrink-0 shadow-xs">
-                            Go to Step 2 →
-                          </button>
-                        </div>
-                      );
-                    }
-
-                    if (unhandledMandatoryDocs.length > 0) {
-                      return (
-                        <div className="p-3 bg-red-50 border border-red-300 rounded-lg flex items-start justify-between gap-3 text-red-900">
-                          <div className="flex items-start gap-2.5">
-                            <XCircle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
-                            <div>
-                              <h5 className="font-bold text-xs">Submission Blocked: Missing Admin-Assigned Mandatory Document(s)</h5>
-                              <p className="text-[11px] text-red-800 mt-0.5">
-                                The following mandatory documents configured by Admin Policy must be attached or covered by an authorized exception request before submission:
-                              </p>
-                              <ul className="list-disc list-inside mt-1 space-y-0.5 text-[11px] font-semibold text-red-800">
-                                {unhandledMandatoryDocs.map((doc, i) => <li key={i}>{doc.name}</li>)}
-                              </ul>
-                            </div>
-                          </div>
-                          <button type="button" onClick={() => setCurrentStep(2)} className="px-3 py-1 bg-red-600 text-white rounded font-bold hover:bg-red-700 text-xs shrink-0 shadow-xs">
-                            Go to Step 2 →
-                          </button>
-                        </div>
-                      );
-                    }
-
-                    if (collateralExceptions.length > 0) {
-                      return (
-                        <div className="p-3 bg-amber-50 border border-amber-300 rounded-lg flex items-start gap-2.5 text-amber-900">
-                          <Shield className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
-                          <div className="flex-1">
-                            <h5 className="font-bold text-xs flex items-center gap-1.5">
-                              <span>Exception-Based Submission Mode</span>
-                              <span className="px-1.5 py-0.2 bg-amber-200 text-amber-900 rounded text-[10px] font-bold">
-                                {collateralExceptions.length} Exception(s)
-                              </span>
-                            </h5>
-                            <p className="text-[11px] text-amber-800 mt-0.5">
-                              This registration includes {collateralExceptions.length} justified exception request(s) and will be routed to the Admin-configured approver with status Pending Exception Approval.
-                            </p>
-                            <div className="mt-1.5 flex flex-wrap gap-1.5">
-                              {collateralExceptions.map((exc, i) => (
-                                <span key={i} className="inline-flex items-center gap-1 px-2 py-0.5 bg-white border border-amber-300 rounded text-[10px] font-medium text-amber-800">
-                                  <Shield className="w-2.5 h-2.5 text-amber-600" />
-                                  <span>{exc.failedRequirement}: {exc.reason} ({exc.validityDays || 30} days)</span>
-                                </span>
-                              ))}
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    }
-
-                    return (
-                      <div className="p-3 bg-emerald-50 border border-emerald-300 rounded-lg flex items-center gap-2.5 text-emerald-900">
-                        <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
-                        <div>
-                          <h5 className="font-bold text-xs">All Admin-configured mandatory documents are attached</h5>
-                          <p className="text-[11px] text-emerald-800 mt-0.5">
-                            The registration will be submitted for standard Maker-Checker authorization with status Pending Approval.
-                          </p>
-                        </div>
-                      </div>
-                    );
-                  })()}
-                  {/* Summary Grid Cards (9 Comprehensive Sections) */}
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                    {/* Card 1: Initiation */}
-                    <div className="p-3 bg-white border border-slate-200 rounded-lg shadow-xs">
-                      <span className="font-bold text-[#00205B] text-xs flex items-center gap-1 border-b pb-1 mb-2">
-                        <Shield className="w-3.5 h-3.5 text-[#00205B]" /> 1. Registration Initiation
-                      </span>
-                      <div className="space-y-1 text-[11px] text-slate-700">
-                        <div>Ref: <strong className="font-mono">{regCode}</strong></div>
-                        <div>Date: <strong>{regDate}</strong></div>
-                        <div>Collateral Type: <strong>{selectedType}</strong></div>
-                        <div>Collateral Category: <strong>{selectedCategory}</strong></div>
-                        <div>Branch: <strong>{selectedBranch}</strong></div>
-                        <div>Segment: <strong>{selectedSegment}</strong></div>
-                      </div>
-                    </div>
-
-                    {/* Card 2: Borrower */}
-                    <div className="p-3 bg-white border border-slate-200 rounded-lg shadow-xs">
-                      <span className="font-bold text-[#00205B] text-xs flex items-center gap-1 border-b pb-1 mb-2">
-                        <User className="w-3.5 h-3.5 text-[#00205B]" /> 2. Borrower Information
-                      </span>
-                      <div className="space-y-1 text-[11px] text-slate-700">
-                        <div>Name: <strong>{selectedBorrower?.name || 'N/A'}</strong></div>
-                        <div>CIF: <strong className="font-mono">{selectedBorrower?.cif || selectedBorrower?.id || 'N/A'}</strong></div>
-                        <div>Type: <strong>{selectedBorrower?.customerType || 'Corporate'}</strong></div>
-                        <div>TIN: <strong className="font-mono">{selectedBorrower?.taxIdNo || 'N/A'}</strong></div>
-                      </div>
-                    </div>
-
-                    {/* Card 3: Legal Owner */}
-                    <div className="p-3 bg-white border border-slate-200 rounded-lg shadow-xs">
-                      <span className="font-bold text-[#00205B] text-xs flex items-center gap-1 border-b pb-1 mb-2">
-                        <Users className="w-3.5 h-3.5 text-[#00205B]" /> 3. Legal Collateral Owner
-                      </span>
-                      <div className="text-[11px] text-slate-700 space-y-1">
-                        <div>Ownership Type: <strong className="text-[#00205B]">{ownershipType}</strong></div>
-                        {ownershipType === 'Borrower-owned' && (
-                          <div>Owner: Same as borrower (100% share)</div>
-                        )}
-                        {ownershipType === 'Third-party-owned' && (
-                          <div>
-                            Owner: <strong>{tpIsExistingCustomer ? selectedTpCustomer?.name : tpOwnerForm.name}</strong> | Rel: <strong>{tpOwnerForm.relationshipToBorrower}</strong>
-                          </div>
-                        )}
-                        {ownershipType === 'Jointly-owned' && (
-                          <div>Joint Co-Owners: {jointOwners.map((o) => `${o.name} (${o.percentage}%)`).join(', ')}</div>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Card 4: Valuation & NSV */}
-                    <div className="p-3 bg-white border border-slate-200 rounded-lg shadow-xs">
-                      <span className="font-bold text-[#00205B] text-xs flex items-center gap-1 border-b pb-1 mb-2">
-                        <DollarSign className="w-3.5 h-3.5 text-[#00205B]" /> 4. Valuation &amp; Net Value
-                      </span>
-                      <div className="space-y-1 text-[11px] text-slate-700">
-                        <div>Assessed: <strong>ETB {formatEtbNumber(bankAssessedValue)}</strong></div>
-                        {showLandValuation && (
-                          <div>Location / Land Value: <strong>ETB {formatEtbNumber(locationValue)}</strong></div>
-                        )}
-                        <div>Haircut: <strong>{haircutPct}%</strong></div>
-                        <div className="pt-1 border-t border-slate-100 flex justify-between font-bold">
-                          <span>Available Capacity:</span>
-                          <span className="font-mono text-[#00205B]">ETB {formatEtbNumber(collateralValueForAllocation)}</span>
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Card 5: Security Rank */}
-                    <div className="p-3 bg-white border border-slate-200 rounded-lg shadow-xs">
-                      <span className="font-bold text-[#00205B] text-xs flex items-center gap-1 border-b pb-1 mb-2">
-                        <Award className="w-3.5 h-3.5 text-[#00205B]" /> 5. Security Rank
-                      </span>
-                      <div className="text-[11px] text-slate-700 space-y-1">
-                        <div>Rank: <strong className="text-[#00205B]">{securityRank ? `${securityRank} Degree` : 'Not selected'}</strong></div>
-                        {securityRank === '2nd' && firstDegreeHolderName && (
-                          <div>1st-Degree Holding Bank: <strong>{firstDegreeHolderName}</strong> (Bal: ETB {formatEtbNumber(firstDegreeOutstandingBalance)})</div>
-                        )}
-                        {bankNotedAsSecondMortgagee && (
-                          <div className="text-emerald-700 font-bold">✓ Dashen Bank noted as 2nd mortgagee in registry</div>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Card 6: Mandatory Documents */}
-                    <div className="p-3 bg-white border border-slate-200 rounded-lg shadow-xs">
-                      <span className="font-bold text-[#00205B] text-xs flex items-center gap-1 border-b pb-1 mb-2">
-                        <FileText className="w-3.5 h-3.5 text-[#00205B]" /> 6. Mandatory Documents Compliance
-                      </span>
-                      <div className="text-[11px] text-slate-700 space-y-1">
-                        <div>Admin Rules: <strong>{dynamicDocumentChecklist.filter(d => d.isMandatory).length} configured</strong></div>
-                        <div>Attached: <strong>{documentsList.filter(d => d.isMandatory && (d.fileContent || d.fileName)).length}</strong> (Pending Verification)</div>
-                        {collateralExceptions.length > 0 && (
-                          <div className="text-amber-700 font-semibold">
-                            Exceptions: <strong>{collateralExceptions.length}</strong> (Awaiting Approval)
-                          </div>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Card 7: Other Supporting Documents */}
-                    <div className="p-3 bg-white border border-slate-200 rounded-lg shadow-xs">
-                      <span className="font-bold text-[#00205B] text-xs flex items-center gap-1 border-b pb-1 mb-2">
-                        <FileText className="w-3.5 h-3.5 text-blue-600" /> 7. Supporting Documents (Ad-Hoc)
-                      </span>
-                      <div className="text-[11px] text-slate-700 space-y-1">
-                        <div>Auxiliary Attached: <strong>{supportingDocumentsList.length}</strong></div>
-                        {supportingDocumentsList.length > 0 ? (
-                          <div className="flex flex-wrap gap-1 mt-1 max-h-16 overflow-y-auto">
-                            {supportingDocumentsList.map((sd, i) => (
-                              <span key={i} className="px-1.5 py-0.5 bg-blue-50 text-blue-800 rounded text-[10px] border border-blue-200 font-medium truncate max-w-[120px]" title={sd.name}>
-                                {sd.name}
-                              </span>
-                            ))}
-                          </div>
-                        ) : (
-                          <div className="text-slate-400 italic text-[10px]">None attached (optional)</div>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Card 8: Facilities & Cross-Collateralization */}
-                    <div className="p-3 bg-white border border-slate-200 rounded-lg shadow-xs">
-                      <span className="font-bold text-[#00205B] text-xs flex items-center gap-1 border-b pb-1 mb-2">
-                        <Link2 className="w-3.5 h-3.5 text-[#00205B]" /> 8. Facilities &amp; Allocation
-                      </span>
-                      <div className="text-[11px] text-slate-700 space-y-1">
-                        <div>Linked Accounts: <strong>{selectedFacilityIds.length}</strong></div>
-                        <div>Total Allocated: <strong className="font-mono text-[#00205B]">ETB {formatEtbNumber(totalAllocated)}</strong></div>
-                        {isAllocationOverflow ? (
-                          <div className="text-red-600 font-bold">Overflow: ETB {formatEtbNumber(totalAllocated - collateralValueForAllocation)}</div>
-                        ) : (
-                          <div className="text-emerald-700 font-semibold">Remaining: ETB {formatEtbNumber(remainingCapacity)}</div>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Card 9: Dual-Control Routing */}
-                    <div className="p-3 bg-white border border-slate-200 rounded-lg shadow-xs">
-                      <span className="font-bold text-[#00205B] text-xs flex items-center gap-1 border-b pb-1 mb-2">
-                        <Shield className="w-3.5 h-3.5 text-emerald-600" /> 9. Segregation of Duties
-                      </span>
-                      <div className="text-[11px] text-slate-700 space-y-1">
-                        <div>Maker: <strong>{currentUser.username}</strong> ({currentUser.role})</div>
-                        <div>Target Status: <span className="font-bold text-[#00205B]">{collateralExceptions.length > 0 ? 'Pending Exception Approval' : 'Pending Approval'}</span></div>
-                        <div className="text-[10px] text-slate-500 pt-1 border-t">
-                          Pending checker approval.
-                        </div>
-                      </div>
-                    </div>
                   </div>
                 </div>
               )}

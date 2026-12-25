@@ -4860,8 +4860,32 @@ public class DashboardService {
             BigDecimal cExp = cFacs.stream().map(f -> BigDecimal.valueOf(f.getOutstandingBalance())).reduce(BigDecimal.ZERO, BigDecimal::add);
             BigDecimal cVal = cCols.stream().map(col -> BigDecimal.valueOf(col.getValuationAmount())).reduce(BigDecimal.ZERO, BigDecimal::add);
 
-            long activePols = cPols.stream().filter(p -> "Active".equalsIgnoreCase(p.getStatus())).count();
-            String compStatus = cCols.isEmpty() ? "Adequate" : (activePols >= cCols.size() ? "Adequate" : (activePols > 0 ? "Underinsured" : "Uninsured"));
+            double cReqTotal = 0.0;
+            double cActTotal = 0.0;
+            boolean anyMandatoryCol = false;
+            LocalDate today = LocalDate.now();
+            for (Collateral col : cCols) {
+                if (effectiveInsuranceService != null) {
+                    List<LoanCollateralLink> cl = ds.linksByCollateralId.getOrDefault(col.getId().trim().toUpperCase(Locale.ROOT), Collections.emptyList());
+                    EffectiveInsuranceService.CollateralProtectionResult ceval =
+                            effectiveInsuranceService.evaluateCollateral(col, cl, cFacs, cPols, today, ds.linksByFacilityId);
+                    if (ceval.isMandatory) {
+                        anyMandatoryCol = true;
+                        cReqTotal += ceval.insuranceRequired;
+                        cActTotal += ceval.effectiveInsurance;
+                    }
+                }
+            }
+            String compStatus;
+            if (!anyMandatoryCol || cReqTotal <= 0.0) {
+                compStatus = "Adequate";
+            } else if (cActTotal <= 1e-6) {
+                compStatus = "Uninsured";
+            } else if (cActTotal + 1e-6 < cReqTotal) {
+                compStatus = "Underinsured";
+            } else {
+                compStatus = "Adequate";
+            }
 
             Map<String, Object> cMap = new LinkedHashMap<>();
             cMap.put("id", c.getId());
@@ -5063,9 +5087,16 @@ public class DashboardService {
                 ? totalActiveInsurance.divide(totalInsuranceRequired, 4, RoundingMode.HALF_UP).multiply(BigDecimal.valueOf(100)).doubleValue()
                 : 100.0;
 
-        String insuranceStatus = totalActiveInsurance.compareTo(BigDecimal.ZERO) == 0
-                ? "Uninsured"
-                : (totalActiveInsurance.compareTo(totalInsuranceRequired) < 0 ? "Underinsured" : "Adequate");
+        String insuranceStatus;
+        if (totalInsuranceRequired.compareTo(BigDecimal.ZERO) <= 0) {
+            insuranceStatus = "Adequate";
+        } else if (totalActiveInsurance.compareTo(BigDecimal.ZERO) <= 0) {
+            insuranceStatus = "Uninsured";
+        } else if (totalActiveInsurance.add(new BigDecimal("0.01")).compareTo(totalInsuranceRequired) < 0) {
+            insuranceStatus = "Underinsured";
+        } else {
+            insuranceStatus = "Adequate";
+        }
 
         // 13.4 Facility Portfolio
         List<Map<String, Object>> facilityDetails = new ArrayList<>();

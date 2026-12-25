@@ -37,6 +37,10 @@ public class CollateralCandidateDto {
 
     private List<String> legalOwners = new ArrayList<>();
 
+    private String branch;
+    private boolean inOwnScope = true;
+    private boolean crossBranchRestricted = false;
+
     public CollateralCandidateDto() {}
 
     public String getId() { return id; }
@@ -98,6 +102,12 @@ public class CollateralCandidateDto {
 
     public boolean isSatisfiesNormalOwnership() { return satisfiesNormalOwnership; }
     public void setSatisfiesNormalOwnership(boolean satisfiesNormalOwnership) { this.satisfiesNormalOwnership = satisfiesNormalOwnership; }
+    public String getBranch() { return branch; }
+    public void setBranch(String branch) { this.branch = branch; }
+    public boolean isInOwnScope() { return inOwnScope; }
+    public void setInOwnScope(boolean inOwnScope) { this.inOwnScope = inOwnScope; }
+    public boolean isCrossBranchRestricted() { return crossBranchRestricted; }
+    public void setCrossBranchRestricted(boolean crossBranchRestricted) { this.crossBranchRestricted = crossBranchRestricted; }
 
     public boolean isThirdParty() { return thirdParty; }
     public void setThirdParty(boolean thirdParty) { this.thirdParty = thirdParty; }

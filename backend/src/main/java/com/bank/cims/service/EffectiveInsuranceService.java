@@ -39,6 +39,14 @@ public class EffectiveInsuranceService {
     @org.springframework.context.annotation.Lazy
     private ConfigurationService configurationService;
 
+    @Autowired(required = false)
+    @org.springframework.context.annotation.Lazy
+    private InsuranceCoverageRuleService insuranceCoverageRuleService;
+
+    @Autowired(required = false)
+    @org.springframework.context.annotation.Lazy
+    private PolicyCollateralAllocationService policyCollateralAllocationService;
+
     public static class CollateralProtectionResult {
         public String collateralId;
         public String collateralCode;
@@ -93,15 +101,27 @@ public class EffectiveInsuranceService {
         LocalDate effectiveAsOf = asOfDate != null ? asOfDate : LocalDate.now();
         int warnDays = expiringDays > 0 ? expiringDays : 30;
 
-        // 1. Identify all superseded policy IDs (replaced or renewed from)
+        // 1. Identify all superseded policy IDs (only when replaced/renewed by an effective authorized or already-progressed successor;
+        // a Rejected, Returned, Draft, Cancelled, Closed, or still-Pending replacement/renewal must NEVER invalidate existing active coverage)
         Set<String> supersededPolicyIds = new HashSet<>();
         for (InsurancePolicy p : policies) {
             String stat = p.getStatus() != null ? p.getStatus().trim() : "";
-            if ("Cancelled".equalsIgnoreCase(stat) || "Closed".equalsIgnoreCase(stat) || "Draft".equalsIgnoreCase(stat)) {
+            String statLower = stat.toLowerCase(Locale.ROOT);
+            if ("C".equalsIgnoreCase(p.getRecordStat()) || "R".equalsIgnoreCase(p.getRecordStat())) continue;
+            if ("U".equalsIgnoreCase(p.getAuthStat()) || "R".equalsIgnoreCase(p.getAuthStat())) continue;
+            if (statLower.contains("pending")
+                    || "Cancelled".equalsIgnoreCase(stat)
+                    || "Closed".equalsIgnoreCase(stat)
+                    || "Draft".equalsIgnoreCase(stat)
+                    || "Rejected".equalsIgnoreCase(stat)
+                    || "Returned".equalsIgnoreCase(stat)) {
                 continue;
             }
             if (p.getReplacesPolicyId() != null && !p.getReplacesPolicyId().isBlank()) {
-                supersededPolicyIds.add(p.getReplacesPolicyId().trim());
+                LocalDate eff = parseDate(p.getEffectiveDate());
+                if (eff == null || !eff.isAfter(effectiveAsOf)) {
+                    supersededPolicyIds.add(p.getReplacesPolicyId().trim());
+                }
             }
             if (p.getRenewedFromPolicyId() != null && !p.getRenewedFromPolicyId().isBlank()) {
                 // If renewal is active/approved and effective, old policy is superseded
@@ -114,16 +134,24 @@ public class EffectiveInsuranceService {
 
         // 2. Classify each policy
         for (InsurancePolicy p : policies) {
-            if ("C".equalsIgnoreCase(p.getRecordStat())) continue;
-            if ("U".equalsIgnoreCase(p.getAuthStat())) continue;
+            if ("C".equalsIgnoreCase(p.getRecordStat()) || "R".equalsIgnoreCase(p.getRecordStat())) continue;
+            if ("U".equalsIgnoreCase(p.getAuthStat()) || "R".equalsIgnoreCase(p.getAuthStat())) continue;
 
             String stat = p.getStatus() != null ? p.getStatus().trim() : "";
-            if ("Cancelled".equalsIgnoreCase(stat) || "Closed".equalsIgnoreCase(stat) || "Draft".equalsIgnoreCase(stat)) {
+            String statLower = stat.toLowerCase(Locale.ROOT);
+            if (statLower.contains("pending")
+                    || "Cancelled".equalsIgnoreCase(stat)
+                    || "Closed".equalsIgnoreCase(stat)
+                    || "Draft".equalsIgnoreCase(stat)
+                    || "Rejected".equalsIgnoreCase(stat)
+                    || "Returned".equalsIgnoreCase(stat)
+                    || "Renewed".equalsIgnoreCase(stat)
+                    || "Replaced".equalsIgnoreCase(stat)) {
                 continue;
             }
 
             // If this policy was replaced or renewed by an active policy, it is superseded
-            if (p.getId() != null && supersededPolicyIds.contains(p.getId())) {
+            if (p.getId() != null && supersededPolicyIds.contains(p.getId().trim())) {
                 continue;
             }
 
@@ -292,46 +320,70 @@ public class EffectiveInsuranceService {
         // Check if insurance is mandatory for this category and type
         res.isMandatory = isInsuranceMandatory(collateral.getCategory(), collateral.getType());
 
-        // Insurance Requirement = MAX(Allocated Secured Exposure, Collateral Value / Insurable Value)
+        // Single consistent Insurance Coverage Requirement calculation:
+        // Required Insured Value = MAX(Effective Exposure, Applicable Insurable Value * Rule Required Coverage %)
         if (res.isMandatory) {
             double baseAssetVal = (collateral.getInsurableValue() != null && collateral.getInsurableValue() > 0)
                     ? collateral.getInsurableValue()
                     : collateral.getValuationAmount();
-            res.insuranceRequired = Math.max(res.totalAllocatedSecuredExposure, baseAssetVal);
+            double reqPct = 100.0;
+            if (insuranceCoverageRuleService != null) {
+                Optional<InsuranceCoverageRule> ruleOpt = insuranceCoverageRuleService.resolveApplicableRule(
+                        collateral.getType(), collateral.getCategory(), collateral.getOwningSegment());
+                if (ruleOpt.isPresent()) {
+                    reqPct = ruleOpt.get().getRequiredCoveragePercentage();
+                } else if (configurationService != null) {
+                    reqPct = configurationService.getMinimumCoverageAdequacyPct();
+                }
+            } else if (configurationService != null) {
+                reqPct = configurationService.getMinimumCoverageAdequacyPct();
+            }
+            double ruleRequiredAssetCoverage = baseAssetVal * (reqPct / 100.0);
+            boolean isSecondDegree = "2nd".equalsIgnoreCase(collateral.getCollateralRank());
+            double effectiveExposure = isSecondDegree
+                    ? (Math.max(0.0, collateral.getFirstDegreeOutstandingBalance()) + res.totalAllocatedSecuredExposure)
+                    : res.totalAllocatedSecuredExposure;
+            res.insuranceRequired = Math.max(effectiveExposure, ruleRequiredAssetCoverage);
         } else {
             res.insuranceRequired = 0.0;
         }
 
+        // Resolve per-collateral allocated insured amounts so multi-collateral policies are counted accurately
+        Map<String, Double> allocByPolicyId = null;
+        if (policyCollateralAllocationService != null && policies != null && !policies.isEmpty()) {
+            try {
+                PolicyCollateralAllocationService.ResolvedCollateralPolicies resolved =
+                        policyCollateralAllocationService.getPoliciesForCollateral(collateral.getId(), collateral.getCode());
+                if (resolved != null && resolved.allocatedAmountByPolicyId != null && !resolved.allocatedAmountByPolicyId.isEmpty()) {
+                    allocByPolicyId = resolved.allocatedAmountByPolicyId;
+                }
+            } catch (Exception ignored) {}
+        }
+
         // Effective Insurance Coverage using authoritative policy categorization
         LocalDate effectiveAsOf = asOfDate != null ? asOfDate : LocalDate.now();
-        PolicyCategorizationResult polCat = categorizePolicies(policies, effectiveAsOf, 30);
+        PolicyCategorizationResult polCat = categorizePoliciesWithAllocations(policies, allocByPolicyId, effectiveAsOf, 30);
         res.effectiveInsurance = polCat.totalActiveSumInsured;
         res.hasExpiredPolicies = polCat.hasExpiredUnreplacedPolicies;
 
         // Insurance Gap = MAX(0, Required - Effective)
         res.insuranceGap = Math.max(0.0, res.insuranceRequired - res.effectiveInsurance);
 
-        // Raw Coverage Percentage (unclipped)
-        if (res.insuranceRequired > 0) {
-            res.coveragePercentage = Math.round((res.effectiveInsurance / res.insuranceRequired) * 1000.0) / 10.0;
-        } else {
+        // Coverage Percentage against required insured value
+        if (!res.isMandatory || res.insuranceRequired <= 0.0) {
             res.coveragePercentage = 100.0;
+        } else {
+            res.coveragePercentage = Math.round((res.effectiveInsurance / res.insuranceRequired) * 1000.0) / 10.0;
         }
 
-        // Adequacy Status using configured threshold (System Parameter: min_coverage_adequacy_pct)
-        double minAdequacyPct = 100.0;
-        if (configurationService != null) {
-            try {
-                minAdequacyPct = configurationService.getMinimumCoverageAdequacyPct();
-            } catch (Exception ignored) {}
-        }
-        double threshold = res.insuranceRequired * (minAdequacyPct / 100.0);
-
+        // A collateral covering 100% or more of its required insured value is NEVER Underinsured
         if (!res.isMandatory) {
             res.adequacyStatus = "Not Required";
-        } else if (res.effectiveInsurance <= 0.0) {
+        } else if (res.insuranceRequired <= 0.0) {
+            res.adequacyStatus = "Adequate";
+        } else if (res.effectiveInsurance <= 1e-6) {
             res.adequacyStatus = "Uninsured";
-        } else if (res.effectiveInsurance + 1e-6 < threshold) {
+        } else if (res.effectiveInsurance + 1e-6 < res.insuranceRequired) {
             res.adequacyStatus = "Underinsured";
         } else {
             res.adequacyStatus = "Adequate";

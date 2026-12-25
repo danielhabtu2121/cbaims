@@ -167,9 +167,10 @@ public class WorkflowExecutionService {
             task.setEntityId(entityId);
         }
 
-        ApproverResolution approver = resolveApproverForStage(
+        ApproverResolution normalApprover = resolveApproverForStage(
                 candidateRole, orgLevel, origin.branch, origin.district, origin.segment, effectiveMakerId);
 
+        boolean requiresEsg = resolveEntityRequiresEsgReview(entityType, entityId, actionType, task.isRequiresEsgReview());
         task.setActionType(actionType != null ? actionType : "REGISTRATION");
         task.setWorkflowConfigId(cfg.getId());
         task.setWorkflowKind("NORMAL");
@@ -177,16 +178,44 @@ public class WorkflowExecutionService {
         task.setSubmittedAt(now);
         task.setCompletedAt(null);
         task.setStatus("Pending");
-        task.setCurrentStageOrder(1);
-        task.setTotalStages(stages.size());
-        task.setCurrentStageName(stage1.getStageName());
-        task.setCandidateRole(candidateRole);
-        task.setCandidateUserId(approver.userId);
-        task.setAssignedApproverName(approver.displayName != null ? approver.displayName : approver.warning);
         task.setOriginBranch(origin.branch);
         task.setOriginDistrict(origin.district);
         task.setOriginSegment(origin.segment);
-        task.setCurrentStep(formatStageStep(false, 1, stages.size(), stage1.getStageName(), wasReturned));
+        task.setPreservedCheckerRole(candidateRole);
+        task.setPreservedCheckerUserId(normalApprover.userId);
+        task.setPreservedCheckerName(normalApprover.displayName != null ? normalApprover.displayName : normalApprover.warning);
+        task.setPreservedStageOrder(1);
+        task.setPreservedTotalStages(stages.size());
+        task.setPreservedStageName(stage1.getStageName());
+
+        ApproverResolution activeStageApprover = normalApprover;
+        if (requiresEsg) {
+            ApproverResolution riskApprover = resolveApproverForStage(
+                    "RISK", "HEAD_OFFICE", origin.branch, origin.district, origin.segment, effectiveMakerId);
+            task.setRequiresEsgReview(true);
+            task.setEsgReviewStatus("PENDING_RISK_REVIEW");
+            task.setEsgReviewedBy(null);
+            task.setEsgReviewedAt(null);
+            task.setEsgReviewComments(null);
+            task.setCurrentStageOrder(0);
+            task.setTotalStages(stages.size());
+            task.setCurrentStageName("ESG Risk Review");
+            task.setCandidateRole("RISK");
+            task.setCandidateUserId(riskApprover.userId);
+            task.setAssignedApproverName(riskApprover.displayName != null ? riskApprover.displayName : riskApprover.warning);
+            task.setCurrentStep("ESG Risk Review (Risk Dept)" + (wasReturned ? " (Resubmitted)" : ""));
+            activeStageApprover = riskApprover;
+        } else {
+            task.setRequiresEsgReview(false);
+            task.setEsgReviewStatus("NOT_REQUIRED");
+            task.setCurrentStageOrder(1);
+            task.setTotalStages(stages.size());
+            task.setCurrentStageName(stage1.getStageName());
+            task.setCandidateRole(candidateRole);
+            task.setCandidateUserId(normalApprover.userId);
+            task.setAssignedApproverName(normalApprover.displayName != null ? normalApprover.displayName : normalApprover.warning);
+            task.setCurrentStep(formatStageStep(false, 1, stages.size(), stage1.getStageName(), wasReturned));
+        }
         task.setRemarks(remarks != null ? remarks : "Submitted for approval");
         if (payloadJson != null) {
             task.setPayloadDiffJson(payloadJson);
@@ -200,29 +229,37 @@ public class WorkflowExecutionService {
                 currentActor != null ? RoleHierarchyService.canonicalRole(currentActor.getRole()) : "RO",
                 wasReturned ? "Maker Resubmission" : "Maker Submission",
                 wasReturned ? "Resubmitted" : "Submitted",
-                (remarks != null ? remarks : actionType) + (approver.warning != null ? " [" + approver.warning + "]" : ""),
+                (remarks != null ? remarks : actionType)
+                        + (requiresEsg ? " [ESG Risk Review Requested -> Preserved Checker: " + candidateRole + "]" : "")
+                        + (activeStageApprover.warning != null ? " [" + activeStageApprover.warning + "]" : ""),
                 now);
 
         createAuditLog(effectiveMakerId, "MAKER", wasReturned ? "WORKFLOW_RESUBMIT" : "WORKFLOW_SUBMIT",
                 entityType, entityId, "status", wasReturned ? "Returned" : "Draft", "Pending",
-                "Transaction submitted to stage 1 (" + candidateRole + ") of " + stages.size() + ": " + actionType);
+                requiresEsg
+                        ? "Transaction submitted with ESG Risk Review selected (Risk Dept before Checker " + candidateRole + "): " + actionType
+                        : "Transaction submitted to stage 1 (" + candidateRole + ") of " + stages.size() + ": " + actionType);
 
         WorkflowActionResultDto res = new WorkflowActionResultDto(true,
-                approver.warning != null
-                        ? "Workflow task retained at Stage 1 (" + candidateRole + ") with assignment warning: " + approver.warning
-                        : "Submitted to workflow successfully");
+                activeStageApprover.warning != null
+                        ? (requiresEsg
+                            ? "Submitted with ESG Risk Review. Pending Risk Dept assignment: " + activeStageApprover.warning
+                            : "Workflow task retained at Stage 1 (" + candidateRole + ") with assignment warning: " + activeStageApprover.warning)
+                        : (requiresEsg
+                            ? "Submitted for ESG Risk Review (Risk Dept) prior to Maker-Checker approval"
+                            : "Submitted to workflow successfully"));
         res.setWorkflowTaskId(task.getId());
         res.setEntityType(entityType);
         res.setEntityId(entityId);
         res.setAction(actionType);
         res.setEntityStatus("Pending Approval");
         res.setWorkflowStatus("Pending");
-        res.setCandidateRole(candidateRole);
-        res.setCandidateUserId(approver.userId);
+        res.setCandidateRole(task.getCandidateRole());
+        res.setCandidateUserId(activeStageApprover.userId);
         res.setAssignedApproverName(task.getAssignedApproverName());
-        res.setCurrentStageOrder(1);
+        res.setCurrentStageOrder(task.getCurrentStageOrder());
         res.setTotalStages(stages.size());
-        res.setAssignmentWarning(approver.warning);
+        res.setAssignmentWarning(activeStageApprover.warning);
         return res;
     }
 
@@ -465,6 +502,82 @@ public class WorkflowExecutionService {
         // Resolve full configured N-stage sequence dynamically
         ApprovalHierarchyConfig cfg = resolveConfigForTask(task, isExceptionTask);
         List<ApprovalWorkflowStage> stages = roleHierarchyService.resolveOrderedStages(cfg);
+
+        // If task is currently in pre-checker ESG Risk Review stage (#4), RISK approval advances
+        // it directly to the preserved Maker-Checker stage without losing the assigned checker.
+        if (!isExceptionTask && task.isRequiresEsgReview() && "PENDING_RISK_REVIEW".equalsIgnoreCase(task.getEsgReviewStatus())) {
+            recordHistory(task.getId(), checkerId, checkerRole, "ESG Risk Review", "Approved",
+                    comments != null ? comments : "ESG Risk Review approved by Risk Department", now);
+
+            task.setEsgReviewStatus("APPROVED");
+            task.setEsgReviewedBy(checkerId);
+            task.setEsgReviewedAt(now);
+            task.setEsgReviewComments(comments);
+
+            ApprovalWorkflowStage stage1 = !stages.isEmpty() ? stages.get(0) : null;
+            int nextOrder = task.getPreservedStageOrder() != null ? task.getPreservedStageOrder() : 1;
+            int resolvedTotal = task.getPreservedTotalStages() != null && task.getPreservedTotalStages() > 0
+                    ? task.getPreservedTotalStages() : Math.max(1, stages.size());
+            String nextRole = (task.getPreservedCheckerRole() != null && !task.getPreservedCheckerRole().isBlank())
+                    ? task.getPreservedCheckerRole() : (stage1 != null ? stage1.getApproverRole() : "BRMGR");
+            String nextStageName = (task.getPreservedStageName() != null && !task.getPreservedStageName().isBlank())
+                    ? task.getPreservedStageName() : (stage1 != null ? stage1.getStageName() : "Checker Review");
+            String nextUserId = task.getPreservedCheckerUserId();
+            String nextApproverName = task.getPreservedCheckerName();
+            String assignmentWarning = null;
+
+            if (nextUserId == null || nextUserId.isBlank()
+                    || workflowAuthService.normalizeIdentity(checkerId).equals(workflowAuthService.normalizeIdentity(nextUserId))) {
+                String nextOrgLevel = stage1 != null && stage1.getOrgLevel() != null && !stage1.getOrgLevel().isBlank()
+                        ? stage1.getOrgLevel() : RoleHierarchyService.orgLevelForRole(nextRole);
+                OriginContext origin = resolveOriginContext(
+                        task.getOriginBranch(), task.getOriginDistrict(), task.getOriginSegment(), entityType, entityId, task.getMakerId());
+                ApproverResolution reResolved = resolveApproverForStage(
+                        nextRole, nextOrgLevel, origin.branch, origin.district, origin.segment, task.getMakerId());
+                if (reResolved.userId != null && !reResolved.userId.isBlank()) {
+                    nextUserId = reResolved.userId;
+                    nextApproverName = reResolved.displayName;
+                } else if (nextUserId == null || nextUserId.isBlank()) {
+                    nextApproverName = reResolved.warning;
+                    assignmentWarning = reResolved.warning;
+                }
+            }
+
+            task.setCurrentStageOrder(nextOrder);
+            task.setTotalStages(resolvedTotal);
+            task.setCurrentStageName(nextStageName);
+            task.setCandidateRole(nextRole);
+            task.setCandidateUserId(nextUserId);
+            task.setAssignedApproverName(nextApproverName);
+            task.setStatus("Pending");
+            task.setCurrentStep(formatStageStep(false, nextOrder, resolvedTotal, nextStageName, false) + " (ESG Approved)");
+            task.setRemarks(comments != null && !comments.isBlank() ? comments : "ESG Risk Review approved by " + checkerId + "; forwarded to " + nextRole);
+            workflowTaskRepository.save(task);
+
+            createAuditLog(checkerId, checkerRole, "WORKFLOW_ESG_APPROVED", entityType, entityId,
+                    "esgReviewStatus", "PENDING_RISK_REVIEW", "APPROVED",
+                    "ESG Risk Review approved by " + checkerId + "; routed to preserved checker (" + nextRole
+                            + (nextUserId != null ? " / " + nextUserId : "") + ")"
+                            + (comments != null ? ": " + comments : ""));
+
+            WorkflowActionResultDto res = new WorkflowActionResultDto(true,
+                    "ESG Risk Review approved. Forwarded to " + nextStageName + " (" + nextRole + ").");
+            res.setWorkflowTaskId(taskId);
+            res.setEntityType(entityType);
+            res.setEntityId(entityId);
+            res.setAction("ESG_APPROVE");
+            res.setEntityStatus("Pending Approval");
+            res.setWorkflowStatus("Pending");
+            res.setCandidateRole(nextRole);
+            res.setCandidateUserId(nextUserId);
+            res.setAssignedApproverName(nextApproverName);
+            res.setCurrentStageOrder(nextOrder);
+            res.setTotalStages(resolvedTotal);
+            res.setAssignmentWarning(assignmentWarning);
+            invalidateDashboardCache();
+            return res;
+        }
+
         int currentOrder = task.getCurrentStageOrder() != null ? task.getCurrentStageOrder() : 1;
         int totalStages = Math.max(stages.size(), currentOrder);
         String completedStageName = (task.getCurrentStageName() != null && !task.getCurrentStageName().isBlank())
@@ -601,6 +714,9 @@ public class WorkflowExecutionService {
                             if (assessment.isHardBlocked()) {
                                 throw new IllegalStateException("Collateral release blocked: " + String.join("; ", assessment.getBlockingReasons()));
                             }
+                            String makerReason = (task.getRemarks() != null && !task.getRemarks().isBlank())
+                                    ? task.getRemarks().trim()
+                                    : "Collateral release requested";
                             CollateralReleaseRequest req = new CollateralReleaseRequest();
                             req.setId("rel-req-" + UUID.randomUUID().toString().substring(0, 8));
                             req.setCollateralId(col.getId());
@@ -608,11 +724,12 @@ public class WorkflowExecutionService {
                             req.setReleaseType("FULL_COLLATERAL");
                             req.setRequesterId(task.getMakerId());
                             req.setApproverId(checkerId);
-                            req.setReason(comments != null ? comments : "Collateral release approved by checker");
+                            req.setReason(makerReason);
                             req.setStatus("APPROVED");
                             req.setCbsUpdateStatus("PENDING");
                             req.setDecisionDate(now);
                             req.setDecisionComments(comments);
+                            req.setWorkflowTaskId(task.getId());
                             collateralReleaseRequestRepository.save(req);
                             col.setActiveReleaseRequestId(req.getId());
                             collateralRepository.save(col);
@@ -643,15 +760,6 @@ public class WorkflowExecutionService {
             InsurancePolicy pol = findInsurancePolicy(entityId);
             if (pol != null) {
                 if ("POLICY_RENEWAL".equalsIgnoreCase(task.getActionType())) {
-                    if (policyCollateralAllocationService != null) {
-                        policyCollateralAllocationService.populateAllocations(List.of(pol));
-                    }
-                    validationService.validatePolicyForActivation(pol);
-                    pol.setAuthStat("A"); pol.setRecordStat("O"); pol.setCheckerId(checkerId); pol.setCheckerDtStamp(now); pol.setOnceAuth("Y"); pol.setStatus("Active");
-                    pol.setRenewalCaseStatus("ACTIVE");
-                    appendPolicyHistory(pol, String.format(Locale.ROOT, "{\"event\":\"RENEWAL_APPROVED\",\"status\":\"Active\",\"checkerId\":\"%s\",\"comments\":\"%s\",\"timestamp\":\"%s\"}", safe(checkerId), safe(comments), now));
-                    insurancePolicyRepository.save(pol);
-                    recordStructuredPolicyHistory(pol.getId(), "RENEWAL_APPROVED", "Pending Approval", "Active", pol.getVersion(), checkerId, comments, task.getId(), null);
                     String prevId = pol.getRenewedFromPolicyId() != null ? pol.getRenewedFromPolicyId() : pol.getPreviousPolicyId();
                     if (prevId != null) {
                         InsurancePolicy old = findInsurancePolicy(prevId);
@@ -664,22 +772,22 @@ public class WorkflowExecutionService {
                             old.setResolvedBy(checkerId);
                             old.setNextNotificationAt(null);
                             appendPolicyHistory(old, String.format(Locale.ROOT, "{\"event\":\"RENEWED\",\"renewedIntoPolicyId\":\"%s\",\"renewedIntoPolicyNumber\":\"%s\",\"checkerId\":\"%s\",\"timestamp\":\"%s\"}", safe(pol.getId()), safe(pol.getPolicyNumber()), safe(checkerId), now));
-                            insurancePolicyRepository.save(old);
+                            insurancePolicyRepository.saveAndFlush(old);
                             if (cimsService != null) cimsService.stopPolicyReminderState(old.getId(), "RENEWED");
                             recordStructuredPolicyHistory(old.getId(), "RENEWED", oldPrev, "Renewed", old.getVersion(), checkerId, "Renewed into " + pol.getPolicyNumber(), task.getId(), null);
                         }
                     }
-                    recalculatePolicyCollateralExposures(pol);
-                } else if ("POLICY_REPLACEMENT".equalsIgnoreCase(task.getActionType())) {
                     if (policyCollateralAllocationService != null) {
                         policyCollateralAllocationService.populateAllocations(List.of(pol));
                     }
                     validationService.validatePolicyForActivation(pol);
                     pol.setAuthStat("A"); pol.setRecordStat("O"); pol.setCheckerId(checkerId); pol.setCheckerDtStamp(now); pol.setOnceAuth("Y"); pol.setStatus("Active");
                     pol.setRenewalCaseStatus("ACTIVE");
-                    appendPolicyHistory(pol, String.format(Locale.ROOT, "{\"event\":\"REPLACEMENT_APPROVED\",\"status\":\"Active\",\"checkerId\":\"%s\",\"comments\":\"%s\",\"timestamp\":\"%s\"}", safe(checkerId), safe(comments), now));
+                    appendPolicyHistory(pol, String.format(Locale.ROOT, "{\"event\":\"RENEWAL_APPROVED\",\"status\":\"Active\",\"checkerId\":\"%s\",\"comments\":\"%s\",\"timestamp\":\"%s\"}", safe(checkerId), safe(comments), now));
                     insurancePolicyRepository.save(pol);
-                    recordStructuredPolicyHistory(pol.getId(), "REPLACEMENT_APPROVED", "Pending Approval", "Active", pol.getVersion(), checkerId, comments, task.getId(), null);
+                    recordStructuredPolicyHistory(pol.getId(), "RENEWAL_APPROVED", "Pending Approval", "Active", pol.getVersion(), checkerId, comments, task.getId(), null);
+                    recalculatePolicyCollateralExposures(pol);
+                } else if ("POLICY_REPLACEMENT".equalsIgnoreCase(task.getActionType())) {
                     String prevId = pol.getReplacesPolicyId() != null ? pol.getReplacesPolicyId() : pol.getPreviousPolicyId();
                     if (prevId != null) {
                         InsurancePolicy old = findInsurancePolicy(prevId);
@@ -692,11 +800,20 @@ public class WorkflowExecutionService {
                             old.setResolvedBy(checkerId);
                             old.setNextNotificationAt(null);
                             appendPolicyHistory(old, String.format(Locale.ROOT, "{\"event\":\"REPLACED\",\"replacedByPolicyId\":\"%s\",\"replacedByPolicyNumber\":\"%s\",\"checkerId\":\"%s\",\"timestamp\":\"%s\"}", safe(pol.getId()), safe(pol.getPolicyNumber()), safe(checkerId), now));
-                            insurancePolicyRepository.save(old);
+                            insurancePolicyRepository.saveAndFlush(old);
                             if (cimsService != null) cimsService.stopPolicyReminderState(old.getId(), "REPLACED");
                             recordStructuredPolicyHistory(old.getId(), "REPLACED", oldPrev, "Replaced", old.getVersion(), checkerId, "Replaced by " + pol.getPolicyNumber(), task.getId(), null);
                         }
                     }
+                    if (policyCollateralAllocationService != null) {
+                        policyCollateralAllocationService.populateAllocations(List.of(pol));
+                    }
+                    validationService.validatePolicyForActivation(pol);
+                    pol.setAuthStat("A"); pol.setRecordStat("O"); pol.setCheckerId(checkerId); pol.setCheckerDtStamp(now); pol.setOnceAuth("Y"); pol.setStatus("Active");
+                    pol.setRenewalCaseStatus("ACTIVE");
+                    appendPolicyHistory(pol, String.format(Locale.ROOT, "{\"event\":\"REPLACEMENT_APPROVED\",\"status\":\"Active\",\"checkerId\":\"%s\",\"comments\":\"%s\",\"timestamp\":\"%s\"}", safe(checkerId), safe(comments), now));
+                    insurancePolicyRepository.save(pol);
+                    recordStructuredPolicyHistory(pol.getId(), "REPLACEMENT_APPROVED", "Pending Approval", "Active", pol.getVersion(), checkerId, comments, task.getId(), null);
                     recalculatePolicyCollateralExposures(pol);
                 } else if ("POLICY_CANCELLATION".equalsIgnoreCase(task.getActionType())) {
                     pol.setAuthStat("A"); pol.setRecordStat("O"); pol.setCheckerId(checkerId); pol.setCheckerDtStamp(now); pol.setStatus("Cancelled");
@@ -959,24 +1076,51 @@ public class WorkflowExecutionService {
             OriginContext origin = resolveOriginContext(
                     parent.getOriginBranch(), parent.getOriginDistrict(), parent.getOriginSegment(),
                     parent.getEntityType(), parent.getEntityId(), parent.getMakerId());
-            ApproverResolution approver = resolveApproverForStage(
+            ApproverResolution normalApprover = resolveApproverForStage(
                     targetRole, orgLevel, origin.branch, origin.district, origin.segment, parent.getMakerId());
 
-            parent.setStatus("Pending");
-            parent.setCurrentStageOrder(resumeOrder);
-            parent.setTotalStages(stages.size());
-            parent.setCurrentStageName(stage.getStageName());
-            parent.setCandidateRole(targetRole);
-            parent.setCandidateUserId(approver.userId);
-            parent.setAssignedApproverName(approver.displayName != null ? approver.displayName : approver.warning);
+            boolean requiresEsg = parent.isRequiresEsgReview() || resolveEntityRequiresEsgReview(
+                    parent.getEntityType(), parent.getEntityId(), parent.getActionType(), false);
             parent.setOriginBranch(origin.branch);
             parent.setOriginDistrict(origin.district);
             parent.setOriginSegment(origin.segment);
-            parent.setCurrentStep("Stage " + resumeOrder + " of " + stages.size() + ": " + stage.getStageName() + " (Resumed After Exception)");
-            workflowTaskRepository.save(parent);
+            parent.setPreservedCheckerRole(targetRole);
+            parent.setPreservedCheckerUserId(normalApprover.userId);
+            parent.setPreservedCheckerName(normalApprover.displayName != null ? normalApprover.displayName : normalApprover.warning);
+            parent.setPreservedStageOrder(resumeOrder);
+            parent.setPreservedTotalStages(stages.size());
+            parent.setPreservedStageName(stage.getStageName());
+            parent.setStatus("Pending");
 
-            recordHistory(parent.getId(), checkerId, "SYSTEM", "Exception Cleared", "Resumed",
-                    "All linked exceptions approved; resumed normal workflow at Stage " + resumeOrder + " (" + targetRole + ").", now);
+            if (requiresEsg && !"APPROVED".equalsIgnoreCase(parent.getEsgReviewStatus())) {
+                ApproverResolution riskApprover = resolveApproverForStage(
+                        "RISK", "HEAD_OFFICE", origin.branch, origin.district, origin.segment, parent.getMakerId());
+                parent.setRequiresEsgReview(true);
+                parent.setEsgReviewStatus("PENDING_RISK_REVIEW");
+                parent.setCurrentStageOrder(0);
+                parent.setTotalStages(stages.size());
+                parent.setCurrentStageName("ESG Risk Review");
+                parent.setCandidateRole("RISK");
+                parent.setCandidateUserId(riskApprover.userId);
+                parent.setAssignedApproverName(riskApprover.displayName != null ? riskApprover.displayName : riskApprover.warning);
+                parent.setCurrentStep("ESG Risk Review (Risk Dept) (Resumed After Exception)");
+                workflowTaskRepository.save(parent);
+
+                recordHistory(parent.getId(), checkerId, "SYSTEM", "Exception Cleared", "Resumed",
+                        "All linked exceptions approved; routed to ESG Risk Review prior to Stage " + resumeOrder + " (" + targetRole + ").", now);
+            } else {
+                parent.setCurrentStageOrder(resumeOrder);
+                parent.setTotalStages(stages.size());
+                parent.setCurrentStageName(stage.getStageName());
+                parent.setCandidateRole(targetRole);
+                parent.setCandidateUserId(normalApprover.userId);
+                parent.setAssignedApproverName(normalApprover.displayName != null ? normalApprover.displayName : normalApprover.warning);
+                parent.setCurrentStep("Stage " + resumeOrder + " of " + stages.size() + ": " + stage.getStageName() + " (Resumed After Exception)");
+                workflowTaskRepository.save(parent);
+
+                recordHistory(parent.getId(), checkerId, "SYSTEM", "Exception Cleared", "Resumed",
+                        "All linked exceptions approved; resumed normal workflow at Stage " + resumeOrder + " (" + targetRole + ").", now);
+            }
             return;
         }
 
@@ -1015,7 +1159,11 @@ public class WorkflowExecutionService {
         if ("Collateral".equalsIgnoreCase(entityType)) {
             Collateral col = findCollateral(entityId);
             if (col != null) {
-                if ((task.getActionType() != null && task.getActionType().startsWith("Maintain "))
+                if ("COLLATERAL_RELEASE".equalsIgnoreCase(task.getActionType())) {
+                    col.setAuthStat("A");
+                    col.setRecordStat("O");
+                    col.setStatus("Active");
+                } else if ((task.getActionType() != null && task.getActionType().startsWith("Maintain "))
                         || "Change Collateral Ownership".equalsIgnoreCase(task.getActionType())) {
                     col.setAuthStat("A");
                     col.setRecordStat("O");
@@ -1139,6 +1287,14 @@ public class WorkflowExecutionService {
         }
 
         String stageName = task.getCurrentStageName() != null && !task.getCurrentStageName().isBlank() ? task.getCurrentStageName() : "Checker Review";
+        boolean wasEsgStage = task.isRequiresEsgReview() && "PENDING_RISK_REVIEW".equalsIgnoreCase(task.getEsgReviewStatus());
+        if (wasEsgStage) {
+            task.setEsgReviewStatus("RETURNED_TO_MAKER");
+            task.setEsgReviewedBy(checkerId);
+            task.setEsgReviewedAt(now);
+            task.setEsgReviewComments(comments);
+            stageName = "ESG Risk Review";
+        }
         task.setStatus("Returned");
         task.setCurrentStep("Returned to Maker (" + stageName + ")");
         task.setRemarks(comments);
@@ -1146,8 +1302,8 @@ public class WorkflowExecutionService {
 
         recordHistory(task.getId(), checkerId, checkerRole, stageName, "Returned", comments, now);
 
-        createAuditLog(checkerId, checkerRole, "WORKFLOW_RETURN", entityType, entityId, "status", "Pending", "Returned",
-                "Returned to maker for corrections: " + comments);
+        createAuditLog(checkerId, checkerRole, wasEsgStage ? "WORKFLOW_ESG_RETURN" : "WORKFLOW_RETURN", entityType, entityId, "status", "Pending", "Returned",
+                "Returned to maker for corrections (" + stageName + "): " + comments);
 
         notifyMakerDecision(task, checkerId, checkerRole, "WORKFLOW_DECISION_RETURNED", "Returned", comments);
 
@@ -1176,6 +1332,12 @@ public class WorkflowExecutionService {
                 ? checker.getUsername() : (checker.getId() != null ? checker.getId() : checkerId);
         checkerRole = RoleHierarchyService.canonicalRole(checker.getRole());
 
+        // Per ESG Risk Review business rules (#4): if RISK rejects during the ESG Risk Review stage,
+        // return the request to the original maker for correction & resubmission instead of permanently killing it.
+        if (task.isRequiresEsgReview() && "PENDING_RISK_REVIEW".equalsIgnoreCase(task.getEsgReviewStatus())) {
+            return returnWorkflowTask(taskId, checkerId, checkerRole, "ESG Risk Review Rejected -> Returned for Correction: " + comments);
+        }
+
         String now = LocalDateTime.now().toString();
         String entityType = task.getEntityType();
         String entityId = task.getEntityId();
@@ -1183,13 +1345,20 @@ public class WorkflowExecutionService {
         if ("Collateral".equalsIgnoreCase(entityType)) {
             Collateral col = findCollateral(entityId);
             if (col != null) {
-                col.setAuthStat("R"); col.setRecordStat("R"); col.setStatus("Rejected");
-                collateralRepository.save(col);
-                for (LoanCollateralLink link : loanCollateralLinkRepository.findByCollateralId(col.getId())) {
-                    if ("Pending Approval".equalsIgnoreCase(link.getStatus())) {
-                        link.setStatus("Rejected"); link.setAuthStat("R"); link.setRecordStat("R");
-                        link.setCheckerId(checkerId); link.setCheckerDtStamp(now);
-                        loanCollateralLinkRepository.save(link);
+                if ("COLLATERAL_RELEASE".equalsIgnoreCase(task.getActionType())) {
+                    col.setAuthStat("A");
+                    col.setRecordStat("O");
+                    col.setStatus("Active");
+                    collateralRepository.save(col);
+                } else {
+                    col.setAuthStat("R"); col.setRecordStat("R"); col.setStatus("Rejected");
+                    collateralRepository.save(col);
+                    for (LoanCollateralLink link : loanCollateralLinkRepository.findByCollateralId(col.getId())) {
+                        if ("Pending Approval".equalsIgnoreCase(link.getStatus())) {
+                            link.setStatus("Rejected"); link.setAuthStat("R"); link.setRecordStat("R");
+                            link.setCheckerId(checkerId); link.setCheckerDtStamp(now);
+                            loanCollateralLinkRepository.save(link);
+                        }
                     }
                 }
             }
@@ -1375,13 +1544,15 @@ public class WorkflowExecutionService {
         }
 
         ApprovalWorkflowStage stage1 = stages.get(0);
-        String candidateRole = stage1.getApproverRole();
+        String candidateRole = (task.getPreservedCheckerRole() != null && !task.getPreservedCheckerRole().isBlank())
+                ? task.getPreservedCheckerRole()
+                : stage1.getApproverRole();
         String orgLevel = stage1.getOrgLevel() != null && !stage1.getOrgLevel().isBlank()
                 ? stage1.getOrgLevel() : RoleHierarchyService.orgLevelForRole(candidateRole);
         OriginContext origin = resolveOriginContext(
                 task.getOriginBranch(), task.getOriginDistrict(), task.getOriginSegment(),
                 task.getEntityType(), task.getEntityId(), effectiveMakerId);
-        ApproverResolution approver = resolveApproverForStage(
+        ApproverResolution normalApprover = resolveApproverForStage(
                 candidateRole, orgLevel, origin.branch, origin.district, origin.segment, effectiveMakerId);
 
         if (!isMaintenanceAction(task.getActionType())) {
@@ -1396,18 +1567,49 @@ public class WorkflowExecutionService {
             }
         }
 
+        boolean requiresEsg = !isExceptionTask && resolveEntityRequiresEsgReview(
+                task.getEntityType(), task.getEntityId(), task.getActionType(), task.isRequiresEsgReview());
+
         task.setWorkflowConfigId(cfg.getId());
         task.setStatus("Pending");
-        task.setCurrentStageOrder(1);
-        task.setTotalStages(stages.size());
-        task.setCurrentStageName(stage1.getStageName());
-        task.setCandidateRole(candidateRole);
-        task.setCandidateUserId(approver.userId);
-        task.setAssignedApproverName(approver.displayName != null ? approver.displayName : approver.warning);
         task.setOriginBranch(origin.branch);
         task.setOriginDistrict(origin.district);
         task.setOriginSegment(origin.segment);
-        task.setCurrentStep(formatStageStep(isExceptionTask, 1, stages.size(), stage1.getStageName(), true));
+        task.setPreservedCheckerRole(candidateRole);
+        task.setPreservedCheckerUserId(normalApprover.userId);
+        task.setPreservedCheckerName(normalApprover.displayName != null ? normalApprover.displayName : normalApprover.warning);
+        task.setPreservedStageOrder(1);
+        task.setPreservedTotalStages(stages.size());
+        task.setPreservedStageName(stage1.getStageName());
+
+        ApproverResolution activeApprover = normalApprover;
+        if (requiresEsg) {
+            ApproverResolution riskApprover = resolveApproverForStage(
+                    "RISK", "HEAD_OFFICE", origin.branch, origin.district, origin.segment, effectiveMakerId);
+            task.setRequiresEsgReview(true);
+            task.setEsgReviewStatus("PENDING_RISK_REVIEW");
+            task.setEsgReviewedBy(null);
+            task.setEsgReviewedAt(null);
+            task.setEsgReviewComments(null);
+            task.setCurrentStageOrder(0);
+            task.setTotalStages(stages.size());
+            task.setCurrentStageName("ESG Risk Review");
+            task.setCandidateRole("RISK");
+            task.setCandidateUserId(riskApprover.userId);
+            task.setAssignedApproverName(riskApprover.displayName != null ? riskApprover.displayName : riskApprover.warning);
+            task.setCurrentStep("ESG Risk Review (Risk Dept) (Resubmitted)");
+            activeApprover = riskApprover;
+        } else {
+            task.setRequiresEsgReview(false);
+            task.setEsgReviewStatus("NOT_REQUIRED");
+            task.setCurrentStageOrder(1);
+            task.setTotalStages(stages.size());
+            task.setCurrentStageName(stage1.getStageName());
+            task.setCandidateRole(candidateRole);
+            task.setCandidateUserId(normalApprover.userId);
+            task.setAssignedApproverName(normalApprover.displayName != null ? normalApprover.displayName : normalApprover.warning);
+            task.setCurrentStep(formatStageStep(isExceptionTask, 1, stages.size(), stage1.getStageName(), true));
+        }
         task.setCompletedAt(null);
         task.setSubmittedAt(now);
         if (updatedRemarks != null && !updatedRemarks.isBlank()) {
@@ -1418,25 +1620,31 @@ public class WorkflowExecutionService {
         recordHistory(task.getId(), effectiveMakerId,
                 actor != null ? RoleHierarchyService.canonicalRole(actor.getRole()) : "RO",
                 "Maker Correction", "Resubmitted",
-                task.getRemarks() != null ? task.getRemarks() : "Resubmitted after correction", now);
+                (task.getRemarks() != null ? task.getRemarks() : "Resubmitted after correction")
+                        + (requiresEsg ? " [ESG Risk Review Re-applied]" : ""),
+                now);
 
         createAuditLog(effectiveMakerId, actor != null ? actor.getRole() : "RO",
                 "RESUBMIT_WORKFLOW_TASK", task.getEntityType(), task.getEntityId(),
-                "Status", "Returned", "Pending", "Resubmitted after maker correction");
+                "Status", "Returned", "Pending",
+                requiresEsg ? "Resubmitted after correction; routed to ESG Risk Review prior to Checker " + candidateRole
+                        : "Resubmitted after maker correction");
 
-        WorkflowActionResultDto res = new WorkflowActionResultDto(true, "Task resubmitted to configured checker.");
+        WorkflowActionResultDto res = new WorkflowActionResultDto(true,
+                requiresEsg ? "Task resubmitted for ESG Risk Review (Risk Dept) prior to configured checker."
+                        : "Task resubmitted to configured checker.");
         res.setWorkflowTaskId(taskId);
         res.setEntityType(task.getEntityType());
         res.setEntityId(task.getEntityId());
         res.setAction("RESUBMIT");
         res.setEntityStatus("Pending Approval");
         res.setWorkflowStatus("Pending");
-        res.setCandidateRole(candidateRole);
-        res.setCandidateUserId(approver.userId);
+        res.setCandidateRole(task.getCandidateRole());
+        res.setCandidateUserId(activeApprover.userId);
         res.setAssignedApproverName(task.getAssignedApproverName());
-        res.setCurrentStageOrder(1);
+        res.setCurrentStageOrder(task.getCurrentStageOrder());
         res.setTotalStages(stages.size());
-        res.setAssignmentWarning(approver.warning);
+        res.setAssignmentWarning(activeApprover.warning);
         return res;
     }
 
@@ -1706,6 +1914,22 @@ public class WorkflowExecutionService {
         if (!"Pending".equalsIgnoreCase(task.getStatus()) && !"Pending Exception".equalsIgnoreCase(task.getStatus())) {
             return task;
         }
+        // Preserve pre-checker ESG Risk Review stage until Risk Department decides (#4)
+        if (task.isRequiresEsgReview() && "PENDING_RISK_REVIEW".equalsIgnoreCase(task.getEsgReviewStatus())) {
+            if (task.getCandidateUserId() == null || task.getCandidateUserId().isBlank()) {
+                OriginContext origin = resolveOriginContext(
+                        task.getOriginBranch(), task.getOriginDistrict(), task.getOriginSegment(),
+                        task.getEntityType(), task.getEntityId(), task.getMakerId());
+                ApproverResolution riskApprover = resolveApproverForStage(
+                        "RISK", "HEAD_OFFICE", origin.branch, origin.district, origin.segment, task.getMakerId());
+                if (riskApprover.userId != null && !riskApprover.userId.isBlank()) {
+                    task.setCandidateUserId(riskApprover.userId);
+                    task.setAssignedApproverName(riskApprover.displayName);
+                    task = workflowTaskRepository.save(task);
+                }
+            }
+            return task;
+        }
         boolean isExceptionTask = "EXCEPTION".equalsIgnoreCase(task.getWorkflowKind())
                 || "Exception".equalsIgnoreCase(task.getEntityType())
                 || "Exception Request".equalsIgnoreCase(task.getEntityType())
@@ -1919,14 +2143,53 @@ public class WorkflowExecutionService {
         }
     }
 
+    private boolean resolveEntityRequiresEsgReview(String entityType, String entityId, String actionType, boolean fallbackFlag) {
+        if (entityType == null || entityId == null || entityId.isBlank()) return fallbackFlag;
+        if ("Collateral".equalsIgnoreCase(entityType)) {
+            if ("COLLATERAL_RELEASE".equalsIgnoreCase(actionType)) return false;
+            Collateral col = findCollateral(entityId);
+            return col != null ? col.isRequiresEsgReview() : fallbackFlag;
+        }
+        if ("Insurance Policy".equalsIgnoreCase(entityType) || "Insurance".equalsIgnoreCase(entityType) || "Policy".equalsIgnoreCase(entityType)) {
+            if ("POLICY_CANCELLATION".equalsIgnoreCase(actionType) || "POLICY_CLOSURE".equalsIgnoreCase(actionType)) return false;
+            InsurancePolicy pol = findInsurancePolicy(entityId);
+            return pol != null ? pol.isRequiresEsgReview() : fallbackFlag;
+        }
+        if ("LoanCollateralLink".equalsIgnoreCase(entityType) || (entityType != null && entityType.toLowerCase(Locale.ROOT).contains("link"))) {
+            LoanCollateralLink link = loanCollateralLinkRepository.findById(entityId).orElse(null);
+            return link != null ? link.isRequiresEsgReview() : fallbackFlag;
+        }
+        return false;
+    }
+
     private void updateEntityToPendingState(String entityType, String entityId, String actionType, String makerId, String now) {
         if ("Collateral".equalsIgnoreCase(entityType)) {
             Collateral col = findCollateral(entityId);
             if (col != null) {
                 col.setMakerId(makerId); col.setMakerDtStamp(now);
-                col.setAuthStat("U"); col.setRecordStat("U");
-                col.setStatus("Pending Approval");
+                if ("COLLATERAL_RELEASE".equalsIgnoreCase(actionType)) {
+                    col.setAuthStat("A"); col.setRecordStat("O");
+                    col.setStatus("Release Pending");
+                } else {
+                    col.setAuthStat("U"); col.setRecordStat("U");
+                    col.setStatus("Pending Approval");
+                }
                 collateralRepository.save(col);
+            }
+        } else if ("Collateral Release".equalsIgnoreCase(entityType) || "CollateralReleaseRequest".equalsIgnoreCase(entityType)
+                || "COLLATERAL_RELEASE".equalsIgnoreCase(entityType)) {
+            if (collateralReleaseRequestRepository != null) {
+                collateralReleaseRequestRepository.findById(entityId).ifPresent(rel -> {
+                    rel.setStatus("PENDING_APPROVAL");
+                    rel.setUpdatedAt(now);
+                    collateralReleaseRequestRepository.save(rel);
+                    Collateral col = findCollateral(rel.getCollateralId());
+                    if (col != null) {
+                        col.setActiveReleaseRequestId(rel.getId());
+                        col.setStatus("Release Pending");
+                        collateralRepository.save(col);
+                    }
+                });
             }
         } else if ("Insurance Policy".equalsIgnoreCase(entityType) || "Insurance".equalsIgnoreCase(entityType) || "Policy".equalsIgnoreCase(entityType)) {
             InsurancePolicy pol = findInsurancePolicy(entityId);

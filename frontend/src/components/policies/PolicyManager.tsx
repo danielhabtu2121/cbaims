@@ -57,6 +57,7 @@ import {
   ValidationCheckItemDto,
   PolicyPreValidationResultDto,
   EntryTimeExceptionRequest,
+  MandatoryDocumentRule,
 } from '../../types';
 import { DataGrid, ColumnDef } from '../layout/DataGrid';
 import { StatusChip } from '../layout/StatusChip';
@@ -279,6 +280,7 @@ interface PolicyManagerProps {
   documents: OwnershipDocument[];
   systemParameters?: SystemParameter[];
   taxonomies?: CollateralTaxonomy[];
+  mandatoryDocRules?: MandatoryDocumentRule[];
   currentUser: UserSession;
   initialPolicyId?: string | null;
   initialDraftPolicy?: InsurancePolicy | null;
@@ -309,6 +311,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
   documents,
   systemParameters = [],
   taxonomies = [],
+  mandatoryDocRules = [],
   currentUser,
   initialPolicyId,
   initialDraftPolicy = null,
@@ -331,8 +334,21 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
 }) => {
   const today = new Date();
   const isoDate = (d: Date) => d.toISOString().slice(0, 10);
+  const addDaysIso = (dateStr: string, days: number): string => {
+    const [y, m, d] = String(dateStr || '').slice(0, 10).split('-').map(Number);
+    if (!y || !m || !d) return dateStr;
+    return new Date(Date.UTC(y, m - 1, d) + days * 86400000).toISOString().slice(0, 10);
+  };
+  const getPolicyDurationDays = (eff?: string, exp?: string): number | null => {
+    if (!eff || !exp) return null;
+    const [ey, em, ed] = String(eff).slice(0, 10).split('-').map(Number);
+    const [xy, xm, xd] = String(exp).slice(0, 10).split('-').map(Number);
+    if (!ey || !em || !ed || !xy || !xm || !xd) return null;
+    return Math.round((Date.UTC(xy, xm - 1, xd) - Date.UTC(ey, em - 1, ed)) / 86400000);
+  };
+  const MAX_POLICY_COVERAGE_DAYS = 364;
   const defaultEffectiveDate = isoDate(today);
-  const defaultExpiryDate = isoDate(new Date(today.getFullYear() + 1, today.getMonth(), today.getDate()));
+  const defaultExpiryDate = addDaysIso(defaultEffectiveDate, MAX_POLICY_COVERAGE_DAYS);
 
   const [selectedPolicy, setSelectedPolicy] = useState<InsurancePolicy | null>(null);
   const [showDetailModal, setShowDetailModal] = useState(false);
@@ -431,6 +447,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
   // Guided Insurance Registration Wizard State (3 Steps)
   // =========================================================================
   const [wizardStep, setWizardStep] = useState<1 | 2 | 3>(1);
+  const [requiresEsgReview, setRequiresEsgReview] = useState<boolean>(false);
   const [wizardCustomerId, setWizardCustomerId] = useState('');
   const [customerSearchQuery, setCustomerSearchQuery] = useState('');
   const [collateralSearchQuery, setCollateralSearchQuery] = useState('');
@@ -932,7 +949,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
 
   const openRenewModal = (pol: InsurancePolicy) => {
     setSelectedPolicy(pol);
-    setRenewPolicyNumber('');
+    setRenewPolicyNumber(pol.policyNumber || '');
     setRenewAmount(pol.insuredAmount);
     setRenewPremium(pol.premium);
     const parsedOldExp = pol.expiryDate ? new Date(`${String(pol.expiryDate).slice(0, 10)}T00:00:00`) : null;
@@ -941,16 +958,14 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
     const suggestedEff = isValidOldExp && parsedOldExp.getTime() >= todayStart.getTime()
       ? String(pol.expiryDate).slice(0, 10)
       : defaultEffectiveDate;
-    const effParsed = new Date(`${suggestedEff}T00:00:00`);
-    const nextYearFromEff = !Number.isNaN(effParsed.getTime())
-      ? isoDate(new Date(effParsed.getFullYear() + 1, effParsed.getMonth(), effParsed.getDate()))
+    const nextMaxFromEff = addDaysIso(suggestedEff, MAX_POLICY_COVERAGE_DAYS);
+    const oldExpIso = pol.expiryDate ? String(pol.expiryDate).slice(0, 10) : '';
+    const nextMaxFromOld = isValidOldExp && oldExpIso
+      ? addDaysIso(oldExpIso, MAX_POLICY_COVERAGE_DAYS)
       : defaultExpiryDate;
-    const nextYearFromOld = isValidOldExp
-      ? isoDate(new Date(parsedOldExp.getFullYear() + 1, parsedOldExp.getMonth(), parsedOldExp.getDate()))
-      : defaultExpiryDate;
-    const useContinuousTerm = Boolean(isValidOldExp && nextYearFromOld >= defaultEffectiveDate);
-    setRenewEffectiveDate(useContinuousTerm ? String(pol.expiryDate).slice(0, 10) : defaultEffectiveDate);
-    setRenewExpiryDate(useContinuousTerm ? nextYearFromOld : nextYearFromEff);
+    const useContinuousTerm = Boolean(isValidOldExp && nextMaxFromOld >= defaultEffectiveDate);
+    setRenewEffectiveDate(useContinuousTerm ? oldExpIso : defaultEffectiveDate);
+    setRenewExpiryDate(useContinuousTerm ? nextMaxFromOld : nextMaxFromEff);
     setRenewDocuments([]);
     void loadModalAdequacy(pol.collateralId);
     setShowRenewModal(true);
@@ -1208,10 +1223,13 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
         collateralId: effectiveColId,
         collateralAllocations: allocPayload as any,
         customerId: custId,
+        requiresEsgReview,
       };
 
       const docsPayload = (wizardDocuments || []).map((d) => ({
         id: d.persistedDocId || undefined,
+        persistedDocId: d.persistedDocId || undefined,
+        dmsRef: d.persistedDocId || undefined,
         type: d.type,
         name: d.name || d.fileName || d.type,
         fileName: d.fileName || '',
@@ -1232,6 +1250,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
       }
     } catch (err: any) {
       console.warn('Pre-validation check failed:', err);
+      setPreValidationResult(null);
     } finally {
       setIsValidating(false);
     }
@@ -1245,12 +1264,14 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
     wizardStep,
     showWizardModal,
     wizardColId,
+    wizardPolicy.policyNumber,
     wizardPolicy.collateralId,
     wizardPolicy.coverageType,
     wizardPolicy.insuredAmount,
     wizardPolicy.insurerName,
     wizardPolicy.effectiveDate,
     wizardPolicy.expiryDate,
+    requiresEsgReview,
     JSON.stringify(wizardCollateralAllocations),
     wizardDocuments,
   ]);
@@ -1361,6 +1382,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
         collateralAllocations: allocPayload as any,
         customerId: selectedCol.customerId || wizardCustomerId,
         status: 'Pending Exception Approval',
+        requiresEsgReview,
       };
 
       const docsToSave = (wizardDocuments || []).map((d) => ({
@@ -1455,6 +1477,133 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
     if (onClearDraftPolicy) onClearDraftPolicy();
   };
 
+  const resolveInsuranceSegment = (): string => {
+    const cust = selectedCustomer || customers.find((c) => c.id === wizardCustomerId || c.cif === wizardCustomerId);
+    return String(cust?.segment || '').trim();
+  };
+
+  const getConfiguredInsuranceRules = (segmentOverride?: string): MandatoryDocumentRule[] => {
+    const seg = String(segmentOverride ?? resolveInsuranceSegment() ?? '').trim().toLowerCase();
+    const matching = (mandatoryDocRules || []).filter((r) => {
+      if (r.active === false) return false;
+      const cat = String(r.collateralCategory || '').trim().toLowerCase();
+      if (cat !== 'insurance policy' && cat !== 'insurance') return false;
+      const ruleSeg = String(r.segment || 'All').trim().toLowerCase();
+      if (!seg || !ruleSeg || ruleSeg === 'all') return true;
+      return ruleSeg.split(/[,;/|]+/).map((s) => s.trim()).includes(seg);
+    });
+    const dedup = new Map<string, MandatoryDocumentRule>();
+    matching
+      .sort((a, b) => Number(Boolean(b.mandatory)) - Number(Boolean(a.mandatory)))
+      .forEach((r) => {
+        const key = String(r.documentType || '').trim().toLowerCase();
+        if (!key) return;
+        const prev = dedup.get(key);
+        if (!prev || (r.mandatory && !prev.mandatory)) {
+          dedup.set(key, r);
+        }
+      });
+    return Array.from(dedup.values());
+  };
+
+  const buildConfiguredInsuranceDocSlots = (expiryOverride?: string, existingDocs?: WizardDocItem[]): WizardDocItem[] => {
+    const configured = getConfiguredInsuranceRules();
+    const exp = expiryOverride || wizardPolicy.expiryDate || defaultExpiryDate;
+    const baseSlots: WizardDocItem[] = configured.length > 0
+      ? configured.map((r, i) => ({
+          id: `doc-pol-${Date.now()}-${i + 1}`,
+          name: '',
+          type: r.documentType,
+          expiryDate: /receipt|payment/i.test(r.documentType) ? '' : exp,
+          remarks: r.mandatory ? 'Mandatory Admin-configured insurance document' : 'Optional Admin-configured insurance document',
+          fileName: '',
+          fileSize: '',
+          fileSizeNum: 0,
+          contentType: 'application/pdf',
+          fileContent: '',
+          isMandatory: Boolean(r.mandatory),
+        }))
+      : [
+          {
+            id: `doc-pol-${Date.now()}-1`,
+            name: '',
+            type: 'Insurance Policy Schedule',
+            expiryDate: exp,
+            remarks: 'Official policy certificate with Bank Loss Payee clause',
+            fileName: '',
+            fileSize: '',
+            fileSizeNum: 0,
+            contentType: 'application/pdf',
+            fileContent: '',
+            isMandatory: true,
+          },
+          {
+            id: `doc-pol-${Date.now()}-2`,
+            name: '',
+            type: 'Premium Payment Receipt',
+            expiryDate: '',
+            remarks: 'Annual premium payment settlement confirmation receipt',
+            fileName: '',
+            fileSize: '',
+            fileSizeNum: 0,
+            contentType: 'application/pdf',
+            fileContent: '',
+            isMandatory: false,
+          },
+        ];
+
+    if (existingDocs && existingDocs.length > 0) {
+      const consumedExisting = new Set<number>();
+      const merged = baseSlots.map((slot) => {
+        const matchIdx = existingDocs.findIndex(
+          (ed, idx) =>
+            !consumedExisting.has(idx) &&
+            String(ed.type || '').trim().toLowerCase() === String(slot.type || '').trim().toLowerCase()
+        );
+        if (matchIdx >= 0) {
+          consumedExisting.add(matchIdx);
+          return {
+            ...existingDocs[matchIdx],
+            isMandatory: slot.isMandatory,
+          };
+        }
+        return slot;
+      });
+      existingDocs.forEach((ed, idx) => {
+        if (!consumedExisting.has(idx) && (ed.fileName || ed.fileContent || ed.persistedDocId || String(ed.id || '').startsWith('doc-pol-extra-'))) {
+          merged.push({ ...ed, isMandatory: false });
+        }
+      });
+      return merged;
+    }
+    return baseSlots;
+  };
+
+  const availableInsuranceDocumentTypes = useMemo(() => {
+    const base = [
+      'Insurance Policy Schedule',
+      'Premium Payment Receipt',
+      'Endorsement Certificate',
+      'Insurer Coverage Confirmation Letter',
+      'Other Policy Document',
+    ];
+    const configured = (mandatoryDocRules || [])
+      .filter((r) => {
+        if (r.active === false) return false;
+        const cat = String(r.collateralCategory || '').trim().toLowerCase();
+        return cat === 'insurance policy' || cat === 'insurance';
+      })
+      .map((r) => String(r.documentType || '').trim())
+      .filter(Boolean);
+    const currentWizardTypes = (wizardDocuments || []).map((d) => String(d.type || '').trim()).filter(Boolean);
+    return Array.from(new Set([...configured, ...base, ...currentWizardTypes]));
+  }, [mandatoryDocRules, wizardDocuments]);
+
+  useEffect(() => {
+    if (!showWizardModal) return;
+    setWizardDocuments((prev) => buildConfiguredInsuranceDocSlots(wizardPolicy.expiryDate || defaultExpiryDate, prev));
+  }, [showWizardModal, wizardCustomerId, mandatoryDocRules]);
+
   useEffect(() => {
     if (!initialDraftPolicy) return;
     let draftMeta: Record<string, any> = {};
@@ -1483,6 +1632,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
     const displayPolNum = storedPolNum.startsWith('DRAFT-POL-') ? '' : storedPolNum;
 
     setEditingDraftPolicyId(initialDraftPolicy.id);
+    setRequiresEsgReview(Boolean(draftMeta.requiresEsgReview ?? initialDraftPolicy.requiresEsgReview));
     setWizardStep(Math.min(3, Math.max(1, Number(draftMeta.wizardStep) || 1)) as 1 | 2 | 3);
     setWizardCustomerId(draftMeta.wizardCustomerId || initialDraftPolicy.customerId || linkedCol?.customerId || '');
     setCustomerSearchQuery('');
@@ -1514,34 +1664,9 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
     });
 
     const persistedDocs = (documents || []).filter((d) => d.entityId === initialDraftPolicy.id);
-    const baseSlots: WizardDocItem[] = [
-      {
-        id: `doc-pol-${Date.now()}-1`,
-        name: '',
-        type: 'Insurance Policy Schedule',
-        expiryDate: initialDraftPolicy.expiryDate || defaultExpiryDate,
-        remarks: 'Official policy certificate with Bank Loss Payee clause',
-        fileName: '',
-        fileSize: '',
-        fileSizeNum: 0,
-        contentType: 'application/pdf',
-        fileContent: '',
-        isMandatory: true,
-      },
-      {
-        id: `doc-pol-${Date.now()}-2`,
-        name: '',
-        type: 'Premium Payment Receipt',
-        expiryDate: '',
-        remarks: 'Annual premium payment settlement confirmation receipt',
-        fileName: '',
-        fileSize: '',
-        fileSizeNum: 0,
-        contentType: 'application/pdf',
-        fileContent: '',
-        isMandatory: false,
-      },
-    ];
+    const baseSlots: WizardDocItem[] = buildConfiguredInsuranceDocSlots(
+      initialDraftPolicy.expiryDate || draftMeta.expiryDate || defaultExpiryDate
+    );
     persistedDocs.forEach((pDoc) => {
       const slotIdx = baseSlots.findIndex(
         (s) => !s.fileName && s.type.toLowerCase() === String(pDoc.type || '').toLowerCase()
@@ -1575,6 +1700,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
 
   const handleStartWizard = () => {
     setEditingDraftPolicyId('');
+    setRequiresEsgReview(false);
     setPendingSlotUpload(null);
     setPreviewPolicyDoc(null);
     setPolicyDocUploadError('');
@@ -1605,35 +1731,8 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
     });
     setAcknowledgedUnderinsurance(false);
 
-    // Initial mandatory policy document slots (DMS)
-    setWizardDocuments([
-      {
-        id: `doc-pol-${Date.now()}-1`,
-        name: '',
-        type: 'Insurance Policy Schedule',
-        expiryDate: defaultExpiryDate,
-        remarks: 'Official policy certificate with Bank Loss Payee clause',
-        fileName: '',
-        fileSize: '',
-        fileSizeNum: 0,
-        contentType: 'application/pdf',
-        fileContent: '',
-        isMandatory: true,
-      },
-      {
-        id: `doc-pol-${Date.now()}-2`,
-        name: '',
-        type: 'Premium Payment Receipt',
-        expiryDate: '', // Finding 67: Premium payment receipt is proof of payment with no policy-tied expiry
-        remarks: 'Annual premium payment settlement confirmation receipt',
-        fileName: '',
-        fileSize: '',
-        fileSizeNum: 0,
-        contentType: 'application/pdf',
-        fileContent: '',
-        isMandatory: false,
-      },
-    ]);
+    // Dynamic Admin-configured policy document slots (DMS)
+    setWizardDocuments(buildConfiguredInsuranceDocSlots(defaultExpiryDate));
     setShowWizardModal(true);
   };
 
@@ -1752,7 +1851,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
         {
           id: `doc-pol-extra-${Date.now()}`,
           name: fileName.replace(/\.[^/.]+$/, ''),
-          type: 'Endorsement Certificate',
+          type: 'Other Policy Document',
           expiryDate: wizardPolicy.expiryDate || defaultExpiryDate,
           remarks: 'Additional policy document',
           fileName,
@@ -1807,7 +1906,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
               {
                 id: `doc-pol-extra-${Date.now()}-${index}`,
                 name: file.name.replace(/\.[^/.]+$/, ''),
-                type: 'Endorsement Certificate',
+                type: 'Other Policy Document',
                 expiryDate: wizardPolicy.expiryDate || defaultExpiryDate,
                 remarks: 'Additional policy document',
                 fileName: file.name,
@@ -1879,10 +1978,11 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
     if (!wizardPolicy.expiryDate) errors.push('Expiry Date is mandatory.');
 
     if (wizardPolicy.effectiveDate && wizardPolicy.expiryDate) {
-      const eff = new Date(wizardPolicy.effectiveDate);
-      const exp = new Date(wizardPolicy.expiryDate);
-      if (exp <= eff) {
+      const durationDays = getPolicyDurationDays(wizardPolicy.effectiveDate, wizardPolicy.expiryDate);
+      if (durationDays === null || durationDays <= 0) {
         errors.push('Expiry Date must be strictly after Effective Date.');
+      } else if (durationDays > MAX_POLICY_COVERAGE_DAYS) {
+        errors.push(`Insurance coverage period (${durationDays} days) cannot exceed the maximum allowed ${MAX_POLICY_COVERAGE_DAYS} days.`);
       }
     }
     return errors;
@@ -1975,16 +2075,18 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
         effectiveDate: wizardPolicy.effectiveDate || defaultEffectiveDate,
         expiryDate: wizardPolicy.expiryDate || defaultExpiryDate,
         loanAccountId: wizardPolicy.loanAccountId || '',
+        requiresEsgReview,
       });
 
       const policyData: Partial<InsurancePolicy> = {
         ...wizardPolicy,
         id: editingDraftPolicyId || wizardPolicy.id || undefined,
-        coverageType: wizardPolicy.coverageType || (selectedCol ? getStandardCoverageForCollateral(selectedCol.type, selectedCol.category) : '') || 'Fire and Lightning insurance',
+        coverageType: wizardPolicy.coverageType || (selectedCol ? getStandardCoverageForCollateral(selectedCol.type, selectedCol?.category) : '') || 'Fire and Lightning insurance',
         collateralId: selectedCol?.id || wizardColId || undefined,
         collateralAllocations: allocationsPayload,
         customerId: selectedCol?.customerId || wizardCustomerId || undefined,
         status: 'Draft',
+        requiresEsgReview,
         draftPayloadJson,
       };
 
@@ -2009,6 +2111,17 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
     const insAmt = Number(wizardPolicy.insuredAmount || 0);
     if (insAmt <= 0) {
       showNotice('Insured amount must be greater than zero.');
+      setWizardStep(2);
+      return;
+    }
+    const wizardDurationDays = getPolicyDurationDays(wizardPolicy.effectiveDate, wizardPolicy.expiryDate);
+    if (wizardDurationDays === null || wizardDurationDays <= 0) {
+      showNotice('Expiry Date must be strictly after Effective Date.');
+      setWizardStep(2);
+      return;
+    }
+    if (wizardDurationDays > MAX_POLICY_COVERAGE_DAYS) {
+      showNotice(`Insurance coverage period (${wizardDurationDays} days) cannot exceed ${MAX_POLICY_COVERAGE_DAYS} days.`);
       setWizardStep(2);
       return;
     }
@@ -2076,6 +2189,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
         collateralAllocations: allocationsPayload,
         customerId: selectedCol.customerId,
         status: 'Pending Approval',
+        requiresEsgReview,
         draftPayloadJson: undefined,
       };
 
@@ -3832,14 +3946,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                         value={wizardPolicy.effectiveDate || defaultEffectiveDate}
                         onChange={(e) => {
                           const newEff = e.target.value;
-                          let newExp = wizardPolicy.expiryDate;
-                          if (newEff) {
-                            const d = new Date(newEff);
-                            if (!isNaN(d.getTime())) {
-                              d.setFullYear(d.getFullYear() + 1);
-                              newExp = d.toISOString().split('T')[0];
-                            }
-                          }
+                          const newExp = newEff ? addDaysIso(newEff, MAX_POLICY_COVERAGE_DAYS) : wizardPolicy.expiryDate;
                           setWizardPolicy({ ...wizardPolicy, effectiveDate: newEff, expiryDate: newExp });
                         }}
                         className="w-full p-2 border border-[#E2E8F0] rounded"
@@ -3856,6 +3963,13 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                         onChange={(e) => setWizardPolicy({ ...wizardPolicy, expiryDate: e.target.value })}
                         className="w-full p-2 border border-[#E2E8F0] rounded"
                       />
+                      {(() => {
+                        const days = getPolicyDurationDays(wizardPolicy.effectiveDate || defaultEffectiveDate, wizardPolicy.expiryDate || defaultExpiryDate);
+                        if (days === null) return null;
+                        if (days <= 0) return <div className="text-[10px] text-red-600 font-semibold mt-0.5">Expiry date must be after effective date.</div>;
+                        if (days > MAX_POLICY_COVERAGE_DAYS) return <div className="text-[10px] text-red-600 font-semibold mt-0.5">Coverage period ({days} days) exceeds maximum {MAX_POLICY_COVERAGE_DAYS} days.</div>;
+                        return <div className="text-[10px] text-slate-500 mt-0.5">Coverage duration: {days} / {MAX_POLICY_COVERAGE_DAYS} max days</div>;
+                      })()}
                     </div>
                   </div>
 
@@ -3920,7 +4034,13 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                           Mandatory &amp; Supporting Policy Documents ({wizardDocuments.length})
                         </h5>
                         <p className="text-[#5B6472] text-[11px]">
-                          Mandatory: Insurance Policy Schedule (Premium Payment Settlement Receipt is optional).
+                          {(() => {
+                            const reqNames = wizardDocuments.filter((d) => d.isMandatory).map((d) => d.type);
+                            const optNames = wizardDocuments.filter((d) => !d.isMandatory).map((d) => d.type);
+                            return reqNames.length > 0
+                              ? `Mandatory: ${reqNames.join(', ')}${optNames.length > 0 ? ` (Optional: ${optNames.join(', ')})` : ''}.`
+                              : 'All document slots configured in Admin Document Rules are optional for this selection.';
+                          })()}
                         </p>
                       </div>
                       <button
@@ -3929,7 +4049,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                           const newDoc: WizardDocItem = {
                             id: `doc-pol-extra-${Date.now()}-${wizardDocuments.length}`,
                             name: '',
-                            type: 'Endorsement Certificate',
+                            type: 'Other Policy Document',
                             expiryDate: wizardPolicy.expiryDate || defaultExpiryDate,
                             remarks: 'Additional policy document',
                             fileName: '',
@@ -4058,11 +4178,15 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                                       }}
                                       className="w-full p-1 border border-[#E2E8F0] rounded text-xs font-semibold"
                                     >
-                                      <option value="Insurance Policy Schedule">Insurance Policy Schedule (with Loss Payee Clause)</option>
-                                      <option value="Premium Payment Receipt">Premium Payment Settlement Receipt</option>
-                                      <option value="Endorsement Certificate">Endorsement Certificate</option>
-                                      <option value="Insurer Coverage Confirmation Letter">Insurer Coverage Confirmation Letter</option>
-                                      <option value="Other Policy Document">Other Policy Document</option>
+                                      {availableInsuranceDocumentTypes.map((docTypeOption) => (
+                                        <option key={docTypeOption} value={docTypeOption}>
+                                          {docTypeOption === 'Insurance Policy Schedule'
+                                            ? 'Insurance Policy Schedule (with Loss Payee Clause)'
+                                            : docTypeOption === 'Premium Payment Receipt'
+                                              ? 'Premium Payment Settlement Receipt'
+                                              : docTypeOption}
+                                        </option>
+                                      ))}
                                     </select>
                                   </div>
 
@@ -4319,7 +4443,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                       </div>
                       <div className="flex flex-wrap gap-2 pt-1 text-[11px]">
                         {wizardDocuments.map((d, i) => {
-                          const has = Boolean(d.fileContent || d.fileName);
+                          const has = Boolean(d.fileContent || d.persistedDocId || d.fileName);
                           return (
                             <span key={i} className={`px-2 py-0.5 rounded border text-[10px] font-semibold flex items-center gap-1 ${has ? 'bg-emerald-50 border-emerald-200 text-emerald-800' : d.isMandatory ? 'bg-amber-50 border-amber-200 text-amber-800' : 'bg-slate-50 border-slate-200 text-slate-600'
                               }`}>
@@ -4329,10 +4453,43 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                         })}
                       </div>
                     </div>
+
+                    {/* Optional ESG Risk Review Checkbox (#4) */}
+                    <div className="p-3 bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg">
+                      <label className="flex items-start gap-2.5 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={requiresEsgReview}
+                          onChange={(e) => setRequiresEsgReview(e.target.checked)}
+                          className="mt-0.5 h-4 w-4 rounded border-slate-300 text-[#00205B] focus:ring-[#00205B]"
+                        />
+                        <div className="text-xs">
+                          <span className="font-bold text-[#101828]">Requires ESG Risk Review</span>
+                          <p className="text-[11px] text-[#5B6472] mt-0.5">
+                            Select this option if this transaction requires ESG review by the Risk Department.
+                          </p>
+                        </div>
+                      </label>
+                    </div>
                   </div>
                 </div>
               )}
             </div>
+
+            {wizardStep === 3 && !isValidating && !loadingCompliance && (isOverInsuredByTolerance || (preValidationResult && !preValidationResult.valid) || isUnderinsured || missingPolicyDocs.length > 0) && (
+              <div className="px-4 py-2 bg-amber-50 border-t border-amber-200 text-[11px] text-amber-900">
+                <strong>Submission blocked until resolved: </strong>
+                {isOverInsuredByTolerance
+                  ? `Insured amount exceeds maximum allowed range (Max ${defaultCurrency} ${formatEtbNumber(maxAllowedCoverageWithTolerance)}).`
+                  : preValidationResult && !preValidationResult.valid
+                    ? (preValidationResult.summaryMessage ||
+                        preValidationResult.checks?.filter((c) => !c.passed).map((c) => c.message || c.ruleName).join(' • ') ||
+                        'Mandatory requirements not satisfied.')
+                    : isUnderinsured
+                      ? `Under-insurance shortfall of ${defaultCurrency} ${formatEtbNumber(Math.max(0, requiredInsuranceAmount - totalActiveCoverage))}.`
+                      : `Missing mandatory document(s): ${missingPolicyDocs.map((m) => m.type).join(', ')}.`}
+              </div>
+            )}
 
             {/* Navigation Footer */}
             <div className="p-4 bg-slate-50 border-t border-[#E2E8F0] flex justify-between items-center text-xs">
@@ -5022,6 +5179,11 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                       showNotice('Amended expiry date must be strictly after the effective date.');
                       return;
                     }
+                    const amendDurationDays = getPolicyDurationDays(nextEff, nextExp);
+                    if (amendDurationDays !== null && amendDurationDays > MAX_POLICY_COVERAGE_DAYS) {
+                      showNotice(`Amended policy coverage period (${amendDurationDays} days) cannot exceed ${MAX_POLICY_COVERAGE_DAYS} days.`);
+                      return;
+                    }
                     if (nextExp < defaultEffectiveDate) {
                       showNotice('Amended policy expiry date cannot be in the past.');
                       return;
@@ -5169,8 +5331,21 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                   onClick={async () => {
                     const finalAmount = renewAmount || selectedPolicy.insuredAmount;
                     const finalPremium = renewPremium || selectedPolicy.premium;
-                    if (!renewPolicyNumber.trim()) {
+                    const nextNum = renewPolicyNumber.trim();
+                    if (!nextNum) {
                       showNotice('New renewal policy number is mandatory.');
+                      return;
+                    }
+                    const duplicateOtherPolicy = policies.some(
+                      (p) =>
+                        p.id !== selectedPolicy.id &&
+                        p.replacesPolicyId !== selectedPolicy.id &&
+                        p.renewedFromPolicyId !== selectedPolicy.id &&
+                        (p.policyNumber || '').trim().toLowerCase() === nextNum.toLowerCase() &&
+                        !['Cancelled', 'Closed', 'Rejected', 'Renewed', 'Replaced'].includes(String(p.status || ''))
+                    );
+                    if (duplicateOtherPolicy) {
+                      showNotice(`Policy number "${nextNum}" is already used by another active/pending policy.`);
                       return;
                     }
                     if (finalAmount <= 0) {
@@ -5185,15 +5360,13 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                       showNotice('New effective date and expiry date are required.');
                       return;
                     }
-                    if (
-                      renewPolicyNumber.trim().toLowerCase() ===
-                      (selectedPolicy.policyNumber || '').trim().toLowerCase()
-                    ) {
-                      showNotice('Renewal policy number must be distinct from the predecessor policy number.');
+                    const renewDurationDays = getPolicyDurationDays(renewEffectiveDate, renewExpiryDate);
+                    if (renewDurationDays === null || renewDurationDays <= 0) {
+                      showNotice('New expiry date must be strictly after the effective date.');
                       return;
                     }
-                    if (renewExpiryDate <= renewEffectiveDate) {
-                      showNotice('New expiry date must be strictly after the effective date.');
+                    if (renewDurationDays > MAX_POLICY_COVERAGE_DAYS) {
+                      showNotice(`Renewed policy coverage period (${renewDurationDays} days) cannot exceed ${MAX_POLICY_COVERAGE_DAYS} days.`);
                       return;
                     }
                     if (renewExpiryDate < defaultEffectiveDate) {
@@ -5202,7 +5375,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                     }
                     setRenewSubmitting(true);
                     try {
-                      await onRenewPolicy(selectedPolicy.id, finalAmount, finalPremium, renewExpiryDate, serializePolicyDocuments(renewDocuments), renewPolicyNumber.trim(), renewEffectiveDate);
+                      await onRenewPolicy(selectedPolicy.id, finalAmount, finalPremium, renewExpiryDate, serializePolicyDocuments(renewDocuments), nextNum, renewEffectiveDate);
                       showNotice('Policy renewal submitted for checker authorization.');
                       setShowRenewModal(false);
                       setShowDetailModal(false);
@@ -5488,6 +5661,11 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                       }
                       if (!nextEff || !nextExp || nextExp <= nextEff || nextExp < defaultEffectiveDate) {
                         showNotice('Replacement expiry date must be strictly after effective date and cannot be in the past.');
+                        return;
+                      }
+                      const replaceDurationDays = getPolicyDurationDays(nextEff, nextExp);
+                      if (replaceDurationDays !== null && replaceDurationDays > MAX_POLICY_COVERAGE_DAYS) {
+                        showNotice(`Replacement policy coverage period (${replaceDurationDays} days) cannot exceed ${MAX_POLICY_COVERAGE_DAYS} days.`);
                         return;
                       }
                       setReplaceSubmitting(true);

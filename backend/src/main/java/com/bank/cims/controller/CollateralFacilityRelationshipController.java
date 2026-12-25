@@ -96,10 +96,11 @@ public class CollateralFacilityRelationshipController {
     @GetMapping({"/facilities/{id}/eligible-collaterals", "/facility/{id}/eligible-collaterals", "/cims/facilities/{id}/eligible-collaterals"})
     public ResponseEntity<List<CollateralCandidateDto>> getEligibleCollateralsForFacility(
             @PathVariable String id,
+            @RequestParam(required = false, defaultValue = "false") boolean includeCrossBranch,
             @RequestHeader(value = "X-User-Id", required = false) String headerUserId,
             @RequestParam(required = false) String userId) {
         String effectiveUser = resolveEffectiveUserId(headerUserId, userId);
-        return ResponseEntity.ok(relationshipService.getEligibleCollateralsForFacility(id, effectiveUser));
+        return ResponseEntity.ok(relationshipService.getEligibleCollateralsForFacility(id, effectiveUser, includeCrossBranch));
     }
 
     // --- Create Relationship (Section 20 & 32) ---

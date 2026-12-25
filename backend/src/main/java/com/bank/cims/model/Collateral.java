@@ -198,6 +198,9 @@ public class Collateral {
     @Column(name = "promotion_flag_date")
     private String promotionFlagDate;
 
+    @Column(name = "requires_esg_review")
+    private boolean requiresEsgReview = false;
+
     @Column(name = "promotion_review_notes", columnDefinition = "TEXT")
     private String promotionReviewNotes;
 
@@ -1033,4 +1036,6 @@ public class Collateral {
     public void setCustodyVaultRef(String custodyVaultRef) { this.custodyVaultRef = custodyVaultRef; }
     public String getApprovedValuatorName() { return approvedValuatorName; }
     public void setApprovedValuatorName(String approvedValuatorName) { this.approvedValuatorName = approvedValuatorName; }
+    public boolean isRequiresEsgReview() { return requiresEsgReview; }
+    public void setRequiresEsgReview(boolean requiresEsgReview) { this.requiresEsgReview = requiresEsgReview; }
 }

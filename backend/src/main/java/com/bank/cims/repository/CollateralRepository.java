@@ -40,6 +40,14 @@ public interface CollateralRepository extends JpaRepository<Collateral, String> 
     @Query("SELECT c FROM Collateral c ORDER BY c.valuationAmount DESC")
     List<Collateral> findTopByMarketValue(Pageable pageable);
 
+    @Query("SELECT c FROM Collateral c WHERE " +
+           "UPPER(COALESCE(c.authStat, '')) = 'A' AND UPPER(COALESCE(c.status, '')) IN ('ACTIVE', 'APPROVED', 'VERIFIED', 'REGISTERED', 'PARTIALLY ALLOCATED') AND " +
+           "(:query IS NULL OR :query = '' OR LOWER(c.id) = LOWER(:query) OR LOWER(c.code) LIKE LOWER(CONCAT('%', :query, '%')) " +
+           "OR (c.category IS NOT NULL AND LOWER(c.category) LIKE LOWER(CONCAT('%', :query, '%'))) " +
+           "OR (c.type IS NOT NULL AND LOWER(c.type) LIKE LOWER(CONCAT('%', :query, '%'))) " +
+           "OR (c.branch IS NOT NULL AND LOWER(c.branch) LIKE LOWER(CONCAT('%', :query, '%'))))")
+    List<Collateral> searchActiveCollateralsForCrossBranchDiscovery(@Param("query") String query, Pageable pageable);
+
     @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT c FROM Collateral c WHERE c.id = :id")
     Optional<Collateral> findByIdForUpdate(@Param("id") String id);

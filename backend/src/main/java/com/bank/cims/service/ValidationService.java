@@ -904,6 +904,31 @@ public class ValidationService {
         LocalDate exp=parseDate(policy.getExpiryDate(),"expiry date");
         if (!exp.isAfter(eff)) throw new IllegalArgumentException("Policy expiry date must be after the effective date.");
         if (exp.isBefore(LocalDate.now())) throw new IllegalArgumentException("Expired policies cannot be registered/activated.");
+        long days = ChronoUnit.DAYS.between(eff, exp);
+        if (days > 364) {
+            throw new IllegalArgumentException(String.format(Locale.ROOT,
+                    "Insurance coverage period cannot exceed 364 days (actual: %d days between %s and %s).", days, eff, exp));
+        }
+    }
+
+    private boolean isInactiveOrHistoricalPolicyStatus(String status) {
+        if (status == null || status.isBlank()) return false;
+        String s = status.trim();
+        return "Cancelled".equalsIgnoreCase(s)
+                || "Closed".equalsIgnoreCase(s)
+                || "Rejected".equalsIgnoreCase(s)
+                || "Renewed".equalsIgnoreCase(s)
+                || "Replaced".equalsIgnoreCase(s);
+    }
+
+    private boolean isRenewalOrReplacementOf(InsurancePolicy candidate, InsurancePolicy other) {
+        if (candidate == null || other == null) return false;
+        return matchesPolicyRef(candidate.getRenewedFromPolicyId(), other)
+                || matchesPolicyRef(candidate.getReplacesPolicyId(), other)
+                || matchesPolicyRef(candidate.getPreviousPolicyId(), other)
+                || matchesPolicyRef(other.getRenewedFromPolicyId(), candidate)
+                || matchesPolicyRef(other.getReplacesPolicyId(), candidate)
+                || matchesPolicyRef(other.getPreviousPolicyId(), candidate);
     }
 
     private void validateDuplicatePolicy(InsurancePolicy policy) {
@@ -911,6 +936,8 @@ public class ValidationService {
         if (!incomingNumber.isBlank()) {
             for (InsurancePolicy p : insurancePolicyRepository.findAllByPolicyNumberTrimmedIgnoreCase(incomingNumber)) {
                 if (policy.getId() != null && policy.getId().equalsIgnoreCase(p.getId())) continue;
+                if (isRenewalOrReplacementOf(policy, p)) continue;
+                if (isInactiveOrHistoricalPolicyStatus(p.getStatus())) continue;
                 throw new IllegalArgumentException("Duplicate insurance policy number: " + policy.getPolicyNumber());
             }
         }
@@ -1394,6 +1421,20 @@ public class ValidationService {
         LocalDate eff = parseDate(policy.getEffectiveDate(), "effective date");
         LocalDate exp = parseDate(policy.getExpiryDate(), "expiry date");
         long days = ChronoUnit.DAYS.between(eff, exp);
+        if (days > 364) {
+            throw new IllegalArgumentException(String.format(Locale.ROOT,
+                    "Insurance coverage period cannot exceed 364 days (actual: %d days between %s and %s).", days, eff, exp));
+        }
+
+        // Cash-equivalent and non-mandatory insurance collaterals are exempt from mandatory facility-maturity tenor matching (#17)
+        boolean isCashEquivalent = collateral != null
+                && CollateralTaxonomyResolver.inferFieldProfile(collateral.getCategory(), collateral.getType())
+                == CollateralTaxonomyResolver.CollateralFieldProfile.CASH_EQUIVALENT;
+        boolean insuranceMandatory = collateral == null || effectiveInsuranceService == null
+                || effectiveInsuranceService.isInsuranceMandatory(collateral.getCategory(), collateral.getType());
+        if (isCashEquivalent || !insuranceMandatory) {
+            return;
+        }
 
         // Fetch all active linked facilities (Audit Finding 18)
         List<LoanCollateralLink> links = loanCollateralLinkRepository.findByCollateralId(collateral.getId());
@@ -2106,10 +2147,107 @@ public class ValidationService {
     }
 
     public void validateMandatoryPolicyDocuments(InsurancePolicy policy) {
-        validateMandatoryPolicyDocuments(policy, false);
+        validateMandatoryPolicyDocuments(policy, false, null);
     }
 
     public void validateMandatoryPolicyDocuments(InsurancePolicy policy, boolean isAmendment) {
+        validateMandatoryPolicyDocuments(policy, isAmendment, isAmendment ? "Policy Amendment" : "Policy Registration");
+    }
+
+    public void validateMandatoryPolicyDocuments(InsurancePolicy policy, String contextHint) {
+        validateMandatoryPolicyDocuments(policy, false, contextHint);
+    }
+
+    public List<MandatoryDocumentRule> resolveApplicableInsuranceDocumentRules(InsurancePolicy policy, String contextHint) {
+        List<MandatoryDocumentRule> allRules = mandatoryDocumentRuleRepository != null
+                ? mandatoryDocumentRuleRepository.findAll()
+                : List.of();
+        List<MandatoryDocumentRule> configuredInsuranceRules = allRules.stream()
+                .filter(r -> {
+                    String cat = r.getCollateralCategory() != null ? r.getCollateralCategory().trim() : "";
+                    return "Insurance Policy".equalsIgnoreCase(cat) || "Insurance".equalsIgnoreCase(cat);
+                })
+                .toList();
+
+        // Preserve baseline default rule only when Admin has never defined any Insurance Policy rule row
+        if (configuredInsuranceRules.isEmpty()) {
+            MandatoryDocumentRule def = new MandatoryDocumentRule();
+            def.setId("doc-ins-schedule-default");
+            def.setCollateralCategory("Insurance Policy");
+            def.setCollateralType("All");
+            def.setSegment("All Segments");
+            def.setDocumentType("Insurance Policy Schedule");
+            def.setMandatory(true);
+            def.setExceptionAllowed(true);
+            def.setActive(true);
+            return List.of(def);
+        }
+
+        Collateral col = null;
+        if (policy != null && policy.getCollateralId() != null && !policy.getCollateralId().isBlank() && collateralRepository != null) {
+            col = collateralRepository.findById(policy.getCollateralId())
+                    .or(() -> collateralRepository.findByCode(policy.getCollateralId()))
+                    .orElse(null);
+        }
+        String seg = col != null ? col.getOwningSegment() : null;
+        String ctx = (contextHint != null && !contextHint.isBlank()) ? contextHint.trim().toLowerCase(Locale.ROOT) : "policy registration";
+
+        List<MandatoryDocumentRule> relevant = configuredInsuranceRules.stream()
+                .filter(MandatoryDocumentRule::isActive)
+                .filter(r -> isAllSegments(r.getSegment()) || (seg != null && !seg.isBlank() && segmentMatches(r.getSegment(), seg)))
+                .filter(r -> {
+                    String rt = r.getCollateralType() != null ? r.getCollateralType().trim() : "";
+                    if (isWildcardCollateralSubtype(rt)) return true;
+                    String rtl = rt.toLowerCase(Locale.ROOT);
+                    return rtl.equals(ctx) || ctx.contains(rtl) || rtl.contains(ctx)
+                            || ("policy registration".equals(ctx) && rtl.contains("registr"));
+                })
+                .sorted(Comparator.comparingInt(this::documentRulePrecedence).reversed())
+                .toList();
+
+        List<MandatoryDocumentRule> resolved = new ArrayList<>();
+        for (MandatoryDocumentRule r : relevant) {
+            boolean dup = resolved.stream().anyMatch(ex -> sameDocumentRequirement(ex, r));
+            if (!dup) resolved.add(r);
+        }
+        return resolved;
+    }
+
+    private String resolvePolicyDocumentContextHint(InsurancePolicy policy, boolean isAmendment) {
+        if (isAmendment) return "Policy Amendment";
+        if (policy != null) {
+            if ("POLICY_RENEWAL".equalsIgnoreCase(policy.getRenewalActionType()) || (policy.getRenewedFromPolicyId() != null && !policy.getRenewedFromPolicyId().isBlank())) {
+                return "Policy Renewal";
+            }
+            if ("POLICY_REPLACEMENT".equalsIgnoreCase(policy.getRenewalActionType()) || (policy.getReplacesPolicyId() != null && !policy.getReplacesPolicyId().isBlank())) {
+                return "Policy Replacement";
+            }
+            if ("POLICY_ENDORSEMENT".equalsIgnoreCase(policy.getRenewalActionType())) {
+                return "Policy Endorsement";
+            }
+        }
+        return "Policy Registration";
+    }
+
+    private boolean policyDocMatchesRule(String ruleDocType, String actualType, String actualName) {
+        if (docTypeMatches(ruleDocType, actualType) || docTypeMatches(ruleDocType, actualName)) {
+            return true;
+        }
+        String rNorm = ruleDocType != null ? ruleDocType.trim().toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]", " ").replaceAll("\\s+", " ").trim() : "";
+        String combined = ((actualType != null ? actualType : "") + " " + (actualName != null ? actualName : ""))
+                .trim().toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]", " ").replaceAll("\\s+", " ").trim();
+        if (!rNorm.isEmpty() && !combined.isEmpty() && (combined.contains(rNorm) || rNorm.contains(combined))) {
+            return true;
+        }
+        boolean ruleIsSchedule = rNorm.contains("schedule") || rNorm.contains("policy certificate") || rNorm.equals("insurance policy");
+        boolean actualIsSchedule = combined.contains("schedule") || combined.contains("certificate") || combined.contains("policy doc") || combined.contains("cover note");
+        if (ruleIsSchedule && actualIsSchedule) return true;
+        boolean ruleIsReceipt = rNorm.contains("receipt") || rNorm.contains("premium");
+        boolean actualIsReceipt = combined.contains("receipt") || combined.contains("premium");
+        return ruleIsReceipt && actualIsReceipt;
+    }
+
+    public void validateMandatoryPolicyDocuments(InsurancePolicy policy, boolean isAmendment, String explicitContextHint) {
         if (!configurationService.areMandatoryDocumentRulesEnabled()) return;
         ensurePolicyAllocationsLoaded(policy);
         String polId = policy.getId() != null ? policy.getId().trim() : "";
@@ -2146,25 +2284,37 @@ public class ValidationService {
         }
         appendAttachedDocSummaries(docs, policy.getDocuments());
 
-        boolean hasSchedule = docs.stream().anyMatch(d -> {
-            if ("Rejected".equalsIgnoreCase(d.getVerificationStatus()) || "Archived".equalsIgnoreCase(d.getStatus())) return false;
-            boolean matchesEntity = entityKeys.stream().anyMatch(k ->
-                    k.equalsIgnoreCase(d.getEntityId()) || k.equalsIgnoreCase(d.getCollateralId()));
-            if (!matchesEntity) return false;
-            String dt = ((d.getType() != null ? d.getType() : "") + " " + (d.getName() != null ? d.getName() : "")).toLowerCase(Locale.ROOT);
-            boolean isSched = dt.contains("schedule") || dt.contains("certificate") || dt.contains("policy doc")
-                    || (isAmendment && (dt.contains("amendment") || dt.contains("endorsement") || dt.contains("policy")));
-            return isSched && d.hasAuthenticReference(false);
-        });
+        String ctxHint = (explicitContextHint != null && !explicitContextHint.isBlank())
+                ? explicitContextHint : resolvePolicyDocumentContextHint(policy, isAmendment);
+        List<MandatoryDocumentRule> applicableRules = resolveApplicableInsuranceDocumentRules(policy, ctxHint);
+        List<String> missingRuleNames = new ArrayList<>();
 
-        // If an already-authorized active policy is being amended cleanly (e.g., seeded/migrated baseline
-        // policy where no new doc was attached), retain continuity unless mandatory schedule doc was rejected.
-        if (!hasSchedule && isAmendment && policy.getCheckerId() != null && !policy.getCheckerId().isBlank()) {
-            hasSchedule = true;
+        for (MandatoryDocumentRule rule : applicableRules) {
+            if (!rule.isMandatory()) continue;
+            boolean satisfied = docs.stream().anyMatch(d -> {
+                if ("Rejected".equalsIgnoreCase(d.getVerificationStatus()) || "Archived".equalsIgnoreCase(d.getStatus())) return false;
+                boolean matchesEntity = entityKeys.stream().anyMatch(k ->
+                        k.equalsIgnoreCase(d.getEntityId()) || k.equalsIgnoreCase(d.getCollateralId()));
+                if (!matchesEntity) return false;
+                return policyDocMatchesRule(rule.getDocumentType(), d.getType(), d.getName()) && d.hasAuthenticReference(false);
+            });
+            // Preserve continuity for previously authorized policy amendments when a persisted record has prior checker approval
+            if (!satisfied && isAmendment && policy.getCheckerId() != null && !policy.getCheckerId().isBlank()) {
+                boolean hasAnyAmendmentDoc = docs.stream().anyMatch(d ->
+                        !"Rejected".equalsIgnoreCase(d.getVerificationStatus()) && !"Archived".equalsIgnoreCase(d.getStatus())
+                        && d.hasAuthenticReference(false));
+                if (hasAnyAmendmentDoc || "Insurance Policy Schedule".equalsIgnoreCase(rule.getDocumentType())) {
+                    satisfied = true;
+                }
+            }
+            if (!satisfied) {
+                missingRuleNames.add(rule.getDocumentType());
+            }
         }
 
-        if (!hasSchedule) {
-            throw new IllegalArgumentException("Policy activation rejected. Mandatory Insurance Policy Schedule is missing or has no retrievable file content in DMS repository.");
+        if (!missingRuleNames.isEmpty()) {
+            throw new IllegalArgumentException("Policy submission rejected. Mandatory Insurance document(s) missing or incomplete in DMS repository: "
+                    + String.join(", ", missingRuleNames) + ".");
         }
     }
 
@@ -2360,14 +2510,13 @@ public class ValidationService {
             result.addCheck(new ValidationCheckItemDto("Completeness", "Policy Number", false,
                     "Policy number is mandatory.", false, null, null, "POLICY_NUMBER_REQUIRED"));
         } else {
-            // Check duplicate
+            // Check duplicate (allowing renewal/replacement predecessor same policy number and inactive/historical policies)
             String polNum = policy.getPolicyNumber().trim();
             boolean isDuplicate = insurancePolicyRepository.findAllByPolicyNumberTrimmedIgnoreCase(polNum).stream().anyMatch(p ->
                     !polNum.equalsIgnoreCase(policy.getId()) &&
                     polNum.equalsIgnoreCase(p.getPolicyNumber()) &&
-                    !"Cancelled".equalsIgnoreCase(p.getStatus()) &&
-                    !"Rejected".equalsIgnoreCase(p.getStatus()) &&
-                    !"Closed".equalsIgnoreCase(p.getStatus()) &&
+                    !isRenewalOrReplacementOf(policy, p) &&
+                    !isInactiveOrHistoricalPolicyStatus(p.getStatus()) &&
                     (policy.getId() == null || !policy.getId().equalsIgnoreCase(p.getId()))
             );
             if (isDuplicate) {
@@ -2423,50 +2572,79 @@ public class ValidationService {
                             false, null, null, "POLICY_ALREADY_EXPIRED"));
                 } else {
                     long days = ChronoUnit.DAYS.between(eff, exp);
-                    int minDays = configurationService.getMinimumPolicyValidityDays();
-                    boolean requireMinTerm = false;
-                    if (collateral != null && minDays > 0 && days < minDays) {
-                        List<LoanCollateralLink> activeLinks = loanCollateralLinkRepository.findByCollateralId(collateral.getId());
-                        if (activeLinks.isEmpty() && collateral.getCode() != null) {
-                            activeLinks = loanCollateralLinkRepository.findByCollateralId(collateral.getCode());
-                        }
-                        List<LoanAccount> activeFacs = new ArrayList<>();
-                        for (LoanCollateralLink l : activeLinks) {
-                            if (!l.isEffectiveActive()) continue;
-                            String fid = l.getLoanAccountId() != null ? l.getLoanAccountId() : l.getFacilityId();
-                            if (fid != null) {
-                                loanAccountRepository.findById(fid)
-                                        .or(() -> loanAccountRepository.findFirstByLoanReferenceIgnoreCase(fid))
-                                        .ifPresent(activeFacs::add);
+                    if (days > 364) {
+                        result.addCheck(new ValidationCheckItemDto("Dates", "Maximum Coverage Period (364 Days)", false,
+                                String.format(Locale.ROOT,
+                                        "Insurance coverage period cannot exceed 364 days (actual: %d days between %s and %s). Set expiry on or before %s.",
+                                        days, eff, exp, eff.plusDays(364)),
+                                false, null, null, "POLICY_TENOR_EXCEEDS_MAX"));
+                    } else {
+                        boolean isCashEquivalent = collateral != null
+                                && CollateralTaxonomyResolver.inferFieldProfile(collateral.getCategory(), collateral.getType())
+                                == CollateralTaxonomyResolver.CollateralFieldProfile.CASH_EQUIVALENT;
+                        boolean insuranceMandatory = collateral == null || effectiveInsuranceService == null
+                                || effectiveInsuranceService.isInsuranceMandatory(collateral.getCategory(), collateral.getType());
+
+                        if (isCashEquivalent || !insuranceMandatory) {
+                            result.addCheck(new ValidationCheckItemDto("Dates", "Policy Tenor", true,
+                                    "Cash-equivalent / insurance-exempt collateral: facility maturity tenor matching is not required (duration: " + days + " days, max 364 days).",
+                                    false, null, null, "TENOR_VALID"));
+                        } else {
+                            int minDays = configurationService.getMinimumPolicyValidityDays();
+                            boolean requireMinTerm = false;
+                            boolean isShortTermMissingMat = false;
+                            LocalDate shortTermRequiredMat = null;
+                            if (collateral != null) {
+                                List<LoanCollateralLink> activeLinks = loanCollateralLinkRepository.findByCollateralId(collateral.getId());
+                                if (activeLinks.isEmpty() && collateral.getCode() != null) {
+                                    activeLinks = loanCollateralLinkRepository.findByCollateralId(collateral.getCode());
+                                }
+                                List<LoanAccount> activeFacs = new ArrayList<>();
+                                for (LoanCollateralLink l : activeLinks) {
+                                    if (!l.isEffectiveActive()) continue;
+                                    String fid = l.getLoanAccountId() != null ? l.getLoanAccountId() : l.getFacilityId();
+                                    if (fid != null) {
+                                        loanAccountRepository.findById(fid)
+                                                .or(() -> loanAccountRepository.findFirstByLoanReferenceIgnoreCase(fid))
+                                                .ifPresent(activeFacs::add);
+                                    }
+                                }
+                                boolean anyShortTerm = activeFacs.stream().anyMatch(f -> {
+                                    String ft = f.getFacilityType() != null ? f.getFacilityType().toLowerCase(Locale.ROOT) : "";
+                                    return ft.contains("short") || ft.contains("merchandise") || ft.contains("shipment")
+                                            || ft.contains("overdraft") || ft.contains("revolving") || ft.contains("working")
+                                            || ft.contains("trade") || ft.contains("letter of credit") || ft.contains("import")
+                                            || ft.contains("export") || ft.contains("bridge") || ft.contains("seasonal");
+                                });
+                                LocalDate latestMat = activeFacs.stream()
+                                        .map(LoanAccount::getLineExpiryDate)
+                                        .filter(Objects::nonNull)
+                                        .map(d -> {
+                                            try { return LocalDate.parse(d.substring(0, 10)); } catch (Exception ex) { return null; }
+                                        })
+                                        .filter(Objects::nonNull)
+                                        .max(Comparator.naturalOrder())
+                                        .orElse(null);
+                                if (anyShortTerm && latestMat != null && exp.isBefore(latestMat)) {
+                                    isShortTermMissingMat = true;
+                                    shortTermRequiredMat = latestMat;
+                                } else if (!activeFacs.isEmpty() && !anyShortTerm && minDays > 0 && days < minDays && (latestMat == null || exp.isBefore(latestMat))) {
+                                    requireMinTerm = true;
+                                }
+                            }
+                            if (isShortTermMissingMat) {
+                                result.addCheck(new ValidationCheckItemDto("Dates", "Facility Maturity Coverage", false,
+                                        String.format("Policy expiry (%s) must cover the linked facility tenor through maturity date %s.", exp, shortTermRequiredMat),
+                                        true, "Policy Inconsistency", "Policy Expiry Before Facility Maturity", "POLICY_EXPIRY_BEFORE_MATURITY"));
+                            } else if (requireMinTerm) {
+                                result.addCheck(new ValidationCheckItemDto("Dates", "Policy Tenor", false,
+                                        "Policy tenor (" + days + " days) is below configured standard minimum (" + minDays + " days) for linked term facilities.",
+                                        true, "Policy Inconsistency", "Short Policy Tenor (" + days + " days)", "POLICY_TENOR_SHORT"));
+                            } else {
+                                result.addCheck(new ValidationCheckItemDto("Dates", "Policy Tenor", true,
+                                        "Policy tenor of " + days + " days satisfies validity rules (max 364 days).", false, null, null, "TENOR_VALID"));
                             }
                         }
-                        boolean anyShortTerm = activeFacs.stream().anyMatch(f -> {
-                            String ft = f.getFacilityType() != null ? f.getFacilityType().toLowerCase(Locale.ROOT) : "";
-                            return ft.contains("short") || ft.contains("merchandise") || ft.contains("shipment")
-                                    || ft.contains("overdraft") || ft.contains("revolving") || ft.contains("working")
-                                    || ft.contains("trade") || ft.contains("letter of credit") || ft.contains("import")
-                                    || ft.contains("export") || ft.contains("bridge") || ft.contains("seasonal");
-                        });
-                        LocalDate latestMat = activeFacs.stream()
-                                .map(LoanAccount::getLineExpiryDate)
-                                .filter(Objects::nonNull)
-                                .map(d -> {
-                                    try { return LocalDate.parse(d.substring(0, 10)); } catch (Exception ex) { return null; }
-                                })
-                                .filter(Objects::nonNull)
-                                .max(Comparator.naturalOrder())
-                                .orElse(null);
-                        if (!activeFacs.isEmpty() && !anyShortTerm && (latestMat == null || exp.isBefore(latestMat))) {
-                            requireMinTerm = true;
-                        }
-                    }
-                    if (requireMinTerm) {
-                        result.addCheck(new ValidationCheckItemDto("Dates", "Policy Tenor", false,
-                                "Policy tenor (" + days + " days) is below configured standard minimum (" + minDays + " days) for linked term facilities.",
-                                true, "Policy Inconsistency", "Short Policy Tenor (" + days + " days)", "POLICY_TENOR_SHORT"));
-                    } else {
-                        result.addCheck(new ValidationCheckItemDto("Dates", "Policy Tenor", true,
-                                "Policy tenor of " + days + " days satisfies validity rules.", false, null, null, "TENOR_VALID"));
                     }
                 }
             } catch (Exception e) {
@@ -2574,29 +2752,61 @@ public class ValidationService {
             }
         }
 
-        // 7. Mandatory Policy Documents (Schedule / Policy Certificate)
-        boolean hasPolicySchedule = false;
-        if (attachedDocs != null && !attachedDocs.isEmpty()) {
-            for (Map<String, Object> doc : attachedDocs) {
-                String type = (String) doc.get("type");
-                String name = (String) doc.get("name");
-                String content = (String) doc.get("fileContent");
-                String fileName = (String) doc.get("fileName");
-                if (type != null && (type.toLowerCase().contains("schedule") || type.toLowerCase().contains("certificate") || type.toLowerCase().contains("policy"))) {
-                    if ((content != null && !content.isBlank()) || (fileName != null && !fileName.isBlank())) {
-                        hasPolicySchedule = true;
-                        break;
-                    }
-                }
+        // 7. Admin-Configurable Insurance Policy Mandatory Documents
+        String policyContextHint = resolvePolicyDocumentContextHint(policy, false);
+        List<MandatoryDocumentRule> applicableInsuranceDocRules = resolveApplicableInsuranceDocumentRules(policy, policyContextHint);
+        List<OwnershipDocumentSummaryDto> persistedPolicyDocs = new ArrayList<>();
+        if (ownershipDocumentRepository != null) {
+            Set<String> policyEntityKeys = new LinkedHashSet<>();
+            if (policy.getId() != null && !policy.getId().isBlank()) policyEntityKeys.add(policy.getId().trim());
+            if (policy.getPolicyNumber() != null && !policy.getPolicyNumber().isBlank()) policyEntityKeys.add(policy.getPolicyNumber().trim());
+            if (policy.getRenewedFromPolicyId() != null && !policy.getRenewedFromPolicyId().isBlank()) policyEntityKeys.add(policy.getRenewedFromPolicyId().trim());
+            if (policy.getReplacesPolicyId() != null && !policy.getReplacesPolicyId().isBlank()) policyEntityKeys.add(policy.getReplacesPolicyId().trim());
+            if (!policyEntityKeys.isEmpty()) {
+                persistedPolicyDocs.addAll(ownershipDocumentRepository.findScanSummariesByKeysIgnoreCase(new ArrayList<>(policyEntityKeys)));
             }
         }
-        if (hasPolicySchedule) {
-            result.addCheck(new ValidationCheckItemDto("Documents", "Policy Schedule / Certificate", true,
-                    "Authentic insurance policy schedule document is attached.", false, null, null, "POLICY_SCHEDULE_ATTACHED"));
-        } else {
-            result.addCheck(new ValidationCheckItemDto("Documents", "Policy Schedule / Certificate", false,
-                    "Insurance policy schedule / certificate is mandatory before policy registration.",
-                    true, "Missing Mandatory Document", "Policy Schedule / Certificate", "MANDATORY_DOC_POLICY_SCHEDULE"));
+        appendAttachedDocSummaries(persistedPolicyDocs, policy.getDocuments());
+
+        for (MandatoryDocumentRule insRule : applicableInsuranceDocRules) {
+            if (!insRule.isMandatory()) continue;
+            String reqName = insRule.getDocumentType();
+            boolean satisfied = persistedPolicyDocs.stream().anyMatch(d ->
+                    !"Rejected".equalsIgnoreCase(d.getVerificationStatus()) &&
+                    !"Archived".equalsIgnoreCase(d.getStatus()) &&
+                    policyDocMatchesRule(reqName, d.getType(), d.getName()) &&
+                    d.hasAuthenticReference(false));
+
+            if (!satisfied && attachedDocs != null && !attachedDocs.isEmpty()) {
+                satisfied = attachedDocs.stream().anyMatch(doc -> {
+                    if (doc == null) return false;
+                    String type = doc.get("type") != null ? String.valueOf(doc.get("type"))
+                            : (doc.get("docType") != null ? String.valueOf(doc.get("docType")) : null);
+                    String name = doc.get("name") != null ? String.valueOf(doc.get("name"))
+                            : (doc.get("docName") != null ? String.valueOf(doc.get("docName")) : null);
+                    String content = doc.get("fileContent") != null ? String.valueOf(doc.get("fileContent"))
+                            : (doc.get("fileData") != null ? String.valueOf(doc.get("fileData")) : null);
+                    String fileName = doc.get("fileName") != null ? String.valueOf(doc.get("fileName")) : null;
+                    String dmsRef = doc.get("dmsRef") != null ? String.valueOf(doc.get("dmsRef")) : null;
+                    String persistedDocId = doc.get("persistedDocId") != null ? String.valueOf(doc.get("persistedDocId"))
+                            : (doc.get("id") != null ? String.valueOf(doc.get("id")) : null);
+                    boolean hasAuthentic = (content != null && !content.isBlank())
+                            || (fileName != null && !fileName.isBlank())
+                            || (dmsRef != null && !dmsRef.isBlank())
+                            || (persistedDocId != null && !persistedDocId.isBlank() && !persistedDocId.startsWith("tmp-") && !persistedDocId.startsWith("local-"));
+                    return hasAuthentic && policyDocMatchesRule(reqName, type, name);
+                });
+            }
+
+            if (satisfied) {
+                result.addCheck(new ValidationCheckItemDto("Documents", "Mandatory Insurance Document: " + reqName, true,
+                        reqName + " is verified and attached.", false, null, null, "INS_DOC_SATISFIED_" + insRule.getId()));
+            } else {
+                boolean excAllowed = insRule.isExceptionAllowed();
+                result.addCheck(new ValidationCheckItemDto("Documents", "Mandatory Insurance Document: " + reqName, false,
+                        reqName + " is mandatory for insurance submission per Admin configuration and is missing.",
+                        excAllowed, excAllowed ? "Missing Mandatory Document" : null, reqName, "MANDATORY_DOC_" + insRule.getId()));
+            }
         }
 
         // 8. Collateral Mandatory Documents (skip when collateral belongs to another branch to avoid misleading doc errors)

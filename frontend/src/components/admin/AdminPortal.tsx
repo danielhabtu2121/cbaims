@@ -546,6 +546,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   // --- Doc Rules State ---
   const [showDocRuleModal, setShowDocRuleModal] = useState(false);
   const [editingDocRule, setEditingDocRule] = useState<Partial<MandatoryDocumentRule> | null>(null);
+  const [docRuleScopeFilter, setDocRuleScopeFilter] = useState<'ALL' | 'COLLATERAL' | 'INSURANCE'>('ALL');
 
   // --- System Parameters State ---
   const [showParamModal, setShowParamModal] = useState(false);
@@ -2961,12 +2962,26 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
       {/* --- Tab 9: Mandatory Document Rules --- */}
       {activeTab === 'doc-rules' && (
         <div className="space-y-4">
-          <div className="flex justify-between items-center bg-white p-4 rounded-lg border border-[#E2E8F0]">
+          <div className="flex flex-wrap justify-between items-center gap-3 bg-white p-4 rounded-lg border border-[#E2E8F0]">
             <div>
-              <h3 className="text-sm font-bold text-[#101828]">Mandatory Collateral Ownership Document Rules</h3>
-              <p className="text-xs text-[#5B6472]">Define document requirements (e.g. Title Deeds, Valuation Reports) by asset category</p>
+              <h3 className="text-sm font-bold text-[#101828]">Mandatory Collateral &amp; Insurance Document Rules</h3>
+              <p className="text-xs text-[#5B6472]">Configure required document checklists for Collateral Registration and Insurance Policy workflows</p>
             </div>
-            <div className="flex items-center space-x-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex rounded-md border border-[#E2E8F0] bg-slate-50 p-0.5 text-xs">
+                {(['ALL', 'COLLATERAL', 'INSURANCE'] as const).map((scope) => (
+                  <button
+                    key={scope}
+                    type="button"
+                    onClick={() => setDocRuleScopeFilter(scope)}
+                    className={`px-2.5 py-1 rounded font-semibold transition-colors ${
+                      docRuleScopeFilter === scope ? 'bg-[#00205B] text-white' : 'text-[#5B6472] hover:text-[#101828]'
+                    }`}
+                  >
+                    {scope === 'ALL' ? 'All Rules' : scope === 'COLLATERAL' ? 'Collateral Rules' : 'Insurance Policy Rules'}
+                  </button>
+                ))}
+              </div>
               {onDeleteAllMandatoryDocRules && mandatoryDocRules.length > 0 && (
                 <button
                   onClick={async () => {
@@ -2988,7 +3003,26 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
               <button
                 onClick={() => {
                   setModalError(null);
-                  setEditingDocRule({ segment: 'All Segments', collateralCategory: 'All Categories', documentType: '', mandatory: true });
+                  setEditingDocRule({
+                    segment: 'All Segments',
+                    collateralCategory: 'Insurance Policy',
+                    collateralType: 'All',
+                    documentType: '',
+                    mandatory: true,
+                    exceptionAllowed: true,
+                    active: true,
+                  });
+                  setShowDocRuleModal(true);
+                }}
+                className="btn-secondary py-1.5 px-3 text-xs flex items-center gap-1.5"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Add Insurance Document Rule
+              </button>
+              <button
+                onClick={() => {
+                  setModalError(null);
+                  setEditingDocRule({ segment: 'All Segments', collateralCategory: 'All Categories', collateralType: 'All', documentType: '', mandatory: true, exceptionAllowed: true, active: true });
                   setShowDocRuleModal(true);
                 }}
                 className="btn-primary py-1.5 px-3 text-xs flex items-center gap-1.5"
@@ -3003,8 +3037,8 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
             <table className="w-full text-left text-xs">
               <thead className="bg-[#EFF5FB] border-b border-[#E2E8F0] text-[#5B6472] font-semibold">
                 <tr>
-                  <th className="p-3">Collateral Type</th>
-                  <th className="p-3">Collateral Category</th>
+                  <th className="p-3">Collateral Type / Policy Context</th>
+                  <th className="p-3">Category / Module</th>
                   <th className="p-3">Business Segment</th>
                   <th className="p-3">Required Document Type</th>
                   <th className="p-3">Ownership Scope</th>
@@ -3015,7 +3049,14 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E2E8F0]">
-                {mandatoryDocRules.map((rule) => (
+                {mandatoryDocRules
+                  .filter((rule) => {
+                    const isIns = ['insurance policy', 'insurance'].includes((rule.collateralCategory || '').trim().toLowerCase());
+                    if (docRuleScopeFilter === 'INSURANCE') return isIns;
+                    if (docRuleScopeFilter === 'COLLATERAL') return !isIns;
+                    return true;
+                  })
+                  .map((rule) => (
                   <tr key={rule.id} className="hover:bg-[#EFF5FB]">
                     <td className="p-3 font-medium text-[#00205B]">{rule.collateralType || 'All Types'}</td>
                     <td className="p-3 font-bold text-[#00205B]">{rule.collateralCategory}</td>
@@ -4780,70 +4821,112 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
             )}
             <div className="space-y-3 text-xs">
               <div>
-                <label className="font-semibold text-[#5B6472] block mb-1">Collateral Type *</label>
+                <label className="font-semibold text-[#5B6472] block mb-1">Registration Context *</label>
                 <select
-                  value={editingDocRule.collateralType || 'All'}
+                  value={
+                    ['insurance policy', 'insurance'].includes((editingDocRule.collateralCategory || '').trim().toLowerCase())
+                      ? 'INSURANCE'
+                      : 'COLLATERAL'
+                  }
                   onChange={(e) => {
-                    const nextType = e.target.value;
-                    const validCats = nextType === 'All'
-                      ? []
-                      : getDynamicSubtypesForCategory(taxonomies, nextType);
-                    const keepCat = editingDocRule.collateralCategory === 'All Categories'
-                      || editingDocRule.collateralCategory === 'All'
-                      || validCats.some((c) => c.toLowerCase() === (editingDocRule.collateralCategory || '').toLowerCase());
+                    const isIns = e.target.value === 'INSURANCE';
                     setEditingDocRule({
                       ...editingDocRule,
-                      collateralType: nextType,
-                      collateralCategory: keepCat ? (editingDocRule.collateralCategory || 'All Categories') : (validCats[0] || 'All Categories'),
+                      collateralCategory: isIns ? 'Insurance Policy' : 'All Categories',
+                      collateralType: 'All',
                     });
                   }}
                   className="input-field w-full font-bold"
                 >
-                  <option value="All">All Types (Applies to Any Collateral Type)</option>
-                  {getDynamicTaxonomyCategories(taxonomies).map((colType) => (
-                    <option key={colType} value={colType}>{colType}</option>
-                  ))}
-                  {editingDocRule.collateralType &&
-                    editingDocRule.collateralType !== 'All' &&
-                    editingDocRule.collateralType !== 'All Types' &&
-                    !getDynamicTaxonomyCategories(taxonomies).some(
-                      (c) => c.toLowerCase() === editingDocRule.collateralType!.toLowerCase()
-                    ) && (
-                      <option value={editingDocRule.collateralType}>{editingDocRule.collateralType}</option>
-                    )}
+                  <option value="COLLATERAL">Collateral Registration &amp; Maintenance</option>
+                  <option value="INSURANCE">Insurance Policy Registration &amp; Lifecycle</option>
                 </select>
               </div>
-              <div>
-                <label className="font-semibold text-[#5B6472] block mb-1">Collateral Category *</label>
-                <select
-                  value={
-                    editingDocRule.collateralCategory === 'All'
-                      ? 'All Categories'
-                      : editingDocRule.collateralCategory || 'All Categories'
-                  }
-                  onChange={(e) => setEditingDocRule({ ...editingDocRule, collateralCategory: e.target.value })}
-                  className="input-field w-full font-bold"
-                >
-                  <option value="All Categories">All Categories</option>
-                  {(editingDocRule.collateralType && editingDocRule.collateralType !== 'All'
-                    ? getDynamicSubtypesForCategory(taxonomies, editingDocRule.collateralType)
-                    : taxonomies
-                        .filter((t) => t.active !== false)
-                        .map((t) => t.subCategory)
-                        .filter((v, idx, arr) => v && arr.indexOf(v) === idx)
-                  ).map((cat) => (
-                    <option key={cat} value={cat}>{cat}</option>
-                  ))}
-                  {editingDocRule.collateralCategory &&
-                    editingDocRule.collateralCategory !== 'All' &&
-                    editingDocRule.collateralCategory !== 'All Categories' &&
-                    !taxonomies.some(
-                      (t) => (t.subCategory || '').toLowerCase() === editingDocRule.collateralCategory!.toLowerCase()
-                    ) && (
-                      <option value={editingDocRule.collateralCategory}>{editingDocRule.collateralCategory}</option>
-                    )}
-                </select>
-              </div>
+              {['insurance policy', 'insurance'].includes((editingDocRule.collateralCategory || '').trim().toLowerCase()) ? (
+                <div>
+                  <label className="font-semibold text-[#5B6472] block mb-1">Insurance Policy Process Context *</label>
+                  <select
+                    value={editingDocRule.collateralType || 'All'}
+                    onChange={(e) => setEditingDocRule({ ...editingDocRule, collateralCategory: 'Insurance Policy', collateralType: e.target.value })}
+                    className="input-field w-full font-bold"
+                  >
+                    <option value="All">All Insurance Policy Processes</option>
+                    <option value="Policy Registration">Policy Registration</option>
+                    <option value="Policy Renewal">Policy Renewal</option>
+                    <option value="Policy Replacement">Policy Replacement</option>
+                    <option value="Policy Endorsement">Policy Endorsement</option>
+                    <option value="Policy Amendment">Policy Amendment</option>
+                  </select>
+                </div>
+              ) : (
+                <>
+                  <div>
+                    <label className="font-semibold text-[#5B6472] block mb-1">Collateral Type *</label>
+                    <select
+                      value={editingDocRule.collateralType || 'All'}
+                      onChange={(e) => {
+                        const nextType = e.target.value;
+                        const validCats = nextType === 'All'
+                          ? []
+                          : getDynamicSubtypesForCategory(taxonomies, nextType);
+                        const keepCat = editingDocRule.collateralCategory === 'All Categories'
+                          || editingDocRule.collateralCategory === 'All'
+                          || validCats.some((c) => c.toLowerCase() === (editingDocRule.collateralCategory || '').toLowerCase());
+                        setEditingDocRule({
+                          ...editingDocRule,
+                          collateralType: nextType,
+                          collateralCategory: keepCat ? (editingDocRule.collateralCategory || 'All Categories') : (validCats[0] || 'All Categories'),
+                        });
+                      }}
+                      className="input-field w-full font-bold"
+                    >
+                      <option value="All">All Types (Applies to Any Collateral Type)</option>
+                      {getDynamicTaxonomyCategories(taxonomies).map((colType) => (
+                        <option key={colType} value={colType}>{colType}</option>
+                      ))}
+                      {editingDocRule.collateralType &&
+                        editingDocRule.collateralType !== 'All' &&
+                        editingDocRule.collateralType !== 'All Types' &&
+                        !getDynamicTaxonomyCategories(taxonomies).some(
+                          (c) => c.toLowerCase() === editingDocRule.collateralType!.toLowerCase()
+                        ) && (
+                          <option value={editingDocRule.collateralType}>{editingDocRule.collateralType}</option>
+                        )}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="font-semibold text-[#5B6472] block mb-1">Collateral Category *</label>
+                    <select
+                      value={
+                        editingDocRule.collateralCategory === 'All'
+                          ? 'All Categories'
+                          : editingDocRule.collateralCategory || 'All Categories'
+                      }
+                      onChange={(e) => setEditingDocRule({ ...editingDocRule, collateralCategory: e.target.value })}
+                      className="input-field w-full font-bold"
+                    >
+                      <option value="All Categories">All Categories</option>
+                      {(editingDocRule.collateralType && editingDocRule.collateralType !== 'All'
+                        ? getDynamicSubtypesForCategory(taxonomies, editingDocRule.collateralType)
+                        : taxonomies
+                            .filter((t) => t.active !== false)
+                            .map((t) => t.subCategory)
+                            .filter((v, idx, arr) => v && arr.indexOf(v) === idx)
+                      ).map((cat) => (
+                        <option key={cat} value={cat}>{cat}</option>
+                      ))}
+                      {editingDocRule.collateralCategory &&
+                        editingDocRule.collateralCategory !== 'All' &&
+                        editingDocRule.collateralCategory !== 'All Categories' &&
+                        !taxonomies.some(
+                          (t) => (t.subCategory || '').toLowerCase() === editingDocRule.collateralCategory!.toLowerCase()
+                        ) && (
+                          <option value={editingDocRule.collateralCategory}>{editingDocRule.collateralCategory}</option>
+                        )}
+                    </select>
+                  </div>
+                </>
+              )}
               <div>
                 <label className="font-semibold text-[#5B6472] block mb-1">Business Segment *</label>
                 <select
@@ -4906,7 +4989,17 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                   onChange={(e) => setEditingDocRule({ ...editingDocRule, mandatory: e.target.checked })}
                   className="w-4 h-4 text-[#00205B] rounded border-[#E2E8F0]"
                 />
-                <label htmlFor="docMandatory" className="font-semibold text-[#101828]">Mandatory Gatekeeper for Collateral Release & Verification</label>
+                <label htmlFor="docMandatory" className="font-semibold text-[#101828]">Mandatory Requirement for Submission</label>
+              </div>
+              <div className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  id="docExceptionAllowed"
+                  checked={editingDocRule.exceptionAllowed !== false}
+                  onChange={(e) => setEditingDocRule({ ...editingDocRule, exceptionAllowed: e.target.checked })}
+                  className="w-4 h-4 text-[#00205B] rounded border-[#E2E8F0]"
+                />
+                <label htmlFor="docExceptionAllowed" className="font-semibold text-[#101828]">Allow Exception Request if Missing</label>
               </div>
               <div className="flex items-center gap-2">
                 <input
