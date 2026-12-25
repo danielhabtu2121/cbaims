@@ -159,6 +159,7 @@ public class DashboardService {
     private final java.util.concurrent.ConcurrentHashMap<String, CachedValue<Map<String, Object>>> hierarchyCache = new java.util.concurrent.ConcurrentHashMap<>();
     private final java.util.concurrent.ConcurrentHashMap<String, CachedValue<ScopedDataset>> datasetCache = new java.util.concurrent.ConcurrentHashMap<>();
     private final java.util.concurrent.ConcurrentHashMap<String, CachedValue<EnterpriseRiskConcentrationDto>> riskConcentrationCache = new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.concurrent.ConcurrentHashMap<String, CachedValue<List<DashboardPortfolioRowDto>>> portfolioCache = new java.util.concurrent.ConcurrentHashMap<>();
 
     public void invalidateCache() {
         snapshotGeneration.incrementAndGet();
@@ -168,6 +169,7 @@ public class DashboardService {
         hierarchyCache.clear();
         datasetCache.clear();
         riskConcentrationCache.clear();
+        portfolioCache.clear();
     }
 
     @org.springframework.context.event.EventListener(org.springframework.boot.context.event.ApplicationReadyEvent.class)
@@ -197,6 +199,7 @@ public class DashboardService {
                         hierarchyCache.clear();
                         datasetCache.clear();
                         riskConcentrationCache.clear();
+                        portfolioCache.clear();
                     }
                 }
             } catch (Exception e) {
@@ -2121,12 +2124,21 @@ public class DashboardService {
         if (warningDays <= 0) warningDays = 30;
 
         List<MandatoryDocumentRule> allRules = mandatoryDocumentRuleRepository.findAll();
+        Map<String, List<MandatoryDocumentRule>> rulesByProfile = new HashMap<>();
         for (Collateral c : ds.collaterals) {
-            List<MandatoryDocumentRule> rules = validationService.resolveApplicableDocumentRules(c, allRules).stream()
-                    .filter(MandatoryDocumentRule::isMandatory)
-                    .toList();
-            List<OwnershipDocument> colDocs = ds.documentsByCollateralId.getOrDefault(c.getId(), Collections.emptyList());
+            String profileKey = (c.getCategory() != null ? c.getCategory() : "") + "|"
+                    + (c.getType() != null ? c.getType() : "") + "|"
+                    + (c.getOwningSegment() != null ? c.getOwningSegment() : "");
+            List<MandatoryDocumentRule> rules = rulesByProfile.computeIfAbsent(profileKey, k ->
+                    validationService.resolveApplicableDocumentRules(c, allRules).stream()
+                            .filter(MandatoryDocumentRule::isMandatory)
+                            .toList());
             if (rules.isEmpty()) {
+                continue;
+            }
+            List<OwnershipDocument> colDocs = ds.documentsByCollateralId.getOrDefault(c.getId(), Collections.emptyList());
+            if (colDocs.isEmpty()) {
+                docMissingCollaterals++;
                 continue;
             }
             boolean allRulesSatisfied = true;
@@ -2602,44 +2614,55 @@ public class DashboardService {
                 Map.of("ageBucket", "> 2 Years", "policyCount", ageOver2y, "insuredAmount", amtAgeOver2y, "averageAgeDays", Math.round(avgAge), "oldestPolicyDays", maxAgeDays)
         ));
 
-        // 8. District Ranking (Dynamic from configured data)
+        // 8. District Ranking (Dynamic from configured data — single-pass grouping)
         List<Map<String, Object>> districtRanking = new ArrayList<>();
         Set<String> allDists = new LinkedHashSet<>();
-        branchRepository.findAll().stream()
-                .filter(b -> "DistrictOffice".equalsIgnoreCase(b.getType()) || (b.getCode() != null && b.getCode().startsWith("DIST-")))
-                .map(Branch::getName)
-                .filter(Objects::nonNull)
-                .forEach(allDists::add);
+        List<Branch> allBranchesForDist = branchRepository.findAll();
+        Map<String, String> branchIdToName = new HashMap<>(allBranchesForDist.size() * 2);
+        for (Branch b : allBranchesForDist) {
+            if (b.getId() != null && b.getName() != null) branchIdToName.put(b.getId(), b.getName());
+            if (b.getName() != null && ("DistrictOffice".equalsIgnoreCase(b.getType()) || (b.getCode() != null && b.getCode().startsWith("DIST-")))) {
+                allDists.add(b.getName());
+            }
+        }
         districtHierarchyRepository.findAll().stream()
                 .map(DistrictHierarchy::getDistrictName)
                 .filter(Objects::nonNull)
                 .forEach(allDists::add);
         if (allDists.isEmpty()) {
-            branchRepository.findAll().stream()
-                    .map(Branch::getParentDistrictId)
-                    .filter(Objects::nonNull)
-                    .map(id -> branchRepository.findById(id).map(Branch::getName).orElse(null))
-                    .filter(Objects::nonNull)
-                    .forEach(allDists::add);
+            for (Branch b : allBranchesForDist) {
+                if (b.getParentDistrictId() != null) {
+                    String dn = branchIdToName.get(b.getParentDistrictId());
+                    if (dn != null) allDists.add(dn);
+                }
+            }
+        }
+        Map<String, List<Collateral>> colsByDistrict = new HashMap<>();
+        ensureOrgHierarchyCache();
+        for (Collateral c : ds.collaterals) {
+            String br = c.getBranch();
+            if (br == null || br.isBlank()) continue;
+            String resolvedDist = resolveDistrictForBranch(br);
+            if (resolvedDist != null) {
+                colsByDistrict.computeIfAbsent(resolvedDist, k -> new ArrayList<>()).add(c);
+            } else {
+                for (String dist : allDists) {
+                    if (isBranchInDistrict(br, dist)) {
+                        colsByDistrict.computeIfAbsent(dist, k -> new ArrayList<>()).add(c);
+                        break;
+                    }
+                }
+            }
         }
 
         for (String dist : allDists) {
-            List<Collateral> dCols = ds.collaterals.stream().filter(c -> isBranchInDistrict(c.getBranch(), dist)).toList();
-            if (dCols.isEmpty()) continue;
+            List<Collateral> dCols = colsByDistrict.get(dist);
+            if (dCols == null || dCols.isEmpty()) continue;
             double dExp = 0.0, dGap = 0.0, dReq = 0.0, dAct = 0.0;
             long dReqCount = 0;
             long dAdequateCount = 0;
             for (Collateral c : dCols) {
-                List<LoanCollateralLink> links = ds.linksByCollateralId.getOrDefault(c.getId(), Collections.emptyList());
-                List<LoanAccount> linkedFacs = links.stream().map(l -> ds.facilityById.get(l.getFacilityId() != null ? l.getFacilityId() : l.getLoanAccountId())).filter(Objects::nonNull).toList();
-                EffectiveInsuranceService.CollateralProtectionResult eval = effectiveInsuranceService.evaluateCollateral(
-                        c,
-                        links,
-                        linkedFacs,
-                        ds.policiesByCollateralId.getOrDefault(c.getId(), Collections.emptyList()),
-                        ds.currentDate,
-                        ds.linksByFacilityId
-                );
+                EffectiveInsuranceService.CollateralProtectionResult eval = getOrEvaluateCollateral(c, ds);
                 dExp += eval.totalAllocatedSecuredExposure;
                 dReq += eval.insuranceRequired;
                 dAct += eval.effectiveInsurance;
@@ -2677,16 +2700,7 @@ public class DashboardService {
             long bAdequateCount = 0;
             for (Collateral c : entry.getValue()) {
                 bVal += c.getValuationAmount();
-                List<LoanCollateralLink> links = ds.linksByCollateralId.getOrDefault(c.getId(), Collections.emptyList());
-                List<LoanAccount> linkedFacs = links.stream().map(l -> ds.facilityById.get(l.getFacilityId() != null ? l.getFacilityId() : l.getLoanAccountId())).filter(Objects::nonNull).toList();
-                EffectiveInsuranceService.CollateralProtectionResult eval = effectiveInsuranceService.evaluateCollateral(
-                        c,
-                        links,
-                        linkedFacs,
-                        ds.policiesByCollateralId.getOrDefault(c.getId(), Collections.emptyList()),
-                        ds.currentDate,
-                        ds.linksByFacilityId
-                );
+                EffectiveInsuranceService.CollateralProtectionResult eval = getOrEvaluateCollateral(c, ds);
                 bExp += eval.totalAllocatedSecuredExposure;
                 bReq += eval.insuranceRequired;
                 bAct += eval.effectiveInsurance;
@@ -2725,13 +2739,22 @@ public class DashboardService {
         if (warningDays <= 0) warningDays = 30;
 
         List<MandatoryDocumentRule> allRulesForChart = mandatoryDocumentRuleRepository.findAll();
+        Map<String, List<MandatoryDocumentRule>> chartRulesByProfile = new HashMap<>();
         for (Collateral c : ds.collaterals) {
-            List<MandatoryDocumentRule> rules = validationService.resolveApplicableDocumentRules(c, allRulesForChart).stream()
-                    .filter(MandatoryDocumentRule::isMandatory)
-                    .toList();
-            List<OwnershipDocument> colDocs = ds.documentsByCollateralId.getOrDefault(c.getId(), Collections.emptyList());
+            String profileKey = (c.getCategory() != null ? c.getCategory() : "") + "|"
+                    + (c.getType() != null ? c.getType() : "") + "|"
+                    + (c.getOwningSegment() != null ? c.getOwningSegment() : "");
+            List<MandatoryDocumentRule> rules = chartRulesByProfile.computeIfAbsent(profileKey, k ->
+                    validationService.resolveApplicableDocumentRules(c, allRulesForChart).stream()
+                            .filter(MandatoryDocumentRule::isMandatory)
+                            .toList());
             if (rules.isEmpty()) {
                 notEvaluatedCollaterals++;
+                continue;
+            }
+            List<OwnershipDocument> colDocs = ds.documentsByCollateralId.getOrDefault(c.getId(), Collections.emptyList());
+            if (colDocs.isEmpty()) {
+                docMissingCollaterals++;
                 continue;
             }
             boolean allRulesSatisfied = true;
@@ -2785,18 +2808,9 @@ public class DashboardService {
         charts.setOwnershipDistribution(ownerList);
 
         // 13. Top Insurance Gaps (§16 Chart 3: Sorted largest gap first)
-        List<EffectiveInsuranceService.CollateralProtectionResult> evals = new ArrayList<>();
+        List<EffectiveInsuranceService.CollateralProtectionResult> evals = new ArrayList<>(ds.collaterals.size());
         for (Collateral c : ds.collaterals) {
-            List<LoanCollateralLink> links = ds.linksByCollateralId.getOrDefault(c.getId(), Collections.emptyList());
-            List<LoanAccount> linkedFacs = links.stream().map(l -> ds.facilityById.get(l.getFacilityId() != null ? l.getFacilityId() : l.getLoanAccountId())).filter(Objects::nonNull).toList();
-            evals.add(effectiveInsuranceService.evaluateCollateral(
-                    c,
-                    links,
-                    linkedFacs,
-                    ds.policiesByCollateralId.getOrDefault(c.getId(), Collections.emptyList()),
-                    ds.currentDate,
-                    ds.linksByFacilityId
-            ));
+            evals.add(getOrEvaluateCollateral(c, ds));
         }
         evals.sort((a, b) -> Double.compare(b.insuranceGap, a.insuranceGap));
         List<Map<String, Object>> topGaps = new ArrayList<>();
@@ -2843,16 +2857,7 @@ public class DashboardService {
             for (Collateral c : entry.getValue()) {
                 rmVal += c.getValuationAmount();
                 if (c.getCustomerId() != null) rmCusts.add(c.getCustomerId());
-                List<LoanCollateralLink> links = ds.linksByCollateralId.getOrDefault(c.getId(), Collections.emptyList());
-                List<LoanAccount> linkedFacs = links.stream().map(l -> ds.facilityById.get(l.getFacilityId() != null ? l.getFacilityId() : l.getLoanAccountId())).filter(Objects::nonNull).toList();
-                EffectiveInsuranceService.CollateralProtectionResult eval = effectiveInsuranceService.evaluateCollateral(
-                        c,
-                        links,
-                        linkedFacs,
-                        ds.policiesByCollateralId.getOrDefault(c.getId(), Collections.emptyList()),
-                        ds.currentDate,
-                        ds.linksByFacilityId
-                );
+                EffectiveInsuranceService.CollateralProtectionResult eval = getOrEvaluateCollateral(c, ds);
                 rmExp += eval.totalAllocatedSecuredExposure;
                 rmReq += eval.insuranceRequired;
                 rmAct += eval.effectiveInsurance;
@@ -2912,24 +2917,27 @@ public class DashboardService {
     }
 
     public List<DashboardPortfolioRowDto> getPortfolio(String userId, String segment, String district, String branch, String category, String status, String expiry) {
+        String pCacheKey = "PORT|" + buildCacheKey(userId, segment, district, branch, category, status, expiry);
+        CachedValue<List<DashboardPortfolioRowDto>> cachedPort = dashboardCacheEnabled ? portfolioCache.get(pCacheKey) : null;
+        if (cachedPort != null && cachedPort.isValid()) {
+            return cachedPort.value;
+        }
         ResolvedScope scope = resolveUserScope(userId, segment, district, branch);
         ScopedDataset ds = loadScopedDataset(scope, category, status, expiry);
 
-        List<DashboardPortfolioRowDto> rows = new ArrayList<>();
+        List<DashboardPortfolioRowDto> rows = new ArrayList<>(ds.collaterals.size());
         for (Collateral c : ds.collaterals) {
             Customer cust = ds.customerByCif.get(c.getCustomerId());
             List<LoanCollateralLink> links = ds.linksByCollateralId.getOrDefault(c.getId(), Collections.emptyList());
             List<InsurancePolicy> pols = ds.policiesByCollateralId.getOrDefault(c.getId(), Collections.emptyList());
             List<OwnershipDocument> docs = ds.documentsByCollateralId.getOrDefault(c.getId(), Collections.emptyList());
 
-            List<LoanAccount> linkedFacs = links.stream()
+            List<LoanAccount> linkedFacs = links.isEmpty() ? Collections.emptyList() : links.stream()
                     .map(l -> ds.facilityById.get(l.getFacilityId() != null ? l.getFacilityId() : l.getLoanAccountId()))
                     .filter(Objects::nonNull)
                     .toList();
 
-            EffectiveInsuranceService.CollateralProtectionResult eval = effectiveInsuranceService.evaluateCollateral(
-                    c, links, linkedFacs, pols, ds.currentDate, ds.linksByFacilityId
-            );
+            EffectiveInsuranceService.CollateralProtectionResult eval = getOrEvaluateCollateral(c, ds);
 
             DashboardPortfolioRowDto row = new DashboardPortfolioRowDto();
             row.setCollateralId(c.getId());
@@ -2972,10 +2980,13 @@ public class DashboardService {
             row.setCoveragePct(eval.coveragePercentage);
             row.setAdequacyStatus(eval.adequacyStatus);
 
-            EffectiveInsuranceService.PolicyCategorizationResult polCat = effectiveInsuranceService.categorizePolicies(pols, ds.currentDate, 30);
-            InsurancePolicy effectivePolicy = !polCat.activeValidPolicies.isEmpty()
-                    ? polCat.activeValidPolicies.get(0)
-                    : (!pols.isEmpty() ? pols.get(0) : null);
+            InsurancePolicy effectivePolicy = null;
+            if (!pols.isEmpty()) {
+                EffectiveInsuranceService.PolicyCategorizationResult polCat = effectiveInsuranceService.categorizePolicies(pols, ds.currentDate, 30);
+                effectivePolicy = !polCat.activeValidPolicies.isEmpty()
+                        ? polCat.activeValidPolicies.get(0)
+                        : pols.get(0);
+            }
 
             if (effectivePolicy != null) {
                 row.setPolicyId(effectivePolicy.getId());
@@ -2994,6 +3005,9 @@ public class DashboardService {
             rows.add(row);
         }
 
+        if (dashboardCacheEnabled) {
+            portfolioCache.put(pCacheKey, new CachedValue<>(rows, DASHBOARD_CACHE_TTL_MS));
+        }
         return rows;
     }
 
@@ -3375,59 +3389,75 @@ public class DashboardService {
         }
 
         if (ds.collaterals != null) {
+            int criticalAdded = 0;
+            int highAdded = 0;
+            int mediumAdded = 0;
             for (Collateral c : ds.collaterals) {
-                List<LoanAccount> linkedFacs = ds.linksByCollateralId.getOrDefault(c.getId(), Collections.emptyList()).stream()
-                        .map(l -> ds.facilityById.get(l.getFacilityId() != null ? l.getFacilityId() : l.getLoanAccountId()))
-                        .filter(Objects::nonNull).toList();
-                List<InsurancePolicy> pols = ds.policiesByCollateralId.getOrDefault(c.getId(), Collections.emptyList());
-
+                if (criticalAdded >= 50 && highAdded >= 50 && mediumAdded >= 50) break;
                 EffectiveInsuranceService.CollateralProtectionResult eval = getOrEvaluateCollateral(c, ds);
 
                 if ("Uninsured".equalsIgnoreCase(eval.adequacyStatus) && eval.isMandatory) {
-                    Map<String, Object> item = new LinkedHashMap<>();
-                    item.put("id", c.getId());
-                    item.put("entityId", c.getId());
-                    item.put("category", "INSURANCE_RISK");
-                    item.put("type", "UNINSURED");
-                    item.put("severity", "CRITICAL");
-                    item.put("code", c.getCode());
-                    item.put("title", "Uninsured Collateral Asset");
-                    item.put("description", (c.getDescription() != null ? c.getDescription() : c.getCode()) + " has zero active insurance coverage.");
-                    item.put("amount", eval.insuranceRequired);
-                    item.put("recommendedAction", "Register / Attach Insurance Policy Binder");
-                    item.put("routeTarget", "/collaterals");
-                    items.add(item);
+                    if (criticalAdded < 50) {
+                        Map<String, Object> item = new LinkedHashMap<>();
+                        item.put("id", c.getId());
+                        item.put("entityId", c.getId());
+                        item.put("category", "INSURANCE_RISK");
+                        item.put("type", "UNINSURED");
+                        item.put("severity", "CRITICAL");
+                        item.put("code", c.getCode());
+                        item.put("title", "Uninsured Collateral Asset");
+                        item.put("description", (c.getDescription() != null ? c.getDescription() : c.getCode()) + " has zero active insurance coverage.");
+                        item.put("amount", eval.insuranceRequired);
+                        item.put("recommendedAction", "Register / Attach Insurance Policy Binder");
+                        item.put("routeTarget", "/collaterals");
+                        items.add(item);
+                        criticalAdded++;
+                    }
                 } else if ("Underinsured".equalsIgnoreCase(eval.adequacyStatus) && eval.insuranceGap > 0) {
-                    Map<String, Object> item = new LinkedHashMap<>();
-                    item.put("id", c.getId());
-                    item.put("entityId", c.getId());
-                    item.put("category", "INSURANCE_RISK");
-                    item.put("type", "UNDERINSURED");
-                    item.put("severity", "HIGH");
-                    item.put("code", c.getCode());
-                    item.put("title", "Underinsured Protection Gap");
-                    item.put("description", "Protection deficit of ETB " + String.format(Locale.ROOT, "%,.2f", eval.insuranceGap) + " against requirement.");
-                    item.put("amount", eval.insuranceGap);
-                    item.put("recommendedAction", "Review Additional Coverage / Request Top-up Endorsement");
-                    item.put("routeTarget", "/collaterals");
-                    items.add(item);
+                    if (highAdded < 50) {
+                        Map<String, Object> item = new LinkedHashMap<>();
+                        item.put("id", c.getId());
+                        item.put("entityId", c.getId());
+                        item.put("category", "INSURANCE_RISK");
+                        item.put("type", "UNDERINSURED");
+                        item.put("severity", "HIGH");
+                        item.put("code", c.getCode());
+                        item.put("title", "Underinsured Protection Gap");
+                        item.put("description", "Protection deficit of ETB " + String.format(Locale.ROOT, "%,.2f", eval.insuranceGap) + " against requirement.");
+                        item.put("amount", eval.insuranceGap);
+                        item.put("recommendedAction", "Review Additional Coverage / Request Top-up Endorsement");
+                        item.put("routeTarget", "/collaterals");
+                        items.add(item);
+                        highAdded++;
+                    }
                 }
 
                 // 4. DATA QUALITY: Collateral without facilities
-                if (linkedFacs.isEmpty() && !"Released".equalsIgnoreCase(c.getStatus()) && !"Closed".equalsIgnoreCase(c.getStatus())) {
-                    Map<String, Object> item = new LinkedHashMap<>();
-                    item.put("id", "dq-link-" + c.getId());
-                    item.put("entityId", c.getId());
-                    item.put("category", "DATA_QUALITY");
-                    item.put("type", "UNLINKED_COLLATERAL");
-                    item.put("severity", "MEDIUM");
-                    item.put("code", c.getCode());
-                    item.put("title", "Unlinked Collateral Record");
-                    item.put("description", "Active collateral is not linked to any active credit facility.");
-                    item.put("amount", c.getValuationAmount());
-                    item.put("recommendedAction", "Verify Credit Facility Linkage in CIMS");
-                    item.put("routeTarget", "/collaterals");
-                    items.add(item);
+                if (mediumAdded < 50 && criticalAdded < 50 && !"Released".equalsIgnoreCase(c.getStatus()) && !"Closed".equalsIgnoreCase(c.getStatus())) {
+                    List<LoanCollateralLink> cLinks = ds.linksByCollateralId.getOrDefault(c.getId(), Collections.emptyList());
+                    boolean hasLinkedFac = false;
+                    for (LoanCollateralLink l : cLinks) {
+                        if (ds.facilityById.get(l.getFacilityId() != null ? l.getFacilityId() : l.getLoanAccountId()) != null) {
+                            hasLinkedFac = true;
+                            break;
+                        }
+                    }
+                    if (!hasLinkedFac) {
+                        Map<String, Object> item = new LinkedHashMap<>();
+                        item.put("id", "dq-link-" + c.getId());
+                        item.put("entityId", c.getId());
+                        item.put("category", "DATA_QUALITY");
+                        item.put("type", "UNLINKED_COLLATERAL");
+                        item.put("severity", "MEDIUM");
+                        item.put("code", c.getCode());
+                        item.put("title", "Unlinked Collateral Record");
+                        item.put("description", "Active collateral is not linked to any active credit facility.");
+                        item.put("amount", c.getValuationAmount());
+                        item.put("recommendedAction", "Verify Credit Facility Linkage in CIMS");
+                        item.put("routeTarget", "/collaterals");
+                        items.add(item);
+                        mediumAdded++;
+                    }
                 }
             }
         }
@@ -3691,14 +3721,7 @@ public class DashboardService {
             double segAct = 0.0;
             double segExp = ds.facilities.stream().filter(f -> isSegmentMatch(seg, f.getSegment())).mapToDouble(LoanAccount::getOutstandingBalance).sum();
             for (Collateral c : segCols) {
-                EffectiveInsuranceService.CollateralProtectionResult eval = effectiveInsuranceService.evaluateCollateral(
-                        c,
-                        ds.linksByCollateralId.getOrDefault(c.getId(), Collections.emptyList()),
-                        ds.linksByCollateralId.getOrDefault(c.getId(), Collections.emptyList()).stream().map(l -> ds.facilityById.get(l.getFacilityId() != null ? l.getFacilityId() : l.getLoanAccountId())).filter(Objects::nonNull).toList(),
-                        ds.policiesByCollateralId.getOrDefault(c.getId(), Collections.emptyList()),
-                        ds.currentDate,
-                        ds.linksByFacilityId
-                );
+                EffectiveInsuranceService.CollateralProtectionResult eval = getOrEvaluateCollateral(c, ds);
                 segReq += eval.insuranceRequired;
                 segAct += eval.effectiveInsurance;
             }
@@ -3719,14 +3742,7 @@ public class DashboardService {
         // Top 5 Risk Contributors (largest insurance gap collaterals)
         List<EffectiveInsuranceService.CollateralProtectionResult> evaluated = new ArrayList<>();
         for (Collateral c : ds.collaterals) {
-            EffectiveInsuranceService.CollateralProtectionResult eval = effectiveInsuranceService.evaluateCollateral(
-                    c,
-                    ds.linksByCollateralId.getOrDefault(c.getId(), Collections.emptyList()),
-                    ds.linksByCollateralId.getOrDefault(c.getId(), Collections.emptyList()).stream().map(l -> ds.facilityById.get(l.getFacilityId() != null ? l.getFacilityId() : l.getLoanAccountId())).filter(Objects::nonNull).toList(),
-                    ds.policiesByCollateralId.getOrDefault(c.getId(), Collections.emptyList()),
-                    ds.currentDate,
-                    ds.linksByFacilityId
-            );
+            EffectiveInsuranceService.CollateralProtectionResult eval = getOrEvaluateCollateral(c, ds);
             if (eval.insuranceGap > 0 || "Uninsured".equalsIgnoreCase(eval.adequacyStatus)) {
                 evaluated.add(eval);
             }
@@ -4234,8 +4250,11 @@ public class DashboardService {
             segmentList.add(segMap);
         }
 
+        long t0 = System.currentTimeMillis();
         DashboardSummaryDto sumDto = computeSummary(ds, scope);
+        long t1 = System.currentTimeMillis();
         DashboardChartDataDto chartDto = computeCharts(ds, scope);
+        long t2 = System.currentTimeMillis();
 
         Map<String, Object> res = new LinkedHashMap<>();
         res.put("scopeLevel", "BANK");
@@ -4243,6 +4262,7 @@ public class DashboardService {
         res.put("scopeBanner", buildScopeBanner(scope));
         res.put("summary", sumDto);
         res.put("bankingTypes", computeBankingTypeCards(ds, canonicalSegments));
+        long t3 = System.currentTimeMillis();
         res.put("segments", segmentList);
         res.put("exposureVsProtection", chartDto.getExposureVsProtection());
         res.put("complianceDonut", chartDto.getComplianceDonut());
@@ -4257,8 +4277,12 @@ public class DashboardService {
         res.put("branchRanking", chartDto.getBranchRanking());
         res.put("topInsuranceGaps", chartDto.getTopInsuranceGaps());
         res.put("sharedCollaterals", computeSharedCollaterals(ds));
+        long t4 = System.currentTimeMillis();
         res.put("requiresAttention", computeRequiresAttentionV2(ds));
+        long t5 = System.currentTimeMillis();
         res.put("portfolioTimeline", chartDto.getPortfolioTimeline());
+        log.info("getHierarchyBank computed (summary={}ms, charts={}ms, bankingTypes={}ms, shared={}ms, attention={}ms)",
+                t1 - t0, t2 - t1, t3 - t2, t4 - t3, t5 - t4);
         if (dashboardCacheEnabled) {
             hierarchyCache.put("BANK|" + buildCacheKey(userId, "ALL", "ALL", "ALL", null, null, null), new CachedValue<>(res, DASHBOARD_CACHE_TTL_MS));
         }
