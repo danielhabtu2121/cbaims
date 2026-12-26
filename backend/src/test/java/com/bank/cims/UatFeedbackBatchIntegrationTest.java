@@ -176,12 +176,22 @@ public class UatFeedbackBatchIntegrationTest {
         MandatoryDocumentRule customRule = new MandatoryDocumentRule();
         customRule.setId("doc-rule-uat-ins-" + UUID.randomUUID().toString().substring(0, 6));
         customRule.setCollateralCategory("Insurance Policy");
-        customRule.setSegment("All");
+        customRule.setSegment("All Segments");
         customRule.setDocumentType("Tax Clearance Certificate");
         customRule.setMandatory(true);
-        customRule.setExceptionAllowed(true);
+        customRule.setExceptionAllowed(false);
         customRule.setActive(true);
         mandatoryDocumentRuleRepository.save(customRule);
+
+        MandatoryDocumentRule optionalRule = new MandatoryDocumentRule();
+        optionalRule.setId("doc-rule-uat-opt-" + UUID.randomUUID().toString().substring(0, 6));
+        optionalRule.setCollateralCategory("Insurance Policy");
+        optionalRule.setSegment("All Segments");
+        optionalRule.setDocumentType("Optional Broker Slip");
+        optionalRule.setMandatory(false);
+        optionalRule.setExceptionAllowed(true);
+        optionalRule.setActive(true);
+        mandatoryDocumentRuleRepository.save(optionalRule);
 
         try {
             InsurancePolicy pol = new InsurancePolicy();
@@ -191,11 +201,11 @@ public class UatFeedbackBatchIntegrationTest {
             pol.setInsurerName("UAT National Insurance S.C.");
             pol.setCoverageType("Fire and Lightning insurance");
             pol.setInsuredAmount(1_000_000);
-            pol.setPremium(5_000);
+            pol.setPremium(0); // Intentionally missing to verify explicit field naming alongside doc rule
             pol.setEffectiveDate(LocalDate.now().toString());
             pol.setExpiryDate(LocalDate.now().plusDays(364).toString());
 
-            // Attach only Schedule -> must report missing configured "Tax Clearance Certificate"
+            // Attach only Schedule -> must name missing configured "Tax Clearance Certificate" AND "Annual Premium"
             Map<String, Object> schedOnly = Map.of(
                     "type", "Insurance Policy Schedule",
                     "name", "Policy Schedule",
@@ -212,11 +222,16 @@ public class UatFeedbackBatchIntegrationTest {
             PolicyPreValidationResultDto missingDto = objectMapper.readValue(
                     missingRes.getResponse().getContentAsString(), PolicyPreValidationResultDto.class);
             assertFalse(missingDto.isValid(), "Missing configured Admin insurance rule must block normal validation");
-            assertTrue(missingDto.getChecks().stream()
-                    .anyMatch(c -> !c.isPassed() && c.getMessage().contains("Tax Clearance Certificate")),
-                    "Validation message must name configured rule");
+            assertTrue(missingDto.isHasHardBlock());
+            assertTrue(missingDto.getSummaryMessage().contains("Tax Clearance Certificate"),
+                    "Hard block summary must name exact configured doc, got: " + missingDto.getSummaryMessage());
+            assertTrue(missingDto.getSummaryMessage().contains("Annual Premium"),
+                    "Hard block summary must name exact missing field, got: " + missingDto.getSummaryMessage());
+            assertFalse(missingDto.getSummaryMessage().contains("Optional Broker Slip"),
+                    "Optional rule must never block submission");
 
-            // Attach both Schedule + Tax Clearance -> must pass cleanly
+            // Fix premium & attach Schedule + Tax Clearance (skipping optional slip) -> must pass even without Collateral docs!
+            pol.setPremium(5_000);
             Map<String, Object> taxDoc = Map.of(
                     "type", "Tax Clearance Certificate",
                     "name", "Tax Clearance 2026",
@@ -234,6 +249,7 @@ public class UatFeedbackBatchIntegrationTest {
             assertTrue(validDto.isValid(), "Uploading all Admin-configured insurance docs must satisfy pre-validation: " + validDto.getSummaryMessage());
         } finally {
             mandatoryDocumentRuleRepository.deleteById(customRule.getId());
+            mandatoryDocumentRuleRepository.deleteById(optionalRule.getId());
         }
     }
 
@@ -962,5 +978,125 @@ public class UatFeedbackBatchIntegrationTest {
 
         assertEquals("Renewed", insurancePolicyRepository.findById(existingActive.getId()).orElseThrow().getStatus());
         assertEquals("Active", insurancePolicyRepository.findById(renewed.getId()).orElseThrow().getStatus());
+    }
+
+    @Test
+    @DisplayName("Renewal: Same insurer with changed policy number AND switching to different insurer")
+    void testRenewalWithDifferentInsurerAndChangedPolicyNumber() throws Exception {
+        String roToken = login("uat_ro");
+        String rmToken = login("uat_rm");
+
+        if (approvedInsurerRepository.findById("ins-uat-nyala").isEmpty()) {
+            ApprovedInsurer altIns = new ApprovedInsurer();
+            altIns.setId("ins-uat-nyala");
+            altIns.setName("UAT Nyala Insurance S.C.");
+            altIns.setActive(true);
+            approvedInsurerRepository.save(altIns);
+        }
+
+        Collateral col = new Collateral();
+        col.setId("col-ren-ins-" + UUID.randomUUID().toString().substring(0, 6));
+        col.setCode("COL-RENINS-" + System.nanoTime() % 10000);
+        col.setCustomerId("cst-uat-a");
+        col.setType("Property");
+        col.setCategory("Building & CDT");
+        col.setValuationAmount(1_000_000);
+        col.setInsurableValue(1_000_000.0);
+        col.setHaircut(10);
+        col.setBranch(BRANCH_A);
+        col.setOwningSegment(SEG);
+        col.setStatus("Active");
+        col.setAuthStat("A");
+        col.setRecordStat("O");
+        collateralRepository.save(col);
+
+        InsurancePolicy p1 = new InsurancePolicy();
+        p1.setId("pol-ren-base-" + UUID.randomUUID().toString().substring(0, 6));
+        p1.setPolicyNumber("POL-REN-BASE-" + System.nanoTime() % 10000);
+        p1.setCollateralId(col.getId());
+        p1.setCustomerId("cst-uat-a");
+        p1.setInsurerId("ins-uat-test");
+        p1.setInsurerName("UAT National Insurance S.C.");
+        p1.setCoverageType("Fire and Lightning insurance");
+        p1.setInsuredAmount(1_000_000);
+        p1.setPremium(4_500);
+        p1.setEffectiveDate(LocalDate.now().minusDays(300).toString());
+        p1.setExpiryDate(LocalDate.now().plusDays(15).toString());
+        p1.setStatus("Active");
+        p1.setAuthStat("A");
+        insurancePolicyRepository.save(p1);
+
+        List<Map<String, Object>> schedDocs = List.of(Map.of(
+                "type", "Insurance Policy Schedule",
+                "name", "Renewal Schedule",
+                "fileName", "ren_sched.pdf",
+                "fileSize", 1024
+        ));
+
+        // Scenario A: Same insurer + changed policy number
+        String changedNum = "POL-REN-NEW-" + System.nanoTime() % 10000;
+        MvcResult renA = mockMvc.perform(post("/api/policies/" + p1.getId() + "/renew")
+                        .header("Authorization", "Bearer " + roToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "policyNumber", changedNum,
+                                "insurerId", "ins-uat-test",
+                                "insurerName", "UAT National Insurance S.C.",
+                                "insuredAmount", 1_000_000,
+                                "premium", 4_800,
+                                "effectiveDate", LocalDate.now().plusDays(15).toString(),
+                                "expiryDate", LocalDate.now().plusDays(379).toString(),
+                                "documents", schedDocs
+                        ))))
+                .andExpect(status().isOk())
+                .andReturn();
+        InsurancePolicy p2 = objectMapper.convertValue(
+                objectMapper.readTree(renA.getResponse().getContentAsString()).get("policy"), InsurancePolicy.class);
+        assertEquals(changedNum, p2.getPolicyNumber());
+        assertEquals("UAT National Insurance S.C.", p2.getInsurerName());
+
+        WorkflowTask taskA = workflowTaskRepository.findByEntityId(p2.getId()).get(0);
+        String checkerTokenA = "BRMGR".equalsIgnoreCase(taskA.getCandidateRole()) ? login("uat_brmgr") : rmToken;
+        mockMvc.perform(post("/api/workflow/tasks/" + taskA.getId() + "/approve")
+                        .param("comments", "Same insurer new number approved")
+                        .header("Authorization", "Bearer " + checkerTokenA))
+                .andExpect(status().isOk());
+        assertEquals("Active", insurancePolicyRepository.findById(p2.getId()).orElseThrow().getStatus());
+
+        // Scenario B: Different insurer selected on renewal of p2
+        String switchedNum = "POL-REN-NYALA-" + System.nanoTime() % 10000;
+        MvcResult renB = mockMvc.perform(post("/api/policies/" + p2.getId() + "/renew")
+                        .header("Authorization", "Bearer " + roToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "policyNumber", switchedNum,
+                                "insurerId", "ins-uat-nyala",
+                                "insurerName", "UAT Nyala Insurance S.C.",
+                                "insuredAmount", 1_000_000,
+                                "premium", 5_100,
+                                "effectiveDate", LocalDate.now().plusDays(379).toString(),
+                                "expiryDate", LocalDate.now().plusDays(740).toString(),
+                                "documents", schedDocs
+                        ))))
+                .andExpect(status().isOk())
+                .andReturn();
+        InsurancePolicy p3 = objectMapper.convertValue(
+                objectMapper.readTree(renB.getResponse().getContentAsString()).get("policy"), InsurancePolicy.class);
+        assertEquals("ins-uat-nyala", p3.getInsurerId());
+        assertEquals("UAT Nyala Insurance S.C.", p3.getInsurerName());
+        assertEquals(switchedNum, p3.getPolicyNumber());
+
+        WorkflowTask taskB = workflowTaskRepository.findByEntityId(p3.getId()).get(0);
+        String checkerTokenB = "BRMGR".equalsIgnoreCase(taskB.getCandidateRole()) ? login("uat_brmgr") : rmToken;
+        mockMvc.perform(post("/api/workflow/tasks/" + taskB.getId() + "/approve")
+                        .param("comments", "Switched insurer renewal approved")
+                        .header("Authorization", "Bearer " + checkerTokenB))
+                .andExpect(status().isOk());
+
+        InsurancePolicy finalP3 = insurancePolicyRepository.findById(p3.getId()).orElseThrow();
+        assertEquals("Active", finalP3.getStatus());
+        assertEquals("ins-uat-nyala", finalP3.getInsurerId());
+        assertEquals("UAT Nyala Insurance S.C.", finalP3.getInsurerName());
+        assertEquals("Renewed", insurancePolicyRepository.findById(p2.getId()).orElseThrow().getStatus());
     }
 }

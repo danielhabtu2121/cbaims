@@ -2653,7 +2653,17 @@ public class ValidationService {
             }
         }
 
-        // 6. Insurance Requirement & Coverage Adequacy
+        // 6. Annual Premium & Insurance Requirement / Coverage Adequacy
+        if (policy.getPremium() <= 0) {
+            result.addCheck(new ValidationCheckItemDto("Fields", "Annual Premium", false,
+                    "Annual Premium is mandatory and must be greater than zero.",
+                    false, null, "Annual Premium", "PREMIUM_REQUIRED"));
+        } else {
+            result.addCheck(new ValidationCheckItemDto("Fields", "Annual Premium", true,
+                    "Annual Premium ETB " + String.format(Locale.ROOT, "%,.2f", policy.getPremium()) + " provided.",
+                    false, null, null, "PREMIUM_VALID"));
+        }
+
         if (collateral != null) {
             boolean isMandatory = effectiveInsuranceService.isInsuranceMandatory(collateral.getCategory(), collateral.getType());
             if (!isMandatory) {
@@ -2809,52 +2819,13 @@ public class ValidationService {
             }
         }
 
-        // 8. Collateral Mandatory Documents (skip when collateral belongs to another branch to avoid misleading doc errors)
-        if (branchAuthorized && collateral != null && configurationService.areMandatoryDocumentRulesEnabled()) {
-            final Collateral targetCol = collateral;
-            List<MandatoryDocumentRule> rules = mandatoryDocumentRuleRepository.findAll();
-            List<OwnershipDocumentSummaryDto> existingDocs = loadCollateralDocSummaries(targetCol);
-
-            for (MandatoryDocumentRule rule : resolveApplicableDocumentRules(targetCol, rules)) {
-                if (!rule.isMandatory()) continue;
-
-                // Check existing repo docs
-                boolean satisfied = existingDocs.stream().anyMatch(d ->
-                        documentBelongsToCollateral(d, targetCol) &&
-                        !"Rejected".equalsIgnoreCase(d.getVerificationStatus()) &&
-                        !"Archived".equalsIgnoreCase(d.getStatus()) &&
-                        (docTypeMatches(rule.getDocumentType(), d.getType()) || docTypeMatches(rule.getDocumentType(), d.getName())) &&
-                        d.hasAuthenticReference(false)
-                );
-
-                // Check newly attached docs
-                if (!satisfied && attachedDocs != null) {
-                    satisfied = attachedDocs.stream().anyMatch(d -> {
-                        String type = (String) d.get("type");
-                        String name = (String) d.get("name");
-                        String content = (String) d.get("fileContent");
-                        String fileName = (String) d.get("fileName");
-                        boolean typeMatch = docTypeMatches(rule.getDocumentType(), type) || docTypeMatches(rule.getDocumentType(), name);
-                        boolean hasContent = (content != null && !content.isBlank()) || (fileName != null && !fileName.isBlank());
-                        return typeMatch && hasContent;
-                    });
-                }
-
-                if (satisfied) {
-                    result.addCheck(new ValidationCheckItemDto("Documents", "Mandatory Document: " + rule.getDocumentType(), true,
-                            rule.getDocumentType() + " is verified and attached in DMS repository.", false, null, null, "DOC_SATISFIED_" + rule.getId()));
-                } else {
-                    result.addCheck(new ValidationCheckItemDto("Documents", "Mandatory Document: " + rule.getDocumentType(), false,
-                            rule.getDocumentType() + " is mandatory for " + collateral.getCode() + " (" + collateral.getCategory() + ") but is missing from DMS repository.",
-                            true, "Missing Mandatory Document", rule.getDocumentType(), "MANDATORY_DOC_" + rule.getId()));
-                }
-            }
-        }
-
-        // Summary compilation
-        boolean anyFailure = result.getChecks().stream().anyMatch(c -> !c.isPassed());
-        boolean hasHardBlock = result.getChecks().stream().anyMatch(c -> !c.isPassed() && !c.isOverrideable());
-        long overrideableCount = result.getChecks().stream().filter(c -> !c.isPassed() && c.isOverrideable()).count();
+        // Summary compilation (explicitly names missing Admin-configured documents and mandatory fields)
+        List<ValidationCheckItemDto> failedChecks = result.getChecks().stream()
+                .filter(c -> !c.isPassed())
+                .toList();
+        boolean anyFailure = !failedChecks.isEmpty();
+        boolean hasHardBlock = failedChecks.stream().anyMatch(c -> !c.isOverrideable());
+        long overrideableCount = failedChecks.stream().filter(ValidationCheckItemDto::isOverrideable).count();
 
         result.setValid(!anyFailure);
         result.setHasHardBlock(hasHardBlock);
@@ -2862,10 +2833,34 @@ public class ValidationService {
 
         if (!anyFailure) {
             result.setSummaryMessage("Validation Passed: All mandatory requirements satisfied.");
-        } else if (hasHardBlock) {
-            result.setSummaryMessage("Cannot submit normally: Hard policy rule violation(s) detected. Fix errors before submission.");
         } else {
-            result.setSummaryMessage("Mandatory requirement(s) not satisfied. You may upload missing requirements or submit as an authorized exception for management approval.");
+            List<String> docItems = new ArrayList<>();
+            List<String> fieldItems = new ArrayList<>();
+            for (ValidationCheckItemDto c : failedChecks) {
+                if ("Documents".equalsIgnoreCase(c.getCategory())) {
+                    String docLabel = (c.getFailedRequirement() != null && !c.getFailedRequirement().isBlank())
+                            ? c.getFailedRequirement()
+                            : (c.getCheckName() != null ? c.getCheckName() : c.getMessage());
+                    docItems.add(docLabel + " (as configured by Admin)");
+                } else {
+                    String fieldLabel = c.getCheckName() != null && !c.getCheckName().isBlank()
+                            ? c.getCheckName()
+                            : c.getCategory();
+                    fieldItems.add(fieldLabel + (c.getMessage() != null && !c.getMessage().isBlank() ? ": " + c.getMessage() : ""));
+                }
+            }
+            List<String> sections = new ArrayList<>();
+            if (!docItems.isEmpty()) {
+                sections.add("Documents: " + String.join("; ", docItems));
+            }
+            if (!fieldItems.isEmpty()) {
+                sections.add("Fields: " + String.join("; ", fieldItems));
+            }
+            String detailed = "Missing or invalid mandatory requirements — " + String.join(" | ", sections);
+            if (!hasHardBlock && overrideableCount > 0) {
+                detailed += ". Upload missing requirement(s) or submit as an authorized exception.";
+            }
+            result.setSummaryMessage(detailed);
         }
 
         return result;

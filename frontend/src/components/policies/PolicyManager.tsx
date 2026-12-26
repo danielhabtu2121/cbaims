@@ -292,7 +292,7 @@ interface PolicyManagerProps {
   onCreatePolicyDraft: (policy: Partial<InsurancePolicy>, documents?: any[], isDraft?: boolean) => Promise<void>;
   onSubmitPolicy: (policyId: string) => Promise<void>;
   onAmendPolicy: (policyId: string, policy: Partial<InsurancePolicy>, reason: string, documents?: any[]) => Promise<void>;
-  onRenewPolicy: (policyId: string, newAmount: number, newPremium: number, newExpiryDate: string, documents?: any[], policyNumber?: string, newEffectiveDate?: string) => Promise<void>;
+  onRenewPolicy: (policyId: string, newAmount: number, newPremium: number, newExpiryDate: string, documents?: any[], policyNumber?: string, newEffectiveDate?: string, insurerId?: string, insurerName?: string) => Promise<void>;
   onEndorsePolicy?: (policyId: string, endorsementNo: string, description: string, effectiveDate?: string, documentId?: string, documents?: any[]) => Promise<void>;
   onReplacePolicy?: (policyId: string, replacement: any, reason: string, documents?: any[]) => Promise<void>;
   onCancelPolicy?: (policyId: string, reason: string, documents?: any[]) => Promise<void>;
@@ -475,6 +475,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
   } | null>(null);
   const [previewPolicyDoc, setPreviewPolicyDoc] = useState<PendingDocumentAttachment | null>(null);
   const [policyDocUploadError, setPolicyDocUploadError] = useState('');
+  const [slotDuplicateNotices, setSlotDuplicateNotices] = useState<Record<string, string>>({});
 
   useEffect(() => {
     if (!showWizardModal && !showAllocationsModal) return;
@@ -540,6 +541,8 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
   const [amendDocuments, setAmendDocuments] = useState<WizardDocItem[]>([]);
 
   const [renewPolicyNumber, setRenewPolicyNumber] = useState('');
+  const [renewInsurerId, setRenewInsurerId] = useState('');
+  const [renewInsurerName, setRenewInsurerName] = useState('');
   const [renewAmount, setRenewAmount] = useState(0);
   const [renewPremium, setRenewPremium] = useState(0);
   const [renewEffectiveDate, setRenewEffectiveDate] = useState(defaultEffectiveDate);
@@ -950,6 +953,12 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
   const openRenewModal = (pol: InsurancePolicy) => {
     setSelectedPolicy(pol);
     setRenewPolicyNumber(pol.policyNumber || '');
+    const matchedInsurer = activeApprovedInsurers.find(
+      (i) => (pol.insurerId && i.id === pol.insurerId) ||
+        (pol.insurerName && i.name.trim().toLowerCase() === pol.insurerName.trim().toLowerCase())
+    );
+    setRenewInsurerId(matchedInsurer?.id || pol.insurerId || '');
+    setRenewInsurerName(matchedInsurer?.name || pol.insurerName || '');
     setRenewAmount(pol.insuredAmount);
     setRenewPremium(pol.premium);
     const parsedOldExp = pol.expiryDate ? new Date(`${String(pol.expiryDate).slice(0, 10)}T00:00:00`) : null;
@@ -1213,7 +1222,9 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
           : undefined;
 
       const draftPol: Partial<InsurancePolicy> = {
+        id: editingDraftPolicyId || wizardPolicy.id || undefined,
         policyNumber: wizardPolicy.policyNumber,
+        insurerId: wizardPolicy.insurerId,
         insurerName: wizardPolicy.insurerName,
         coverageType: wizardPolicy.coverageType || getStandardCoverageForCollateral(selectedCol?.type, selectedCol?.category) || 'Fire and Lightning insurance',
         insuredAmount: Number(wizardPolicy.insuredAmount) || 0,
@@ -1268,6 +1279,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
     wizardPolicy.collateralId,
     wizardPolicy.coverageType,
     wizardPolicy.insuredAmount,
+    wizardPolicy.premium,
     wizardPolicy.insurerName,
     wizardPolicy.effectiveDate,
     wizardPolicy.expiryDate,
@@ -1277,7 +1289,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
   ]);
 
   const getValidationCheckKey = (check: ValidationCheckItemDto): string =>
-    String(check.ruleName || check.failedRequirement || check.exceptionType || '');
+    String(check.checkName || check.ruleName || check.failedRequirement || check.exceptionType || '');
 
   const handleOpenExceptionModal = (overrideCheck?: ValidationCheckItemDto) => {
     if (isOverInsuredByTolerance) {
@@ -1288,7 +1300,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
     }
     const failedOverrideable = (preValidationResult?.checks || []).filter((c) => !c.passed && c.overrideable);
     const hasUnderinsuredPrecheck = failedOverrideable.some(
-      (c) => c.code === 'COVERAGE_ADEQUACY' || /underinsur/i.test(c.exceptionType || '')
+      (c) => (c.ruleKey || c.code) === 'COVERAGE_ADEQUACY' || /underinsur/i.test(c.exceptionType || '')
     );
     const syntheticUnderinsured: ValidationCheckItemDto[] =
       isUnderinsured && !hasUnderinsuredPrecheck
@@ -1474,23 +1486,46 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
     setPendingSlotUpload(null);
     setPreviewPolicyDoc(null);
     setPolicyDocUploadError('');
+    setSlotDuplicateNotices({});
     if (onClearDraftPolicy) onClearDraftPolicy();
   };
 
   const resolveInsuranceSegment = (): string => {
+    if (wizardCol?.owningSegment && String(wizardCol.owningSegment).trim()) {
+      return String(wizardCol.owningSegment).trim();
+    }
     const cust = selectedCustomer || customers.find((c) => c.id === wizardCustomerId || c.cif === wizardCustomerId);
     return String(cust?.segment || '').trim();
   };
 
+  const isAllSegmentsValue = (segVal?: string): boolean => {
+    const s = String(segVal || '').trim().toLowerCase().replace(/\s+/g, ' ');
+    return !s || s === 'all' || s === 'all segments' || s === '*';
+  };
+
+  const isRegistrationContextRule = (colTypeVal?: string): boolean => {
+    const rt = String(colTypeVal || '').trim().toLowerCase().replace(/\s+/g, ' ');
+    if (!rt || rt === 'all' || rt === 'any' || rt === '*' || rt === 'all types' || rt === 'all categories' || rt === 'all subtypes' || rt === 'all sub-types') {
+      return true;
+    }
+    return rt === 'policy registration' || rt.includes('registr');
+  };
+
   const getConfiguredInsuranceRules = (segmentOverride?: string): MandatoryDocumentRule[] => {
     const seg = String(segmentOverride ?? resolveInsuranceSegment() ?? '').trim().toLowerCase();
-    const matching = (mandatoryDocRules || []).filter((r) => {
-      if (r.active === false) return false;
+    const allInsuranceCategoryRules = (mandatoryDocRules || []).filter((r) => {
       const cat = String(r.collateralCategory || '').trim().toLowerCase();
-      if (cat !== 'insurance policy' && cat !== 'insurance') return false;
-      const ruleSeg = String(r.segment || 'All').trim().toLowerCase();
-      if (!seg || !ruleSeg || ruleSeg === 'all') return true;
-      return ruleSeg.split(/[,;/|]+/).map((s) => s.trim()).includes(seg);
+      return cat === 'insurance policy' || cat === 'insurance';
+    });
+    const matching = allInsuranceCategoryRules.filter((r) => {
+      if (r.active === false) return false;
+      if (!isRegistrationContextRule(r.collateralType)) return false;
+      if (isAllSegmentsValue(r.segment) || !seg) return true;
+      return String(r.segment || '')
+        .toLowerCase()
+        .split(/[,;/|]+/)
+        .map((s) => s.trim())
+        .includes(seg);
     });
     const dedup = new Map<string, MandatoryDocumentRule>();
     matching
@@ -1507,9 +1542,13 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
   };
 
   const buildConfiguredInsuranceDocSlots = (expiryOverride?: string, existingDocs?: WizardDocItem[]): WizardDocItem[] => {
+    const hasAnyAdminInsuranceRule = (mandatoryDocRules || []).some((r) => {
+      const cat = String(r.collateralCategory || '').trim().toLowerCase();
+      return cat === 'insurance policy' || cat === 'insurance';
+    });
     const configured = getConfiguredInsuranceRules();
     const exp = expiryOverride || wizardPolicy.expiryDate || defaultExpiryDate;
-    const baseSlots: WizardDocItem[] = configured.length > 0
+    const baseSlots: WizardDocItem[] = hasAnyAdminInsuranceRule
       ? configured.map((r, i) => ({
           id: `doc-pol-${Date.now()}-${i + 1}`,
           name: '',
@@ -1536,19 +1575,6 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
             contentType: 'application/pdf',
             fileContent: '',
             isMandatory: true,
-          },
-          {
-            id: `doc-pol-${Date.now()}-2`,
-            name: '',
-            type: 'Premium Payment Receipt',
-            expiryDate: '',
-            remarks: 'Annual premium payment settlement confirmation receipt',
-            fileName: '',
-            fileSize: '',
-            fileSizeNum: 0,
-            contentType: 'application/pdf',
-            fileContent: '',
-            isMandatory: false,
           },
         ];
 
@@ -1602,7 +1628,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
   useEffect(() => {
     if (!showWizardModal) return;
     setWizardDocuments((prev) => buildConfiguredInsuranceDocSlots(wizardPolicy.expiryDate || defaultExpiryDate, prev));
-  }, [showWizardModal, wizardCustomerId, mandatoryDocRules]);
+  }, [showWizardModal, wizardCustomerId, wizardColId, mandatoryDocRules]);
 
   useEffect(() => {
     if (!initialDraftPolicy) return;
@@ -1704,6 +1730,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
     setPendingSlotUpload(null);
     setPreviewPolicyDoc(null);
     setPolicyDocUploadError('');
+    setSlotDuplicateNotices({});
     setWizardStep(1);
     setWizardCustomerId('');
     setCustomerSearchQuery('');
@@ -1795,8 +1822,37 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
     };
   }, [initialRegisterCollateralId, collaterals]);
 
+  const isPolicySlotUploaded = (doc: WizardDocItem): boolean =>
+    Boolean(doc.fileName && (doc.fileContent || doc.persistedDocId));
+
+  const normDocType = (docType?: string): string =>
+    String(docType || '').trim().toLowerCase();
+
+  const getUploadedDocTypes = (docsList: WizardDocItem[], excludeIndex?: number): Set<string> => {
+    const set = new Set<string>();
+    (docsList || []).forEach((d, idx) => {
+      if (excludeIndex !== undefined && idx === excludeIndex) return;
+      if (isPolicySlotUploaded(d) && d.type) {
+        set.add(normDocType(d.type));
+      }
+    });
+    return set;
+  };
+
   const validateAndReadSlotFile = (file: File, targetSlotIndex: number, addNewSlot = false) => {
     setPolicyDocUploadError('');
+
+    const targetSlot = !addNewSlot ? wizardDocuments[targetSlotIndex] : undefined;
+    const targetType = targetSlot ? targetSlot.type : 'Other Policy Document';
+    const uploadedTypes = getUploadedDocTypes(wizardDocuments, addNewSlot ? undefined : targetSlotIndex);
+    if (targetType && uploadedTypes.has(normDocType(targetType))) {
+      const msg = `Already uploaded: "${targetType}" has already been attached for this policy registration. Remove the existing upload first to upload a new file.`;
+      setPolicyDocUploadError(msg);
+      if (targetSlot) {
+        setSlotDuplicateNotices((prev) => ({ ...prev, [targetSlot.id]: 'Already uploaded' }));
+      }
+      return;
+    }
 
     const reader = new FileReader();
     reader.onload = () => {
@@ -1811,8 +1867,8 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
         setPolicyDocUploadError(`"${file.name}" is already attached to this policy registration.`);
         return;
       }
-      const reqName = !addNewSlot && wizardDocuments[targetSlotIndex]
-        ? (wizardDocuments[targetSlotIndex].name || wizardDocuments[targetSlotIndex].type)
+      const reqName = targetSlot
+        ? (targetSlot.name || targetSlot.type)
         : 'Additional Policy Document';
       setPendingSlotUpload({
         slotIndex: targetSlotIndex,
@@ -1831,19 +1887,32 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
   const confirmPendingSlotUpload = () => {
     if (!pendingSlotUpload) return;
     const { slotIndex, addNewSlot, fileName, fileSize, fileContent, mimeType } = pendingSlotUpload;
+    let blockedDuplicateType: string | null = null;
     setWizardDocuments((prev) => {
       const updated = [...prev];
-      if (!addNewSlot && updated[slotIndex]) {
+      const targetSlot = !addNewSlot ? updated[slotIndex] : undefined;
+      const targetType = targetSlot ? targetSlot.type : 'Other Policy Document';
+      const uploadedTypes = getUploadedDocTypes(updated, addNewSlot ? undefined : slotIndex);
+      if (targetType && uploadedTypes.has(normDocType(targetType))) {
+        blockedDuplicateType = targetType;
+        return prev;
+      }
+      if (!addNewSlot && targetSlot) {
         updated[slotIndex] = {
-          ...updated[slotIndex],
+          ...targetSlot,
           persistedDocId: undefined,
           fileName,
           fileSize: `${(fileSize / (1024 * 1024)).toFixed(2)} MB`,
           fileSizeNum: fileSize,
           contentType: mimeType || 'application/pdf',
           fileContent,
-          name: updated[slotIndex].name || fileName.replace(/\.[^/.]+$/, ''),
+          name: targetSlot.name || fileName.replace(/\.[^/.]+$/, ''),
         };
+        setSlotDuplicateNotices((n) => {
+          const next = { ...n };
+          delete next[targetSlot.id];
+          return next;
+        });
         return updated;
       }
       return [
@@ -1864,7 +1933,11 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
       ];
     });
     setPendingSlotUpload(null);
-    setPolicyDocUploadError('');
+    if (blockedDuplicateType) {
+      setPolicyDocUploadError(`Already uploaded: "${blockedDuplicateType}" has already been uploaded.`);
+    } else {
+      setPolicyDocUploadError('');
+    }
   };
 
   const handleFileForSlot = (file: File, slotIndex: number) => {
@@ -1874,7 +1947,10 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
   const handleBatchDropFiles = (files: FileList | File[]) => {
     const fileArr = Array.from(files);
     if (fileArr.length === 1) {
-      const emptyIdx = wizardDocuments.findIndex((d) => !d.fileName);
+      const uploadedTypes = getUploadedDocTypes(wizardDocuments);
+      const emptyIdx = wizardDocuments.findIndex(
+        (d) => !isPolicySlotUploaded(d) && !uploadedTypes.has(normDocType(d.type))
+      );
       if (emptyIdx >= 0) {
         validateAndReadSlotFile(fileArr[0], emptyIdx, false);
       } else {
@@ -1883,28 +1959,56 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
       return;
     }
 
-    fileArr.forEach((file, index) => {
+    const claimedTypes = getUploadedDocTypes(wizardDocuments);
+    const availableSlotIndices: number[] = [];
+    wizardDocuments.forEach((d, idx) => {
+      if (!isPolicySlotUploaded(d) && !claimedTypes.has(normDocType(d.type))) {
+        availableSlotIndices.push(idx);
+        claimedTypes.add(normDocType(d.type));
+      }
+    });
+
+    fileArr.forEach((file, batchPos) => {
+      const targetIdx = batchPos < availableSlotIndices.length ? availableSlotIndices[batchPos] : -1;
+      const canAddOther = targetIdx < 0 && !claimedTypes.has(normDocType('Other Policy Document'));
+      if (canAddOther) {
+        claimedTypes.add(normDocType('Other Policy Document'));
+      }
+      if (targetIdx < 0 && !canAddOther) {
+        setPolicyDocUploadError('Already uploaded: Remaining dropped files were skipped because their document types are already uploaded.');
+        return;
+      }
+
       const reader = new FileReader();
       reader.onload = () => {
         setWizardDocuments((prev) => {
           const updated = [...prev];
-          if (index < updated.length) {
-            updated[index] = {
-              ...updated[index],
+          if (targetIdx >= 0 && updated[targetIdx]) {
+            const tType = normDocType(updated[targetIdx].type);
+            if (getUploadedDocTypes(updated, targetIdx).has(tType)) {
+              setPolicyDocUploadError(`Already uploaded: "${updated[targetIdx].type}" already has an uploaded document.`);
+              return prev;
+            }
+            updated[targetIdx] = {
+              ...updated[targetIdx],
               persistedDocId: undefined,
               fileName: file.name,
               fileSize: (file.size / (1024 * 1024)).toFixed(2) + ' MB',
               fileSizeNum: file.size,
               contentType: file.type || 'application/pdf',
               fileContent: reader.result as string,
-              name: updated[index].name || file.name.replace(/\.[^/.]+$/, ''),
+              name: updated[targetIdx].name || file.name.replace(/\.[^/.]+$/, ''),
             };
             return updated;
           } else {
+            if (getUploadedDocTypes(updated).has(normDocType('Other Policy Document'))) {
+              setPolicyDocUploadError('Already uploaded: "Other Policy Document" already has an uploaded document.');
+              return prev;
+            }
             return [
               ...updated,
               {
-                id: `doc-pol-extra-${Date.now()}-${index}`,
+                id: `doc-pol-extra-${Date.now()}-${batchPos}`,
                 name: file.name.replace(/\.[^/.]+$/, ''),
                 type: 'Other Policy Document',
                 expiryDate: wizardPolicy.expiryDate || defaultExpiryDate,
@@ -3829,6 +3933,9 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                         onChange={(e) => setWizardPolicy({ ...wizardPolicy, policyNumber: e.target.value })}
                         className="w-full p-2 border border-[#E2E8F0] rounded font-mono font-bold text-[#00205B]"
                       />
+                      {(!wizardPolicy.policyNumber || !wizardPolicy.policyNumber.trim()) && (
+                        <div className="text-[10px] text-amber-700 font-semibold mt-0.5">Policy Number is required before submission.</div>
+                      )}
                       {isDuplicatePolicy(wizardPolicy.policyNumber) && (
                         <div className="text-[11px] text-red-600 font-semibold mt-1 flex items-center gap-1">
                           <AlertTriangle className="w-3 h-3" /> Duplicate Policy Error: This policy number is already registered.
@@ -3860,6 +3967,9 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                           </option>
                         ))}
                       </select>
+                      {!wizardPolicy.insurerId && !wizardPolicy.insurerName && (
+                        <div className="text-[10px] text-amber-700 font-semibold mt-0.5">Approved Insurer selection is required.</div>
+                      )}
                     </div>
                   </div>
 
@@ -3935,6 +4045,9 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                         onChange={(e) => setWizardPolicy({ ...wizardPolicy, premium: e.target.value === '' ? undefined : Number(e.target.value) })}
                         className="w-full p-2 border border-[#E2E8F0] rounded font-bold tabular-nums"
                       />
+                      {(wizardPolicy.premium === undefined || wizardPolicy.premium === null || Number(wizardPolicy.premium) <= 0) && (
+                        <div className="text-[10px] text-amber-700 font-semibold mt-0.5">Annual Premium must be greater than zero.</div>
+                      )}
                     </div>
 
                     <div>
@@ -4172,22 +4285,51 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                                     <select
                                       value={doc.type}
                                       onChange={(e) => {
+                                        const nextType = e.target.value;
+                                        const nextNorm = normDocType(nextType);
+                                        const alreadyUploadedElsewhere = getUploadedDocTypes(wizardDocuments, idx).has(nextNorm);
+                                        if (alreadyUploadedElsewhere) {
+                                          setSlotDuplicateNotices((prev) => ({ ...prev, [doc.id]: 'Already uploaded' }));
+                                          setPolicyDocUploadError(`Already uploaded: "${nextType}" has already been uploaded for this policy registration.`);
+                                          if (!isPolicySlotUploaded(doc)) {
+                                            const updated = [...wizardDocuments];
+                                            updated[idx] = { ...updated[idx], type: nextType };
+                                            setWizardDocuments(updated);
+                                          }
+                                          return;
+                                        }
+                                        setSlotDuplicateNotices((prev) => {
+                                          const copy = { ...prev };
+                                          delete copy[doc.id];
+                                          return copy;
+                                        });
+                                        setPolicyDocUploadError('');
                                         const updated = [...wizardDocuments];
-                                        updated[idx].type = e.target.value;
+                                        updated[idx] = { ...updated[idx], type: nextType };
                                         setWizardDocuments(updated);
                                       }}
                                       className="w-full p-1 border border-[#E2E8F0] rounded text-xs font-semibold"
                                     >
-                                      {availableInsuranceDocumentTypes.map((docTypeOption) => (
-                                        <option key={docTypeOption} value={docTypeOption}>
-                                          {docTypeOption === 'Insurance Policy Schedule'
-                                            ? 'Insurance Policy Schedule (with Loss Payee Clause)'
-                                            : docTypeOption === 'Premium Payment Receipt'
-                                              ? 'Premium Payment Settlement Receipt'
-                                              : docTypeOption}
-                                        </option>
-                                      ))}
+                                      {availableInsuranceDocumentTypes.map((docTypeOption) => {
+                                        const takenElsewhere = getUploadedDocTypes(wizardDocuments, idx).has(normDocType(docTypeOption));
+                                        const baseLabel = docTypeOption === 'Insurance Policy Schedule'
+                                          ? 'Insurance Policy Schedule (with Loss Payee Clause)'
+                                          : docTypeOption === 'Premium Payment Receipt'
+                                            ? 'Premium Payment Settlement Receipt'
+                                            : docTypeOption;
+                                        return (
+                                          <option key={docTypeOption} value={docTypeOption}>
+                                            {takenElsewhere ? `${baseLabel} (Already uploaded)` : baseLabel}
+                                          </option>
+                                        );
+                                      })}
                                     </select>
+                                    {(slotDuplicateNotices[doc.id] || (!isPolicySlotUploaded(doc) && getUploadedDocTypes(wizardDocuments, idx).has(normDocType(doc.type)))) && (
+                                      <div className="text-[10px] font-bold text-red-700 mt-0.5 flex items-center gap-1">
+                                        <AlertTriangle className="w-3 h-3 shrink-0" />
+                                        <span>Already uploaded</span>
+                                      </div>
+                                    )}
                                   </div>
 
                                   <div>
@@ -4225,6 +4367,12 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                                 <button
                                   type="button"
                                   onClick={() => {
+                                    setSlotDuplicateNotices((prev) => {
+                                      const next = { ...prev };
+                                      delete next[doc.id];
+                                      return next;
+                                    });
+                                    setPolicyDocUploadError('');
                                     setWizardDocuments(wizardDocuments.filter((_, i) => i !== idx));
                                   }}
                                   className="text-red-500 hover:text-red-700 p-1"
@@ -4238,29 +4386,50 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                             {/* Digital File Attachment Trigger & Drag Feedback */}
                             <div className="flex items-center justify-between pt-2 border-t border-slate-100 text-[11px] bg-slate-50 p-2 rounded">
                               <div className="flex items-center gap-2 flex-wrap">
-                                <input
-                                  type="file"
-                                  id={`file-pol-wizard-${doc.id}`}
-                                  className="hidden"
-                                  onChange={(e) => {
-                                    if (e.target.files && e.target.files[0]) {
-                                      handleFileForSlot(e.target.files[0], idx);
-                                      e.target.value = '';
-                                    }
-                                  }}
-                                />
-                                <label
-                                  htmlFor={`file-pol-wizard-${doc.id}`}
-                                  className={`cursor-pointer py-1 px-3 rounded font-semibold flex items-center gap-1.5 text-xs shadow-2xs transition-colors ${hasFile
-                                    ? 'bg-white border border-emerald-400 text-emerald-900 hover:bg-emerald-50'
-                                    : doc.isMandatory
-                                      ? 'bg-[#00205B] text-white hover:bg-[#173F63]'
-                                      : 'bg-slate-700 text-white hover:bg-slate-800'
-                                    }`}
-                                >
-                                  <UploadCloud className="w-3.5 h-3.5" />
-                                  {hasFile ? 'Replace File' : 'Attach Digital File (or Drag & Drop)'}
-                                </label>
+                                {(() => {
+                                  const typeAlreadyUploaded = !hasFile && getUploadedDocTypes(wizardDocuments, idx).has(normDocType(doc.type));
+                                  const slotBlockedByDup = Boolean(slotDuplicateNotices[doc.id]) || typeAlreadyUploaded;
+                                  return (
+                                    <>
+                                      <input
+                                        type="file"
+                                        id={`file-pol-wizard-${doc.id}`}
+                                        disabled={slotBlockedByDup}
+                                        className="hidden"
+                                        onChange={(e) => {
+                                          if (e.target.files && e.target.files[0]) {
+                                            handleFileForSlot(e.target.files[0], idx);
+                                            e.target.value = '';
+                                          }
+                                        }}
+                                      />
+                                      <label
+                                        htmlFor={slotBlockedByDup ? undefined : `file-pol-wizard-${doc.id}`}
+                                        onClick={(e) => {
+                                          if (slotBlockedByDup) {
+                                            e.preventDefault();
+                                            setPolicyDocUploadError(`Already uploaded: "${doc.type}" has already been uploaded. Choose another document type or remove the existing upload.`);
+                                          }
+                                        }}
+                                        className={`py-1 px-3 rounded font-semibold flex items-center gap-1.5 text-xs shadow-2xs transition-colors ${slotBlockedByDup
+                                          ? 'bg-slate-200 text-slate-500 cursor-not-allowed'
+                                          : hasFile
+                                            ? 'cursor-pointer bg-white border border-emerald-400 text-emerald-900 hover:bg-emerald-50'
+                                            : doc.isMandatory
+                                              ? 'cursor-pointer bg-[#00205B] text-white hover:bg-[#173F63]'
+                                              : 'cursor-pointer bg-slate-700 text-white hover:bg-slate-800'
+                                          }`}
+                                      >
+                                        <UploadCloud className="w-3.5 h-3.5" />
+                                        {slotBlockedByDup
+                                          ? 'Already uploaded'
+                                          : hasFile
+                                            ? 'Replace File'
+                                            : 'Attach Digital File (or Drag & Drop)'}
+                                      </label>
+                                    </>
+                                  );
+                                })()}
 
                                 {hasFile ? (
                                   <div className="flex items-center gap-2">
@@ -4295,6 +4464,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                                     <button
                                       type="button"
                                       onClick={() => {
+                                        const removedType = normDocType(wizardDocuments[idx]?.type);
                                         const updated = [...wizardDocuments];
                                         updated[idx].persistedDocId = undefined;
                                         updated[idx].fileName = '';
@@ -4302,6 +4472,16 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                                         updated[idx].fileSize = '';
                                         updated[idx].fileSizeNum = 0;
                                         setWizardDocuments(updated);
+                                        setPolicyDocUploadError('');
+                                        setSlotDuplicateNotices((prev) => {
+                                          const next: Record<string, string> = {};
+                                          updated.forEach((slotItem) => {
+                                            if (prev[slotItem.id] && normDocType(slotItem.type) !== removedType) {
+                                              next[slotItem.id] = prev[slotItem.id];
+                                            }
+                                          });
+                                          return next;
+                                        });
                                       }}
                                       className="text-gray-400 hover:text-red-600 text-xs ml-1"
                                       title="Remove uploaded file"
@@ -4352,47 +4532,94 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                       </div>
                     )}
 
-                    {!isValidating && preValidationResult && !preValidationResult.valid && (
-                      <div className={`p-4 rounded-xl border space-y-3 ${preValidationResult.hasHardBlock ? 'bg-red-50/80 border-red-300' : 'bg-amber-50/80 border-amber-300'}`}>
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-2">
-                            <AlertTriangle className={`w-5 h-5 ${preValidationResult.hasHardBlock ? 'text-red-600' : 'text-amber-600'}`} />
-                            <span className={`font-bold text-sm ${preValidationResult.hasHardBlock ? 'text-red-900' : 'text-amber-900'}`}>
-                              {preValidationResult.hasHardBlock ? 'Mandatory Requirement Missing' : 'Missing Document or Exception Required'}
-                            </span>
+                    {!isValidating && preValidationResult && !preValidationResult.valid && (() => {
+                      const failedChecks = (preValidationResult.checks || []).filter((c) => !c.passed);
+                      const docChecks = failedChecks.filter((c) => String(c.category || '').toLowerCase() === 'documents');
+                      const fieldChecks = failedChecks.filter((c) => String(c.category || '').toLowerCase() !== 'documents');
+                      return (
+                        <div className={`p-4 rounded-xl border space-y-3 ${preValidationResult.hasHardBlock ? 'bg-red-50/80 border-red-300' : 'bg-amber-50/80 border-amber-300'}`}>
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2">
+                              <AlertTriangle className={`w-5 h-5 ${preValidationResult.hasHardBlock ? 'text-red-600' : 'text-amber-600'}`} />
+                              <span className={`font-bold text-sm ${preValidationResult.hasHardBlock ? 'text-red-900' : 'text-amber-900'}`}>
+                                Missing Mandatory Requirements
+                              </span>
+                            </div>
+                          </div>
+
+                          <div className="space-y-2 text-xs text-slate-800">
+                            {docChecks.length > 0 && (
+                              <div className="p-2.5 bg-white/80 rounded border border-slate-200 space-y-1">
+                                <div className="font-bold text-[#101828]">Missing Mandatory Documents (as configured by Admin):</div>
+                                <ul className="list-disc pl-5 space-y-0.5">
+                                  {docChecks.map((dc, dIdx) => (
+                                    <li key={dIdx}>
+                                      <strong>{dc.failedRequirement || dc.checkName || dc.ruleName || dc.name}</strong>
+                                      {dc.message ? ` — ${dc.message}` : ''}
+                                    </li>
+                                  ))}
+                                </ul>
+                              </div>
+                            )}
+
+                            {fieldChecks.length > 0 && (
+                              <div className="p-2.5 bg-white/80 rounded border border-slate-200 space-y-1">
+                                <div className="font-bold text-[#101828]">Missing or Invalid Mandatory Fields / Policy Rules:</div>
+                                <ul className="list-disc pl-5 space-y-0.5">
+                                  {fieldChecks.map((fc, fIdx) => (
+                                    <li key={fIdx}>
+                                      <strong>{fc.checkName || fc.ruleName || fc.category}:</strong> {fc.message}
+                                    </li>
+                                  ))}
+                                </ul>
+                              </div>
+                            )}
+
+                            {failedChecks.length === 0 && preValidationResult.summaryMessage && (
+                              <p className="text-xs text-slate-700">{preValidationResult.summaryMessage}</p>
+                            )}
+                          </div>
+
+                          <div className="flex items-center justify-between pt-2 border-t border-slate-200/60 flex-wrap gap-2">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              {docChecks.length > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setWizardStep(3);
+                                    document.getElementById('wizard-step3-documents')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                                  }}
+                                  className="px-3 py-1.5 bg-white border border-slate-300 hover:bg-slate-50 text-slate-800 rounded font-semibold text-xs flex items-center gap-1.5 shadow-2xs cursor-pointer"
+                                >
+                                  <Upload className="w-3.5 h-3.5 text-[#00205B]" />
+                                  Upload Missing Document ↑
+                                </button>
+                              )}
+                              {fieldChecks.length > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => setWizardStep(2)}
+                                  className="px-3 py-1.5 bg-white border border-slate-300 hover:bg-slate-50 text-slate-800 rounded font-semibold text-xs flex items-center gap-1.5 shadow-2xs cursor-pointer"
+                                >
+                                  ← Fix Fields in Step 2
+                                </button>
+                              )}
+                            </div>
+
+                            {!preValidationResult.hasHardBlock && preValidationResult.canSubmitAsException && (
+                              <button
+                                type="button"
+                                onClick={() => handleOpenExceptionModal()}
+                                className="px-4 py-1.5 bg-[#F59E0B] hover:bg-[#D97706] text-white rounded font-bold text-xs flex items-center gap-1.5 shadow-sm transition-colors cursor-pointer"
+                              >
+                                <Shield className="w-4 h-4" />
+                                Submit as Exception
+                              </button>
+                            )}
                           </div>
                         </div>
-
-                        {preValidationResult.summaryMessage && (
-                          <p className="text-xs text-slate-700">{preValidationResult.summaryMessage}</p>
-                        )}
-
-                        <div className="flex items-center justify-between pt-2 border-t border-slate-200/60 flex-wrap gap-2">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setWizardStep(3);
-                              document.getElementById('wizard-step3-documents')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                            }}
-                            className="px-3 py-1.5 bg-white border border-slate-300 hover:bg-slate-50 text-slate-800 rounded font-semibold text-xs flex items-center gap-1.5 shadow-2xs cursor-pointer"
-                          >
-                            <Upload className="w-3.5 h-3.5 text-[#00205B]" />
-                            Upload Missing Document
-                          </button>
-
-                          {preValidationResult.canSubmitAsException && (
-                            <button
-                              type="button"
-                              onClick={() => handleOpenExceptionModal()}
-                              className="px-4 py-1.5 bg-[#F59E0B] hover:bg-[#D97706] text-white rounded font-bold text-xs flex items-center gap-1.5 shadow-sm transition-colors cursor-pointer"
-                            >
-                              <Shield className="w-4 h-4" />
-                              Submit as Exception
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    )}
+                      );
+                    })()}
 
                     {/* Pre-Flight Compliance Breakdown Summary */}
                     <div className="cims-card p-3 space-y-2 bg-[#EFF5FB]/60 border border-[#B9D3EB]">
@@ -4483,7 +4710,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                   ? `Insured amount exceeds maximum allowed range (Max ${defaultCurrency} ${formatEtbNumber(maxAllowedCoverageWithTolerance)}).`
                   : preValidationResult && !preValidationResult.valid
                     ? (preValidationResult.summaryMessage ||
-                        preValidationResult.checks?.filter((c) => !c.passed).map((c) => c.message || c.ruleName).join(' • ') ||
+                        preValidationResult.checks?.filter((c) => !c.passed).map((c) => c.message || c.checkName || c.ruleName).join(' • ') ||
                         'Mandatory requirements not satisfied.')
                     : isUnderinsured
                       ? `Under-insurance shortfall of ${defaultCurrency} ${formatEtbNumber(Math.max(0, requiredInsuranceAmount - totalActiveCoverage))}.`
@@ -5254,6 +5481,34 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
               </div>
 
               <div>
+                <label className="block font-semibold text-[#101828] mb-1">Insurance Company (Approved Insurer) <span className="text-red-600">*</span></label>
+                <select
+                  value={renewInsurerId}
+                  onChange={(e) => {
+                    const nextId = e.target.value;
+                    const found = activeApprovedInsurers.find((i) => i.id === nextId);
+                    setRenewInsurerId(nextId);
+                    setRenewInsurerName(found?.name || '');
+                  }}
+                  className="w-full p-2 border border-[#E2E8F0] rounded font-semibold bg-white"
+                  required
+                >
+                  <option value="">-- Choose Approved Insurer --</option>
+                  {activeApprovedInsurers.map((ins) => (
+                    <option key={ins.id} value={ins.id}>
+                      {ins.name} ({ins.rating || 'Approved'})
+                    </option>
+                  ))}
+                  {!activeApprovedInsurers.some((i) => i.id === renewInsurerId) && renewInsurerName && (
+                    <option value={renewInsurerId || renewInsurerName}>{renewInsurerName}</option>
+                  )}
+                </select>
+                <span className="text-[10px] text-[#5B6472] block mt-0.5">
+                  Retain the existing insurer or select a different approved insurer for this renewal.
+                </span>
+              </div>
+
+              <div>
                 <label className="block font-semibold text-[#101828] mb-1">New Renewal Policy Number <span className="text-red-600">*</span></label>
                 <input
                   type="text"
@@ -5327,11 +5582,18 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                   Cancel
                 </button>
                 <button
-                  disabled={renewSubmitting || !renewPolicyNumber.trim() || !renewExpiryDate || (renewAmount || selectedPolicy.insuredAmount) <= 0 || (renewPremium || selectedPolicy.premium) <= 0}
+                  disabled={renewSubmitting || !renewInsurerName.trim() || !renewPolicyNumber.trim() || !renewExpiryDate || (renewAmount || selectedPolicy.insuredAmount) <= 0 || (renewPremium || selectedPolicy.premium) <= 0}
                   onClick={async () => {
                     const finalAmount = renewAmount || selectedPolicy.insuredAmount;
                     const finalPremium = renewPremium || selectedPolicy.premium;
                     const nextNum = renewPolicyNumber.trim();
+                    const selectedIns = activeApprovedInsurers.find((i) => i.id === renewInsurerId);
+                    const finalInsurerId = selectedIns?.id || renewInsurerId || undefined;
+                    const finalInsurerName = selectedIns?.name || renewInsurerName.trim();
+                    if (!finalInsurerName) {
+                      showNotice('Approved insurer selection is mandatory.');
+                      return;
+                    }
                     if (!nextNum) {
                       showNotice('New renewal policy number is mandatory.');
                       return;
@@ -5375,7 +5637,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                     }
                     setRenewSubmitting(true);
                     try {
-                      await onRenewPolicy(selectedPolicy.id, finalAmount, finalPremium, renewExpiryDate, serializePolicyDocuments(renewDocuments), nextNum, renewEffectiveDate);
+                      await onRenewPolicy(selectedPolicy.id, finalAmount, finalPremium, renewExpiryDate, serializePolicyDocuments(renewDocuments), nextNum, renewEffectiveDate, finalInsurerId, finalInsurerName);
                       showNotice('Policy renewal submitted for checker authorization.');
                       setShowRenewModal(false);
                       setShowDetailModal(false);

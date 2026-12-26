@@ -719,8 +719,8 @@ function AppContent() {
     await loadData();
   };
 
-  const handleRenewPolicy = async (policyId: string, amt: number, prem: number, exp: string, documents?: any[], policyNumber?: string, eff?: string) => {
-    await cimsApi.renewPolicy(policyId, amt, prem, exp, currentUser?.username || 'RO_USER', documents, policyNumber, eff);
+  const handleRenewPolicy = async (policyId: string, amt: number, prem: number, exp: string, documents?: any[], policyNumber?: string, eff?: string, insurerId?: string, insurerName?: string) => {
+    await cimsApi.renewPolicy(policyId, amt, prem, exp, currentUser?.username || 'RO_USER', documents, policyNumber, eff, insurerId, insurerName);
     await loadData();
   };
 

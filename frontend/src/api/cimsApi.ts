@@ -1232,7 +1232,7 @@ export const cimsApi = {
     return requestJson<any>(`${API_BASE}/policies/${encodeURIComponent(policyId)}/lifecycle`);
   },
 
-  async renewPolicy(policyId: string, newAmount: number, newPremium: number, newExpiryDate: string, userId = 'CRO_USER', documents?: any[], policyNumber?: string, newEffectiveDate?: string): Promise<any> {
+  async renewPolicy(policyId: string, newAmount: number, newPremium: number, newExpiryDate: string, userId = 'CRO_USER', documents?: any[], policyNumber?: string, newEffectiveDate?: string, insurerId?: string, insurerName?: string): Promise<any> {
     const bodyPayload: Record<string, any> = {
       newAmount,
       newPremium,
@@ -1247,6 +1247,13 @@ export const cimsApi = {
     }
     if (newEffectiveDate && newEffectiveDate.trim()) {
       bodyPayload.effectiveDate = newEffectiveDate.trim();
+      bodyPayload.newEffectiveDate = newEffectiveDate.trim();
+    }
+    if (insurerId && insurerId.trim()) {
+      bodyPayload.insurerId = insurerId.trim();
+    }
+    if (insurerName && insurerName.trim()) {
+      bodyPayload.insurerName = insurerName.trim();
     }
     return requestActionJson<any>(
       `${API_BASE}/policies/${encodeURIComponent(policyId)}/renew?newAmount=${newAmount}&newPremium=${newPremium}&newExpiryDate=${encodeURIComponent(newExpiryDate)}&userId=${encodeURIComponent(userId)}`,
