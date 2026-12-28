@@ -905,9 +905,10 @@ public class ValidationService {
         if (!exp.isAfter(eff)) throw new IllegalArgumentException("Policy expiry date must be after the effective date.");
         if (exp.isBefore(LocalDate.now())) throw new IllegalArgumentException("Expired policies cannot be registered/activated.");
         long days = ChronoUnit.DAYS.between(eff, exp);
-        if (days > 364) {
+        int maxDays = configurationService.getMaximumPolicyValidityDays();
+        if (days > maxDays) {
             throw new IllegalArgumentException(String.format(Locale.ROOT,
-                    "Insurance coverage period cannot exceed 364 days (actual: %d days between %s and %s).", days, eff, exp));
+                    "Insurance coverage period cannot exceed %d days (actual: %d days between %s and %s).", maxDays, days, eff, exp));
         }
     }
 
@@ -1421,12 +1422,13 @@ public class ValidationService {
         LocalDate eff = parseDate(policy.getEffectiveDate(), "effective date");
         LocalDate exp = parseDate(policy.getExpiryDate(), "expiry date");
         long days = ChronoUnit.DAYS.between(eff, exp);
-        if (days > 364) {
+        int maxDays = configurationService.getMaximumPolicyValidityDays();
+        if (days > maxDays) {
             throw new IllegalArgumentException(String.format(Locale.ROOT,
-                    "Insurance coverage period cannot exceed 364 days (actual: %d days between %s and %s).", days, eff, exp));
+                    "Insurance coverage period cannot exceed %d days (actual: %d days between %s and %s).", maxDays, days, eff, exp));
         }
 
-        // Cash-equivalent and non-mandatory insurance collaterals are exempt from mandatory facility-maturity tenor matching (#17)
+        // Cash-equivalent and non-mandatory insurance collaterals are exempt from mandatory minimum tenor checks (#17)
         boolean isCashEquivalent = collateral != null
                 && CollateralTaxonomyResolver.inferFieldProfile(collateral.getCategory(), collateral.getType())
                 == CollateralTaxonomyResolver.CollateralFieldProfile.CASH_EQUIVALENT;
@@ -1436,7 +1438,7 @@ public class ValidationService {
             return;
         }
 
-        // Fetch all active linked facilities (Audit Finding 18)
+        // Fetch all active linked facilities
         List<LoanCollateralLink> links = loanCollateralLinkRepository.findByCollateralId(collateral.getId());
         if (links.isEmpty() && collateral.getCode() != null) {
             links = loanCollateralLinkRepository.findByCollateralId(collateral.getCode());
@@ -1455,17 +1457,8 @@ public class ValidationService {
             }
         }
 
-        boolean isShortTermOrMatchesFacility = false;
         LocalDate latestFacilityExpiry = null;
         for (LoanAccount fac : activeFacilities) {
-            String fType = fac.getFacilityType() != null ? fac.getFacilityType().toLowerCase() : "";
-            boolean isShort = fType.contains("short") || fType.contains("merchandise") || fType.contains("shipment")
-                    || fType.contains("overdraft") || fType.contains("revolving") || fType.contains("working")
-                    || fType.contains("trade") || fType.contains("letter of credit") || fType.contains("import")
-                    || fType.contains("export") || fType.contains("bridge") || fType.contains("seasonal");
-            if (isShort) {
-                isShortTermOrMatchesFacility = true;
-            }
             if (fac.getLineExpiryDate() != null && !fac.getLineExpiryDate().isBlank()) {
                 try {
                     LocalDate d = parseDate(fac.getLineExpiryDate(), "loan expiry date");
@@ -1476,15 +1469,10 @@ public class ValidationService {
             }
         }
 
-        int configuredMinDays = configurationService.getMinimumPolicyValidityDays();
-        if (isShortTermOrMatchesFacility) {
-            if (latestFacilityExpiry != null && exp.isBefore(latestFacilityExpiry)) {
-                throw new IllegalArgumentException(String.format(
-                        "Policy expiry (%s) must cover the linked facility tenor through maturity date %s.",
-                        exp, latestFacilityExpiry));
-            }
-        } else if (latestFacilityExpiry != null && !exp.isBefore(latestFacilityExpiry)) {
-            // Policy covers through the full remaining loan maturity even when shorter than default minDays
+        // Cap effective minimum at configured max so legacy DB values (e.g. min=365, max=364) cannot deadlock validation
+        int configuredMinDays = Math.min(configurationService.getMinimumPolicyValidityDays(), maxDays);
+        if (latestFacilityExpiry != null && !exp.isBefore(latestFacilityExpiry)) {
+            // Policy covers through the full remaining loan maturity even when shorter than configured minDays
         } else if (!activeFacilities.isEmpty() && configuredMinDays > 0 && days < configuredMinDays) {
             throw new IllegalArgumentException("Policy validity must be at least " + configuredMinDays + " days (actual: " + days + " days).");
         }
@@ -2572,11 +2560,12 @@ public class ValidationService {
                             false, null, null, "POLICY_ALREADY_EXPIRED"));
                 } else {
                     long days = ChronoUnit.DAYS.between(eff, exp);
-                    if (days > 364) {
-                        result.addCheck(new ValidationCheckItemDto("Dates", "Maximum Coverage Period (364 Days)", false,
+                    int maxDays = configurationService.getMaximumPolicyValidityDays();
+                    if (days > maxDays) {
+                        result.addCheck(new ValidationCheckItemDto("Dates", "Maximum Coverage Period (" + maxDays + " Days)", false,
                                 String.format(Locale.ROOT,
-                                        "Insurance coverage period cannot exceed 364 days (actual: %d days between %s and %s). Set expiry on or before %s.",
-                                        days, eff, exp, eff.plusDays(364)),
+                                        "Insurance coverage period cannot exceed %d days (actual: %d days between %s and %s). Set expiry on or before %s.",
+                                        maxDays, days, eff, exp, eff.plusDays(maxDays)),
                                 false, null, null, "POLICY_TENOR_EXCEEDS_MAX"));
                     } else {
                         boolean isCashEquivalent = collateral != null
@@ -2587,13 +2576,12 @@ public class ValidationService {
 
                         if (isCashEquivalent || !insuranceMandatory) {
                             result.addCheck(new ValidationCheckItemDto("Dates", "Policy Tenor", true,
-                                    "Cash-equivalent / insurance-exempt collateral: facility maturity tenor matching is not required (duration: " + days + " days, max 364 days).",
+                                    "Cash-equivalent / insurance-exempt collateral: facility maturity tenor matching is not required (duration: " + days + " days, max " + maxDays + " days).",
                                     false, null, null, "TENOR_VALID"));
                         } else {
-                            int minDays = configurationService.getMinimumPolicyValidityDays();
+                            // Cap effective minimum at configured max so legacy DB values (e.g. min=365, max=364) cannot deadlock validation
+                            int minDays = Math.min(configurationService.getMinimumPolicyValidityDays(), maxDays);
                             boolean requireMinTerm = false;
-                            boolean isShortTermMissingMat = false;
-                            LocalDate shortTermRequiredMat = null;
                             if (collateral != null) {
                                 List<LoanCollateralLink> activeLinks = loanCollateralLinkRepository.findByCollateralId(collateral.getId());
                                 if (activeLinks.isEmpty() && collateral.getCode() != null) {
@@ -2609,13 +2597,6 @@ public class ValidationService {
                                                 .ifPresent(activeFacs::add);
                                     }
                                 }
-                                boolean anyShortTerm = activeFacs.stream().anyMatch(f -> {
-                                    String ft = f.getFacilityType() != null ? f.getFacilityType().toLowerCase(Locale.ROOT) : "";
-                                    return ft.contains("short") || ft.contains("merchandise") || ft.contains("shipment")
-                                            || ft.contains("overdraft") || ft.contains("revolving") || ft.contains("working")
-                                            || ft.contains("trade") || ft.contains("letter of credit") || ft.contains("import")
-                                            || ft.contains("export") || ft.contains("bridge") || ft.contains("seasonal");
-                                });
                                 LocalDate latestMat = activeFacs.stream()
                                         .map(LoanAccount::getLineExpiryDate)
                                         .filter(Objects::nonNull)
@@ -2625,24 +2606,17 @@ public class ValidationService {
                                         .filter(Objects::nonNull)
                                         .max(Comparator.naturalOrder())
                                         .orElse(null);
-                                if (anyShortTerm && latestMat != null && exp.isBefore(latestMat)) {
-                                    isShortTermMissingMat = true;
-                                    shortTermRequiredMat = latestMat;
-                                } else if (!activeFacs.isEmpty() && !anyShortTerm && minDays > 0 && days < minDays && (latestMat == null || exp.isBefore(latestMat))) {
+                                if (!activeFacs.isEmpty() && minDays > 0 && days < minDays && (latestMat == null || exp.isBefore(latestMat))) {
                                     requireMinTerm = true;
                                 }
                             }
-                            if (isShortTermMissingMat) {
-                                result.addCheck(new ValidationCheckItemDto("Dates", "Facility Maturity Coverage", false,
-                                        String.format("Policy expiry (%s) must cover the linked facility tenor through maturity date %s.", exp, shortTermRequiredMat),
-                                        true, "Policy Inconsistency", "Policy Expiry Before Facility Maturity", "POLICY_EXPIRY_BEFORE_MATURITY"));
-                            } else if (requireMinTerm) {
+                            if (requireMinTerm) {
                                 result.addCheck(new ValidationCheckItemDto("Dates", "Policy Tenor", false,
                                         "Policy tenor (" + days + " days) is below configured standard minimum (" + minDays + " days) for linked term facilities.",
                                         true, "Policy Inconsistency", "Short Policy Tenor (" + days + " days)", "POLICY_TENOR_SHORT"));
                             } else {
                                 result.addCheck(new ValidationCheckItemDto("Dates", "Policy Tenor", true,
-                                        "Policy tenor of " + days + " days satisfies validity rules (max 364 days).", false, null, null, "TENOR_VALID"));
+                                        "Policy tenor of " + days + " days satisfies validity rules (max " + maxDays + " days).", false, null, null, "TENOR_VALID"));
                             }
                         }
                     }

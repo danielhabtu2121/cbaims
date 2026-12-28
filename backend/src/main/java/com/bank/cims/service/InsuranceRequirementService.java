@@ -380,25 +380,24 @@ public class InsuranceRequirementService {
             return;
         }
 
-        // Validity tenor check: allow short-term / revolving / working capital / unlinked / facility-maturity-matching policies
+        // Validity tenor check driven by Admin-configured min/max policy validity days
+        long days = ChronoUnit.DAYS.between(eff, exp);
+        long maxDays = configurationService.getMaximumPolicyValidityDays();
+        if (maxDays > 0 && days > maxDays) {
+            dto.setPolicyValidityStatus("INVALID_RANGE");
+            dto.getValidationErrors().add(String.format(
+                    "Insurance coverage period cannot exceed %d days (actual: %d days between %s and %s).",
+                    maxDays, days, eff, exp));
+            return;
+        }
         List<LoanCollateralLink> activeLinks = collateral != null ? loanCollateralLinkRepository.findByCollateralId(collateral.getId()) : Collections.emptyList();
-        boolean shortTermFacility = isShortTermMerchandiseFacility(collateral);
         LocalDate earliestLoanExpiry = collateral != null ? findEarliestLoanExpiry(collateral) : null;
         if (activeLinks.isEmpty()) {
             // Standalone collateral policy without active linked loan requires only positive validity > today
-        } else if (shortTermFacility) {
-            if (earliestLoanExpiry != null && exp.isBefore(earliestLoanExpiry)) {
-                dto.setPolicyValidityStatus("INSUFFICIENT_TERM");
-                dto.getValidationErrors().add(String.format(
-                        "Policy expiry date (%s) must cover the linked facility tenor through %s.",
-                        exp, earliestLoanExpiry));
-                return;
-            }
         } else if (earliestLoanExpiry != null && !exp.isBefore(earliestLoanExpiry)) {
             // Covers remaining loan maturity
         } else {
-            long days = ChronoUnit.DAYS.between(eff, exp);
-            long minDays = configurationService.getMinimumPolicyValidityDays();
+            long minDays = Math.min(configurationService.getMinimumPolicyValidityDays(), maxDays > 0 ? maxDays : Long.MAX_VALUE);
             if (minDays > 0 && days < minDays) {
                 dto.setPolicyValidityStatus("INSUFFICIENT_TERM");
                 dto.getValidationErrors().add(String.format(

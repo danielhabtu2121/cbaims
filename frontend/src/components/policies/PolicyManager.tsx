@@ -346,7 +346,12 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
     if (!ey || !em || !ed || !xy || !xm || !xd) return null;
     return Math.round((Date.UTC(xy, xm - 1, xd) - Date.UTC(ey, em - 1, ed)) / 86400000);
   };
-  const MAX_POLICY_COVERAGE_DAYS = 364;
+  const maxPolicyValidityParam = Number(
+    systemParameters.find((p) => p.paramKey === 'maximum_policy_validity_days')?.paramValue
+  );
+  const MAX_POLICY_COVERAGE_DAYS = Number.isFinite(maxPolicyValidityParam) && maxPolicyValidityParam > 0
+    ? maxPolicyValidityParam
+    : 364;
   const defaultEffectiveDate = isoDate(today);
   const defaultExpiryDate = addDaysIso(defaultEffectiveDate, MAX_POLICY_COVERAGE_DAYS);
 

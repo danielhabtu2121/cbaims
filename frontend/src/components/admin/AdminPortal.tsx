@@ -955,6 +955,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
               ['Holidays', String(runtimeData?.holidayCount ?? holidayCalendars.length), 'Loaded into business calendar'],
               ['Templates', String(runtimeData?.templateCount ?? templates.length), 'Available notification templates'],
               ['Minimum policy validity', `${runtimeData?.effectiveConfiguration?.minimumPolicyValidityDays ?? '—'} days`, 'Activation validation'],
+              ['Maximum policy validity', `${runtimeData?.effectiveConfiguration?.maximumPolicyValidityDays ?? '—'} days`, 'Coverage period cap'],
               ['Document warning', `${runtimeData?.effectiveConfiguration?.documentExpiryWarningDays ?? '—'} days`, 'Ownership document monitoring'],
               ['Reminder throttle', String(runtimeData?.effectiveConfiguration?.maxReminderNotificationsPerRecipientPerDay ?? '—'), 'Maximum reminder notifications per recipient/day'],
               ['Customer frequency', `${runtimeData?.effectiveConfiguration?.customerNotificationFrequencyDays ?? '—'} days`, 'Customer renewal notification cadence'],
@@ -3199,7 +3200,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                     <tr key={param.paramKey} className="hover:bg-[#EFF5FB]">
                       <td className="p-3 font-mono font-bold text-[#00205B]">{param.paramKey}</td>
                       <td className="p-3 font-semibold text-emerald-800">{param.paramValue}</td>
-                      <td className="p-3"><StatusChip label={['min_coverage_adequacy_pct', 'max_insurer_concentration_pct', 'policy_expiry_grace_period_days', 'dual_control_strict_mode', 'default_currency', 'cbs_sync_mode', 'cbs_sync_interval_minutes'].includes(param.paramKey) ? 'Runtime' : 'Configured'} /></td>
+                      <td className="p-3"><StatusChip label={['min_coverage_adequacy_pct', 'max_insurer_concentration_pct', 'policy_expiry_grace_period_days', 'minimum_policy_validity_days', 'maximum_policy_validity_days', 'dual_control_strict_mode', 'default_currency', 'cbs_sync_mode', 'cbs_sync_interval_minutes'].includes(param.paramKey) ? 'Runtime' : 'Configured'} /></td>
                       <td className="p-3 text-[#5B6472]">{param.description}</td>
                       <td className="p-3 text-right">
                         <button

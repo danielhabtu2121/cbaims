@@ -50,7 +50,8 @@ public class ConfigurationService {
         Map.entry("min_coverage_adequacy_pct","100"),
         Map.entry("max_insurer_concentration_pct","30"),
         Map.entry("policy_expiry_grace_period_days","15"),
-        Map.entry("minimum_policy_validity_days","365"),
+        Map.entry("minimum_policy_validity_days","364"),
+        Map.entry("maximum_policy_validity_days","364"),
         Map.entry("dual_control_strict_mode","true"),
         Map.entry("approved_insurer_required","true"),
         Map.entry("mandatory_document_rules_enabled","true"),
@@ -171,7 +172,8 @@ public class ConfigurationService {
     public double getMinimumCoverageAdequacyPct(){return getDouble("min_coverage_adequacy_pct",100);}
     public double getMaxInsurerConcentrationPct(){return getDouble("max_insurer_concentration_pct",30);}
     public int getPolicyExpiryGracePeriodDays(){return Math.max(0,getInt("policy_expiry_grace_period_days",15));}
-    public int getMinimumPolicyValidityDays(){return Math.max(1,getInt("minimum_policy_validity_days",365));}
+    public int getMinimumPolicyValidityDays(){return Math.max(1,getInt("minimum_policy_validity_days",364));}
+    public int getMaximumPolicyValidityDays(){return Math.max(1,getInt("maximum_policy_validity_days",364));}
     public boolean isDualControlStrictEnabled(){return getBoolean("dual_control_strict_mode",true);}
     public boolean isApprovedInsurerRequired(){return getBoolean("approved_insurer_required",true);}
     public boolean areMandatoryDocumentRulesEnabled(){return getBoolean("mandatory_document_rules_enabled",true);}
@@ -266,7 +268,17 @@ public class ConfigurationService {
         switch(key){
             case "min_coverage_adequacy_pct","max_insurer_concentration_pct" -> { double v=parseDouble(key,value); if(v<=0||v>100)throw new IllegalArgumentException(key+" must be greater than 0 and no more than 100."); }
             case "collateral_release_margin_pct" -> { double v=parseDouble(key,value); if(v<=0||v>200)throw new IllegalArgumentException(key+" must be greater than 0 and no more than 200."); }
-            case "policy_expiry_grace_period_days","minimum_policy_validity_days","session_timeout_minutes","session_timeout_seconds","password_min_length","max_login_failed_attempts","password_expiry_days","password_history_count","cbs_sync_interval_minutes","reminder_scheduler_interval_minutes","reminder_continuation_interval_working_days","max_reminder_notifications_per_recipient_per_day","customer_notification_frequency_days","customer_notification_start_days","escalation_first_days_before_expiry","escalation_second_days_before_expiry","escalation_overdue_start_days","escalation_overdue_interval_days","document_expiry_warning_days","policy_expiring_status_days","exception_scan_interval_minutes" -> { if(parseInt(key,value)<=0)throw new IllegalArgumentException(key+" must be greater than zero."); }
+            case "policy_expiry_grace_period_days","minimum_policy_validity_days","maximum_policy_validity_days","session_timeout_minutes","session_timeout_seconds","password_min_length","max_login_failed_attempts","password_expiry_days","password_history_count","cbs_sync_interval_minutes","reminder_scheduler_interval_minutes","reminder_continuation_interval_working_days","max_reminder_notifications_per_recipient_per_day","customer_notification_frequency_days","customer_notification_start_days","escalation_first_days_before_expiry","escalation_second_days_before_expiry","escalation_overdue_start_days","escalation_overdue_interval_days","document_expiry_warning_days","policy_expiring_status_days","exception_scan_interval_minutes" -> {
+                int parsed = parseInt(key,value);
+                if(parsed<=0)throw new IllegalArgumentException(key+" must be greater than zero.");
+                if("minimum_policy_validity_days".equals(key)){
+                    int max=getMaximumPolicyValidityDays();
+                    if(parsed>max)throw new IllegalArgumentException("minimum_policy_validity_days ("+parsed+") cannot exceed maximum_policy_validity_days ("+max+"). Increase maximum_policy_validity_days first.");
+                } else if("maximum_policy_validity_days".equals(key)){
+                    int min=getMinimumPolicyValidityDays();
+                    if(parsed<min)throw new IllegalArgumentException("maximum_policy_validity_days ("+parsed+") cannot be less than minimum_policy_validity_days ("+min+"). Lower minimum_policy_validity_days first.");
+                }
+            }
             case "password_require_special","dual_control_strict_mode","approved_insurer_required","mandatory_document_rules_enabled","reminder_scheduler_enabled","exception_scan_enabled" -> { if(!value.matches("(?i)(true|false|1|0|yes|no|y|n)"))throw new IllegalArgumentException(key+" must be boolean."); }
             case "cbs_sync_mode" -> { if(!value.equalsIgnoreCase("Manual")&&!value.equalsIgnoreCase("Scheduled"))throw new IllegalArgumentException("CBS sync mode must be Manual or Scheduled."); }
             case "cbs_integration_mode" -> { if(!value.equalsIgnoreCase("REAL")&&!value.equalsIgnoreCase("SIMULATOR"))throw new IllegalArgumentException("CBS integration mode must be REAL or SIMULATOR."); }
@@ -283,7 +295,8 @@ public class ConfigurationService {
             case "session_timeout_seconds"->"Session idle inactivity timeout in seconds (default 900s / 15 minutes).";
             case "max_insurer_concentration_pct"->"Maximum permitted insurer concentration.";
             case "policy_expiry_grace_period_days"->"Grace period after policy expiry.";
-            case "minimum_policy_validity_days"->"Minimum policy validity for normal/general lending.";
+            case "minimum_policy_validity_days"->"Minimum policy validity duration in days for linked term facilities.";
+            case "maximum_policy_validity_days"->"Maximum permitted insurance coverage period in days (default 364 days).";
             case "dual_control_strict_mode"->"Enforce maker/checker segregation of duties.";
             case "approved_insurer_required"->"Block policy activation for insurers outside the approved list.";
             case "mandatory_document_rules_enabled"->"Enforce configured mandatory ownership documents.";
@@ -309,6 +322,7 @@ public class ConfigurationService {
         r.put("maxInsurerConcentrationPct",getMaxInsurerConcentrationPct());
         r.put("policyExpiryGracePeriodDays",getPolicyExpiryGracePeriodDays());
         r.put("minimumPolicyValidityDays",getMinimumPolicyValidityDays());
+        r.put("maximumPolicyValidityDays",getMaximumPolicyValidityDays());
         r.put("dualControlStrictMode",isDualControlStrictEnabled());
         r.put("approvedInsurerRequired",isApprovedInsurerRequired());
         r.put("mandatoryDocumentRulesEnabled",areMandatoryDocumentRulesEnabled());
@@ -335,7 +349,8 @@ public class ConfigurationService {
         Map<String,String> m=new LinkedHashMap<>();
         m.put("min_coverage_adequacy_pct","Collateral coverage calculation, underinsurance exceptions, dashboard and policy validation");
         m.put("max_insurer_concentration_pct","Portfolio insurer concentration exception scan");
-        m.put("minimum_policy_validity_days","Policy activation validation for normal/general lending");
+        m.put("minimum_policy_validity_days","Policy activation and pre-validation minimum validity check");
+        m.put("maximum_policy_validity_days","Policy registration, renewal, amendment, and pre-validation maximum coverage period cap");
         m.put("policy_expiry_grace_period_days","Expired policy severity and exception description");
         m.put("document_expiry_warning_days","Ownership document expiry monitoring");
         m.put("reminder_continuation_interval_working_days","Expiry reminder cadence after 20 working days");
