@@ -1361,7 +1361,8 @@ public class ValidationService {
             String today = LocalDate.now().toString();
             for (InsurancePolicy other : resolved.policies) {
                 if (policy.getId() != null && policy.getId().equalsIgnoreCase(other.getId())) continue;
-                if (policy.getPolicyNumber() != null && policy.getPolicyNumber().equalsIgnoreCase(other.getPolicyNumber())) continue;
+                if (policy.getPolicyNumber() != null && other.getPolicyNumber() != null
+                        && policy.getPolicyNumber().trim().equalsIgnoreCase(other.getPolicyNumber().trim())) continue;
                 if (matchesPolicyRef(policy.getPreviousPolicyId(), other)) continue;
                 if (matchesPolicyRef(policy.getRenewedFromPolicyId(), other)) continue;
                 if (matchesPolicyRef(policy.getReplacesPolicyId(), other)) continue;
@@ -1383,8 +1384,9 @@ public class ValidationService {
                 // Do not sum non-overlapping forward policies (e.g. renewal starting after an existing policy expires)
                 LocalDate otherEff = tryParseDateSilently(other.getEffectiveDate());
                 LocalDate otherExp = tryParseDateSilently(other.getExpiryDate());
+                // Adjacent boundary dates (starting on the day an existing policy expires) are sequential, not overlapping
                 if (polEff != null && polExp != null && otherEff != null && otherExp != null) {
-                    if (polEff.isAfter(otherExp) || polExp.isBefore(otherEff)) {
+                    if (!polEff.isBefore(otherExp) || !polExp.isAfter(otherEff)) {
                         continue;
                     }
                 }
@@ -1394,7 +1396,8 @@ public class ValidationService {
                 String label = (other.getPolicyNumber() != null && !other.getPolicyNumber().isBlank())
                         ? other.getPolicyNumber()
                         : other.getId();
-                otherDescriptions.add(String.format(Locale.ROOT, "%s: ETB %,.2f", label, otherAmt));
+                String period = (otherEff != null && otherExp != null) ? " [" + otherEff + " to " + otherExp + "]" : "";
+                otherDescriptions.add(String.format(Locale.ROOT, "%s%s: ETB %,.2f", label, period, otherAmt));
             }
         }
         return new CoverageBreakdown(thisPolicyAmt, otherTotal, otherDescriptions);
