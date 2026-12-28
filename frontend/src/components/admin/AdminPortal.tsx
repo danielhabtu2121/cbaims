@@ -34,6 +34,8 @@ import {
   MapPin,
   RefreshCw,
   Database,
+  ChevronDown,
+  ChevronRight,
 } from 'lucide-react';
 import {
   BusinessSegment,
@@ -117,6 +119,147 @@ export const ADMIN_TAB_META: Record<AdminTabId, { group: string; title: string; 
   parameters: { group: 'Integration & System', title: 'System Parameters', description: 'Global operational thresholds, security policies, and feature flags' },
   holidays: { group: 'Integration & System', title: 'Holiday Calendar', description: 'Manage banking holidays used in SLA and escalation calculations' },
 };
+
+interface ParamGroupDef {
+  id: string;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+  keys?: string[];
+  prefixes?: string[];
+}
+
+const SYSTEM_PARAM_GROUPS: ParamGroupDef[] = [
+  {
+    id: 'insurance',
+    label: 'Insurance Policy & Coverage',
+    icon: Shield,
+    keys: [
+      'minimum_policy_validity_days',
+      'maximum_policy_validity_days',
+      'policy_expiry_grace_period_days',
+      'policy_expiring_status_days',
+      'min_coverage_adequacy_pct',
+      'max_insurer_concentration_pct',
+      'insurance_adequacy_formula_mode',
+      'approved_insurer_required',
+      'collateral_release_margin_pct',
+      'insurance_coverage_threshold',
+      'coverage_threshold_percentage',
+      'min_policy_validity_period',
+      'min_policy_validity_term_loan_years',
+    ],
+  },
+  {
+    id: 'documents_controls',
+    label: 'Documents & Controls',
+    icon: FileCheck,
+    keys: [
+      'mandatory_document_rules_enabled',
+      'document_expiry_warning_days',
+      'doc_expiry_warning_period',
+      'dual_control_strict_mode',
+      'default_currency',
+      'charge_deduction_basis',
+      'exception_scan_enabled',
+      'exception_scan_interval_minutes',
+    ],
+  },
+  {
+    id: 'reminders_escalations',
+    label: 'Reminders & Escalations',
+    icon: Bell,
+    keys: [
+      'reminder_scheduler_enabled',
+      'reminder_scheduler_interval_minutes',
+      'reminder_continuation_interval_working_days',
+      'max_reminder_notifications_per_recipient_per_day',
+      'customer_notification_start_days',
+      'customer_notification_frequency_days',
+      'escalation_first_days_before_expiry',
+      'escalation_second_days_before_expiry',
+      'escalation_overdue_start_days',
+      'escalation_overdue_interval_days',
+      'staff_reminder_intervals',
+      'reminder_intervals_working_days',
+      'max_staff_notifications_per_day',
+      'customer_notification_frequency',
+      'escalation_timelines',
+      'escalation_level_1_days',
+    ],
+  },
+  {
+    id: 'email_outlook',
+    label: 'Email (Outlook / SMTP)',
+    icon: Mail,
+    prefixes: ['notification_outlook_'],
+  },
+  {
+    id: 'sms_gateway',
+    label: 'SMS Gateway',
+    icon: Send,
+    prefixes: ['notification_sms_'],
+  },
+  {
+    id: 'security_sessions',
+    label: 'Security & Sessions',
+    icon: Lock,
+    keys: [
+      'session_timeout_minutes',
+      'session_timeout_seconds',
+      'session_retention_days',
+      'max_login_failed_attempts',
+      'account_lockout_duration_minutes',
+      'password_min_length',
+      'password_require_alpha',
+      'password_require_digit',
+      'password_require_uppercase',
+      'password_require_special',
+      'password_expiry_days',
+      'password_history_count',
+      'password_reset_token_validity_minutes',
+      'trusted_proxies',
+    ],
+  },
+  {
+    id: 'integrations',
+    label: 'Integrations (CBS & DMS)',
+    icon: Database,
+    keys: [
+      'cbs_integration_mode',
+      'cbs_sync_mode',
+      'cbs_sync_interval_minutes',
+      'dms_integration_mode',
+    ],
+    prefixes: ['cbs_', 'dms_'],
+  },
+];
+
+const OTHER_PARAM_GROUP: ParamGroupDef = {
+  id: 'other',
+  label: 'Other Parameters',
+  icon: Sliders,
+};
+
+const RUNTIME_PARAM_KEYS = new Set([
+  'min_coverage_adequacy_pct',
+  'max_insurer_concentration_pct',
+  'policy_expiry_grace_period_days',
+  'minimum_policy_validity_days',
+  'maximum_policy_validity_days',
+  'dual_control_strict_mode',
+  'default_currency',
+  'cbs_sync_mode',
+  'cbs_sync_interval_minutes',
+]);
+
+function resolveParamGroup(paramKey: string): ParamGroupDef {
+  const key = (paramKey || '').trim().toLowerCase();
+  for (const group of SYSTEM_PARAM_GROUPS) {
+    if (group.keys?.includes(key)) return group;
+    if (group.prefixes?.some((p) => key.startsWith(p))) return group;
+  }
+  return OTHER_PARAM_GROUP;
+}
 
 interface AdminPortalProps {
   activeTab?: AdminTabId;
@@ -551,6 +694,8 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   // --- System Parameters State ---
   const [showParamModal, setShowParamModal] = useState(false);
   const [editingParam, setEditingParam] = useState<Partial<SystemParameter> | null>(null);
+  const [paramGroupFilter, setParamGroupFilter] = useState<string>('ALL');
+  const [collapsedParamGroups, setCollapsedParamGroups] = useState<Record<string, boolean>>({});
   const [cbsMode, setCbsMode] = useState<'REAL' | 'SIMULATOR'>('REAL');
   const [cbsModeSwitching, setCbsModeSwitching] = useState(false);
 
@@ -3161,64 +3306,225 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
             </div>
           </div>
 
-          <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center bg-white p-4 rounded-lg border border-[#E2E8F0] gap-4">
-            <div>
-              <h3 className="text-sm font-bold text-[#101828]">System Global Configuration Parameters</h3>
-              <p className="text-xs text-[#5B6472]">Values are validated and applied immediately.</p>
+          <div className="bg-white p-4 rounded-lg border border-[#E2E8F0] space-y-3">
+            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+              <div>
+                <h3 className="text-sm font-bold text-[#101828]">System Global Configuration Parameters</h3>
+                <p className="text-xs text-[#5B6472]">Grouped by domain. Values are validated and applied immediately.</p>
+              </div>
+              <div className="relative w-full sm:w-72">
+                <Search className="w-3.5 h-3.5 absolute left-3 top-2.5 text-[#5B6472]" />
+                <input
+                  type="text"
+                  placeholder="Search key, group, or description..."
+                  value={paramSearch}
+                  onChange={(e) => setParamSearch(e.target.value)}
+                  className="input-field pl-8 text-xs w-full"
+                />
+              </div>
             </div>
-            <div className="relative w-full sm:w-72">
-              <Search className="w-3.5 h-3.5 absolute left-3 top-2.5 text-[#5B6472]" />
-              <input
-                type="text"
-                placeholder="Search parameter by key or usage..."
-                value={paramSearch}
-                onChange={(e) => setParamSearch(e.target.value)}
-                className="input-field pl-8 text-xs w-full"
-              />
-            </div>
+
+            {(() => {
+              const allGroupDefs = [...SYSTEM_PARAM_GROUPS, OTHER_PARAM_GROUP];
+              const q = paramSearch.trim().toLowerCase();
+              const countsByGroup = new Map<string, number>();
+              let totalMatching = 0;
+
+              systemParameters.forEach((p) => {
+                const g = resolveParamGroup(p.paramKey);
+                const matchesQuery =
+                  !q ||
+                  p.paramKey.toLowerCase().includes(q) ||
+                  (p.description || '').toLowerCase().includes(q) ||
+                  g.label.toLowerCase().includes(q);
+                if (!matchesQuery) return;
+                totalMatching += 1;
+                countsByGroup.set(g.id, (countsByGroup.get(g.id) || 0) + 1);
+              });
+
+              const populatedGroups = allGroupDefs.filter((g) => (countsByGroup.get(g.id) || 0) > 0);
+              const allCollapsed =
+                populatedGroups.length > 0 && populatedGroups.every((g) => collapsedParamGroups[g.id]);
+
+              return (
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#E2E8F0]">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setParamGroupFilter('ALL')}
+                      className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border transition ${
+                        paramGroupFilter === 'ALL'
+                          ? 'bg-[#00205B] text-white border-[#00205B]'
+                          : 'bg-[#F8FAFC] text-[#5B6472] border-[#E2E8F0] hover:bg-[#EFF5FB] hover:text-[#00205B]'
+                      }`}
+                    >
+                      All ({totalMatching})
+                    </button>
+                    {populatedGroups.map((g) => {
+                      const active = paramGroupFilter === g.id;
+                      const count = countsByGroup.get(g.id) || 0;
+                      return (
+                        <button
+                          key={g.id}
+                          type="button"
+                          onClick={() => {
+                            setParamGroupFilter(g.id);
+                            setCollapsedParamGroups((prev) => ({ ...prev, [g.id]: false }));
+                          }}
+                          className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border transition ${
+                            active
+                              ? 'bg-[#00205B] text-white border-[#00205B]'
+                              : 'bg-[#F8FAFC] text-[#5B6472] border-[#E2E8F0] hover:bg-[#EFF5FB] hover:text-[#00205B]'
+                          }`}
+                        >
+                          {g.label} ({count})
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {paramGroupFilter === 'ALL' && !q && populatedGroups.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next: Record<string, boolean> = {};
+                        populatedGroups.forEach((g) => {
+                          next[g.id] = !allCollapsed;
+                        });
+                        setCollapsedParamGroups(next);
+                      }}
+                      className="text-[11px] font-semibold text-[#00205B] hover:underline shrink-0"
+                    >
+                      {allCollapsed ? 'Expand all' : 'Collapse all'}
+                    </button>
+                  )}
+                </div>
+              );
+            })()}
           </div>
 
-          <div className="cims-card overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-[#EFF5FB] border-b border-[#E2E8F0] text-[#5B6472] font-semibold">
-                <tr>
-                  <th className="p-3">Parameter Key</th>
-                  <th className="p-3">Value</th>
-                  <th className="p-3">Runtime Use</th>
-                  <th className="p-3">Description</th>
-                  <th className="p-3 text-right">Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#E2E8F0]">
-                {systemParameters
-                  .filter((p) => {
-                    if (!paramSearch.trim()) return true;
-                    const q = paramSearch.toLowerCase();
-                    return p.paramKey.toLowerCase().includes(q) || (p.description || '').toLowerCase().includes(q);
-                  })
-                  .map((param) => (
-                    <tr key={param.paramKey} className="hover:bg-[#EFF5FB]">
-                      <td className="p-3 font-mono font-bold text-[#00205B]">{param.paramKey}</td>
-                      <td className="p-3 font-semibold text-emerald-800">{param.paramValue}</td>
-                      <td className="p-3"><StatusChip label={['min_coverage_adequacy_pct', 'max_insurer_concentration_pct', 'policy_expiry_grace_period_days', 'minimum_policy_validity_days', 'maximum_policy_validity_days', 'dual_control_strict_mode', 'default_currency', 'cbs_sync_mode', 'cbs_sync_interval_minutes'].includes(param.paramKey) ? 'Runtime' : 'Configured'} /></td>
-                      <td className="p-3 text-[#5B6472]">{param.description}</td>
-                      <td className="p-3 text-right">
-                        <button
-                          onClick={() => {
-                            setModalError(null);
-                            setEditingParam(param);
-                            setShowParamModal(true);
-                          }}
-                          className="text-[#00205B] hover:underline font-semibold"
-                        >
-                          Edit Value
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-              </tbody>
-            </table>
-          </div>
+          {(() => {
+            const q = paramSearch.trim().toLowerCase();
+            const grouped = new Map<string, { def: ParamGroupDef; items: SystemParameter[] }>();
+
+            systemParameters.forEach((p) => {
+              const g = resolveParamGroup(p.paramKey);
+              if (paramGroupFilter !== 'ALL' && g.id !== paramGroupFilter) return;
+              const matchesQuery =
+                !q ||
+                p.paramKey.toLowerCase().includes(q) ||
+                (p.description || '').toLowerCase().includes(q) ||
+                g.label.toLowerCase().includes(q);
+              if (!matchesQuery) return;
+              if (!grouped.has(g.id)) {
+                grouped.set(g.id, { def: g, items: [] });
+              }
+              grouped.get(g.id)!.items.push(p);
+            });
+
+            const orderedGroups = [...SYSTEM_PARAM_GROUPS, OTHER_PARAM_GROUP]
+              .map((def) => grouped.get(def.id))
+              .filter((entry): entry is { def: ParamGroupDef; items: SystemParameter[] } => !!entry && entry.items.length > 0)
+              .map(({ def, items }) => {
+                const order = def.keys || [];
+                const sorted = [...items].sort((a, b) => {
+                  const ai = order.indexOf(a.paramKey.trim().toLowerCase());
+                  const bi = order.indexOf(b.paramKey.trim().toLowerCase());
+                  if (ai !== -1 && bi !== -1) return ai - bi;
+                  if (ai !== -1) return -1;
+                  if (bi !== -1) return 1;
+                  return a.paramKey.localeCompare(b.paramKey);
+                });
+                return { def, items: sorted };
+              });
+
+            if (orderedGroups.length === 0) {
+              return (
+                <div className="cims-card p-8 text-center text-xs text-[#5B6472]">
+                  No system parameters match the current filter.
+                </div>
+              );
+            }
+
+            return (
+              <div className="space-y-3">
+                {orderedGroups.map(({ def, items }) => {
+                  const Icon = def.icon;
+                  const isCollapsed = !q && paramGroupFilter === 'ALL' && !!collapsedParamGroups[def.id];
+                  return (
+                    <div key={def.id} className="cims-card overflow-hidden">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setCollapsedParamGroups((prev) => ({
+                            ...prev,
+                            [def.id]: !prev[def.id],
+                          }))
+                        }
+                        className="w-full px-4 py-3 bg-[#F8FAFC] hover:bg-[#EFF5FB] border-b border-[#E2E8F0] flex items-center justify-between text-left transition"
+                      >
+                        <div className="flex items-center gap-2.5">
+                          <span className="p-1.5 rounded-md bg-white border border-[#E2E8F0] text-[#00205B]">
+                            <Icon className="w-3.5 h-3.5" />
+                          </span>
+                          <span className="text-xs font-bold text-[#00205B]">{def.label}</span>
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#EFF5FB] text-[#00205B] border border-[#D4E2F4]">
+                            {items.length}
+                          </span>
+                        </div>
+                        {isCollapsed ? (
+                          <ChevronRight className="w-4 h-4 text-[#5B6472]" />
+                        ) : (
+                          <ChevronDown className="w-4 h-4 text-[#5B6472]" />
+                        )}
+                      </button>
+
+                      {!isCollapsed && (
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-left text-xs">
+                            <thead className="bg-[#EFF5FB] border-b border-[#E2E8F0] text-[#5B6472] font-semibold">
+                              <tr>
+                                <th className="p-3 w-[300px]">Parameter Key</th>
+                                <th className="p-3 w-[200px]">Value</th>
+                                <th className="p-3 w-[110px]">Runtime Use</th>
+                                <th className="p-3">Description</th>
+                                <th className="p-3 w-[95px] text-right">Action</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-[#E2E8F0]">
+                              {items.map((param) => (
+                                <tr key={param.paramKey} className="hover:bg-[#EFF5FB]">
+                                  <td className="p-3 font-mono font-bold text-[#00205B] break-all">{param.paramKey}</td>
+                                  <td className="p-3 font-semibold text-emerald-800 break-all">{param.paramValue}</td>
+                                  <td className="p-3">
+                                    <StatusChip
+                                      label={RUNTIME_PARAM_KEYS.has(param.paramKey.trim().toLowerCase()) ? 'Runtime' : 'Configured'}
+                                    />
+                                  </td>
+                                  <td className="p-3 text-[#5B6472]">{param.description}</td>
+                                  <td className="p-3 text-right whitespace-nowrap">
+                                    <button
+                                      onClick={() => {
+                                        setModalError(null);
+                                        setEditingParam(param);
+                                        setShowParamModal(true);
+                                      }}
+                                      className="text-[#00205B] hover:underline font-semibold"
+                                    >
+                                      Edit Value
+                                    </button>
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            );
+          })()}
         </div>
       )}
 
