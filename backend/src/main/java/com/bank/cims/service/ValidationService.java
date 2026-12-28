@@ -1042,7 +1042,7 @@ public class ValidationService {
         double effectiveInsuredAmt = resolvePolicyCoverageForCollateral(policy, collateral);
         double cumulativeInsuredAmt = resolveMaxCumulativeCoverageForCollateral(policy, collateral);
 
-        if (effectiveInsuredAmt + 1e-6 < requiredCoverageAmt && !hasApprovedUnderinsuredException(policy, collateral)) {
+        if (effectiveInsuredAmt + 0.01 < requiredCoverageAmt && !hasApprovedUnderinsuredException(policy, collateral)) {
             double deficit = Math.max(0.0, requiredCoverageAmt - effectiveInsuredAmt);
             String maxPart = (tolerancePct != null && tolerancePct >= 0)
                     ? String.format(Locale.ROOT, " and ETB %,.2f", requiredCoverageAmt * (1.0 + tolerancePct / 100.0))
@@ -1115,7 +1115,7 @@ public class ValidationService {
         if (breakdown == null || requiredCoverageAmt <= 0 || tolerancePct == null || tolerancePct < 0) return;
         double maxAllowedAmt = requiredCoverageAmt * (1.0 + tolerancePct / 100.0);
         double totalAmt = breakdown.total();
-        if (totalAmt > maxAllowedAmt + 1e-6) {
+        if (totalAmt > maxAllowedAmt + 0.01) {
             double remainingHeadroom = Math.max(0.0, maxAllowedAmt - breakdown.otherPoliciesAmount);
             if (breakdown.otherPoliciesAmount > 0.01) {
                 String othersList = breakdown.otherPolicyDescriptions.isEmpty()

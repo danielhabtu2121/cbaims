@@ -72,25 +72,40 @@ export const AmountInput: React.FC<AmountInputProps> = ({
 
   const [displayValue, setDisplayValue] = useState<string>(() => formatInitial(value));
   const inputRef = useRef<HTMLInputElement>(null);
+  const isFocusedRef = useRef(false);
+  const lastEmittedRef = useRef<number | undefined>(value === null ? undefined : value);
 
-  // Synchronize when value changes externally (e.g. record loaded or reset)
+  const numberToPlainString = (num: number): string => {
+    if (!Number.isFinite(num)) return '';
+    const str = num.toString();
+    if (!str.includes('e') && !str.includes('E')) return str;
+    // Avoid scientific notation stripping digits inside formatAmountWithCommas
+    return num.toFixed(allowDecimals ? 2 : 0).replace(/\.?0+$/, '');
+  };
+
+  // Synchronize only on genuine external changes (never clobber partial typing like "0.", ".", or clearing while focused)
   useEffect(() => {
-    if (value === undefined || value === null || Number.isNaN(value) || value === 0) {
-      if (displayValue && parseAmountToNumber(displayValue) !== value) {
+    const normalized = value === null || value === undefined || Number.isNaN(value) ? undefined : value;
+    if (isFocusedRef.current && normalized === lastEmittedRef.current) {
+      return;
+    }
+    lastEmittedRef.current = normalized;
+    if (normalized === undefined || normalized === 0) {
+      if (!isFocusedRef.current && displayValue !== '') {
         setDisplayValue('');
       }
-    } else {
-      const currentParsed = parseAmountToNumber(displayValue);
-      if (currentParsed !== value) {
-        setDisplayValue(formatAmountWithCommas(value.toString(), allowDecimals));
-      }
+      return;
+    }
+    const currentParsed = parseAmountToNumber(displayValue);
+    if (currentParsed !== normalized) {
+      setDisplayValue(formatAmountWithCommas(numberToPlainString(normalized), allowDecimals));
     }
   }, [value, allowDecimals]);
 
   const handleChange = (e: ChangeEvent<HTMLInputElement>) => {
     const input = e.target;
     const rawVal = input.value;
-    const cursor = input.selectionStart || 0;
+    const cursor = input.selectionStart ?? rawVal.length;
 
     // Count how many non-comma characters are before the cursor
     const rawBeforeCursor = rawVal.slice(0, cursor);
@@ -102,11 +117,12 @@ export const AmountInput: React.FC<AmountInputProps> = ({
 
     // Emit raw number to parent
     const parsed = parseAmountToNumber(formatted);
+    lastEmittedRef.current = parsed;
     onChange(parsed);
 
-    // Restore cursor position accurately
+    // Restore cursor position accurately only while this input remains focused
     requestAnimationFrame(() => {
-      if (!inputRef.current) return;
+      if (!inputRef.current || document.activeElement !== inputRef.current) return;
       let newPos = 0;
       let nonCommasCount = 0;
       for (let i = 0; i < formatted.length; i++) {
@@ -124,7 +140,18 @@ export const AmountInput: React.FC<AmountInputProps> = ({
     });
   };
 
+  const handleFocus = () => {
+    isFocusedRef.current = true;
+  };
+
   const handleBlur = () => {
+    isFocusedRef.current = false;
+    const parsed = parseAmountToNumber(displayValue);
+    if (parsed === undefined || parsed === 0) {
+      setDisplayValue('');
+    } else {
+      setDisplayValue(formatAmountWithCommas(numberToPlainString(parsed), allowDecimals));
+    }
     if (onBlur) onBlur();
   };
 
@@ -147,6 +174,7 @@ export const AmountInput: React.FC<AmountInputProps> = ({
         placeholder={placeholder}
         value={displayValue}
         onChange={handleChange}
+        onFocus={handleFocus}
         onBlur={handleBlur}
         className={`w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-mono font-bold text-slate-900 placeholder:font-sans placeholder:font-normal placeholder:text-slate-400 focus:border-[#00205B] focus:outline-none focus:ring-1 focus:ring-[#00205B] disabled:bg-slate-100 disabled:text-slate-500 transition-colors ${
           prefix ? 'pl-11' : ''

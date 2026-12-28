@@ -548,8 +548,8 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
   const [renewPolicyNumber, setRenewPolicyNumber] = useState('');
   const [renewInsurerId, setRenewInsurerId] = useState('');
   const [renewInsurerName, setRenewInsurerName] = useState('');
-  const [renewAmount, setRenewAmount] = useState(0);
-  const [renewPremium, setRenewPremium] = useState(0);
+  const [renewAmount, setRenewAmount] = useState<number | undefined>(undefined);
+  const [renewPremium, setRenewPremium] = useState<number | undefined>(undefined);
   const [renewEffectiveDate, setRenewEffectiveDate] = useState(defaultEffectiveDate);
   const [renewExpiryDate, setRenewExpiryDate] = useState(defaultExpiryDate);
   const [renewSubmitting, setRenewSubmitting] = useState(false);
@@ -896,19 +896,20 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
 
   const renderInsuredRangeHint = (enteredAmount?: number, policy?: InsurancePolicy | null) => {
     const col = policy?.collateralId ? findCollateralById(policy.collateralId) : null;
-    const minAmt =
+    const rawMinAmt =
       modalAdequacy?.requiredCoverageAmount && Number(modalAdequacy.requiredCoverageAmount) > 0
         ? Number(modalAdequacy.requiredCoverageAmount)
         : Number(col?.insurableValue || col?.valuationAmount || 0);
-    if (!minAmt || minAmt <= 0) return null;
+    if (!rawMinAmt || rawMinAmt <= 0) return null;
     const tolPct =
       modalAdequacy?.overInsuranceTolerancePct !== undefined && modalAdequacy?.overInsuranceTolerancePct !== null
         ? Number(modalAdequacy.overInsuranceTolerancePct)
         : 10;
-    const maxAmt = minAmt * (1 + tolPct / 100);
-    const val = Number(enteredAmount ?? policy?.insuredAmount ?? 0);
-    const isBelow = val > 0 && val + 1e-6 < minAmt;
-    const isAbove = val > maxAmt + 1e-6;
+    const minAmt = Math.ceil(rawMinAmt * 100 - 1e-9) / 100;
+    const maxAmt = Math.floor(rawMinAmt * (1 + tolPct / 100) * 100 + 1e-9) / 100;
+    const val = Number(enteredAmount ?? 0);
+    const isBelow = val > 0 && val + 0.01 < rawMinAmt;
+    const isAbove = val > rawMinAmt * (1 + tolPct / 100) + 0.01;
     const toneClass = isAbove
       ? 'text-red-700 bg-red-50 border-red-200'
       : isBelow
@@ -5301,14 +5302,13 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                     </div>
                   </div>
                   <div>
-                    <input
-                      type="number"
-                      min="1"
-                      value={amendData.insuredAmount !== undefined ? amendData.insuredAmount : (selectedPolicy.insuredAmount ?? '')}
-                      onChange={(e) => setAmendData({ ...amendData, insuredAmount: e.target.value === '' ? undefined : Number(e.target.value) })}
-                      className="w-full p-1.5 border border-[#E2E8F0] rounded font-bold tabular-nums text-xs"
+                    <AmountInput
+                      value={amendData.insuredAmount}
+                      onChange={(val) => setAmendData({ ...amendData, insuredAmount: val })}
+                      placeholder="Enter amended insured amount"
+                      required
                     />
-                    {renderInsuredRangeHint(amendData.insuredAmount !== undefined ? amendData.insuredAmount : selectedPolicy.insuredAmount, selectedPolicy)}
+                    {renderInsuredRangeHint(amendData.insuredAmount, selectedPolicy)}
                   </div>
                 </div>
 
@@ -5320,12 +5320,11 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                     </div>
                   </div>
                   <div>
-                    <input
-                      type="number"
-                      min="1"
-                      value={amendData.premium !== undefined ? amendData.premium : (selectedPolicy.premium ?? '')}
-                      onChange={(e) => setAmendData({ ...amendData, premium: e.target.value === '' ? undefined : Number(e.target.value) })}
-                      className="w-full p-1.5 border border-[#E2E8F0] rounded font-bold tabular-nums text-xs"
+                    <AmountInput
+                      value={amendData.premium}
+                      onChange={(val) => setAmendData({ ...amendData, premium: val })}
+                      placeholder="Enter amended annual premium"
+                      required
                     />
                   </div>
                 </div>
@@ -5338,7 +5337,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                   <div>
                     <input
                       type="date"
-                      value={amendData.effectiveDate || selectedPolicy.effectiveDate}
+                      value={amendData.effectiveDate ?? ''}
                       onChange={(e) => setAmendData({ ...amendData, effectiveDate: e.target.value })}
                       className="w-full p-1.5 border border-[#E2E8F0] rounded text-xs"
                     />
@@ -5353,7 +5352,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                   <div>
                     <input
                       type="date"
-                      value={amendData.expiryDate || selectedPolicy.expiryDate}
+                      value={amendData.expiryDate ?? ''}
                       onChange={(e) => setAmendData({ ...amendData, expiryDate: e.target.value })}
                       className="w-full p-1.5 border border-[#E2E8F0] rounded text-xs"
                     />
@@ -5395,10 +5394,10 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                       showNotice('Amendment reason is mandatory.');
                       return;
                     }
-                    const nextAmt = Number(amendData.insuredAmount ?? selectedPolicy.insuredAmount);
-                    const nextPrem = Number(amendData.premium ?? selectedPolicy.premium);
-                    const nextEff = (amendData.effectiveDate || selectedPolicy.effectiveDate || '').trim();
-                    const nextExp = (amendData.expiryDate || selectedPolicy.expiryDate || '').trim();
+                    const nextAmt = Number(amendData.insuredAmount ?? 0);
+                    const nextPrem = Number(amendData.premium ?? 0);
+                    const nextEff = (amendData.effectiveDate ?? '').trim();
+                    const nextExp = (amendData.expiryDate ?? '').trim();
                     if (!nextAmt || nextAmt <= 0) {
                       showNotice('Amended insured amount must be greater than zero.');
                       return;
@@ -5527,18 +5526,18 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
               <div>
                 <label className="block font-semibold text-[#101828] mb-1">Renewed Insured Amount ({defaultCurrency}) <span className="text-red-600">*</span></label>
                 <AmountInput
-                  value={renewAmount !== undefined ? (typeof renewAmount === 'number' ? renewAmount : undefined) : selectedPolicy.insuredAmount}
-                  onChange={(val) => setRenewAmount(val ?? 0)}
+                  value={renewAmount}
+                  onChange={(val) => setRenewAmount(val)}
                   placeholder="Enter renewed insured amount"
                   required
                 />
-                {renderInsuredRangeHint(typeof renewAmount === 'number' ? renewAmount : selectedPolicy.insuredAmount, selectedPolicy)}
+                {renderInsuredRangeHint(renewAmount, selectedPolicy)}
               </div>
               <div>
                 <label className="block font-semibold text-[#101828] mb-1">Renewed Annual Premium ({defaultCurrency}) <span className="text-red-600">*</span></label>
                 <AmountInput
-                  value={renewPremium !== undefined ? (typeof renewPremium === 'number' ? renewPremium : undefined) : selectedPolicy.premium}
-                  onChange={(val) => setRenewPremium(val ?? 0)}
+                  value={renewPremium}
+                  onChange={(val) => setRenewPremium(val)}
                   placeholder="Enter renewed annual premium"
                   required
                 />
@@ -5587,10 +5586,10 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                   Cancel
                 </button>
                 <button
-                  disabled={renewSubmitting || !renewInsurerName.trim() || !renewPolicyNumber.trim() || !renewExpiryDate || (renewAmount || selectedPolicy.insuredAmount) <= 0 || (renewPremium || selectedPolicy.premium) <= 0}
+                  disabled={renewSubmitting || !renewInsurerName.trim() || !renewPolicyNumber.trim() || !renewExpiryDate || !renewAmount || renewAmount <= 0 || !renewPremium || renewPremium <= 0}
                   onClick={async () => {
-                    const finalAmount = renewAmount || selectedPolicy.insuredAmount;
-                    const finalPremium = renewPremium || selectedPolicy.premium;
+                    const finalAmount = Number(renewAmount ?? 0);
+                    const finalPremium = Number(renewPremium ?? 0);
                     const nextNum = renewPolicyNumber.trim();
                     const selectedIns = activeApprovedInsurers.find((i) => i.id === renewInsurerId);
                     const finalInsurerId = selectedIns?.id || renewInsurerId || undefined;
@@ -5843,17 +5842,17 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                 <div>
                   <label className="block font-semibold text-[#101828] mb-1">New Insured Amount ({defaultCurrency}) <span className="text-red-600">*</span></label>
                   <AmountInput
-                    value={replacementPolicy.insuredAmount !== undefined ? replacementPolicy.insuredAmount : selectedPolicy.insuredAmount}
+                    value={replacementPolicy.insuredAmount}
                     onChange={(val) => setReplacementPolicy({ ...replacementPolicy, insuredAmount: val })}
                     placeholder="Enter insured amount"
                     required
                   />
-                  {renderInsuredRangeHint(replacementPolicy.insuredAmount !== undefined ? replacementPolicy.insuredAmount : selectedPolicy.insuredAmount, selectedPolicy)}
+                  {renderInsuredRangeHint(replacementPolicy.insuredAmount, selectedPolicy)}
                 </div>
                 <div>
                   <label className="block font-semibold text-[#101828] mb-1">New Premium ({defaultCurrency})</label>
                   <AmountInput
-                    value={replacementPolicy.premium !== undefined ? replacementPolicy.premium : selectedPolicy.premium}
+                    value={replacementPolicy.premium}
                     onChange={(val) => setReplacementPolicy({ ...replacementPolicy, premium: val })}
                     placeholder="Enter premium amount"
                   />
@@ -5865,7 +5864,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                   <label className="block font-semibold text-[#101828] mb-1">New Effective Date <span className="text-red-600">*</span></label>
                   <input
                     type="date"
-                    value={replacementPolicy.effectiveDate || defaultEffectiveDate}
+                    value={replacementPolicy.effectiveDate ?? ''}
                     onChange={(e) => setReplacementPolicy({ ...replacementPolicy, effectiveDate: e.target.value })}
                     className="w-full p-2 border border-[#E2E8F0] rounded text-xs"
                   />
@@ -5874,7 +5873,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                   <label className="block font-semibold text-[#101828] mb-1">New Expiry Date <span className="text-red-600">*</span></label>
                   <input
                     type="date"
-                    value={replacementPolicy.expiryDate || defaultExpiryDate}
+                    value={replacementPolicy.expiryDate ?? ''}
                     onChange={(e) => setReplacementPolicy({ ...replacementPolicy, expiryDate: e.target.value })}
                     className="w-full p-2 border border-[#E2E8F0] rounded text-xs"
                   />
@@ -5918,10 +5917,10 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                       return;
                     }
                     if (onReplacePolicy) {
-                      const nextAmt = Number(replacementPolicy.insuredAmount ?? selectedPolicy.insuredAmount);
-                      const nextPrem = Number(replacementPolicy.premium ?? selectedPolicy.premium);
-                      const nextEff = (replacementPolicy.effectiveDate || defaultEffectiveDate).trim();
-                      const nextExp = (replacementPolicy.expiryDate || defaultExpiryDate).trim();
+                      const nextAmt = Number(replacementPolicy.insuredAmount ?? 0);
+                      const nextPrem = Number(replacementPolicy.premium ?? 0);
+                      const nextEff = (replacementPolicy.effectiveDate ?? '').trim();
+                      const nextExp = (replacementPolicy.expiryDate ?? '').trim();
                       if (!nextAmt || nextAmt <= 0 || !nextPrem || nextPrem <= 0) {
                         showNotice('Replacement insured amount and annual premium must be greater than zero.');
                         return;
