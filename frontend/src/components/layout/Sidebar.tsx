@@ -25,7 +25,6 @@ import {
   Mail,
   Clock,
   FileText,
-  Database,
   Activity,
   Gauge,
 } from 'lucide-react';
@@ -122,7 +121,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
       { id: 'notifications', label: 'Notifications', icon: Bell, section: 'Communications', page: 'notifications' },
 
       { id: 'cbs-sim', label: 'CBS Sync & Console', icon: Cpu, section: 'Integration & System', page: 'cbs-sim' },
-      { id: 'cbs-mappings', label: 'CBS Mappings', icon: Database, section: 'Integration & System', page: 'admin', adminTab: 'cbs-mappings' },
       { id: 'parameters', label: 'System Parameters', icon: Sliders, section: 'Integration & System', page: 'admin', adminTab: 'parameters' },
       { id: 'holidays', label: 'Holiday Calendar', icon: Calendar, section: 'Integration & System', page: 'admin', adminTab: 'holidays' },
       { id: 'audit', label: 'Audit Trail', icon: History, section: 'Integration & System', page: 'audit' },

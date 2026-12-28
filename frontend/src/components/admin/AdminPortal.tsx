@@ -55,8 +55,6 @@ import {
   NotificationTemplate,
   InsuranceCoverageRule,
   OrganizationalUnit,
-  CbsBranchMapping,
-  CbsSegmentMapping,
   PortfolioAssignment,
   UnassignedRecord,
   ImpactPreview,
@@ -88,7 +86,6 @@ export type AdminTabId =
   | 'access-requests'
   | 'permissions'
   | 'branches'
-  | 'cbs-mappings'
   | 'portfolio-matrix'
   | 'approval-configs'
   | 'reminders'
@@ -117,7 +114,6 @@ export const ADMIN_TAB_META: Record<AdminTabId, { group: string; title: string; 
   insurers: { group: 'Rules & Workflows', title: 'Approved Insurers', description: 'Maintain the whitelist of approved insurance providers' },
   reminders: { group: 'Communications', title: 'Reminder Schedules', description: 'Configure automated expiry, renewal, and overdue escalation reminders' },
   templates: { group: 'Communications', title: 'Email Templates', description: 'Manage email and notification message templates and test dispatch' },
-  'cbs-mappings': { group: 'Integration & System', title: 'CBS Mappings', description: 'Map Core Banking branch and segment codes to CBAIMS master records' },
   parameters: { group: 'Integration & System', title: 'System Parameters', description: 'Global operational thresholds, security policies, and feature flags' },
   holidays: { group: 'Integration & System', title: 'Holiday Calendar', description: 'Manage banking holidays used in SLA and escalation calculations' },
 };
@@ -617,10 +613,8 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
     if (onTabChange) onTabChange(tab);
   };
 
-  // Organizational Hierarchy, CBS Mappings, Portfolio Matrix State
+  // Organizational Hierarchy & Portfolio Matrix State
   const [orgUnits, setOrgUnits] = useState<OrganizationalUnit[]>([]);
-  const [cbsBranchMappings, setCbsBranchMappings] = useState<CbsBranchMapping[]>([]);
-  const [cbsSegmentMappings, setCbsSegmentMappings] = useState<CbsSegmentMapping[]>([]);
   const [portfolioAssignments, setPortfolioAssignments] = useState<PortfolioAssignment[]>([]);
   const [unassignedRecords, setUnassignedRecords] = useState<UnassignedRecord[]>([]);
   const [impactPreview, setImpactPreview] = useState<ImpactPreview | null>(null);
@@ -638,20 +632,16 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   const loadOrgAndMappingData = async () => {
     setLoadingOrgData(true);
     try {
-      const [ou, cbm, csm, pa, ur] = await Promise.all([
+      const [ou, pa, ur] = await Promise.all([
         cimsApi.getOrgUnits().catch(() => []),
-        cimsApi.getCbsBranchMappings().catch(() => []),
-        cimsApi.getCbsSegmentMappings().catch(() => []),
         cimsApi.getPortfolioAssignments().catch(() => []),
         cimsApi.getUnassignedRecords().catch(() => []),
       ]);
       setOrgUnits(ou || []);
-      setCbsBranchMappings(cbm || []);
-      setCbsSegmentMappings(csm || []);
       setPortfolioAssignments(pa || []);
       setUnassignedRecords(ur || []);
     } catch (err) {
-      console.warn('Failed to load org and mapping data:', err);
+      console.warn('Failed to load org and portfolio data:', err);
     } finally {
       setLoadingOrgData(false);
     }
@@ -1099,7 +1089,6 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
         const meta = ADMIN_TAB_META[activeTab] || ADMIN_TAB_META.overview;
         const countByTab: Partial<Record<AdminTabId, number>> = {
           'org-hierarchy': orgUnits.length,
-          'cbs-mappings': cbsBranchMappings.length,
           'portfolio-matrix': portfolioAssignments.length,
           segments: segments.length,
           users: allUsers.length,
@@ -2059,87 +2048,6 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 ))}
               </tbody>
             </table>
-          </div>
-        </div>
-      )}
-
-      {/* --- Tab: CBS Branch & Segment Mappings --- */}
-      {activeTab === 'cbs-mappings' && (
-        <div className="space-y-4">
-          <div className="flex justify-between items-center bg-white p-4 rounded-lg border border-[#E2E8F0]">
-            <div>
-              <h3 className="text-sm font-bold text-[#101828]">CBS Source Branch & Segment Mapping Engine</h3>
-              <p className="text-xs text-[#5B6472]">FLEXCUBE to CBAIMS field mappings</p>
-            </div>
-            <button
-              onClick={() => loadOrgAndMappingData()}
-              className="btn-secondary py-1.5 px-3 text-xs flex items-center gap-1.5"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${loadingOrgData ? 'animate-spin' : ''}`} />
-              Refresh Mappings
-            </button>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {/* CBS Branch Mappings */}
-            <div className="cims-card overflow-x-auto">
-              <div className="p-3 border-b border-[#E2E8F0] font-bold text-xs text-[#00205B] bg-slate-50 flex items-center justify-between">
-                <span>CBS Branch Code Aliases ({cbsBranchMappings.length})</span>
-                <span className="text-[10px] text-slate-500">Preserves Leading Zeroes</span>
-              </div>
-              <table className="w-full text-left text-xs">
-                <thead className="bg-[#EFF5FB] border-b border-[#E2E8F0] text-[#5B6472] font-semibold">
-                  <tr>
-                    <th className="p-2.5">CBS Code</th>
-                    <th className="p-2.5">Official Branch Name</th>
-                    <th className="p-2.5">CBAIMS Branch ID</th>
-                    <th className="p-2.5">Status</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[#E2E8F0]">
-                  {cbsBranchMappings.map((bm) => (
-                    <tr key={bm.id} className="hover:bg-[#EFF5FB]">
-                      <td className="p-2.5 font-mono font-bold text-blue-900">{bm.sourceBranchCode}</td>
-                      <td className="p-2.5 font-semibold text-[#00205B]">{bm.officialName}</td>
-                      <td className="p-2.5 font-mono text-slate-600">{bm.cbaimsBranchId}</td>
-                      <td className="p-2.5"><StatusChip label={bm.status || (bm.active ? 'ACTIVE' : 'INACTIVE')} /></td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-
-            {/* CBS Segment Mappings */}
-            <div className="cims-card overflow-x-auto">
-              <div className="p-3 border-b border-[#E2E8F0] font-bold text-xs text-[#00205B] bg-slate-50 flex items-center justify-between">
-                <span>CBS Segment Mappings ({cbsSegmentMappings.length})</span>
-                <span className="text-[10px] text-slate-500">Holds Unapproved Values</span>
-              </div>
-              <table className="w-full text-left text-xs">
-                <thead className="bg-[#EFF5FB] border-b border-[#E2E8F0] text-[#5B6472] font-semibold">
-                  <tr>
-                    <th className="p-2.5">CBS Value</th>
-                    <th className="p-2.5">Canonical Segment</th>
-                    <th className="p-2.5">Mapping Status</th>
-                    <th className="p-2.5">Notes</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[#E2E8F0]">
-                  {cbsSegmentMappings.map((sm) => (
-                    <tr key={sm.id} className="hover:bg-[#EFF5FB]">
-                      <td className="p-2.5 font-mono font-bold text-purple-900">{sm.sourceValue}</td>
-                      <td className="p-2.5 font-semibold text-[#00205B]">{sm.canonicalSegment || '—'}</td>
-                      <td className="p-2.5">
-                        <span className={`px-2 py-0.5 rounded text-[10px] font-semibold ${sm.mappingStatus === 'ACTIVE' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
-                          {sm.mappingStatus}
-                        </span>
-                      </td>
-                      <td className="p-2.5 text-[11px] text-slate-500 max-w-[150px] truncate" title={sm.reason}>{sm.reason || '—'}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
           </div>
         </div>
       )}
