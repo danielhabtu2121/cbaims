@@ -70,8 +70,16 @@ public class SmsIntegrationService {
                 .orElse(defaultValue);
     }
 
+    private boolean parseBool(String value, boolean defaultValue) {
+        if (value == null || value.isBlank()) return defaultValue;
+        String v = value.trim().toLowerCase(Locale.ROOT);
+        if (Set.of("true", "1", "yes", "y").contains(v)) return true;
+        if (Set.of("false", "0", "no", "n").contains(v)) return false;
+        return defaultValue;
+    }
+
     public boolean isEnabled() {
-        return Boolean.parseBoolean(getParam("notification_sms_enabled", "true"));
+        return parseBool(getParam("notification_sms_enabled", "true"), true);
     }
 
     public String getProviderMode() {
@@ -121,6 +129,11 @@ public class SmsIntegrationService {
 
     public String getPhoneFormat() {
         return getParam("notification_sms_phone_format", "+251");
+    }
+
+    public String getChallengeAlgo() {
+        String algo = getParam("notification_sms_challenge_algo", "S256").trim().toUpperCase(Locale.ROOT);
+        return "PLAIN".equals(algo) ? "PLAIN" : "S256";
     }
 
     public int getTimeoutMs() {
@@ -216,7 +229,7 @@ public class SmsIntegrationService {
 
         String formBody = "grant_type=" + URLEncoder.encode("client_credentials", StandardCharsets.UTF_8)
                 + "&scope=" + URLEncoder.encode(scope, StandardCharsets.UTF_8)
-                + "&code_challenge_method=" + URLEncoder.encode("S256", StandardCharsets.UTF_8);
+                + "&code_challenge_method=" + URLEncoder.encode(getChallengeAlgo(), StandardCharsets.UTF_8);
 
         HttpRequest request = HttpRequest.newBuilder()
                 .uri(URI.create(tokenUrl))

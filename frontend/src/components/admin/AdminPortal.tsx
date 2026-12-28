@@ -36,6 +36,8 @@ import {
   Database,
   ChevronDown,
   ChevronRight,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 import {
   BusinessSegment,
@@ -120,12 +122,269 @@ export const ADMIN_TAB_META: Record<AdminTabId, { group: string; title: string; 
   holidays: { group: 'Integration & System', title: 'Holiday Calendar', description: 'Manage banking holidays used in SLA and escalation calculations' },
 };
 
+type ParamInputKind = 'boolean' | 'integer' | 'percentage' | 'select' | 'password' | 'email' | 'url' | 'csv' | 'text';
+
+interface ParamFieldSpec {
+  label: string;
+  kind: ParamInputKind;
+  unit?: string;
+  min?: number;
+  max?: number;
+  step?: number;
+  allowBlank?: boolean;
+  placeholder?: string;
+  helper?: string;
+  badge?: 'Runtime' | 'Reference' | 'Legacy' | 'Configured';
+  options?: { value: string; label: string }[];
+}
+
+const PARAM_FIELD_SPECS: Record<string, ParamFieldSpec> = {
+  // Insurance Policy & Coverage
+  minimum_policy_validity_days: { label: 'Minimum Policy Validity', kind: 'integer', unit: 'days', min: 1, max: 3650, badge: 'Runtime' },
+  maximum_policy_validity_days: { label: 'Maximum Policy Validity', kind: 'integer', unit: 'days', min: 1, max: 3650, badge: 'Runtime' },
+  policy_expiry_grace_period_days: { label: 'Policy Expiry Grace Period', kind: 'integer', unit: 'days', min: 0, max: 365, badge: 'Runtime' },
+  policy_expiring_status_days: { label: 'Expiring Status Lead Window', kind: 'integer', unit: 'days', min: 1, max: 365, badge: 'Runtime' },
+  min_coverage_adequacy_pct: { label: 'Minimum Coverage Adequacy', kind: 'percentage', unit: '%', min: 0.01, max: 100, step: 0.01, badge: 'Runtime' },
+  max_insurer_concentration_pct: { label: 'Max Insurer Concentration', kind: 'percentage', unit: '%', min: 0.01, max: 100, step: 0.01, badge: 'Runtime' },
+  collateral_release_margin_pct: { label: 'Collateral Release Margin', kind: 'percentage', unit: '%', min: 0.01, max: 200, step: 0.1, badge: 'Runtime' },
+  insurance_adequacy_formula_mode: {
+    label: 'Adequacy Formula Mode',
+    kind: 'select',
+    badge: 'Runtime',
+    options: [
+      { value: 'TWO_TIER', label: 'TWO_TIER — Asset Value & Exposure' },
+      { value: 'SINGLE_TIER_ASSET', label: 'SINGLE_TIER_ASSET — Asset Value Only' },
+      { value: 'SINGLE_TIER_EXPOSURE', label: 'SINGLE_TIER_EXPOSURE — Exposure Only' },
+    ],
+  },
+  approved_insurer_required: { label: 'Require Approved Insurer', kind: 'boolean', badge: 'Runtime' },
+
+  // Documents & Controls
+  mandatory_document_rules_enabled: { label: 'Enforce Mandatory Documents', kind: 'boolean', badge: 'Runtime' },
+  document_expiry_warning_days: { label: 'Document Expiry Warning', kind: 'integer', unit: 'days', min: 1, max: 365, badge: 'Runtime' },
+  dual_control_strict_mode: { label: 'Strict Maker-Checker Mode', kind: 'boolean', badge: 'Runtime' },
+  default_currency: {
+    label: 'Default Currency',
+    kind: 'select',
+    badge: 'Runtime',
+    options: [
+      { value: 'ETB', label: 'ETB — Ethiopian Birr' },
+      { value: 'USD', label: 'USD — US Dollar' },
+      { value: 'EUR', label: 'EUR — Euro' },
+      { value: 'GBP', label: 'GBP — British Pound' },
+    ],
+  },
+  charge_deduction_basis: {
+    label: '2nd-Degree Charge Basis',
+    kind: 'select',
+    badge: 'Runtime',
+    options: [
+      { value: 'CBS_BALANCE', label: 'CBS_BALANCE — 1st-Degree Outstanding Balance' },
+      { value: 'REGISTERED_MORTGAGE_AMOUNT', label: 'REGISTERED_MORTGAGE_AMOUNT — Registered Mortgage' },
+    ],
+  },
+  exception_scan_enabled: { label: 'Background Exception Scan', kind: 'boolean', badge: 'Runtime' },
+  exception_scan_interval_minutes: { label: 'Exception Scan Interval', kind: 'integer', unit: 'min', min: 1, max: 1440, badge: 'Runtime' },
+  exception_sla_days_critical: { label: 'Exception SLA (Critical)', kind: 'integer', unit: 'days', min: 1, max: 365, badge: 'Runtime' },
+  exception_sla_days_high: { label: 'Exception SLA (High)', kind: 'integer', unit: 'days', min: 1, max: 365, badge: 'Runtime' },
+  exception_sla_days_medium: { label: 'Exception SLA (Medium)', kind: 'integer', unit: 'days', min: 1, max: 365, badge: 'Runtime' },
+  exception_sla_days_low: { label: 'Exception SLA (Low)', kind: 'integer', unit: 'days', min: 1, max: 365, badge: 'Runtime' },
+
+  // Reminders & Escalations
+  reminder_scheduler_enabled: { label: 'Reminder Scheduler', kind: 'boolean', badge: 'Runtime' },
+  reminder_scheduler_interval_minutes: { label: 'Reminder Run Interval', kind: 'integer', unit: 'min', min: 1, max: 1440, badge: 'Runtime' },
+  max_reminder_notifications_per_recipient_per_day: { label: 'Max Reminders / Recipient / Day', kind: 'integer', unit: 'msgs', min: 1, max: 100, badge: 'Runtime' },
+  escalation_first_days_before_expiry: { label: 'First Escalation Lead Time', kind: 'integer', unit: 'days', min: 1, max: 365, badge: 'Runtime' },
+  escalation_second_days_before_expiry: { label: 'Second Escalation Lead Time', kind: 'integer', unit: 'days', min: 1, max: 365, badge: 'Runtime' },
+  escalation_overdue_start_days: { label: 'Overdue Escalation Start', kind: 'integer', unit: 'days', min: 1, max: 365, badge: 'Runtime' },
+  escalation_overdue_interval_days: { label: 'Overdue Escalation Repeat', kind: 'integer', unit: 'days', min: 1, max: 365, badge: 'Runtime' },
+  notification_max_retries: { label: 'Notification Max Retries', kind: 'integer', unit: 'retries', min: 0, max: 20, badge: 'Runtime' },
+  reminder_continuation_interval_working_days: {
+    label: 'Continuation Interval (Ref.)',
+    kind: 'integer',
+    unit: 'work days',
+    min: 1,
+    max: 90,
+    badge: 'Reference',
+    helper: 'Reference value only. Active reminder cadence is configured under Reminder Schedules.',
+  },
+  customer_notification_start_days: {
+    label: 'Customer Start Window (Ref.)',
+    kind: 'integer',
+    unit: 'days',
+    min: 1,
+    max: 365,
+    badge: 'Reference',
+    helper: 'Reference value only. Active reminder triggers are configured under Reminder Schedules.',
+  },
+  customer_notification_frequency_days: {
+    label: 'Customer Frequency (Ref.)',
+    kind: 'integer',
+    unit: 'days',
+    min: 1,
+    max: 90,
+    badge: 'Reference',
+    helper: 'Reference value only. Active reminder cadence is configured under Reminder Schedules.',
+  },
+
+  // Email (Outlook / SMTP)
+  notification_outlook_enabled: { label: 'Email Dispatch Enabled', kind: 'boolean', badge: 'Runtime' },
+  notification_outlook_provider: {
+    label: 'Email Provider',
+    kind: 'select',
+    badge: 'Runtime',
+    options: [
+      { value: 'OFFICE365_SMTP', label: 'OFFICE365_SMTP — Office 365 / Internal SMTP Relay' },
+    ],
+  },
+  notification_outlook_sender_email: { label: 'Sender Mailbox Email', kind: 'email', placeholder: 'CBAIMS@dashenbanksc.com', badge: 'Runtime' },
+  notification_outlook_smtp_host: { label: 'SMTP Host', kind: 'text', placeholder: 'smtp.office365.com or 10.40.30.112', badge: 'Runtime' },
+  notification_outlook_smtp_port: { label: 'SMTP Port', kind: 'integer', min: 1, max: 65535, badge: 'Runtime' },
+  notification_outlook_smtp_starttls: { label: 'Require STARTTLS', kind: 'boolean', helper: 'Automatically disabled for internal relay 10.40.30.112.', badge: 'Runtime' },
+  notification_outlook_smtp_username: { label: 'SMTP Username', kind: 'text', allowBlank: true, placeholder: 'Optional for internal relay', badge: 'Runtime' },
+  notification_outlook_smtp_password: { label: 'SMTP Password', kind: 'password', allowBlank: true, helper: 'Leave blank to keep the currently stored password.', badge: 'Runtime' },
+  notification_outlook_connection_timeout_ms: { label: 'SMTP Connect Timeout', kind: 'integer', unit: 'ms', min: 1000, max: 120000, badge: 'Runtime' },
+  notification_outlook_read_timeout_ms: { label: 'SMTP Read Timeout', kind: 'integer', unit: 'ms', min: 1000, max: 120000, badge: 'Runtime' },
+  notification_outlook_write_timeout_ms: { label: 'SMTP Write Timeout', kind: 'integer', unit: 'ms', min: 1000, max: 120000, badge: 'Runtime' },
+  notification_outlook_tenant_id: { label: 'Azure AD Tenant ID (Ref.)', kind: 'text', badge: 'Reference' },
+  notification_outlook_client_id: { label: 'Azure AD Client ID (Ref.)', kind: 'text', badge: 'Reference' },
+  notification_outlook_client_secret: { label: 'Azure AD Client Secret (Ref.)', kind: 'password', allowBlank: true, badge: 'Reference' },
+
+  // SMS Gateway
+  notification_sms_enabled: { label: 'SMS Dispatch Enabled', kind: 'boolean', badge: 'Runtime' },
+  notification_sms_provider: {
+    label: 'SMS Provider',
+    kind: 'select',
+    badge: 'Runtime',
+    options: [
+      { value: 'DASHEN_DATAPOWER', label: 'DASHEN_DATAPOWER — Live OAuth 2.0' },
+      { value: 'SIMULATOR', label: 'SIMULATOR — No External Call' },
+      { value: 'ETHIO_TELECOM_REST', label: 'ETHIO_TELECOM_REST — Simulated Stub' },
+      { value: 'TWILIO_REST', label: 'TWILIO_REST — Simulated Stub' },
+      { value: 'HTTP_GATEWAY', label: 'HTTP_GATEWAY — Simulated Stub' },
+    ],
+  },
+  notification_sms_token_url: { label: 'OAuth Token URL', kind: 'url', placeholder: 'https://...', badge: 'Runtime' },
+  notification_sms_api_url: { label: 'SMS Send API URL', kind: 'url', placeholder: 'https://...', badge: 'Runtime' },
+  notification_sms_scope: { label: 'OAuth Scope', kind: 'text', placeholder: 'DASHEN', badge: 'Runtime' },
+  notification_sms_send_for: { label: 'Application Tag (sendFor)', kind: 'text', placeholder: 'CBAIMS', badge: 'Runtime' },
+  notification_sms_sender_id: { label: 'SMS Sender ID', kind: 'text', placeholder: 'CBAIMS', badge: 'Runtime' },
+  notification_sms_client_id: { label: 'OAuth Client ID', kind: 'text', allowBlank: true, placeholder: 'Client ID or env var', badge: 'Runtime' },
+  notification_sms_client_secret: { label: 'OAuth Client Secret', kind: 'password', allowBlank: true, helper: 'Leave blank to keep the currently stored secret.', badge: 'Runtime' },
+  notification_sms_challenge_algo: {
+    label: 'OAuth Challenge Algorithm',
+    kind: 'select',
+    badge: 'Runtime',
+    options: [
+      { value: 'S256', label: 'S256' },
+      { value: 'PLAIN', label: 'PLAIN' },
+    ],
+  },
+  notification_sms_phone_format: {
+    label: 'Phone Normalization Format',
+    kind: 'select',
+    badge: 'Runtime',
+    options: [
+      { value: '+251', label: '+251 — International (+2519...)' },
+      { value: '251', label: '251 — Country Code Without Plus' },
+      { value: '09', label: '09 — Local Ethiopian Format' },
+    ],
+  },
+  notification_sms_timeout_ms: { label: 'SMS API Timeout', kind: 'integer', unit: 'ms', min: 1000, max: 120000, badge: 'Runtime' },
+  notification_sms_max_concat_parts: { label: 'Max SMS Parts', kind: 'integer', unit: 'parts', min: 1, max: 10, badge: 'Runtime' },
+
+  // Security & Sessions
+  session_timeout_minutes: { label: 'Idle Session Timeout (Minutes)', kind: 'integer', unit: 'min', min: 1, max: 1440, badge: 'Runtime' },
+  session_timeout_seconds: { label: 'Idle Session Timeout (Seconds)', kind: 'integer', unit: 'sec', min: 15, max: 86400, badge: 'Runtime' },
+  session_retention_days: { label: 'Expired Session Retention', kind: 'integer', unit: 'days', min: 1, max: 3650, badge: 'Runtime' },
+  max_login_failed_attempts: { label: 'Max Failed Login Attempts', kind: 'integer', unit: 'attempts', min: 1, max: 50, badge: 'Runtime' },
+  account_lockout_duration_minutes: { label: 'Account Lockout Duration', kind: 'integer', unit: 'min', min: 1, max: 1440, badge: 'Runtime' },
+  password_min_length: { label: 'Password Minimum Length', kind: 'integer', unit: 'chars', min: 6, max: 128, badge: 'Runtime' },
+  password_require_alpha: { label: 'Require Letters (A-Z / a-z)', kind: 'boolean', badge: 'Runtime' },
+  password_require_digit: { label: 'Require Digits (0-9)', kind: 'boolean', badge: 'Runtime' },
+  password_require_uppercase: { label: 'Require Uppercase (A-Z)', kind: 'boolean', badge: 'Runtime' },
+  password_require_special: { label: 'Require Special Character', kind: 'boolean', badge: 'Runtime' },
+  password_expiry_days: { label: 'Password Expiry Period', kind: 'integer', unit: 'days', min: 1, max: 3650, badge: 'Runtime' },
+  password_history_count: { label: 'Password History Count', kind: 'integer', unit: 'pwds', min: 0, max: 24, badge: 'Runtime' },
+  password_reset_token_validity_minutes: { label: 'Reset Token Validity', kind: 'integer', unit: 'min', min: 1, max: 1440, badge: 'Runtime' },
+  trusted_proxies: { label: 'Trusted Reverse Proxies', kind: 'csv', placeholder: '127.0.0.1,::1,localhost', badge: 'Runtime' },
+
+  // Integrations (CBS & DMS)
+  cbs_integration_mode: {
+    label: 'CBS Integration Mode',
+    kind: 'select',
+    badge: 'Runtime',
+    options: [
+      { value: 'REAL', label: 'REAL — Live CBS Views' },
+      { value: 'SIMULATOR', label: 'SIMULATOR — Internal Test Data' },
+    ],
+  },
+  cbs_sync_mode: {
+    label: 'CBS Sync Mode',
+    kind: 'select',
+    badge: 'Runtime',
+    options: [
+      { value: 'Manual', label: 'Manual — On-Demand Only' },
+      { value: 'Scheduled', label: 'Scheduled — Automatic Interval' },
+    ],
+  },
+  cbs_sync_interval_minutes: { label: 'CBS Sync Interval', kind: 'integer', unit: 'min', min: 1, max: 1440, badge: 'Runtime' },
+  dms_integration_mode: {
+    label: 'DMS Storage Provider',
+    kind: 'select',
+    badge: 'Runtime',
+    options: [
+      { value: 'Local_Object_Store', label: 'Local_Object_Store — Local Vault' },
+      { value: 'Alfresco_DMS', label: 'Alfresco_DMS — Enterprise Alfresco' },
+    ],
+  },
+
+  // Legacy / Superseded DB Keys
+  insurance_coverage_threshold: { label: 'Coverage Threshold (Legacy)', kind: 'percentage', unit: '%', badge: 'Legacy', helper: 'Superseded by min_coverage_adequacy_pct.' },
+  coverage_threshold_percentage: { label: 'Coverage Threshold % (Legacy)', kind: 'percentage', unit: '%', badge: 'Legacy', helper: 'Superseded by min_coverage_adequacy_pct.' },
+  min_policy_validity_period: { label: 'Min Policy Validity (Legacy)', kind: 'integer', unit: 'days', badge: 'Legacy', helper: 'Superseded by minimum_policy_validity_days.' },
+  min_policy_validity_term_loan_years: { label: 'Term Loan Min Years (Legacy)', kind: 'integer', unit: 'years', badge: 'Legacy', helper: 'Superseded by minimum_policy_validity_days.' },
+  doc_expiry_warning_period: { label: 'Doc Warning Period (Legacy)', kind: 'integer', unit: 'days', badge: 'Legacy', helper: 'Superseded by document_expiry_warning_days.' },
+  staff_reminder_intervals: { label: 'Staff Reminder Intervals (Legacy)', kind: 'text', badge: 'Legacy', helper: 'Superseded by Reminder Schedules tab.' },
+  reminder_intervals_working_days: { label: 'Reminder Intervals (Legacy)', kind: 'text', badge: 'Legacy', helper: 'Superseded by Reminder Schedules tab.' },
+  max_staff_notifications_per_day: { label: 'Max Staff Notifs/Day (Legacy)', kind: 'integer', unit: 'msgs', badge: 'Legacy', helper: 'Superseded by max_reminder_notifications_per_recipient_per_day.' },
+  customer_notification_frequency: { label: 'Customer Frequency (Legacy)', kind: 'integer', unit: 'days', badge: 'Legacy', helper: 'Superseded by Reminder Schedules tab.' },
+  escalation_timelines: { label: 'Escalation SLA Hours (Legacy)', kind: 'integer', unit: 'hrs', badge: 'Legacy', helper: 'Superseded by escalation_* keys.' },
+  escalation_level_1_days: { label: 'Escalation Level 1 (Legacy)', kind: 'integer', unit: 'days', badge: 'Legacy', helper: 'Superseded by escalation_first_days_before_expiry.' },
+};
+
+function getParamFieldSpec(paramKey: string, paramType?: string, paramValue?: string): ParamFieldSpec {
+  const key = (paramKey || '').trim().toLowerCase();
+  if (PARAM_FIELD_SPECS[key]) return PARAM_FIELD_SPECS[key];
+  const t = (paramType || '').toLowerCase();
+  if (t === 'password' || key.endsWith('_password') || key.includes('secret')) {
+    return { label: paramKey, kind: 'password', allowBlank: true, badge: 'Configured' };
+  }
+  if (t === 'boolean') return { label: paramKey, kind: 'boolean', badge: 'Configured' };
+  if (t === 'percentage' || key.endsWith('_pct')) return { label: paramKey, kind: 'percentage', unit: '%', min: 0.01, max: 100, step: 0.01, badge: 'Configured' };
+  if (t === 'integer' || t === 'numeric' || t === 'number' || t === 'duration' || t.includes('days')) {
+    return { label: paramKey, kind: 'integer', min: 0, badge: 'Configured' };
+  }
+  if (t === 'email') return { label: paramKey, kind: 'email', badge: 'Configured' };
+  if (t === 'url') return { label: paramKey, kind: 'url', badge: 'Configured' };
+  if (['true', 'false'].includes((paramValue || '').toLowerCase()) && key.includes('enabled')) {
+    return { label: paramKey, kind: 'boolean', badge: 'Configured' };
+  }
+  return { label: paramKey, kind: 'text', badge: 'Configured' };
+}
+
+function normalizeBoolValue(val?: string): 'true' | 'false' {
+  const v = (val || '').trim().toLowerCase();
+  return ['true', '1', 'yes', 'y'].includes(v) ? 'true' : 'false';
+}
+
 interface ParamGroupDef {
   id: string;
   label: string;
   icon: React.ComponentType<{ className?: string }>;
   keys?: string[];
   prefixes?: string[];
+  defaultCollapsed?: boolean;
 }
 
 const SYSTEM_PARAM_GROUPS: ParamGroupDef[] = [
@@ -143,10 +402,6 @@ const SYSTEM_PARAM_GROUPS: ParamGroupDef[] = [
       'insurance_adequacy_formula_mode',
       'approved_insurer_required',
       'collateral_release_margin_pct',
-      'insurance_coverage_threshold',
-      'coverage_threshold_percentage',
-      'min_policy_validity_period',
-      'min_policy_validity_term_loan_years',
     ],
   },
   {
@@ -156,12 +411,15 @@ const SYSTEM_PARAM_GROUPS: ParamGroupDef[] = [
     keys: [
       'mandatory_document_rules_enabled',
       'document_expiry_warning_days',
-      'doc_expiry_warning_period',
       'dual_control_strict_mode',
       'default_currency',
       'charge_deduction_basis',
       'exception_scan_enabled',
       'exception_scan_interval_minutes',
+      'exception_sla_days_critical',
+      'exception_sla_days_high',
+      'exception_sla_days_medium',
+      'exception_sla_days_low',
     ],
   },
   {
@@ -171,20 +429,15 @@ const SYSTEM_PARAM_GROUPS: ParamGroupDef[] = [
     keys: [
       'reminder_scheduler_enabled',
       'reminder_scheduler_interval_minutes',
-      'reminder_continuation_interval_working_days',
       'max_reminder_notifications_per_recipient_per_day',
-      'customer_notification_start_days',
-      'customer_notification_frequency_days',
       'escalation_first_days_before_expiry',
       'escalation_second_days_before_expiry',
       'escalation_overdue_start_days',
       'escalation_overdue_interval_days',
-      'staff_reminder_intervals',
-      'reminder_intervals_working_days',
-      'max_staff_notifications_per_day',
-      'customer_notification_frequency',
-      'escalation_timelines',
-      'escalation_level_1_days',
+      'notification_max_retries',
+      'reminder_continuation_interval_working_days',
+      'customer_notification_start_days',
+      'customer_notification_frequency_days',
     ],
   },
   {
@@ -232,6 +485,25 @@ const SYSTEM_PARAM_GROUPS: ParamGroupDef[] = [
     ],
     prefixes: ['cbs_', 'dms_'],
   },
+  {
+    id: 'legacy',
+    label: 'Legacy / Superseded Keys',
+    icon: AlertCircle,
+    defaultCollapsed: true,
+    keys: [
+      'insurance_coverage_threshold',
+      'coverage_threshold_percentage',
+      'min_policy_validity_period',
+      'min_policy_validity_term_loan_years',
+      'doc_expiry_warning_period',
+      'staff_reminder_intervals',
+      'reminder_intervals_working_days',
+      'max_staff_notifications_per_day',
+      'customer_notification_frequency',
+      'escalation_timelines',
+      'escalation_level_1_days',
+    ],
+  },
 ];
 
 const OTHER_PARAM_GROUP: ParamGroupDef = {
@@ -239,18 +511,6 @@ const OTHER_PARAM_GROUP: ParamGroupDef = {
   label: 'Other Parameters',
   icon: Sliders,
 };
-
-const RUNTIME_PARAM_KEYS = new Set([
-  'min_coverage_adequacy_pct',
-  'max_insurer_concentration_pct',
-  'policy_expiry_grace_period_days',
-  'minimum_policy_validity_days',
-  'maximum_policy_validity_days',
-  'dual_control_strict_mode',
-  'default_currency',
-  'cbs_sync_mode',
-  'cbs_sync_interval_minutes',
-]);
 
 function resolveParamGroup(paramKey: string): ParamGroupDef {
   const key = (paramKey || '').trim().toLowerCase();
@@ -694,8 +954,10 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   // --- System Parameters State ---
   const [showParamModal, setShowParamModal] = useState(false);
   const [editingParam, setEditingParam] = useState<Partial<SystemParameter> | null>(null);
+  const [editingParamHasSecret, setEditingParamHasSecret] = useState(false);
+  const [showParamSecret, setShowParamSecret] = useState(false);
   const [paramGroupFilter, setParamGroupFilter] = useState<string>('ALL');
-  const [collapsedParamGroups, setCollapsedParamGroups] = useState<Record<string, boolean>>({});
+  const [collapsedParamGroups, setCollapsedParamGroups] = useState<Record<string, boolean>>({ legacy: true });
   const [cbsMode, setCbsMode] = useState<'REAL' | 'SIMULATOR'>('REAL');
   const [cbsModeSwitching, setCbsModeSwitching] = useState(false);
 
@@ -3449,18 +3711,23 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
               <div className="space-y-3">
                 {orderedGroups.map(({ def, items }) => {
                   const Icon = def.icon;
-                  const isCollapsed = !q && paramGroupFilter === 'ALL' && !!collapsedParamGroups[def.id];
+                  const canCollapse = !q && paramGroupFilter === 'ALL';
+                  const isCollapsed = canCollapse && !!collapsedParamGroups[def.id];
+                  const envOverrides: Record<string, string> = runtimeData?.envOverrides || {};
                   return (
                     <div key={def.id} className="cims-card overflow-hidden">
                       <button
                         type="button"
-                        onClick={() =>
+                        onClick={() => {
+                          if (!canCollapse) return;
                           setCollapsedParamGroups((prev) => ({
                             ...prev,
                             [def.id]: !prev[def.id],
-                          }))
-                        }
-                        className="w-full px-4 py-3 bg-[#F8FAFC] hover:bg-[#EFF5FB] border-b border-[#E2E8F0] flex items-center justify-between text-left transition"
+                          }));
+                        }}
+                        className={`w-full px-4 py-3 bg-[#F8FAFC] border-b border-[#E2E8F0] flex items-center justify-between text-left transition ${
+                          canCollapse ? 'hover:bg-[#EFF5FB] cursor-pointer' : 'cursor-default'
+                        }`}
                       >
                         <div className="flex items-center gap-2.5">
                           <span className="p-1.5 rounded-md bg-white border border-[#E2E8F0] text-[#00205B]">
@@ -3471,11 +3738,11 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                             {items.length}
                           </span>
                         </div>
-                        {isCollapsed ? (
+                        {canCollapse && (isCollapsed ? (
                           <ChevronRight className="w-4 h-4 text-[#5B6472]" />
                         ) : (
                           <ChevronDown className="w-4 h-4 text-[#5B6472]" />
-                        )}
+                        ))}
                       </button>
 
                       {!isCollapsed && (
@@ -3483,38 +3750,105 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                           <table className="w-full text-left text-xs">
                             <thead className="bg-[#EFF5FB] border-b border-[#E2E8F0] text-[#5B6472] font-semibold">
                               <tr>
-                                <th className="p-3 w-[300px]">Parameter Key</th>
+                                <th className="p-3 w-[300px]">Parameter</th>
                                 <th className="p-3 w-[200px]">Value</th>
-                                <th className="p-3 w-[110px]">Runtime Use</th>
+                                <th className="p-3 w-[125px]">Status</th>
                                 <th className="p-3">Description</th>
-                                <th className="p-3 w-[95px] text-right">Action</th>
+                                <th className="p-3 w-[90px] text-right">Action</th>
                               </tr>
                             </thead>
                             <tbody className="divide-y divide-[#E2E8F0]">
-                              {items.map((param) => (
-                                <tr key={param.paramKey} className="hover:bg-[#EFF5FB]">
-                                  <td className="p-3 font-mono font-bold text-[#00205B] break-all">{param.paramKey}</td>
-                                  <td className="p-3 font-semibold text-emerald-800 break-all">{param.paramValue}</td>
-                                  <td className="p-3">
-                                    <StatusChip
-                                      label={RUNTIME_PARAM_KEYS.has(param.paramKey.trim().toLowerCase()) ? 'Runtime' : 'Configured'}
-                                    />
-                                  </td>
-                                  <td className="p-3 text-[#5B6472]">{param.description}</td>
-                                  <td className="p-3 text-right whitespace-nowrap">
-                                    <button
-                                      onClick={() => {
-                                        setModalError(null);
-                                        setEditingParam(param);
-                                        setShowParamModal(true);
-                                      }}
-                                      className="text-[#00205B] hover:underline font-semibold"
-                                    >
-                                      Edit Value
-                                    </button>
-                                  </td>
-                                </tr>
-                              ))}
+                              {items.map((param) => {
+                                const normKey = (param.paramKey || '').trim().toLowerCase();
+                                const spec = getParamFieldSpec(normKey, param.paramType, param.paramValue);
+                                const envVar = envOverrides[normKey];
+                                const statusLabel = spec.badge || 'Configured';
+                                const isMaskedSecret = spec.kind === 'password';
+                                const boolOn = spec.kind === 'boolean' && normalizeBoolValue(param.paramValue) === 'true';
+
+                                return (
+                                  <tr key={param.paramKey} className="hover:bg-[#EFF5FB]">
+                                    <td className="p-3">
+                                      <div className="font-semibold text-[#101828]">{spec.label}</div>
+                                      <div className="font-mono text-[10px] text-[#5B6472] break-all">{normKey}</div>
+                                    </td>
+                                    <td className="p-3 break-all">
+                                      {spec.kind === 'boolean' ? (
+                                        <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold border ${
+                                          boolOn
+                                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                            : 'bg-slate-100 text-slate-600 border-slate-200'
+                                        }`}>
+                                          {boolOn ? 'Enabled' : 'Disabled'}
+                                        </span>
+                                      ) : isMaskedSecret ? (
+                                        <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold border ${
+                                          param.paramValue
+                                            ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                                            : 'bg-slate-100 text-slate-500 border-slate-200'
+                                        }`}>
+                                          {param.paramValue ? '•••••••• (Set)' : 'Not set'}
+                                        </span>
+                                      ) : spec.kind === 'percentage' ? (
+                                        <span className="font-bold text-emerald-800">{param.paramValue}%</span>
+                                      ) : spec.unit ? (
+                                        <span className="font-bold text-emerald-800">
+                                          {param.paramValue} <span className="text-[11px] font-normal text-[#5B6472]">{spec.unit}</span>
+                                        </span>
+                                      ) : (
+                                        <span className={`font-semibold ${param.paramValue ? 'text-emerald-800' : 'text-[#94A3B8] italic'}`}>
+                                          {param.paramValue || 'Empty'}
+                                        </span>
+                                      )}
+                                      {envVar && (
+                                        <div className="mt-1">
+                                          <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
+                                            ENV: {envVar}
+                                          </span>
+                                        </div>
+                                      )}
+                                    </td>
+                                    <td className="p-3">
+                                      {statusLabel === 'Legacy' ? (
+                                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
+                                          Legacy
+                                        </span>
+                                      ) : statusLabel === 'Reference' ? (
+                                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700 border border-slate-200">
+                                          Reference
+                                        </span>
+                                      ) : (
+                                        <StatusChip label={statusLabel} />
+                                      )}
+                                    </td>
+                                    <td className="p-3 text-[#5B6472]">{param.description}</td>
+                                    <td className="p-3 text-right whitespace-nowrap">
+                                      <button
+                                        onClick={() => {
+                                          setModalError(null);
+                                          setShowParamSecret(false);
+                                          const hasStored = spec.kind === 'password' && !!(param.paramValue && param.paramValue.trim());
+                                          setEditingParamHasSecret(hasStored);
+                                          setEditingParam({
+                                            ...param,
+                                            paramKey: normKey,
+                                            paramValue:
+                                              spec.kind === 'password'
+                                                ? ''
+                                                : spec.kind === 'boolean'
+                                                  ? normalizeBoolValue(param.paramValue)
+                                                  : (param.paramValue ?? ''),
+                                          });
+                                          setShowParamModal(true);
+                                        }}
+                                        className="text-[#00205B] hover:underline font-semibold"
+                                      >
+                                        Edit Value
+                                      </button>
+                                    </td>
+                                  </tr>
+                                );
+                              })}
                             </tbody>
                           </table>
                         </div>
@@ -5374,133 +5708,280 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
       )}
 
       {/* Parameter Modal */}
-      {showParamModal && editingParam && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-lg p-6 max-w-lg w-full shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
-            <h3 className="text-base font-bold text-[#00205B]">
-              Configure Parameter: <span className="font-mono text-[#00205B]">{editingParam.paramKey}</span>
-            </h3>
-            {modalError && (
-              <div className="p-2.5 bg-red-50 border border-red-200 text-red-700 text-xs rounded flex items-start gap-1.5">
-                <AlertCircle className="w-4 h-4 shrink-0 text-red-500 mt-0.5" />
-                <span>{modalError}</span>
-              </div>
-            )}
-            {(() => {
-              const paramKey = (editingParam.paramKey || '').toLowerCase();
-              const paramType = (editingParam.paramType || '').toLowerCase();
-              const isPct = paramType === 'percentage' || paramKey.includes('pct') || paramKey.includes('threshold') || paramKey.includes('rate');
-              const isBool = paramType === 'boolean' || paramKey.includes('enabled') || paramKey.includes('strict') || paramKey.includes('require') || ['true', 'false'].includes((editingParam.paramValue || '').toLowerCase());
-              const isDaysOrHours = paramType.includes('days') || paramType === 'duration' || paramType === 'numeric' || paramKey.includes('period') || paramKey.includes('frequency') || paramKey.includes('interval') || paramKey.includes('timelines') || paramKey.includes('days') || paramKey.includes('hours');
+      {showParamModal && editingParam && (() => {
+        const paramKey = (editingParam.paramKey || '').trim().toLowerCase();
+        const spec = getParamFieldSpec(paramKey, editingParam.paramType, editingParam.paramValue);
+        const envOverrideVar: string | undefined = runtimeData?.envOverrides?.[paramKey];
+        const rawVal = editingParam.paramValue ?? '';
+        const pairedMinValidity = systemParameters.find((p) => p.paramKey.toLowerCase() === 'minimum_policy_validity_days')?.paramValue;
+        const pairedMaxValidity = systemParameters.find((p) => p.paramKey.toLowerCase() === 'maximum_policy_validity_days')?.paramValue;
 
-              return (
-                <div className="space-y-3 text-xs">
-                  <div>
-                    <label className="font-semibold text-[#5B6472] block mb-1">
-                      Parameter Value * {isPct && <span className="text-blue-600 font-bold">(Percentage: 0 - 100%)</span>}
-                      {isDaysOrHours && <span className="text-amber-700 font-bold">({editingParam.paramType || 'Numeric/Days/Hours'})</span>}
-                      {isBool && <span className="text-emerald-700 font-bold">(Boolean: true / false)</span>}
-                    </label>
-                    {isBool ? (
-                      <select
-                        value={(editingParam.paramValue || 'true').toLowerCase()}
-                        onChange={(e) => setEditingParam({ ...editingParam, paramValue: e.target.value })}
-                        className="input-field w-full font-bold text-[#00205B]"
+        const handleValidateAndSave = () => {
+          const trimmed = rawVal.trim();
+          if (!trimmed && !spec.allowBlank && spec.kind !== 'password') {
+            setModalError('Parameter value cannot be empty.');
+            return;
+          }
+
+          if (trimmed) {
+            if (spec.kind === 'integer') {
+              const num = Number(trimmed);
+              if (!Number.isFinite(num) || !Number.isInteger(num)) {
+                setModalError(`${spec.label} must be a whole number.`);
+                return;
+              }
+              if (spec.min !== undefined && num < spec.min) {
+                setModalError(`${spec.label} must be at least ${spec.min}${spec.unit ? ` ${spec.unit}` : ''}.`);
+                return;
+              }
+              if (spec.max !== undefined && num > spec.max) {
+                setModalError(`${spec.label} cannot exceed ${spec.max}${spec.unit ? ` ${spec.unit}` : ''}.`);
+                return;
+              }
+            } else if (spec.kind === 'percentage') {
+              const num = Number(trimmed);
+              const maxAllowed = spec.max ?? 100;
+              const minAllowed = spec.min ?? 0.01;
+              if (!Number.isFinite(num) || num < minAllowed || num > maxAllowed) {
+                setModalError(`${spec.label} must be between ${minAllowed}% and ${maxAllowed}%.`);
+                return;
+              }
+            } else if (spec.kind === 'email') {
+              if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(trimmed)) {
+                setModalError('Please enter a valid email address.');
+                return;
+              }
+            } else if (spec.kind === 'url') {
+              if (!/^https?:\/\/\S+$/.test(trimmed)) {
+                setModalError('URL must start with http:// or https://.');
+                return;
+              }
+            }
+          }
+
+          const payload: Partial<SystemParameter> = {
+            ...editingParam,
+            paramKey,
+            paramValue: spec.kind === 'boolean' ? normalizeBoolValue(rawVal) : rawVal,
+          };
+          executeModalSave(
+            () => onSaveParameter(payload),
+            'System parameter updated and applied immediately.',
+            () => {
+              setShowParamModal(false);
+              setShowParamSecret(false);
+            }
+          );
+        };
+
+        return (
+          <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+            <div className="bg-white rounded-lg p-6 max-w-lg w-full shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
+              <div>
+                <h3 className="text-base font-bold text-[#00205B]">{spec.label}</h3>
+                <div className="text-[11px] font-mono text-[#5B6472] mt-0.5">{paramKey}</div>
+              </div>
+
+              {modalError && (
+                <div className="p-2.5 bg-red-50 border border-red-200 text-red-700 text-xs rounded flex items-start gap-1.5">
+                  <AlertCircle className="w-4 h-4 shrink-0 text-red-500 mt-0.5" />
+                  <span>{modalError}</span>
+                </div>
+              )}
+
+              {envOverrideVar && (
+                <div className="p-2.5 bg-amber-50 border border-amber-200 text-amber-900 text-xs rounded flex items-start gap-1.5">
+                  <AlertCircle className="w-4 h-4 shrink-0 text-amber-600 mt-0.5" />
+                  <span>
+                    Overridden on server by environment variable <code className="font-bold">{envOverrideVar}</code>. Changes saved here take effect only when that variable is unset.
+                  </span>
+                </div>
+              )}
+
+              <div className="space-y-3 text-xs">
+                <div>
+                  <label className="font-semibold text-[#5B6472] block mb-1">
+                    Parameter Value {spec.kind !== 'password' && !spec.allowBlank ? '*' : ''}
+                    {spec.kind === 'integer' && (spec.min !== undefined || spec.max !== undefined) && (
+                      <span className="ml-1.5 font-normal text-[#5B6472]">
+                        ({spec.min ?? 0}{spec.max !== undefined ? `–${spec.max}` : '+'}{spec.unit ? ` ${spec.unit}` : ''})
+                      </span>
+                    )}
+                    {spec.kind === 'percentage' && (
+                      <span className="ml-1.5 font-normal text-[#5B6472]">
+                        ({spec.min ?? 0.01}%–{spec.max ?? 100}%)
+                      </span>
+                    )}
+                  </label>
+
+                  {spec.kind === 'boolean' ? (
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setEditingParam({ ...editingParam, paramValue: 'true' })}
+                        className={`px-3 py-2 rounded-lg text-xs font-bold border transition ${
+                          normalizeBoolValue(rawVal) === 'true'
+                            ? 'bg-emerald-700 text-white border-emerald-700'
+                            : 'bg-white text-[#5B6472] border-[#E2E8F0] hover:bg-[#EFF5FB]'
+                        }`}
                       >
-                        <option value="true">true (Active / Enabled)</option>
-                        <option value="false">false (Inactive / Disabled)</option>
-                      </select>
-                    ) : isPct ? (
+                        Enabled (true)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEditingParam({ ...editingParam, paramValue: 'false' })}
+                        className={`px-3 py-2 rounded-lg text-xs font-bold border transition ${
+                          normalizeBoolValue(rawVal) === 'false'
+                            ? 'bg-slate-700 text-white border-slate-700'
+                            : 'bg-white text-[#5B6472] border-[#E2E8F0] hover:bg-[#EFF5FB]'
+                        }`}
+                      >
+                        Disabled (false)
+                      </button>
+                    </div>
+                  ) : spec.kind === 'select' ? (
+                    <select
+                      value={rawVal}
+                      onChange={(e) => setEditingParam({ ...editingParam, paramValue: e.target.value })}
+                      className="input-field w-full font-semibold text-[#00205B]"
+                    >
+                      {rawVal && !(spec.options || []).some((o) => o.value.toLowerCase() === rawVal.toLowerCase()) && (
+                        <option value={rawVal}>{rawVal} (Current)</option>
+                      )}
+                      {(spec.options || []).map((opt) => (
+                        <option key={opt.value} value={opt.value}>{opt.label}</option>
+                      ))}
+                    </select>
+                  ) : spec.kind === 'password' ? (
+                    <div className="space-y-1">
                       <div className="relative">
                         <input
-                          type="number"
-                          min="0"
-                          max="100"
-                          step="0.01"
-                          value={editingParam.paramValue || ''}
+                          type={showParamSecret ? 'text' : 'password'}
+                          value={rawVal}
                           onChange={(e) => setEditingParam({ ...editingParam, paramValue: e.target.value })}
-                          className="input-field w-full pr-8 font-bold text-[#00205B]"
-                          placeholder="0.00"
+                          placeholder={editingParamHasSecret ? 'Leave blank to keep stored secret' : 'Enter secret value'}
+                          autoComplete="new-password"
+                          className="input-field w-full pr-9 font-mono text-[#00205B]"
                         />
-                        <span className="absolute right-3 top-2 text-[#5B6472] font-bold">%</span>
+                        <button
+                          type="button"
+                          onClick={() => setShowParamSecret((s) => !s)}
+                          className="absolute right-2.5 top-2 text-[#5B6472] hover:text-[#00205B]"
+                          aria-label={showParamSecret ? 'Hide secret' : 'Show secret'}
+                        >
+                          {showParamSecret ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                        </button>
                       </div>
-                    ) : isDaysOrHours ? (
-                      <input
-                        type="text"
-                        value={editingParam.paramValue || ''}
-                        onChange={(e) => setEditingParam({ ...editingParam, paramValue: e.target.value })}
-                        placeholder="e.g. 30"
-                        className="input-field w-full font-bold text-[#00205B]"
-                      />
-                    ) : (
-                      <input
-                        type="text"
-                        value={editingParam.paramValue || ''}
-                        onChange={(e) => setEditingParam({ ...editingParam, paramValue: e.target.value })}
-                        className="input-field w-full font-bold text-[#00205B]"
-                      />
-                    )}
-                  </div>
-                  <div>
-                    <label className="font-semibold text-[#5B6472] block mb-1">Description</label>
-                    <textarea
-                      value={editingParam.description || ''}
-                      onChange={(e) => setEditingParam({ ...editingParam, description: e.target.value })}
-                      rows={2}
-                      className="input-field w-full text-[#5B6472]"
-                    />
-                  </div>
-                  {editingParam.paramKey && usageMap[editingParam.paramKey] && (
-                    <div className="p-2.5 bg-sky-50 border border-sky-200 text-sky-900 rounded text-xs space-y-1">
-                      <div className="font-bold flex items-center gap-1 text-[#00205B]">
-                        <Info className="w-3.5 h-3.5" />
-                        <span>Real Runtime System Impact</span>
-                      </div>
-                      <p className="text-[11px] text-sky-800 leading-relaxed">
-                        {usageMap[editingParam.paramKey]}
-                      </p>
+                      {editingParamHasSecret && (
+                        <div className="text-[11px] text-indigo-700">A secret value is currently stored.</div>
+                      )}
                     </div>
+                  ) : spec.kind === 'percentage' || spec.kind === 'integer' ? (
+                    <div className="relative">
+                      <input
+                        type="number"
+                        min={spec.min}
+                        max={spec.max}
+                        step={spec.step ?? (spec.kind === 'integer' ? 1 : 0.01)}
+                        value={rawVal}
+                        onChange={(e) => setEditingParam({ ...editingParam, paramValue: e.target.value })}
+                        placeholder={spec.placeholder || 'Enter value'}
+                        className={`input-field w-full font-bold text-[#00205B] ${spec.unit ? 'pr-20' : ''}`}
+                      />
+                      {spec.unit && (
+                        <span className="absolute right-3 top-2 text-[#5B6472] font-semibold pointer-events-none">
+                          {spec.unit}
+                        </span>
+                      )}
+                    </div>
+                  ) : spec.kind === 'csv' ? (
+                    <textarea
+                      value={rawVal}
+                      onChange={(e) => setEditingParam({ ...editingParam, paramValue: e.target.value })}
+                      rows={3}
+                      placeholder={spec.placeholder}
+                      className="input-field w-full font-mono text-[#00205B]"
+                    />
+                  ) : (
+                    <input
+                      type={spec.kind === 'email' ? 'email' : spec.kind === 'url' ? 'url' : 'text'}
+                      value={rawVal}
+                      onChange={(e) => setEditingParam({ ...editingParam, paramValue: e.target.value })}
+                      placeholder={spec.placeholder}
+                      className="input-field w-full font-semibold text-[#00205B]"
+                    />
+                  )}
+
+                  {spec.helper && <p className="text-[11px] text-[#5B6472] mt-1">{spec.helper}</p>}
+
+                  {paramKey === 'session_timeout_minutes' && Number.isFinite(Number(rawVal)) && Number(rawVal) > 0 && (
+                    <p className="text-[11px] text-[#00205B] mt-1">
+                      Will auto-sync <code>session_timeout_seconds</code> to <strong>{Math.round(Number(rawVal)) * 60} sec</strong>.
+                    </p>
+                  )}
+                  {paramKey === 'session_timeout_seconds' && Number.isFinite(Number(rawVal)) && Number(rawVal) >= 15 && (
+                    <p className="text-[11px] text-[#00205B] mt-1">
+                      Will auto-sync <code>session_timeout_minutes</code> to <strong>{Math.max(1, Math.round(Number(rawVal) / 60))} min</strong>.
+                    </p>
+                  )}
+                  {paramKey === 'minimum_policy_validity_days' && pairedMaxValidity && (
+                    <p className="text-[11px] text-[#5B6472] mt-1">
+                      Current <code>maximum_policy_validity_days</code>: <strong>{pairedMaxValidity} days</strong>.
+                    </p>
+                  )}
+                  {paramKey === 'maximum_policy_validity_days' && pairedMinValidity && (
+                    <p className="text-[11px] text-[#5B6472] mt-1">
+                      Current <code>minimum_policy_validity_days</code>: <strong>{pairedMinValidity} days</strong>.
+                    </p>
                   )}
                 </div>
-              );
-            })()}
-            <div className="flex justify-end gap-3 pt-3 border-t border-[#E2E8F0]">
-              <button onClick={() => setShowParamModal(false)} className="btn-secondary text-xs" disabled={modalSaving}>
-                Cancel
-              </button>
-              <button
-                onClick={() => {
-                  if (!editingParam.paramValue || !editingParam.paramValue.trim()) {
-                    setModalError('Parameter value cannot be empty.');
-                    return;
-                  }
-                  const key = (editingParam.paramKey || '').toLowerCase();
-                  const pType = (editingParam.paramType || '').toLowerCase();
-                  if (pType === 'percentage' || key.includes('pct') || key.includes('threshold') || key.includes('rate')) {
-                    const val = Number(editingParam.paramValue);
-                    if (isNaN(val) || val < 0 || val > 100) {
-                      setModalError('Percentage parameter must be a valid number between 0% and 100%.');
-                      return;
-                    }
-                  }
-                  if (pType === 'numeric' || pType === 'duration' || (pType.includes('days') && !editingParam.paramValue.includes(','))) {
-                    const val = Number(editingParam.paramValue);
-                    if (isNaN(val) || val < 0) {
-                      setModalError('Numeric / duration parameter must be a non-negative number.');
-                      return;
-                    }
-                  }
-                  executeModalSave(() => onSaveParameter(editingParam), 'System parameter updated and cache refreshed immediately!', () => setShowParamModal(false));
-                }}
-                disabled={modalSaving}
-                className="btn-primary text-xs"
-              >
-                {modalSaving ? 'Saving...' : 'Save Parameter'}
-              </button>
+
+                <div>
+                  <label className="font-semibold text-[#5B6472] block mb-1">Description</label>
+                  <textarea
+                    value={editingParam.description || ''}
+                    onChange={(e) => setEditingParam({ ...editingParam, description: e.target.value })}
+                    rows={2}
+                    className="input-field w-full text-[#5B6472]"
+                  />
+                </div>
+
+                {paramKey && usageMap[paramKey] && (
+                  <div className="p-2.5 bg-sky-50 border border-sky-200 text-sky-900 rounded text-xs space-y-1">
+                    <div className="font-bold flex items-center gap-1 text-[#00205B]">
+                      <Info className="w-3.5 h-3.5" />
+                      <span>Runtime Impact</span>
+                    </div>
+                    <p className="text-[11px] text-sky-800 leading-relaxed">
+                      {usageMap[paramKey]}
+                    </p>
+                  </div>
+                )}
+              </div>
+
+              <div className="flex justify-end gap-3 pt-3 border-t border-[#E2E8F0]">
+                <button
+                  onClick={() => {
+                    setShowParamModal(false);
+                    setShowParamSecret(false);
+                  }}
+                  className="btn-secondary text-xs"
+                  disabled={modalSaving}
+                >
+                  Cancel
+                </button>
+                <button
+                  onClick={handleValidateAndSave}
+                  disabled={modalSaving}
+                  className="btn-primary text-xs"
+                >
+                  {modalSaving ? 'Saving...' : 'Save Parameter'}
+                </button>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Holiday Modal */}
       {showHolidayModal && editingHoliday && (

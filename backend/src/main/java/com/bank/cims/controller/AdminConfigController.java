@@ -904,6 +904,7 @@ public class AdminConfigController {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("effectiveConfiguration", configurationService.getEffectiveConfiguration());
         result.put("health", configurationService.checkConfigurationHealth());
+        result.put("envOverrides", configurationService.getActiveEnvOverrides());
         result.put("reminderSchedules", reminderConfigurationService.getAll());
         result.put("holidayCount", businessCalendarService.getAllHolidays().size());
         result.put("templateCount", notificationTemplateService.getAllTemplates().size());

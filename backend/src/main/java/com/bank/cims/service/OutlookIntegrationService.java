@@ -49,8 +49,16 @@ public class OutlookIntegrationService {
                 .orElse(defaultValue);
     }
 
+    private boolean parseBool(String value, boolean defaultValue) {
+        if (value == null || value.isBlank()) return defaultValue;
+        String v = value.trim().toLowerCase(Locale.ROOT);
+        if (Set.of("true", "1", "yes", "y").contains(v)) return true;
+        if (Set.of("false", "0", "no", "n").contains(v)) return false;
+        return defaultValue;
+    }
+
     public boolean isEnabled() {
-        return Boolean.parseBoolean(getParam("notification_outlook_enabled", "true"));
+        return parseBool(getParam("notification_outlook_enabled", "true"), true);
     }
 
     public String getProviderMode() {
@@ -113,11 +121,11 @@ public class OutlookIntegrationService {
 
     String envTls = System.getenv("CBAIMS_SMTP_STARTTLS");
     if (envTls != null && !envTls.isBlank()) {
-        return Boolean.parseBoolean(envTls.trim());
+        return parseBool(envTls.trim(), true);
     }
 
-    return Boolean.parseBoolean(
-        getParam("notification_outlook_smtp_starttls", "true")
+    return parseBool(
+        getParam("notification_outlook_smtp_starttls", "true"), true
     );
 }
 

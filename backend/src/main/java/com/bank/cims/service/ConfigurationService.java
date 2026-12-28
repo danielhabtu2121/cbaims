@@ -31,18 +31,46 @@ public class ConfigurationService {
     @Autowired private UserRepository userRepository;
     @Autowired @Lazy private CimsService cimsService;
     @Autowired(required = false) @Lazy private com.bank.cims.service.cbs.CbsGateway cbsGateway;
+    @Autowired(required = false) @Lazy private SmsIntegrationService smsIntegrationService;
 
     private final Map<String, String> cache = new ConcurrentHashMap<>();
+
+    private static final Set<String> OPTIONAL_BLANK_KEYS = Set.of(
+        "notification_outlook_smtp_username",
+        "notification_sms_client_id"
+    );
+
+    private static final Set<String> BOOLEAN_KEYS = Set.of(
+        "password_require_special",
+        "password_require_alpha",
+        "password_require_digit",
+        "password_require_uppercase",
+        "dual_control_strict_mode",
+        "approved_insurer_required",
+        "mandatory_document_rules_enabled",
+        "reminder_scheduler_enabled",
+        "exception_scan_enabled",
+        "notification_outlook_enabled",
+        "notification_outlook_smtp_starttls",
+        "notification_sms_enabled"
+    );
 
     private static final Map<String,String> DEFAULTS = Map.ofEntries(
         Map.entry("session_timeout_minutes","15"),
         Map.entry("session_timeout_seconds","900"),
+        Map.entry("session_retention_days","90"),
         Map.entry("password_min_length","12"),
         Map.entry("password_require_special","true"),
         Map.entry("password_require_uppercase","true"),
         Map.entry("password_require_alpha","true"),
         Map.entry("password_require_digit","true"),
+        Map.entry("password_expiry_days","90"),
+        Map.entry("password_history_count","5"),
+        Map.entry("password_reset_token_validity_minutes","15"),
         Map.entry("max_login_failed_attempts","5"),
+        Map.entry("account_lockout_duration_minutes","30"),
+        Map.entry("trusted_proxies","127.0.0.1,::1,localhost"),
+        Map.entry("cbs_integration_mode","REAL"),
         Map.entry("cbs_sync_mode","Manual"),
         Map.entry("cbs_sync_interval_minutes","60"),
         Map.entry("dms_integration_mode","Local_Object_Store"),
@@ -69,12 +97,16 @@ public class ConfigurationService {
         Map.entry("escalation_overdue_interval_days","15"),
         Map.entry("exception_scan_enabled","true"),
         Map.entry("exception_scan_interval_minutes","60"),
+        Map.entry("exception_sla_days_critical","2"),
+        Map.entry("exception_sla_days_high","5"),
+        Map.entry("exception_sla_days_medium","10"),
+        Map.entry("exception_sla_days_low","15"),
+        Map.entry("notification_max_retries","3"),
+        Map.entry("notification_sms_sender_id","CBAIMS"),
+        Map.entry("notification_sms_max_concat_parts","3"),
         Map.entry("charge_deduction_basis","CBS_BALANCE"),
         Map.entry("insurance_adequacy_formula_mode","TWO_TIER"),
-        Map.entry("collateral_release_margin_pct","100.0"),
-        Map.entry("password_expiry_days","90"),
-        Map.entry("password_history_count","5"),
-        Map.entry("trusted_proxies","127.0.0.1,::1,localhost")
+        Map.entry("collateral_release_margin_pct","100.0")
     );
 
     @PostConstruct
@@ -83,8 +115,9 @@ public class ConfigurationService {
     @Transactional
     public synchronized void ensureDefaults() {
         for (var e : DEFAULTS.entrySet()) {
-            if (systemParameterRepository.findById(e.getKey()).isEmpty()) {
-                systemParameterRepository.save(new SystemParameter(e.getKey(), e.getValue(), defaultDescription(e.getKey())));
+            if (findExistingIgnoreCase(e.getKey()).isEmpty()) {
+                systemParameterRepository.save(new SystemParameter(
+                    e.getKey(), e.getValue(), defaultDescription(e.getKey()), canonicalParamType(e.getKey())));
             }
         }
 
@@ -213,16 +246,36 @@ public class ConfigurationService {
                 || k.contains("private_key") || k.contains("api_key");
     }
 
+    private Optional<SystemParameter> findExistingIgnoreCase(String normalizedKey) {
+        Optional<SystemParameter> exact = systemParameterRepository.findById(normalizedKey);
+        if (exact.isPresent()) return exact;
+        return systemParameterRepository.findAll().stream()
+                .filter(p -> p.getParamKey() != null && normalize(p.getParamKey()).equals(normalizedKey))
+                .findFirst();
+    }
+
     public List<SystemParameter> getAllParameters() {
         List<SystemParameter> list = systemParameterRepository.findAll();
-        List<SystemParameter> safeList = new ArrayList<>(list.size());
+        Map<String, SystemParameter> deduped = new LinkedHashMap<>();
         for (SystemParameter p : list) {
-            SystemParameter display = new SystemParameter(p.getParamKey(), p.getParamValue(), p.getDescription(), p.getParamType());
-            if (isSensitiveKey(p.getParamKey(), p.getParamType())) {
+            if (p.getParamKey() == null) continue;
+            String normKey = normalize(p.getParamKey());
+            SystemParameter existing = deduped.get(normKey);
+            if (existing != null && existing.getParamKey().equals(normKey)) {
+                continue; // Prefer canonical lowercase row when duplicate case variants exist
+            }
+            String paramType = (p.getParamType() != null && !p.getParamType().isBlank() && !"string".equalsIgnoreCase(p.getParamType()))
+                    ? p.getParamType()
+                    : canonicalParamType(normKey);
+            SystemParameter display = new SystemParameter(normKey, p.getParamValue(),
+                    (p.getDescription() != null && !p.getDescription().isBlank()) ? p.getDescription() : defaultDescription(normKey),
+                    paramType);
+            if (isSensitiveKey(normKey, paramType)) {
                 display.setParamValue(p.getParamValue() != null && !p.getParamValue().isBlank() ? "••••••••" : "");
             }
-            safeList.add(display);
+            deduped.put(normKey, display);
         }
+        List<SystemParameter> safeList = new ArrayList<>(deduped.values());
         safeList.sort(Comparator.comparing(SystemParameter::getParamKey, String.CASE_INSENSITIVE_ORDER));
         return safeList;
     }
@@ -230,60 +283,217 @@ public class ConfigurationService {
     @Transactional
     public synchronized SystemParameter saveParameter(SystemParameter incoming,String userId){
         if(incoming==null||incoming.getParamKey()==null||incoming.getParamKey().isBlank()) throw new IllegalArgumentException("Parameter key is mandatory.");
-        if(incoming.getParamValue()==null||incoming.getParamValue().isBlank()) throw new IllegalArgumentException("Parameter value is mandatory.");
         if (userId != null && !userId.isBlank() && !"SYSADMIN".equalsIgnoreCase(userId)) {
             cimsService.assertUserPermission(userId, "Administration", "EDIT");
         }
-        String key=normalize(incoming.getParamKey()), value=incoming.getParamValue().trim();
-        Optional<SystemParameter> oldOpt=systemParameterRepository.findById(key);
+        String key=normalize(incoming.getParamKey());
+        Optional<SystemParameter> oldOpt=findExistingIgnoreCase(key);
+        String oldKey=oldOpt.map(SystemParameter::getParamKey).orElse(key);
         String old=oldOpt.map(SystemParameter::getParamValue).orElse(null);
+        String effectiveType = (incoming.getParamType() != null && !incoming.getParamType().isBlank() && !"string".equalsIgnoreCase(incoming.getParamType()))
+                ? incoming.getParamType()
+                : oldOpt.map(SystemParameter::getParamType).orElse(canonicalParamType(key));
+        boolean sensitive = isSensitiveKey(key, effectiveType);
 
-        boolean isMasked = "••••••••".equals(value) || "********".equals(value);
-        if (isMasked && oldOpt.isPresent() && isSensitiveKey(key, incoming.getParamType())) {
-            value = oldOpt.get().getParamValue();
+        String rawVal = incoming.getParamValue() == null ? "" : incoming.getParamValue().trim();
+        boolean isMasked = "••••••••".equals(rawVal) || "********".equals(rawVal);
+
+        String value;
+        if (sensitive && (isMasked || rawVal.isEmpty()) && oldOpt.isPresent()) {
+            value = oldOpt.get().getParamValue() == null ? "" : oldOpt.get().getParamValue();
+        } else if (rawVal.isEmpty() && (sensitive || OPTIONAL_BLANK_KEYS.contains(key))) {
+            value = "";
+        } else if (rawVal.isEmpty()) {
+            throw new IllegalArgumentException("Parameter value is mandatory.");
         } else {
-            validate(key,value);
+            validate(key, rawVal);
+            value = normalizeValue(key, rawVal);
         }
 
-        SystemParameter target=oldOpt.orElseGet(SystemParameter::new);
-        target.setParamKey(key); target.setParamValue(value);
-        if (incoming.getParamType() != null && !incoming.getParamType().isBlank()) {
-            target.setParamType(incoming.getParamType());
+        // Remove legacy mixed/uppercase duplicate row if key casing differed (e.g. COLLATERAL_RELEASE_MARGIN_PCT)
+        if (oldOpt.isPresent() && !oldKey.equals(key)) {
+            systemParameterRepository.deleteById(oldKey);
         }
+
+        SystemParameter target = (oldOpt.isPresent() && oldKey.equals(key)) ? oldOpt.get() : new SystemParameter();
+        target.setParamKey(key);
+        target.setParamValue(value);
+        target.setParamType(canonicalParamType(key) != null && !"string".equals(canonicalParamType(key))
+                ? canonicalParamType(key)
+                : (effectiveType != null && !effectiveType.isBlank() ? effectiveType : "string"));
         target.setDescription(incoming.getDescription()!=null&&!incoming.getDescription().isBlank()?incoming.getDescription().trim():defaultDescription(key));
         SystemParameter saved=systemParameterRepository.save(target);
         cache.put(key,value);
-        if ("cbs_integration_mode".equals(key) && cbsGateway != null) {
-            cbsGateway.setMode(value.toUpperCase());
+
+        // Keep paired session timeout parameters synchronized so changes take effect system-wide
+        if ("session_timeout_minutes".equals(key)) {
+            int mins = parseInt(key, value);
+            int syncedSecs = Math.max(15, mins * 60);
+            syncCompanionParameter("session_timeout_seconds", String.valueOf(syncedSecs), "integer", userId,
+                    "Auto-synced with session_timeout_minutes (" + mins + " min).");
+        } else if ("session_timeout_seconds".equals(key)) {
+            int secs = parseInt(key, value);
+            int syncedMins = Math.max(1, (int) Math.round(secs / 60.0));
+            syncCompanionParameter("session_timeout_minutes", String.valueOf(syncedMins), "integer", userId,
+                    "Auto-synced with session_timeout_seconds (" + secs + " s).");
         }
-        boolean sensitive = isSensitiveKey(key, incoming.getParamType());
+
+        if ("cbs_integration_mode".equals(key) && cbsGateway != null) {
+            cbsGateway.setMode(value.toUpperCase(Locale.ROOT));
+        }
+        if (key.startsWith("notification_sms_") && smsIntegrationService != null) {
+            smsIntegrationService.invalidateTokenCache();
+        }
         cimsService.logAudit(userId==null?"SYSADMIN":userId,"SYSADMIN","UPDATE_SYSTEM_PARAMETER","SystemParameter",key,"ParamValue",
                 old==null?"<not configured>":(sensitive ? "••••••••" : old),
-                sensitive ? "••••••••" : value,
+                sensitive ? (value.isBlank() ? "<empty>" : "••••••••") : value,
                 "Runtime configuration changed; cache refreshed immediately.");
-        return saved;
+
+        SystemParameter response = new SystemParameter(saved.getParamKey(), saved.getParamValue(), saved.getDescription(), saved.getParamType());
+        if (sensitive) {
+            response.setParamValue(saved.getParamValue() != null && !saved.getParamValue().isBlank() ? "••••••••" : "");
+        }
+        return response;
+    }
+
+    private void syncCompanionParameter(String companionKey, String companionValue, String paramType, String userId, String note) {
+        SystemParameter companion = findExistingIgnoreCase(companionKey).orElseGet(() ->
+                new SystemParameter(companionKey, companionValue, defaultDescription(companionKey), paramType));
+        String oldVal = companion.getParamValue();
+        if (companionValue.equals(oldVal) && companionKey.equals(companion.getParamKey())) return;
+        companion.setParamKey(companionKey);
+        companion.setParamValue(companionValue);
+        companion.setParamType(paramType);
+        if (companion.getDescription() == null || companion.getDescription().isBlank()) {
+            companion.setDescription(defaultDescription(companionKey));
+        }
+        systemParameterRepository.save(companion);
+        cache.put(companionKey, companionValue);
+        cimsService.logAudit(userId==null?"SYSADMIN":userId,"SYSADMIN","UPDATE_SYSTEM_PARAMETER","SystemParameter",companionKey,"ParamValue",
+                oldVal==null?"<not configured>":oldVal, companionValue, note);
+    }
+
+    private String normalizeValue(String key, String value) {
+        if (BOOLEAN_KEYS.contains(key)) {
+            return Set.of("true","1","yes","y").contains(value.toLowerCase(Locale.ROOT)) ? "true" : "false";
+        }
+        return switch (key) {
+            case "cbs_sync_mode" -> value.equalsIgnoreCase("Scheduled") ? "Scheduled" : "Manual";
+            case "dms_integration_mode" -> (value.equalsIgnoreCase("Alfresco_DMS") || value.equalsIgnoreCase("Alfresco"))
+                    ? "Alfresco_DMS" : "Local_Object_Store";
+            case "cbs_integration_mode", "default_currency", "charge_deduction_basis",
+                 "insurance_adequacy_formula_mode", "notification_outlook_provider",
+                 "notification_sms_provider", "notification_sms_challenge_algo" -> value.toUpperCase(Locale.ROOT);
+            default -> value;
+        };
+    }
+
+    private String canonicalParamType(String key) {
+        if (key == null) return "string";
+        if (BOOLEAN_KEYS.contains(key)) return "boolean";
+        if (isSensitiveKey(key, null)) return "password";
+        return switch (key) {
+            case "min_coverage_adequacy_pct", "max_insurer_concentration_pct", "collateral_release_margin_pct",
+                 "insurance_coverage_threshold", "coverage_threshold_percentage" -> "percentage";
+            case "session_timeout_minutes", "session_timeout_seconds", "session_retention_days",
+                 "password_min_length", "password_expiry_days", "password_history_count",
+                 "password_reset_token_validity_minutes", "max_login_failed_attempts", "account_lockout_duration_minutes",
+                 "cbs_sync_interval_minutes", "policy_expiry_grace_period_days", "minimum_policy_validity_days",
+                 "maximum_policy_validity_days", "document_expiry_warning_days", "policy_expiring_status_days",
+                 "reminder_scheduler_interval_minutes", "reminder_continuation_interval_working_days",
+                 "max_reminder_notifications_per_recipient_per_day", "customer_notification_frequency_days",
+                 "customer_notification_start_days", "escalation_first_days_before_expiry",
+                 "escalation_second_days_before_expiry", "escalation_overdue_start_days",
+                 "escalation_overdue_interval_days", "exception_scan_interval_minutes",
+                 "exception_sla_days_critical", "exception_sla_days_high", "exception_sla_days_medium",
+                 "exception_sla_days_low", "notification_max_retries", "notification_outlook_smtp_port",
+                 "notification_outlook_connection_timeout_ms", "notification_outlook_read_timeout_ms",
+                 "notification_outlook_write_timeout_ms", "notification_sms_timeout_ms",
+                 "notification_sms_max_concat_parts" -> "integer";
+            case "notification_outlook_sender_email" -> "email";
+            case "notification_sms_token_url", "notification_sms_api_url" -> "url";
+            default -> "string";
+        };
     }
 
     public void validate(String key,String value){
+        if (BOOLEAN_KEYS.contains(key)) {
+            if (!value.matches("(?i)(true|false|1|0|yes|no|y|n)")) {
+                throw new IllegalArgumentException(key + " must be boolean (true or false).");
+            }
+            return;
+        }
         switch(key){
-            case "min_coverage_adequacy_pct","max_insurer_concentration_pct" -> { double v=parseDouble(key,value); if(v<=0||v>100)throw new IllegalArgumentException(key+" must be greater than 0 and no more than 100."); }
-            case "collateral_release_margin_pct" -> { double v=parseDouble(key,value); if(v<=0||v>200)throw new IllegalArgumentException(key+" must be greater than 0 and no more than 200."); }
-            case "policy_expiry_grace_period_days","minimum_policy_validity_days","maximum_policy_validity_days","session_timeout_minutes","session_timeout_seconds","password_min_length","max_login_failed_attempts","password_expiry_days","password_history_count","cbs_sync_interval_minutes","reminder_scheduler_interval_minutes","reminder_continuation_interval_working_days","max_reminder_notifications_per_recipient_per_day","customer_notification_frequency_days","customer_notification_start_days","escalation_first_days_before_expiry","escalation_second_days_before_expiry","escalation_overdue_start_days","escalation_overdue_interval_days","document_expiry_warning_days","policy_expiring_status_days","exception_scan_interval_minutes" -> {
+            case "min_coverage_adequacy_pct","max_insurer_concentration_pct" -> {
+                double v=parseDouble(key,value);
+                if(v<=0||v>100) throw new IllegalArgumentException(key+" must be greater than 0 and no more than 100.");
+            }
+            case "collateral_release_margin_pct" -> {
+                double v=parseDouble(key,value);
+                if(v<=0||v>200) throw new IllegalArgumentException(key+" must be greater than 0 and no more than 200.");
+            }
+            case "policy_expiry_grace_period_days" -> {
                 int parsed = parseInt(key,value);
-                if(parsed<=0)throw new IllegalArgumentException(key+" must be greater than zero.");
+                if(parsed<0) throw new IllegalArgumentException(key+" must be greater than zero (or 0 to disable).");
+            }
+            case "password_history_count","notification_max_retries" -> {
+                int parsed = parseInt(key,value);
+                if(parsed<0) throw new IllegalArgumentException(key+" must be zero or greater.");
+            }
+            case "session_timeout_seconds" -> {
+                int parsed = parseInt(key,value);
+                if(parsed<15) throw new IllegalArgumentException("session_timeout_seconds must be at least 15 seconds.");
+            }
+            case "password_min_length" -> {
+                int parsed = parseInt(key,value);
+                if(parsed<6||parsed>128) throw new IllegalArgumentException("password_min_length must be between 6 and 128 characters.");
+            }
+            case "notification_outlook_smtp_port" -> {
+                int parsed = parseInt(key,value);
+                if(parsed<1||parsed>65535) throw new IllegalArgumentException("notification_outlook_smtp_port must be between 1 and 65535.");
+            }
+            case "notification_outlook_connection_timeout_ms","notification_outlook_read_timeout_ms","notification_outlook_write_timeout_ms","notification_sms_timeout_ms" -> {
+                int parsed = parseInt(key,value);
+                if(parsed<1000||parsed>120000) throw new IllegalArgumentException(key+" must be between 1000 and 120000 ms.");
+            }
+            case "notification_sms_max_concat_parts" -> {
+                int parsed = parseInt(key,value);
+                if(parsed<1||parsed>10) throw new IllegalArgumentException("notification_sms_max_concat_parts must be between 1 and 10.");
+            }
+            case "minimum_policy_validity_days","maximum_policy_validity_days","session_timeout_minutes","session_retention_days",
+                 "max_login_failed_attempts","account_lockout_duration_minutes","password_expiry_days",
+                 "password_reset_token_validity_minutes","cbs_sync_interval_minutes","reminder_scheduler_interval_minutes",
+                 "reminder_continuation_interval_working_days","max_reminder_notifications_per_recipient_per_day",
+                 "customer_notification_frequency_days","customer_notification_start_days","escalation_first_days_before_expiry",
+                 "escalation_second_days_before_expiry","escalation_overdue_start_days","escalation_overdue_interval_days",
+                 "document_expiry_warning_days","policy_expiring_status_days","exception_scan_interval_minutes",
+                 "exception_sla_days_critical","exception_sla_days_high","exception_sla_days_medium","exception_sla_days_low" -> {
+                int parsed = parseInt(key,value);
+                if(parsed<=0) throw new IllegalArgumentException(key+" must be greater than zero.");
                 if("minimum_policy_validity_days".equals(key)){
                     int max=getMaximumPolicyValidityDays();
-                    if(parsed>max)throw new IllegalArgumentException("minimum_policy_validity_days ("+parsed+") cannot exceed maximum_policy_validity_days ("+max+"). Increase maximum_policy_validity_days first.");
+                    if(parsed>max) throw new IllegalArgumentException("minimum_policy_validity_days ("+parsed+") cannot exceed maximum_policy_validity_days ("+max+"). Increase maximum_policy_validity_days first.");
                 } else if("maximum_policy_validity_days".equals(key)){
                     int min=getMinimumPolicyValidityDays();
-                    if(parsed<min)throw new IllegalArgumentException("maximum_policy_validity_days ("+parsed+") cannot be less than minimum_policy_validity_days ("+min+"). Lower minimum_policy_validity_days first.");
+                    if(parsed<min) throw new IllegalArgumentException("maximum_policy_validity_days ("+parsed+") cannot be less than minimum_policy_validity_days ("+min+"). Lower minimum_policy_validity_days first.");
                 }
             }
-            case "password_require_special","dual_control_strict_mode","approved_insurer_required","mandatory_document_rules_enabled","reminder_scheduler_enabled","exception_scan_enabled" -> { if(!value.matches("(?i)(true|false|1|0|yes|no|y|n)"))throw new IllegalArgumentException(key+" must be boolean."); }
-            case "cbs_sync_mode" -> { if(!value.equalsIgnoreCase("Manual")&&!value.equalsIgnoreCase("Scheduled"))throw new IllegalArgumentException("CBS sync mode must be Manual or Scheduled."); }
-            case "cbs_integration_mode" -> { if(!value.equalsIgnoreCase("REAL")&&!value.equalsIgnoreCase("SIMULATOR"))throw new IllegalArgumentException("CBS integration mode must be REAL or SIMULATOR."); }
-            case "default_currency" -> { if(!value.matches("[A-Za-z]{3}"))throw new IllegalArgumentException("Default currency must be a three-letter code."); }
-            default -> { if(value.length()>4000)throw new IllegalArgumentException("Parameter value is too long."); }
+            case "cbs_sync_mode" -> { if(!value.equalsIgnoreCase("Manual")&&!value.equalsIgnoreCase("Scheduled")) throw new IllegalArgumentException("CBS sync mode must be Manual or Scheduled."); }
+            case "cbs_integration_mode" -> { if(!value.equalsIgnoreCase("REAL")&&!value.equalsIgnoreCase("SIMULATOR")) throw new IllegalArgumentException("CBS integration mode must be REAL or SIMULATOR."); }
+            case "dms_integration_mode" -> { if(!value.equalsIgnoreCase("Local_Object_Store")&&!value.equalsIgnoreCase("Alfresco_DMS")&&!value.equalsIgnoreCase("Alfresco")) throw new IllegalArgumentException("DMS integration mode must be Local_Object_Store or Alfresco_DMS."); }
+            case "charge_deduction_basis" -> { if(!value.equalsIgnoreCase("CBS_BALANCE")&&!value.equalsIgnoreCase("REGISTERED_MORTGAGE_AMOUNT")) throw new IllegalArgumentException("charge_deduction_basis must be CBS_BALANCE or REGISTERED_MORTGAGE_AMOUNT."); }
+            case "insurance_adequacy_formula_mode" -> { if(!value.equalsIgnoreCase("TWO_TIER")&&!value.equalsIgnoreCase("SINGLE_TIER_ASSET")&&!value.equalsIgnoreCase("SINGLE_TIER_EXPOSURE")) throw new IllegalArgumentException("insurance_adequacy_formula_mode must be TWO_TIER, SINGLE_TIER_ASSET, or SINGLE_TIER_EXPOSURE."); }
+            case "notification_outlook_provider" -> { if(!value.equalsIgnoreCase("OFFICE365_SMTP")) throw new IllegalArgumentException("Only OFFICE365_SMTP is supported for email dispatch."); }
+            case "notification_sms_provider" -> {
+                Set<String> allowed = Set.of("DASHEN_DATAPOWER","ETHIO_TELECOM_REST","TWILIO_REST","HTTP_GATEWAY","SIMULATOR");
+                if(!allowed.contains(value.toUpperCase(Locale.ROOT))) throw new IllegalArgumentException("SMS provider must be one of: "+String.join(", ",allowed)+".");
+            }
+            case "notification_sms_phone_format" -> { if(!Set.of("+251","251","09").contains(value)) throw new IllegalArgumentException("Phone format must be +251, 251, or 09."); }
+            case "notification_sms_challenge_algo" -> { if(!Set.of("S256","PLAIN").contains(value.toUpperCase(Locale.ROOT))) throw new IllegalArgumentException("OAuth challenge algorithm must be S256 or PLAIN."); }
+            case "notification_outlook_sender_email" -> { if(!value.matches("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$")) throw new IllegalArgumentException("Sender email must be a valid email address."); }
+            case "notification_sms_token_url","notification_sms_api_url" -> { if(!value.matches("^https?://\\S+$")) throw new IllegalArgumentException(key+" must start with http:// or https://."); }
+            case "default_currency" -> { if(!value.matches("[A-Za-z]{3}")) throw new IllegalArgumentException("Default currency must be a three-letter code."); }
+            default -> { if(value.length()>4000) throw new IllegalArgumentException("Parameter value is too long."); }
         }
     }
     private int parseInt(String k,String v){try{return Integer.parseInt(v);}catch(Exception e){throw new IllegalArgumentException(k+" must be a whole number.");}}
@@ -291,27 +501,57 @@ public class ConfigurationService {
 
     private String defaultDescription(String k){
         return switch(k){
-            case "min_coverage_adequacy_pct"->"Minimum insurance coverage adequacy threshold.";
-            case "session_timeout_seconds"->"Session idle inactivity timeout in seconds (default 900s / 15 minutes).";
-            case "max_insurer_concentration_pct"->"Maximum permitted insurer concentration.";
-            case "policy_expiry_grace_period_days"->"Grace period after policy expiry.";
+            case "session_timeout_minutes"->"Session idle timeout in minutes (auto-syncs with session_timeout_seconds).";
+            case "session_timeout_seconds"->"Session idle inactivity timeout in seconds (auto-syncs with session_timeout_minutes).";
+            case "session_retention_days"->"Days to retain expired sessions before automated purge.";
+            case "password_min_length"->"Minimum character length for local user passwords (6–128).";
+            case "password_require_alpha"->"Require at least one alphabetic character in local passwords.";
+            case "password_require_digit"->"Require at least one numeric digit in local passwords.";
+            case "password_require_uppercase"->"Require at least one uppercase letter in local passwords.";
+            case "password_require_special"->"Require at least one special character in local passwords.";
+            case "password_expiry_days"->"Days before local passwords expire and require rotation.";
+            case "password_history_count"->"Previous passwords remembered to block reuse (0 disables history).";
+            case "password_reset_token_validity_minutes"->"Validity duration in minutes for password reset tokens.";
+            case "max_login_failed_attempts"->"Failed login attempts allowed before locking an account.";
+            case "account_lockout_duration_minutes"->"Duration in minutes a locked account remains blocked.";
+            case "trusted_proxies"->"Comma-separated reverse proxy IPs trusted for X-Forwarded-For.";
+            case "cbs_integration_mode"->"Active Core Banking adapter (REAL or SIMULATOR).";
+            case "cbs_sync_mode"->"CBS synchronization trigger mode (Manual or Scheduled).";
+            case "cbs_sync_interval_minutes"->"Interval in minutes between scheduled CBS sync runs.";
+            case "dms_integration_mode"->"Active document storage backend (Local_Object_Store or Alfresco_DMS).";
+            case "default_currency"->"Three-letter ISO default currency code (e.g. ETB).";
+            case "charge_deduction_basis"->"Senior charge basis for 2nd-degree collateral capacity calculations.";
+            case "insurance_adequacy_formula_mode"->"Formula used to evaluate collateral insurance adequacy.";
+            case "collateral_release_margin_pct"->"Required remaining security margin (%) for early collateral release (1–200).";
+            case "min_coverage_adequacy_pct"->"Minimum insurance coverage adequacy threshold (%).";
+            case "max_insurer_concentration_pct"->"Maximum permitted portfolio share per insurer (%).";
+            case "policy_expiry_grace_period_days"->"Grace period in days after policy expiry (0 disables grace).";
             case "minimum_policy_validity_days"->"Minimum policy validity duration in days for linked term facilities.";
             case "maximum_policy_validity_days"->"Maximum permitted insurance coverage period in days (default 364 days).";
             case "dual_control_strict_mode"->"Enforce maker/checker segregation of duties.";
             case "approved_insurer_required"->"Block policy activation for insurers outside the approved list.";
             case "mandatory_document_rules_enabled"->"Enforce configured mandatory ownership documents.";
-            case "document_expiry_warning_days"->"Warn on ownership documents approaching expiry.";
+            case "document_expiry_warning_days"->"Days before document expiry to raise warning alerts.";
             case "policy_expiring_status_days"->"Days before expiry when policy status becomes Expiring.";
             case "reminder_scheduler_enabled"->"Enable automatic policy expiry reminder processing.";
-            case "reminder_scheduler_interval_minutes"->"Minimum interval between automatic reminder runs.";
-            case "reminder_continuation_interval_working_days"->"Working-day cadence after the third reminder.";
+            case "reminder_scheduler_interval_minutes"->"Minimum interval in minutes between automatic reminder runs.";
+            case "reminder_continuation_interval_working_days"->"Working-day cadence parameter (schedule rules in Reminder Schedules tab take precedence).";
             case "max_reminder_notifications_per_recipient_per_day"->"Maximum reminder notifications to one recipient per day.";
-            case "customer_notification_frequency_days"->"Customer reminder frequency after the initial reminder window.";
-            case "customer_notification_start_days"->"Customer reminders begin this many days before expiry.";
-            case "escalation_first_days_before_expiry"->"First renewal escalation threshold.";
-            case "escalation_second_days_before_expiry"->"Second renewal escalation threshold.";
+            case "customer_notification_frequency_days"->"Customer reminder frequency parameter (schedule rules in Reminder Schedules tab take precedence).";
+            case "customer_notification_start_days"->"Customer reminder lead window parameter (schedule rules in Reminder Schedules tab take precedence).";
+            case "escalation_first_days_before_expiry"->"First renewal escalation threshold in days before expiry.";
+            case "escalation_second_days_before_expiry"->"Second renewal escalation threshold in days before expiry.";
             case "escalation_overdue_start_days"->"Days overdue before district/area escalation begins.";
-            case "escalation_overdue_interval_days"->"Repeat overdue escalation interval.";
+            case "escalation_overdue_interval_days"->"Repeat overdue escalation interval in days.";
+            case "exception_scan_enabled"->"Enable automatic background exception scanning.";
+            case "exception_scan_interval_minutes"->"Interval in minutes between background exception scans.";
+            case "exception_sla_days_critical"->"SLA target days for Critical severity exceptions.";
+            case "exception_sla_days_high"->"SLA target days for High severity exceptions.";
+            case "exception_sla_days_medium"->"SLA target days for Medium severity exceptions.";
+            case "exception_sla_days_low"->"SLA target days for Low severity exceptions.";
+            case "notification_max_retries"->"Maximum retry attempts for failed outbound notifications.";
+            case "notification_sms_sender_id"->"Sender ID tag attached to outbound SMS metadata.";
+            case "notification_sms_max_concat_parts"->"Maximum concatenated SMS segments allowed per message (1–10).";
             default->"CIMS system configuration parameter.";
         };
     }
@@ -345,27 +585,99 @@ public class ConfigurationService {
         return r;
     }
 
+    public Map<String,String> getActiveEnvOverrides(){
+        Map<String,String> overrides = new LinkedHashMap<>();
+        recordEnvOverride(overrides, "notification_outlook_smtp_host", "CBAIMS_SMTP_HOST");
+        recordEnvOverride(overrides, "notification_outlook_smtp_port", "CBAIMS_SMTP_PORT");
+        recordEnvOverride(overrides, "notification_outlook_smtp_starttls", "CBAIMS_SMTP_STARTTLS");
+        recordEnvOverride(overrides, "notification_outlook_smtp_username", "CBAIMS_SMTP_USERNAME", "CBAIMS_EMAIL_USERNAME");
+        recordEnvOverride(overrides, "notification_outlook_smtp_password", "CBAIMS_SMTP_PASSWORD", "CBAIMS_EMAIL_PASSWORD");
+        recordEnvOverride(overrides, "notification_sms_token_url", "CBAIMS_SMS_TOKEN_URL");
+        recordEnvOverride(overrides, "notification_sms_api_url", "CBAIMS_SMS_API_URL");
+        recordEnvOverride(overrides, "notification_sms_scope", "CBAIMS_SMS_SCOPE");
+        recordEnvOverride(overrides, "notification_sms_client_id", "CBAIMS_SMS_CLIENT_ID");
+        recordEnvOverride(overrides, "notification_sms_client_secret", "CBAIMS_SMS_CLIENT_SECRET");
+        return overrides;
+    }
+
+    private void recordEnvOverride(Map<String,String> map, String paramKey, String... envNames) {
+        for (String env : envNames) {
+            String v = System.getenv(env);
+            if (v != null && !v.isBlank()) {
+                map.put(paramKey, env);
+                return;
+            }
+        }
+    }
+
     public Map<String,String> getConfigurationUsageMap(){
         Map<String,String> m=new LinkedHashMap<>();
         m.put("min_coverage_adequacy_pct","Collateral coverage calculation, underinsurance exceptions, dashboard and policy validation");
-        m.put("max_insurer_concentration_pct","Portfolio insurer concentration exception scan");
-        m.put("minimum_policy_validity_days","Policy activation and pre-validation minimum validity check");
+        m.put("max_insurer_concentration_pct","Portfolio insurer concentration exception scan and dashboard limit");
+        m.put("minimum_policy_validity_days","Policy activation and pre-validation minimum validity check (capped at maximum_policy_validity_days)");
         m.put("maximum_policy_validity_days","Policy registration, renewal, amendment, and pre-validation maximum coverage period cap");
         m.put("policy_expiry_grace_period_days","Expired policy severity and exception description");
-        m.put("document_expiry_warning_days","Ownership document expiry monitoring");
-        m.put("reminder_continuation_interval_working_days","Expiry reminder cadence after 20 working days");
-        m.put("max_reminder_notifications_per_recipient_per_day","Reminder throttling");
-        m.put("customer_notification_frequency_days","Customer expiry notification cadence");
-        m.put("escalation_first_days_before_expiry","First renewal escalation");
-        m.put("escalation_second_days_before_expiry","Second renewal escalation");
-        m.put("escalation_overdue_start_days","Overdue escalation start");
-        m.put("escalation_overdue_interval_days","Repeated overdue escalation");
-        m.put("dual_control_strict_mode","Maker-checker approval enforcement");
-        m.put("approved_insurer_required","Approved insurer validation");
-        m.put("mandatory_document_rules_enabled","Collateral/policy activation document validation");
+        m.put("policy_expiring_status_days","Days before expiry when policies transition to Expiring and appear in dashboard alerts");
+        m.put("insurance_adequacy_formula_mode","Determines whether adequacy enforces asset test, exposure test, or both (TWO_TIER)");
+        m.put("collateral_release_margin_pct","Minimum remaining security coverage (%) enforced during early collateral release");
+        m.put("charge_deduction_basis","Senior charge basis used to compute 2nd-degree collateral capacity");
+        m.put("document_expiry_warning_days","Ownership document expiry monitoring and dashboard alerts");
+        m.put("reminder_scheduler_enabled","Turns the background policy reminder & escalation scheduler on or off");
+        m.put("reminder_scheduler_interval_minutes","Minimum interval between scheduled reminder runs");
+        m.put("max_reminder_notifications_per_recipient_per_day","Daily per-recipient reminder throttling cap");
+        m.put("reminder_continuation_interval_working_days","Stored for reference; active reminder cadence is configured under Admin -> Reminder Schedules");
+        m.put("customer_notification_start_days","Stored for reference; active reminder triggers are configured under Admin -> Reminder Schedules");
+        m.put("customer_notification_frequency_days","Stored for reference; active reminder cadence is configured under Admin -> Reminder Schedules");
+        m.put("escalation_first_days_before_expiry","First renewal escalation trigger before policy expiry");
+        m.put("escalation_second_days_before_expiry","Second renewal escalation trigger before policy expiry");
+        m.put("escalation_overdue_start_days","Days past expiry before consolidated overdue district escalation starts");
+        m.put("escalation_overdue_interval_days","Repeat interval (days) for overdue district escalation reports");
+        m.put("exception_scan_enabled","Turns automatic background exception scanning on or off");
+        m.put("exception_scan_interval_minutes","Minutes between background exception scans and 1st-degree balance reviews");
+        m.put("exception_sla_days_critical","SLA due date offset for Critical exceptions");
+        m.put("exception_sla_days_high","SLA due date offset for High exceptions");
+        m.put("exception_sla_days_medium","SLA due date offset for Medium exceptions");
+        m.put("exception_sla_days_low","SLA due date offset for Low exceptions");
+        m.put("dual_control_strict_mode","Maker-checker approval enforcement across workflows");
+        m.put("approved_insurer_required","Blocks policy activation for insurers outside the approved list");
+        m.put("mandatory_document_rules_enabled","Enforces configured mandatory ownership & policy documents");
         m.put("default_currency","Runtime default currency for CBS-derived and native monetary records");
-        m.put("cbs_sync_mode","CBS simulator synchronization scheduler");
-        m.put("cbs_sync_interval_minutes","CBS simulator synchronization frequency");
+        m.put("cbs_integration_mode","Switches the active Core Banking adapter immediately between REAL and SIMULATOR");
+        m.put("cbs_sync_mode","Controls Manual vs Scheduled CBS synchronization");
+        m.put("cbs_sync_interval_minutes","Frequency in minutes for Scheduled CBS synchronization");
+        m.put("dms_integration_mode","Selects active document storage provider (Local_Object_Store or Alfresco_DMS)");
+        m.put("session_timeout_minutes","Idle session timeout in minutes (auto-syncs session_timeout_seconds immediately)");
+        m.put("session_timeout_seconds","Idle session timeout in seconds enforced on server & client (auto-syncs session_timeout_minutes)");
+        m.put("session_retention_days","Retention window in days before expired sessions are purged");
+        m.put("max_login_failed_attempts","Failed login threshold before local account lockout");
+        m.put("account_lockout_duration_minutes","Duration a locked local account remains blocked");
+        m.put("password_min_length","Local password minimum length enforced on creation and reset");
+        m.put("password_require_alpha","Local password alphabetic requirement");
+        m.put("password_require_digit","Local password digit requirement");
+        m.put("password_require_uppercase","Local password uppercase requirement");
+        m.put("password_require_special","Local password special character requirement");
+        m.put("password_expiry_days","Local password rotation period in days");
+        m.put("password_history_count","Number of previous local passwords prevented from reuse");
+        m.put("password_reset_token_validity_minutes","Password reset token expiration window in minutes");
+        m.put("trusted_proxies","Trusted reverse proxy IPs allowed to supply X-Forwarded-For client IP");
+        m.put("notification_max_retries","Maximum retry attempts for failed Email/SMS notifications");
+        m.put("notification_outlook_enabled","Enables or disables outbound Email dispatch via SMTP");
+        m.put("notification_outlook_smtp_host","SMTP relay host (overridden if CBAIMS_SMTP_HOST env var is set)");
+        m.put("notification_outlook_smtp_port","SMTP port (overridden if CBAIMS_SMTP_PORT env var is set; internal relay 10.40.30.112 uses 25)");
+        m.put("notification_outlook_smtp_starttls","Enforce STARTTLS on external SMTP (auto-disabled for internal relay 10.40.30.112)");
+        m.put("notification_outlook_smtp_username","SMTP username (overridden if CBAIMS_SMTP_USERNAME env var is set)");
+        m.put("notification_outlook_smtp_password","SMTP password (overridden if CBAIMS_SMTP_PASSWORD env var is set)");
+        m.put("notification_sms_enabled","Enables or disables outbound SMS dispatch");
+        m.put("notification_sms_provider","SMS provider adapter (only DASHEN_DATAPOWER sends live HTTP; others simulate)");
+        m.put("notification_sms_token_url","DataPower OAuth 2.0 token URL (overridden if CBAIMS_SMS_TOKEN_URL env var is set)");
+        m.put("notification_sms_api_url","DataPower SMS send URL (overridden if CBAIMS_SMS_API_URL env var is set)");
+        m.put("notification_sms_scope","OAuth 2.0 scope (overridden if CBAIMS_SMS_SCOPE env var is set)");
+        m.put("notification_sms_client_id","OAuth 2.0 client ID (overridden if CBAIMS_SMS_CLIENT_ID env var is set)");
+        m.put("notification_sms_client_secret","OAuth 2.0 client secret (overridden if CBAIMS_SMS_CLIENT_SECRET env var is set)");
+        m.put("notification_sms_challenge_algo","OAuth 2.0 code_challenge_method sent to token endpoint");
+        m.put("notification_sms_phone_format","Normalization format applied to Ethiopian phone numbers (+251, 251, or 09)");
+        m.put("notification_sms_timeout_ms","HTTP connection/read timeout for SMS API calls");
+        m.put("notification_sms_max_concat_parts","Max allowed multi-part SMS segments per message");
         return m;
     }
 

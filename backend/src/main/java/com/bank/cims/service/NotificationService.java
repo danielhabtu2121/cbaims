@@ -47,6 +47,9 @@ public class NotificationService {
     @Autowired
     private AuthorizationScopeService authorizationScopeService;
 
+    @Autowired(required = false) @Lazy
+    private ConfigurationService configurationService;
+
     @Transactional(noRollbackFor = {IllegalArgumentException.class, IllegalStateException.class})
     public Notification sendNotification(
             String channel,
@@ -721,6 +724,12 @@ public class NotificationService {
                     param.setParamValue(val);
                     systemParameterRepository.save(param);
                 }
+            }
+            if (configurationService != null) {
+                configurationService.refreshCache();
+            }
+            if (smsIntegrationService != null) {
+                smsIntegrationService.invalidateTokenCache();
             }
         }
         return getIntegrationConfig();

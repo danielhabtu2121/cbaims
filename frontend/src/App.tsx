@@ -920,7 +920,15 @@ function AppContent() {
   };
 
   const handleSaveParameter = async (param: Partial<SystemParameter>) => {
-    await cimsApi.saveSystemParameter(param);
+    const actor = currentUser?.userId || currentUser?.username || 'SYSADMIN';
+    await cimsApi.saveSystemParameter(param, actor);
+    const savedKey = (param.paramKey || '').trim().toLowerCase();
+    const numericVal = Number(param.paramValue);
+    if (savedKey === 'session_timeout_minutes' && Number.isFinite(numericVal) && numericVal > 0) {
+      setSessionTimeoutSeconds(Math.max(15, Math.round(numericVal) * 60));
+    } else if (savedKey === 'session_timeout_seconds' && Number.isFinite(numericVal) && numericVal >= 15) {
+      setSessionTimeoutSeconds(Math.round(numericVal));
+    }
     await loadData();
   };
 

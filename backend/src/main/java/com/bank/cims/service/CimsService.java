@@ -855,7 +855,7 @@ public class CimsService {
         state.put("taxonomies", collateralTaxonomyRepository.findAll());
         state.put("mandatoryDocRules", mandatoryDocumentRuleRepository.findAll());
         state.put("holidayCalendars", holidayCalendarRepository.findAll());
-        state.put("systemParameters", systemParameterRepository.findAll());
+        state.put("systemParameters", configurationService.getAllParameters());
         state.put("cbsSyncLogs", cbsSyncLogRepository.findAllByOrderByTimestampDesc());
         state.put("cbsSync", cbsSyncService.getCbsSyncStatus());
         state.put("systemDate", simulatedSystemDate);
@@ -1124,7 +1124,7 @@ public class CimsService {
         state.put("taxonomies", collateralTaxonomyRepository.findAll());
         state.put("mandatoryDocRules", mandatoryDocumentRuleRepository.findAll());
         state.put("holidayCalendars", holidayCalendarRepository.findAll());
-        state.put("systemParameters", systemParameterRepository.findAll());
+        state.put("systemParameters", configurationService.getAllParameters());
         state.put("cbsSyncLogs", cbsSyncLogRepository.findAllByOrderByTimestampDesc());
         state.put("cbsSync", cbsSyncService.getCbsSyncStatus());
         state.put("systemDate", simulatedSystemDate);
