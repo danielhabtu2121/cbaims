@@ -262,6 +262,7 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
   // CBS Modals State
   const [showEnrichmentModal, setShowEnrichmentModal] = useState(false);
   const [colToEnrich, setColToEnrich] = useState<Collateral | null>(null);
+  const [cbsRefreshKey, setCbsRefreshKey] = useState(0);
   const [showCbsSnapshotModal, setShowCbsSnapshotModal] = useState(false);
   const [colForSnapshot, setColForSnapshot] = useState<Collateral | null>(null);
 
@@ -2168,6 +2169,7 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
       {mainSubTab === 'cbs' ? (
         <CbsSyncedCollateralView
           currentUser={currentUser}
+          refreshKey={cbsRefreshKey}
           onOpenDetail={(col) => {
             setSelectedCol(col);
             setShowDetailModal(true);
@@ -2190,6 +2192,7 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
         <DataQualityWorkbench
           currentUser={currentUser}
           facilities={facilities}
+          refreshKey={cbsRefreshKey}
           onOpenDetail={(col) => {
             setSelectedCol(col);
             setShowDetailModal(true);
@@ -6899,13 +6902,20 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
           branches={branches}
           segments={segments}
           taxonomies={taxonomies}
+          currentUser={currentUser}
           onClose={() => {
             setShowEnrichmentModal(false);
             setColToEnrich(null);
           }}
           onSuccess={(updated) => {
+            setCbsRefreshKey((k) => k + 1);
             if (onRefreshData) onRefreshData();
             setSelectedCol(updated);
+            if (updated?.enrichmentStatus === 'PENDING_CHECKER') {
+              showNotice(`Enrichment for ${updated.code} saved and submitted to Workflow Approvals for Checker review.`);
+            } else {
+              showNotice(`Enrichment draft saved for ${updated.code}.`);
+            }
           }}
         />
       )}

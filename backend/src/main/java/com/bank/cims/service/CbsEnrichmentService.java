@@ -66,6 +66,13 @@ public class CbsEnrichmentService {
     @Autowired
     private ExposureCalculationService exposureCalculationService;
 
+    @Autowired(required = false)
+    @org.springframework.context.annotation.Lazy
+    private WorkflowExecutionService workflowExecutionService;
+
+    @Autowired(required = false)
+    private WorkflowTaskRepository workflowTaskRepository;
+
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     /**
@@ -86,22 +93,23 @@ public class CbsEnrichmentService {
 
         // Extract raw CBS snapshot for original field baseline if available
         Map<String, String> originalCbsFields = getOriginalCbsFieldValues(col.getCbsCollateralRef(), col.getId());
+        Map<String, Map<String, String>> fieldChanges = new LinkedHashMap<>();
 
         // Field provenance logging helper
-        checkAndLogProvenance(col, "description", col.getDescription(), req.getDescription(), originalCbsFields.get("description"), req.getChangeReason(), req.getSupportingDocRef(), effectiveUser, now);
-        checkAndLogProvenance(col, "category", col.getCategory(), req.getCategory(), originalCbsFields.get("category"), req.getChangeReason(), req.getSupportingDocRef(), effectiveUser, now);
-        checkAndLogProvenance(col, "type", col.getType(), req.getType(), originalCbsFields.get("type"), req.getChangeReason(), req.getSupportingDocRef(), effectiveUser, now);
-        checkAndLogProvenance(col, "ownerType", col.getOwnerType(), req.getOwnerType(), originalCbsFields.get("ownerType"), req.getChangeReason(), req.getSupportingDocRef(), effectiveUser, now);
-        checkAndLogProvenance(col, "titleDeedNumber", col.getTitleDeedNumber(), req.getTitleDeedNumber(), originalCbsFields.get("titleDeedNumber"), req.getChangeReason(), req.getSupportingDocRef(), effectiveUser, now);
-        checkAndLogProvenance(col, "gpsCoordinates", col.getGpsCoordinates(), req.getGpsCoordinates(), originalCbsFields.get("gpsCoordinates"), req.getChangeReason(), req.getSupportingDocRef(), effectiveUser, now);
-        checkAndLogProvenance(col, "locationAddress", col.getLocationAddress(), req.getLocationAddress(), originalCbsFields.get("locationAddress"), req.getChangeReason(), req.getSupportingDocRef(), effectiveUser, now);
-        checkAndLogProvenance(col, "branch", col.getBranch(), req.getBranch(), originalCbsFields.get("branch"), req.getChangeReason(), req.getSupportingDocRef(), effectiveUser, now);
-        checkAndLogProvenance(col, "owningSegment", col.getOwningSegment(), req.getOwningSegment(), originalCbsFields.get("owningSegment"), req.getChangeReason(), req.getSupportingDocRef(), effectiveUser, now);
-        checkAndLogProvenance(col, "district", col.getDistrict(), req.getDistrict(), originalCbsFields.get("district"), req.getChangeReason(), req.getSupportingDocRef(), effectiveUser, now);
-        checkAndLogProvenance(col, "assignedCro", col.getAssignedCro(), req.getAssignedCro(), originalCbsFields.get("assignedCro"), req.getChangeReason(), req.getSupportingDocRef(), effectiveUser, now);
+        checkAndLogProvenance(col, "description", col.getDescription(), req.getDescription(), originalCbsFields.get("description"), req.getChangeReason(), req.getSupportingDocRef(), effectiveUser, now, fieldChanges);
+        checkAndLogProvenance(col, "category", col.getCategory(), req.getCategory(), originalCbsFields.get("category"), req.getChangeReason(), req.getSupportingDocRef(), effectiveUser, now, fieldChanges);
+        checkAndLogProvenance(col, "type", col.getType(), req.getType(), originalCbsFields.get("type"), req.getChangeReason(), req.getSupportingDocRef(), effectiveUser, now, fieldChanges);
+        checkAndLogProvenance(col, "ownerType", col.getOwnerType(), req.getOwnerType(), originalCbsFields.get("ownerType"), req.getChangeReason(), req.getSupportingDocRef(), effectiveUser, now, fieldChanges);
+        checkAndLogProvenance(col, "titleDeedNumber", col.getTitleDeedNumber(), req.getTitleDeedNumber(), originalCbsFields.get("titleDeedNumber"), req.getChangeReason(), req.getSupportingDocRef(), effectiveUser, now, fieldChanges);
+        checkAndLogProvenance(col, "gpsCoordinates", col.getGpsCoordinates(), req.getGpsCoordinates(), originalCbsFields.get("gpsCoordinates"), req.getChangeReason(), req.getSupportingDocRef(), effectiveUser, now, fieldChanges);
+        checkAndLogProvenance(col, "locationAddress", col.getLocationAddress(), req.getLocationAddress(), originalCbsFields.get("locationAddress"), req.getChangeReason(), req.getSupportingDocRef(), effectiveUser, now, fieldChanges);
+        checkAndLogProvenance(col, "branch", col.getBranch(), req.getBranch(), originalCbsFields.get("branch"), req.getChangeReason(), req.getSupportingDocRef(), effectiveUser, now, fieldChanges);
+        checkAndLogProvenance(col, "owningSegment", col.getOwningSegment(), req.getOwningSegment(), originalCbsFields.get("owningSegment"), req.getChangeReason(), req.getSupportingDocRef(), effectiveUser, now, fieldChanges);
+        checkAndLogProvenance(col, "district", col.getDistrict(), req.getDistrict(), originalCbsFields.get("district"), req.getChangeReason(), req.getSupportingDocRef(), effectiveUser, now, fieldChanges);
+        checkAndLogProvenance(col, "assignedCro", col.getAssignedCro(), req.getAssignedCro(), originalCbsFields.get("assignedCro"), req.getChangeReason(), req.getSupportingDocRef(), effectiveUser, now, fieldChanges);
 
         if (req.getValuationAmount() != null) {
-            checkAndLogProvenance(col, "valuationAmount", String.valueOf(col.getValuationAmount()), String.valueOf(req.getValuationAmount()), originalCbsFields.get("valuationAmount"), req.getChangeReason(), req.getSupportingDocRef(), effectiveUser, now);
+            checkAndLogProvenance(col, "valuationAmount", String.valueOf(col.getValuationAmount()), String.valueOf(req.getValuationAmount()), originalCbsFields.get("valuationAmount"), req.getChangeReason(), req.getSupportingDocRef(), effectiveUser, now, fieldChanges);
             col.setValuationAmount(req.getValuationAmount());
         }
 
@@ -172,15 +180,51 @@ public class CbsEnrichmentService {
         if (req.getDistrict() != null) col.setDistrict(req.getDistrict());
         if (req.getAssignedCro() != null) col.setAssignedCro(req.getAssignedCro());
 
-        // Update Owners
+        // Merge Owners safely in-place (avoids Hibernate orphanRemoval PK collision and ignores blank placeholder rows)
         if (req.getOwners() != null && !req.getOwners().isEmpty()) {
-            col.getOwners().clear();
-            for (CollateralOwner owner : req.getOwners()) {
-                if (owner.getId() == null || owner.getId().isBlank()) {
-                    owner.setId("own-" + UUID.randomUUID().toString().substring(0, 8));
+            List<CollateralOwner> validIncoming = req.getOwners().stream()
+                    .filter(o -> o != null && o.getName() != null && !o.getName().trim().isEmpty())
+                    .toList();
+            if (!validIncoming.isEmpty()) {
+                Map<String, CollateralOwner> existingById = new HashMap<>();
+                for (CollateralOwner existing : col.getOwners()) {
+                    if (existing.getId() != null && !existing.getId().isBlank()) {
+                        existingById.put(existing.getId(), existing);
+                    }
                 }
-                owner.setCollateralId(col.getId());
-                col.getOwners().add(owner);
+                Set<String> retainedIds = new HashSet<>();
+                List<CollateralOwner> toAdd = new ArrayList<>();
+                for (CollateralOwner incoming : validIncoming) {
+                    String incId = incoming.getId();
+                    if (incId != null && !incId.isBlank() && existingById.containsKey(incId)) {
+                        CollateralOwner target = existingById.get(incId);
+                        target.setName(incoming.getName().trim());
+                        target.setOwnerType(incoming.getOwnerType() != null && !incoming.getOwnerType().isBlank() ? incoming.getOwnerType() : target.getOwnerType());
+                        target.setOwnershipType(incoming.getOwnershipType() != null && !incoming.getOwnershipType().isBlank() ? incoming.getOwnershipType() : target.getOwnershipType());
+                        target.setIdNumber(incoming.getIdNumber());
+                        target.setTin(incoming.getTin());
+                        target.setPhone(incoming.getPhone());
+                        target.setPercentage(incoming.getPercentage());
+                        target.setRelationship(incoming.getRelationship() != null && !incoming.getRelationship().isBlank() ? incoming.getRelationship() : target.getRelationship());
+                        target.setCollateralId(col.getId());
+                        retainedIds.add(incId);
+                    } else {
+                        CollateralOwner fresh = new CollateralOwner();
+                        fresh.setId("own-" + UUID.randomUUID().toString().substring(0, 8));
+                        fresh.setCollateralId(col.getId());
+                        fresh.setName(incoming.getName().trim());
+                        fresh.setOwnerType(incoming.getOwnerType() != null && !incoming.getOwnerType().isBlank() ? incoming.getOwnerType() : "Individual");
+                        fresh.setOwnershipType(incoming.getOwnershipType() != null && !incoming.getOwnershipType().isBlank() ? incoming.getOwnershipType() : col.getOwnerType());
+                        fresh.setIdNumber(incoming.getIdNumber());
+                        fresh.setTin(incoming.getTin());
+                        fresh.setPhone(incoming.getPhone());
+                        fresh.setPercentage(incoming.getPercentage());
+                        fresh.setRelationship(incoming.getRelationship() != null && !incoming.getRelationship().isBlank() ? incoming.getRelationship() : "Borrower");
+                        toAdd.add(fresh);
+                    }
+                }
+                col.getOwners().removeIf(existing -> existing.getId() != null && !retainedIds.contains(existing.getId()));
+                col.getOwners().addAll(toAdd);
             }
         }
 
@@ -192,7 +236,9 @@ public class CbsEnrichmentService {
                     OwnershipDocument doc = docOpt.get();
                     doc.setCollateralId(col.getId());
                     ownershipDocumentRepository.save(doc);
-                    if (!col.getDocuments().contains(doc)) {
+                    boolean alreadyLinked = col.getDocuments().stream()
+                            .anyMatch(d -> d.getId() != null && d.getId().equals(doc.getId()));
+                    if (!alreadyLinked) {
                         col.getDocuments().add(doc);
                     }
                 }
@@ -212,7 +258,17 @@ public class CbsEnrichmentService {
         List<CollateralQualityFindingDto> findings = dataQualityService.evaluateDataQuality(col);
         col.setDataQualityStatus(dataQualityService.calculateRecordQualityStatus(col, findings));
 
-        Collateral saved = collateralRepository.save(col);
+        Collateral saved = collateralRepository.saveAndFlush(col);
+
+        if (req.isSubmitForChecker() && workflowExecutionService != null) {
+            String diffJson = buildEnrichmentPayloadJson(saved, fieldChanges, req.getChangeReason(), req.getSupportingDocRef());
+            String remarks = (req.getChangeReason() != null && !req.getChangeReason().isBlank())
+                    ? req.getChangeReason().trim()
+                    : "CBS collateral data enrichment submitted for checker approval";
+            workflowExecutionService.submitToWorkflow(
+                    "Collateral", saved.getId(), "COLLATERAL_ENRICHMENT", effectiveUser, remarks, diffJson);
+            saved = collateralRepository.findById(saved.getId()).orElse(saved);
+        }
 
         try {
             exposureCalculationService.calculateExposureAndAdequacy(saved.getId());
@@ -231,14 +287,23 @@ public class CbsEnrichmentService {
         Collateral col = collateralRepository.findById(collateralId)
                 .orElseThrow(() -> new IllegalArgumentException("Collateral not found: " + collateralId));
 
+        String effectiveUser = (userId != null && !userId.isBlank()) ? userId : "CRO_OFFICER";
         col.setEnrichmentStatus("PENDING_CHECKER");
-        col.setMakerId(userId);
+        col.setMakerId(effectiveUser);
         col.setMakerDtStamp(LocalDateTime.now().toString());
 
         List<CollateralQualityFindingDto> findings = dataQualityService.evaluateDataQuality(col);
         col.setDataQualityStatus(dataQualityService.calculateRecordQualityStatus(col, findings));
 
-        return collateralRepository.save(col);
+        Collateral saved = collateralRepository.saveAndFlush(col);
+        if (workflowExecutionService != null) {
+            String diffJson = buildEnrichmentPayloadJson(saved, Map.of(), "CBS collateral enrichment submitted for checker approval", null);
+            workflowExecutionService.submitToWorkflow(
+                    "Collateral", saved.getId(), "COLLATERAL_ENRICHMENT", effectiveUser,
+                    "CBS collateral enrichment submitted for checker approval", diffJson);
+            saved = collateralRepository.findById(saved.getId()).orElse(saved);
+        }
+        return saved;
     }
 
     /**
@@ -275,6 +340,7 @@ public class CbsEnrichmentService {
         col.setDataQualityStatus(dataQualityService.calculateRecordQualityStatus(col, findings));
 
         Collateral approved = collateralRepository.save(col);
+        syncEnrichmentWorkflowTasks(approved.getId(), "Approved", checkerId, notes != null ? notes : "Approved by Checker", now);
 
         try {
             exposureCalculationService.calculateExposureAndAdequacy(approved.getId());
@@ -316,7 +382,9 @@ public class CbsEnrichmentService {
         List<CollateralQualityFindingDto> findings = dataQualityService.evaluateDataQuality(col);
         col.setDataQualityStatus(dataQualityService.calculateRecordQualityStatus(col, findings));
 
-        return collateralRepository.save(col);
+        Collateral returned = collateralRepository.save(col);
+        syncEnrichmentWorkflowTasks(returned.getId(), "Returned", checkerId, reason != null ? reason : "Returned for correction by Checker", now);
+        return returned;
     }
 
     /**
@@ -430,7 +498,7 @@ public class CbsEnrichmentService {
         return summary;
     }
 
-    private void checkAndLogProvenance(Collateral col, String fieldName, String oldVal, String newVal, String originalCbsVal, String changeReason, String docRef, String user, String timestamp) {
+    private void checkAndLogProvenance(Collateral col, String fieldName, String oldVal, String newVal, String originalCbsVal, String changeReason, String docRef, String user, String timestamp, Map<String, Map<String, String>> fieldChanges) {
         if (newVal == null) return;
         String trimmedOld = oldVal != null ? oldVal.trim() : "";
         String trimmedNew = newVal.trim();
@@ -447,6 +515,50 @@ public class CbsEnrichmentService {
             logEntry.setChangedBy(user);
             logEntry.setChangedAt(timestamp);
             provenanceLogRepository.save(logEntry);
+            if (fieldChanges != null) {
+                Map<String, String> delta = new LinkedHashMap<>();
+                delta.put("before", trimmedOld);
+                delta.put("after", trimmedNew);
+                fieldChanges.put(fieldName, delta);
+            }
+        }
+    }
+
+    private String buildEnrichmentPayloadJson(Collateral col, Map<String, Map<String, String>> fieldChanges, String changeReason, String supportingDocRef) {
+        try {
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("collateralId", col.getId());
+            payload.put("collateralCode", col.getCode());
+            payload.put("customerId", col.getCustomerId());
+            payload.put("cbsCollateralRef", col.getCbsCollateralRef());
+            payload.put("changeReason", changeReason != null ? changeReason : "");
+            payload.put("supportingDocRef", supportingDocRef != null ? supportingDocRef : "");
+            payload.put("dataQualityStatus", col.getDataQualityStatus());
+            payload.put("enrichmentStatus", "PENDING_CHECKER");
+            payload.put("fieldChanges", fieldChanges != null ? fieldChanges : Map.of());
+            return objectMapper.writeValueAsString(payload);
+        } catch (Exception ex) {
+            log.warn("Could not serialize enrichment diff payload for {}: {}", col.getId(), ex.getMessage());
+            return null;
+        }
+    }
+
+    private void syncEnrichmentWorkflowTasks(String collateralId, String targetStatus, String checkerId, String remarks, String now) {
+        if (workflowTaskRepository == null || collateralId == null) return;
+        for (WorkflowTask t : workflowTaskRepository.findByEntityId(collateralId)) {
+            if ("Collateral".equalsIgnoreCase(t.getEntityType())
+                    && "COLLATERAL_ENRICHMENT".equalsIgnoreCase(t.getActionType())
+                    && "Pending".equalsIgnoreCase(t.getStatus())) {
+                t.setStatus(targetStatus);
+                if ("Approved".equalsIgnoreCase(targetStatus)) {
+                    t.setCompletedAt(now);
+                    t.setCurrentStep("Approved");
+                } else {
+                    t.setCurrentStep("Returned to Maker");
+                }
+                t.setRemarks(remarks != null ? remarks : (targetStatus + " by " + checkerId));
+                workflowTaskRepository.save(t);
+            }
         }
     }
 

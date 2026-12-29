@@ -34,6 +34,7 @@ import { cimsApi } from '../../../api/cimsApi';
 interface DataQualityWorkbenchProps {
   currentUser: UserSession;
   facilities: LoanAccount[];
+  refreshKey?: number;
   onOpenDetail: (col: Collateral) => void;
   onOpenEnrichment: (col: Collateral) => void;
   onRefreshData?: () => void;
@@ -42,6 +43,7 @@ interface DataQualityWorkbenchProps {
 export const DataQualityWorkbench: React.FC<DataQualityWorkbenchProps> = ({
   currentUser,
   facilities,
+  refreshKey = 0,
   onOpenDetail,
   onOpenEnrichment,
   onRefreshData,
@@ -133,7 +135,7 @@ export const DataQualityWorkbench: React.FC<DataQualityWorkbenchProps> = ({
 
   useEffect(() => {
     loadActiveQueueData();
-  }, [activeQueue]);
+  }, [activeQueue, refreshKey]);
 
   const handlePreviewImport = async () => {
     setLoadingPreview(true);

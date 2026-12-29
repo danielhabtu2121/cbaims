@@ -559,6 +559,13 @@ export const CollateralEnrichmentModal: React.FC<CollateralEnrichmentModalProps>
       return;
     }
 
+    const sanitizedOwners = owners.filter((o) => (o.name || '').trim().length > 0);
+    if (owners.length > 1 && sanitizedOwners.length !== owners.length) {
+      setErrorMsg('Please enter Legal Owner Name for every added owner row or remove blank owner rows.');
+      setActiveTab('ownership');
+      return;
+    }
+
     setSubmitting(true);
     try {
       const payload = {
@@ -602,7 +609,7 @@ export const CollateralEnrichmentModal: React.FC<CollateralEnrichmentModalProps>
         owningSegment,
         district,
         assignedCro,
-        owners,
+        owners: sanitizedOwners,
         changeReason,
         supportingDocRef,
         submitForChecker,
@@ -628,6 +635,21 @@ export const CollateralEnrichmentModal: React.FC<CollateralEnrichmentModalProps>
               <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-500/30 text-blue-200 border border-blue-400/40">
                 CBS Imported Master
               </span>
+              {collateral.enrichmentStatus && collateral.enrichmentStatus !== 'NOT_APPLICABLE' && (
+                <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                  collateral.enrichmentStatus === 'APPROVED'
+                    ? 'bg-emerald-500/30 text-emerald-100 border-emerald-300/40'
+                    : collateral.enrichmentStatus === 'PENDING_CHECKER'
+                    ? 'bg-amber-400/30 text-amber-100 border-amber-300/40'
+                    : collateral.enrichmentStatus === 'DRAFT'
+                    ? 'bg-sky-400/30 text-sky-100 border-sky-300/40'
+                    : 'bg-rose-500/30 text-rose-100 border-rose-300/40'
+                }`}>
+                  {collateral.enrichmentStatus === 'PENDING_CHECKER' ? 'Pending Checker Approval'
+                    : collateral.enrichmentStatus === 'DRAFT' ? 'Draft Saved'
+                    : collateral.enrichmentStatus}
+                </span>
+              )}
               <h3 className="text-sm font-bold">Data Enrichment & Completion Workbench</h3>
             </div>
             <p className="text-xs text-blue-100/80 mt-0.5">
@@ -773,14 +795,16 @@ export const CollateralEnrichmentModal: React.FC<CollateralEnrichmentModalProps>
           </button>
         </div>
 
+        {/* Persistent Error Banner (visible on any tab) */}
+        {errorMsg && (
+          <div className="mx-5 mt-3 p-3 bg-rose-50 border border-rose-200 rounded-lg text-rose-800 flex items-center gap-2 shrink-0">
+            <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+            <span>{errorMsg}</span>
+          </div>
+        )}
+
         {/* Tab Body */}
         <div className="flex-1 overflow-y-auto p-5 space-y-4">
-          {errorMsg && (
-            <div className="p-3 bg-rose-50 border border-rose-200 rounded-lg text-rose-800 flex items-center gap-2">
-              <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
-              <span>{errorMsg}</span>
-            </div>
-          )}
 
           {/* 1. Asset & Taxonomy */}
           {activeTab === 'asset' && (

@@ -77,6 +77,14 @@ public class WorkflowExecutionService {
     @org.springframework.context.annotation.Lazy
     private DashboardService dashboardService;
 
+    @Autowired(required = false)
+    @org.springframework.context.annotation.Lazy
+    private CbsCollateralProvenanceLogRepository provenanceLogRepository;
+
+    @Autowired(required = false)
+    @org.springframework.context.annotation.Lazy
+    private CollateralDataQualityService collateralDataQualityService;
+
     private void invalidateDashboardCache() {
         if (dashboardService != null) {
             dashboardService.invalidateCache();
@@ -704,6 +712,28 @@ public class WorkflowExecutionService {
                 } else if ("Change Collateral Ownership".equalsIgnoreCase(task.getActionType())) {
                     if (cimsService != null) cimsService.applyCollateralOwnershipApproval(task, checkerId);
                     finalEntityStatus = col.getStatus();
+                } else if ("COLLATERAL_ENRICHMENT".equalsIgnoreCase(task.getActionType())) {
+                    col.setEnrichmentStatus("APPROVED");
+                    col.setCheckerId(checkerId);
+                    col.setCheckerDtStamp(now);
+                    if (provenanceLogRepository != null) {
+                        CbsCollateralProvenanceLog approvalLog = new CbsCollateralProvenanceLog();
+                        approvalLog.setId("prov-" + UUID.randomUUID().toString().substring(0, 8));
+                        approvalLog.setCollateralId(col.getId());
+                        approvalLog.setFieldName("ENRICHMENT_APPROVAL");
+                        approvalLog.setPreviousCbaimsValue("PENDING_CHECKER");
+                        approvalLog.setNewCbaimsValue("APPROVED");
+                        approvalLog.setChangeReason(comments != null && !comments.isBlank() ? comments : "Approved by Checker");
+                        approvalLog.setChangedBy(checkerId);
+                        approvalLog.setChangedAt(now);
+                        provenanceLogRepository.save(approvalLog);
+                    }
+                    if (collateralDataQualityService != null) {
+                        var findings = collateralDataQualityService.evaluateDataQuality(col);
+                        col.setDataQualityStatus(collateralDataQualityService.calculateRecordQualityStatus(col, findings));
+                    }
+                    collateralRepository.save(col);
+                    finalEntityStatus = col.getStatus() != null && !col.getStatus().isBlank() ? col.getStatus() : "Active";
                 } else if ("COLLATERAL_RELEASE".equalsIgnoreCase(task.getActionType())) {
                     if (earlyCollateralReleaseService != null) {
                         String relId = col.getActiveReleaseRequestId();
@@ -1159,7 +1189,27 @@ public class WorkflowExecutionService {
         if ("Collateral".equalsIgnoreCase(entityType)) {
             Collateral col = findCollateral(entityId);
             if (col != null) {
-                if ("COLLATERAL_RELEASE".equalsIgnoreCase(task.getActionType())) {
+                if ("COLLATERAL_ENRICHMENT".equalsIgnoreCase(task.getActionType())) {
+                    col.setEnrichmentStatus("RETURNED");
+                    col.setCheckerId(checkerId);
+                    col.setCheckerDtStamp(now);
+                    if (provenanceLogRepository != null) {
+                        CbsCollateralProvenanceLog returnLog = new CbsCollateralProvenanceLog();
+                        returnLog.setId("prov-" + UUID.randomUUID().toString().substring(0, 8));
+                        returnLog.setCollateralId(col.getId());
+                        returnLog.setFieldName("ENRICHMENT_RETURN");
+                        returnLog.setPreviousCbaimsValue("PENDING_CHECKER");
+                        returnLog.setNewCbaimsValue("RETURNED");
+                        returnLog.setChangeReason(comments);
+                        returnLog.setChangedBy(checkerId);
+                        returnLog.setChangedAt(now);
+                        provenanceLogRepository.save(returnLog);
+                    }
+                    if (collateralDataQualityService != null) {
+                        var findings = collateralDataQualityService.evaluateDataQuality(col);
+                        col.setDataQualityStatus(collateralDataQualityService.calculateRecordQualityStatus(col, findings));
+                    }
+                } else if ("COLLATERAL_RELEASE".equalsIgnoreCase(task.getActionType())) {
                     col.setAuthStat("A");
                     col.setRecordStat("O");
                     col.setStatus("Active");
@@ -1345,7 +1395,28 @@ public class WorkflowExecutionService {
         if ("Collateral".equalsIgnoreCase(entityType)) {
             Collateral col = findCollateral(entityId);
             if (col != null) {
-                if ("COLLATERAL_RELEASE".equalsIgnoreCase(task.getActionType())) {
+                if ("COLLATERAL_ENRICHMENT".equalsIgnoreCase(task.getActionType())) {
+                    col.setEnrichmentStatus("REJECTED");
+                    col.setCheckerId(checkerId);
+                    col.setCheckerDtStamp(now);
+                    if (provenanceLogRepository != null) {
+                        CbsCollateralProvenanceLog rejectLog = new CbsCollateralProvenanceLog();
+                        rejectLog.setId("prov-" + UUID.randomUUID().toString().substring(0, 8));
+                        rejectLog.setCollateralId(col.getId());
+                        rejectLog.setFieldName("ENRICHMENT_REJECT");
+                        rejectLog.setPreviousCbaimsValue("PENDING_CHECKER");
+                        rejectLog.setNewCbaimsValue("REJECTED");
+                        rejectLog.setChangeReason(comments);
+                        rejectLog.setChangedBy(checkerId);
+                        rejectLog.setChangedAt(now);
+                        provenanceLogRepository.save(rejectLog);
+                    }
+                    if (collateralDataQualityService != null) {
+                        var findings = collateralDataQualityService.evaluateDataQuality(col);
+                        col.setDataQualityStatus(collateralDataQualityService.calculateRecordQualityStatus(col, findings));
+                    }
+                    collateralRepository.save(col);
+                } else if ("COLLATERAL_RELEASE".equalsIgnoreCase(task.getActionType())) {
                     col.setAuthStat("A");
                     col.setRecordStat("O");
                     col.setStatus("Active");
@@ -1856,7 +1927,10 @@ public class WorkflowExecutionService {
         }
         // Normalize branch if someone mistakenly passed a DistrictOffice row
         if (ctx.branch != null && branchRepository != null) {
-            Branch b = branchRepository.findById(ctx.branch).or(() -> branchRepository.findFirstByNameIgnoreCase(ctx.branch)).orElse(null);
+            Branch b = branchRepository.findById(ctx.branch)
+                    .or(() -> branchRepository.findFirstByCodeIgnoreCase(ctx.branch))
+                    .or(() -> branchRepository.findFirstByNameIgnoreCase(ctx.branch))
+                    .orElse(null);
             if (b != null) {
                 if ("DistrictOffice".equalsIgnoreCase(b.getType())) {
                     if (ctx.district == null || ctx.district.isBlank()) {
@@ -2167,7 +2241,10 @@ public class WorkflowExecutionService {
             Collateral col = findCollateral(entityId);
             if (col != null) {
                 col.setMakerId(makerId); col.setMakerDtStamp(now);
-                if ("COLLATERAL_RELEASE".equalsIgnoreCase(actionType)) {
+                if ("COLLATERAL_ENRICHMENT".equalsIgnoreCase(actionType)) {
+                    col.setEnrichmentStatus("PENDING_CHECKER");
+                    col.setDataQualityStatus("UNDER_REVIEW");
+                } else if ("COLLATERAL_RELEASE".equalsIgnoreCase(actionType)) {
                     col.setAuthStat("A"); col.setRecordStat("O");
                     col.setStatus("Release Pending");
                 } else {

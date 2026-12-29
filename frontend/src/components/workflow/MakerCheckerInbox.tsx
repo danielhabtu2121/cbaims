@@ -338,6 +338,8 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
       case 'COLLATERAL_AMENDMENT':
       case 'AMEND_COLLATERAL':
         return 'Collateral Amendment';
+      case 'COLLATERAL_ENRICHMENT':
+        return 'CBS Collateral Enrichment';
       case 'COLLATERAL_LINK':
       case 'LINK_COLLATERAL':
       case 'LINK_CREATION':

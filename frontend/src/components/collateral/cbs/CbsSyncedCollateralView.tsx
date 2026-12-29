@@ -27,6 +27,7 @@ import { cimsApi } from '../../../api/cimsApi';
 
 interface CbsSyncedCollateralViewProps {
   currentUser: UserSession;
+  refreshKey?: number;
   onOpenDetail: (col: Collateral) => void;
   onOpenEnrichment: (col: Collateral) => void;
   onOpenInsurance: (col: Collateral) => void;
@@ -34,6 +35,7 @@ interface CbsSyncedCollateralViewProps {
 
 export const CbsSyncedCollateralView: React.FC<CbsSyncedCollateralViewProps> = ({
   currentUser,
+  refreshKey = 0,
   onOpenDetail,
   onOpenEnrichment,
   onOpenInsurance,
@@ -96,11 +98,11 @@ export const CbsSyncedCollateralView: React.FC<CbsSyncedCollateralViewProps> = (
 
   useEffect(() => {
     loadSummary();
-  }, []);
+  }, [refreshKey]);
 
   useEffect(() => {
     loadCollaterals();
-  }, [currentPage, pageSize, selectedSegment, selectedDistrict, selectedBranch, selectedQualityStatus, selectedInsuranceStatus]);
+  }, [currentPage, pageSize, selectedSegment, selectedDistrict, selectedBranch, selectedQualityStatus, selectedInsuranceStatus, refreshKey]);
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -366,7 +368,25 @@ export const CbsSyncedCollateralView: React.FC<CbsSyncedCollateralViewProps> = (
                     </td>
 
                     <td className="py-3 px-3">
-                      {getQualityBadge(col.dataQualityStatus)}
+                      <div className="flex flex-col gap-1 items-start">
+                        {getQualityBadge(col.dataQualityStatus)}
+                        {col.enrichmentStatus && col.enrichmentStatus !== 'NOT_APPLICABLE' && col.enrichmentStatus !== 'PENDING_ENRICHMENT' && (
+                          <span className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-semibold border ${
+                            col.enrichmentStatus === 'APPROVED'
+                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                              : col.enrichmentStatus === 'PENDING_CHECKER'
+                              ? 'bg-amber-50 text-amber-700 border-amber-200'
+                              : col.enrichmentStatus === 'DRAFT'
+                              ? 'bg-sky-50 text-sky-700 border-sky-200'
+                              : 'bg-rose-50 text-rose-700 border-rose-200'
+                          }`}>
+                            {col.enrichmentStatus === 'PENDING_CHECKER' ? 'Pending Checker'
+                              : col.enrichmentStatus === 'DRAFT' ? 'Draft Saved'
+                              : col.enrichmentStatus === 'APPROVED' ? 'Enriched (Approved)'
+                              : col.enrichmentStatus}
+                          </span>
+                        )}
+                      </div>
                     </td>
 
                     <td className="py-3 px-3">
