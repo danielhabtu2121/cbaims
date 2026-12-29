@@ -75,7 +75,7 @@ export const DashboardContainer: React.FC<DashboardContainerProps> = ({
   const [filterDistrict] = useState('ALL');
   const [filterBranch] = useState('ALL');
   const [filterCategory] = useState('ALL');
-  const [filterStatus] = useState('ALL');
+  const [filterStatus, setFilterStatus] = useState('ALL');
   const [filterExpiry] = useState('ALL');
 
   // Async Telemetry States
@@ -237,6 +237,10 @@ export const DashboardContainer: React.FC<DashboardContainerProps> = ({
           taxonomies={taxonomies}
           onNavigate={onNavigate}
           onRefreshTelemetry={fetchDashboardData}
+          onOpenPortfolioTab={(statusFilter) => {
+            if (statusFilter) setFilterStatus(statusFilter);
+            setActiveTab('portfolio');
+          }}
           refreshVersion={refreshVersion}
         />
       )}

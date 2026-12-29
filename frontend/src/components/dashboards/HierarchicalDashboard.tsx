@@ -72,6 +72,7 @@ interface HierarchicalDashboardProps {
   taxonomies?: CollateralTaxonomy[];
   onNavigate?: (screen: string, params?: any) => void;
   onRefreshTelemetry?: () => void;
+  onOpenPortfolioTab?: (statusFilter?: string) => void;
   refreshVersion?: number;
 }
 
@@ -84,6 +85,7 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
   taxonomies: _taxonomies = [],
   onNavigate,
   onRefreshTelemetry,
+  onOpenPortfolioTab,
   refreshVersion = 0,
 }) => {
   // Determine initial drill level based on role, processing center, and organizational metadata
@@ -187,9 +189,11 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
       const el = document.getElementById('portfolio-grid-section');
       if (el) {
         el.scrollIntoView({ behavior: 'smooth' });
+      } else if (onOpenPortfolioTab) {
+        onOpenPortfolioTab(filterValue);
       }
     }, 100);
-  }, []);
+  }, [onOpenPortfolioTab]);
 
   // Load data progressively based on current level
   const loadLevelData = useCallback(async () => {
@@ -1415,18 +1419,6 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
                 onDrillToCustomer={drillToCustomer}
                 onNavigate={onNavigate}
               />
-
-              {/* SECTION 15: Universal Portfolio Table (§30: Server-Side Paginated Grid) */}
-
-              {/* Bank-Wide Scoped Paginated Portfolio Grid */}
-              <div id="portfolio-grid-section">
-                <PaginatedPortfolioGrid
-                  userId={currentUser.userId || currentUser.username}
-                  initialStatus={portfolioStatusFilter}
-                  onDrillToCollateral={drillToCollateral}
-                  onDrillToCustomer={drillToCustomer}
-                />
-              </div>
             </div>
           )}
 
