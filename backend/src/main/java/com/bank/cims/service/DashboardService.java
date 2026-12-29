@@ -170,6 +170,7 @@ public class DashboardService {
         datasetCache.clear();
         riskConcentrationCache.clear();
         portfolioCache.clear();
+        orgCacheLoadedAtMs = 0L;
     }
 
     @org.springframework.context.event.EventListener(org.springframework.boot.context.event.ApplicationReadyEvent.class)
@@ -905,6 +906,8 @@ public class DashboardService {
     private volatile Map<String, String> cachedBranchToDistrict = Collections.emptyMap();
     private volatile Map<String, String> cachedBranchTokenToName = Collections.emptyMap();
     private volatile Map<String, Set<String>> cachedBranchAliases = Collections.emptyMap();
+    private volatile Map<String, String> cachedDistrictIdToName = Collections.emptyMap();
+    private volatile Map<String, String> cachedDistrictNormToName = Collections.emptyMap();
 
     private static String pickPrimaryScopeRole(List<String> parsedRoles, String rawRole) {
         if (parsedRoles == null || parsedRoles.isEmpty()) {
@@ -936,22 +939,28 @@ public class DashboardService {
 
     private synchronized void ensureOrgHierarchyCache() {
         long now = System.currentTimeMillis();
-        if (now - orgCacheLoadedAtMs < 30_000L && !cachedBranchToDistrict.isEmpty()) {
+        if (now - orgCacheLoadedAtMs < 30_000L && (!cachedBranchToDistrict.isEmpty() || !cachedDistrictIdToName.isEmpty())) {
             return;
         }
         Map<String, Set<String>> distToBranches = new HashMap<>();
         Map<String, String> branchToDist = new HashMap<>();
         Map<String, String> districtIdToName = new HashMap<>();
+        Map<String, String> districtNormToName = new HashMap<>();
         Map<String, String> tokenToName = new HashMap<>();
         Map<String, Set<String>> aliasesByNameUpper = new HashMap<>();
         if (organizationalUnitRepository != null) {
             for (OrganizationalUnit ou : organizationalUnitRepository.findByUnitType("DISTRICT")) {
                 if (ou.getId() != null && ou.getName() != null && !ou.getName().isBlank()) {
                     String dName = ou.getName().trim();
-                    districtIdToName.put(ou.getId().toUpperCase(Locale.ROOT), dName);
-                    if (ou.getCode() != null) districtIdToName.put(ou.getCode().toUpperCase(Locale.ROOT), dName);
+                    districtIdToName.put(ou.getId().trim().toUpperCase(Locale.ROOT), dName);
+                    districtNormToName.putIfAbsent(normalizeDistrictToken(ou.getId()), dName);
+                    if (ou.getCode() != null && !ou.getCode().isBlank()) {
+                        districtIdToName.put(ou.getCode().trim().toUpperCase(Locale.ROOT), dName);
+                        districtNormToName.putIfAbsent(normalizeDistrictToken(ou.getCode()), dName);
+                    }
                     districtIdToName.put(dName.toUpperCase(Locale.ROOT), dName);
-                    branchToDist.putIfAbsent(ou.getId().toUpperCase(Locale.ROOT), dName);
+                    districtNormToName.putIfAbsent(normalizeDistrictToken(dName), dName);
+                    branchToDist.putIfAbsent(ou.getId().trim().toUpperCase(Locale.ROOT), dName);
                     branchToDist.putIfAbsent(dName.toUpperCase(Locale.ROOT), dName);
                 }
             }
@@ -990,6 +999,15 @@ public class DashboardService {
             if (dh.getDistrictName() == null || dh.getDistrictName().isBlank()) continue;
             String rawDist = dh.getDistrictName().trim();
             String dName = districtIdToName.getOrDefault(rawDist.toUpperCase(Locale.ROOT), rawDist);
+            if (dh.getDistrictId() != null && !dh.getDistrictId().isBlank()) {
+                String dId = dh.getDistrictId().trim();
+                dName = districtIdToName.getOrDefault(dId.toUpperCase(Locale.ROOT), dName);
+                districtIdToName.putIfAbsent(dId.toUpperCase(Locale.ROOT), dName);
+                districtNormToName.putIfAbsent(normalizeDistrictToken(dId), dName);
+            }
+            districtIdToName.putIfAbsent(rawDist.toUpperCase(Locale.ROOT), dName);
+            districtNormToName.putIfAbsent(normalizeDistrictToken(rawDist), dName);
+            districtNormToName.putIfAbsent(normalizeDistrictToken(dName), dName);
             String dUpper = dName.toUpperCase(Locale.ROOT);
             if (dh.getBranchName() != null && !dh.getBranchName().isBlank()) {
                 String bUpper = dh.getBranchName().trim().toUpperCase(Locale.ROOT);
@@ -1045,6 +1063,8 @@ public class DashboardService {
         cachedBranchToDistrict = branchToDist;
         cachedBranchTokenToName = tokenToName;
         cachedBranchAliases = byAnyToken;
+        cachedDistrictIdToName = districtIdToName;
+        cachedDistrictNormToName = districtNormToName;
         orgCacheLoadedAtMs = now;
     }
 
@@ -1100,15 +1120,13 @@ public class DashboardService {
     private String resolveCanonicalDistrictName(String ref) {
         if (ref == null || ref.isBlank()) return null;
         String clean = ref.trim();
-        if (organizationalUnitRepository != null) {
-            String normRef = normalizeDistrictToken(clean);
-            for (OrganizationalUnit ou : organizationalUnitRepository.findByUnitType("DISTRICT")) {
-                if (clean.equalsIgnoreCase(ou.getId()) || clean.equalsIgnoreCase(ou.getCode())
-                        || clean.equalsIgnoreCase(ou.getName())
-                        || (!normRef.isEmpty() && normRef.equals(normalizeDistrictToken(ou.getName())))) {
-                    return ou.getName();
-                }
-            }
+        ensureOrgHierarchyCache();
+        String hit = cachedDistrictIdToName.get(clean.toUpperCase(Locale.ROOT));
+        if (hit != null) return hit;
+        String normRef = normalizeDistrictToken(clean);
+        if (!normRef.isEmpty()) {
+            hit = cachedDistrictNormToName.get(normRef);
+            if (hit != null) return hit;
         }
         return clean;
     }
@@ -1118,7 +1136,16 @@ public class DashboardService {
         if (a.trim().equalsIgnoreCase(b.trim())) return true;
         String na = normalizeDistrictToken(a);
         String nb = normalizeDistrictToken(b);
-        return !na.isEmpty() && na.equals(nb);
+        if (!na.isEmpty() && na.equals(nb)) return true;
+        String ca = resolveCanonicalDistrictName(a);
+        String cb = resolveCanonicalDistrictName(b);
+        if (ca != null && cb != null) {
+            if (ca.trim().equalsIgnoreCase(cb.trim())) return true;
+            String nca = normalizeDistrictToken(ca);
+            String ncb = normalizeDistrictToken(cb);
+            if (!nca.isEmpty() && nca.equals(ncb)) return true;
+        }
+        return false;
     }
 
     private static String normalizeDistrictToken(String s) {
@@ -1129,11 +1156,14 @@ public class DashboardService {
     private boolean isBranchInDistrict(String branchName, String districtName) {
         if (branchName == null || districtName == null || branchName.isBlank() || districtName.isBlank()) return false;
         String cleanBranch = branchName.trim().toUpperCase(Locale.ROOT);
-        String cleanDist = districtName.trim().toUpperCase(Locale.ROOT);
+        String canonicalDist = resolveCanonicalDistrictName(districtName);
+        String cleanDist = (canonicalDist != null ? canonicalDist : districtName).trim().toUpperCase(Locale.ROOT);
         if (cleanBranch.equals(cleanDist)) return true;
         ensureOrgHierarchyCache();
         Set<String> branches = cachedDistrictBranchesUpper.get(cleanDist);
         if (branches != null && branches.contains(cleanBranch)) return true;
+        Set<String> rawBranches = cachedDistrictBranchesUpper.get(districtName.trim().toUpperCase(Locale.ROOT));
+        if (rawBranches != null && rawBranches.contains(cleanBranch)) return true;
         for (Map.Entry<String, Set<String>> entry : cachedDistrictBranchesUpper.entrySet()) {
             if ((entry.getKey().contains(cleanDist) || cleanDist.contains(entry.getKey())) && entry.getValue().contains(cleanBranch)) {
                 return true;

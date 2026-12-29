@@ -135,14 +135,47 @@ public class DashboardAuthorizationIntegrationTest {
 
     @Test
     public void testDistrictDirectorIsLockedToDistrict() {
+        OrganizationalUnit westDist = organizationalUnitRepository.findById("org-dist-aa-west").orElseGet(OrganizationalUnit::new);
+        westDist.setId("org-dist-aa-west");
+        westDist.setCode("DIST-AA-WEST");
+        westDist.setName("Addis Ababa – West");
+        westDist.setUnitType("DISTRICT");
+        westDist.setParentId("org-ho");
+        westDist.setActive(true);
+        organizationalUnitRepository.save(westDist);
+        dashboardService.invalidateCache();
+
+        // Requesting another district by display name or canonical ID must still be rejected.
         assertThrows(IllegalArgumentException.class, () ->
                 dashboardService.resolveUserScope("usr-distdir", null, "Hawassa District", null)
         );
+        assertThrows(IllegalArgumentException.class, () ->
+                dashboardService.resolveUserScope("usr-distdir", null, "org-dist-aa-west", null)
+        );
+
+        // Requesting assigned district by canonical ID or en-dash/hyphen variant must succeed.
+        DashboardService.ResolvedScope byId = dashboardService.resolveUserScope("usr-distdir", null, "org-dist-aa-east", null);
+        assertEquals("DISTRICT", byId.scopeLevel);
+        assertTrue(byId.lockedDistrict);
+        assertEquals("Addis Ababa East District", byId.effectiveDistrict);
 
         DashboardService.ResolvedScope scope = dashboardService.resolveUserScope("usr-distdir", null, null, null);
         assertEquals("DISTRICT", scope.scopeLevel);
         assertTrue(scope.lockedDistrict);
         assertEquals("Addis Ababa East District", scope.effectiveDistrict);
+
+        // En-dash display name matching (e.g. 'Addis Ababa – East' vs 'org-dist-aa-east').
+        OrganizationalUnit east = organizationalUnitRepository.findById("org-dist-aa-east").orElseThrow();
+        east.setName("Addis Ababa – East");
+        organizationalUnitRepository.save(east);
+        User distDir = userRepository.findById("usr-distdir").orElseThrow();
+        distDir.setDistrict("Addis Ababa – East");
+        userRepository.save(distDir);
+        dashboardService.invalidateCache();
+        DashboardService.ResolvedScope byDisplay = dashboardService.resolveUserScope("usr-distdir", null, "org-dist-aa-east", null);
+        assertEquals("DISTRICT", byDisplay.scopeLevel);
+        assertTrue(byDisplay.lockedDistrict);
+        assertEquals("Addis Ababa – East", byDisplay.effectiveDistrict);
     }
 
     @Test
