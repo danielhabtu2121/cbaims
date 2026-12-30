@@ -49,7 +49,14 @@ public class ValidationService {
         ensurePolicyAllocationsLoaded(policy);
         validateBasicPolicy(policy);
         validateDuplicatePolicy(policy);
-        validateOverInsuranceToleranceForPolicy(policy);
+        validateOverInsuranceToleranceForPolicy(policy, true);
+    }
+
+    public void validatePolicyForAmendment(InsurancePolicy policy) {
+        ensurePolicyAllocationsLoaded(policy);
+        validateBasicPolicy(policy);
+        validateDuplicatePolicy(policy);
+        validateOverInsuranceToleranceForPolicy(policy, false);
     }
 
     public void validatePolicyForActivation(InsurancePolicy policy) {
@@ -119,8 +126,8 @@ public class ValidationService {
         }
 
         validateDuplicatePolicy(policy);
-        validateCoverage(policy, collateral);
-        validateOverInsuranceToleranceForPolicy(policy);
+        validateCoverage(policy, collateral, !isAmendment);
+        validateOverInsuranceToleranceForPolicy(policy, !isAmendment);
         validatePolicyTerm(policy, collateral);
         validateMandatoryPolicyDocuments(policy, isAmendment);
     }
@@ -993,6 +1000,10 @@ public class ValidationService {
     }
 
     private void validateCoverage(InsurancePolicy policy, Collateral collateral) {
+        validateCoverage(policy, collateral, true);
+    }
+
+    private void validateCoverage(InsurancePolicy policy, Collateral collateral, boolean includePendingInFlight) {
         if (effectiveInsuranceService != null && !effectiveInsuranceService.isInsuranceMandatory(collateral.getCategory(), collateral.getType())) {
             // Insurance is not mandatory for this collateral taxonomy type (voluntary policy allowed at any amount)
             return;
@@ -1056,7 +1067,7 @@ public class ValidationService {
         }
 
         enforceOverInsuranceTolerance(
-                resolveCoverageBreakdown(policy, collateral, true),
+                resolveCoverageBreakdown(policy, collateral, includePendingInFlight),
                 requiredCoverageAmt, insurableVal, tolerancePct);
     }
 
@@ -1135,6 +1146,10 @@ public class ValidationService {
     }
 
     public void validateOverInsuranceToleranceForPolicy(InsurancePolicy policy) {
+        validateOverInsuranceToleranceForPolicy(policy, true);
+    }
+
+    public void validateOverInsuranceToleranceForPolicy(InsurancePolicy policy, boolean includePendingInFlight) {
         if (policy == null) return;
         ensurePolicyAllocationsLoaded(policy);
         Collateral primaryCol = null;
@@ -1147,7 +1162,7 @@ public class ValidationService {
                 Double tolerancePct = resolveConfiguredOverInsuranceTolerancePct(primaryCol);
                 double insurableVal = resolveInsurableBaseValue(primaryCol);
                 double requiredCoverageAmt = insurableVal * (reqPct / 100.0);
-                CoverageBreakdown breakdown = resolveCoverageBreakdown(policy, primaryCol, true);
+                CoverageBreakdown breakdown = resolveCoverageBreakdown(policy, primaryCol, includePendingInFlight);
                 enforceOverInsuranceTolerance(breakdown, requiredCoverageAmt, insurableVal, tolerancePct);
             }
         }
@@ -1166,7 +1181,7 @@ public class ValidationService {
                     Double tolerancePct = resolveConfiguredOverInsuranceTolerancePct(linkedCol);
                     double insurableVal = resolveInsurableBaseValue(linkedCol);
                     double requiredCoverageAmt = insurableVal * (reqPct / 100.0);
-                    CoverageBreakdown breakdown = resolveCoverageBreakdown(policy, linkedCol, true);
+                    CoverageBreakdown breakdown = resolveCoverageBreakdown(policy, linkedCol, includePendingInFlight);
                     enforceOverInsuranceTolerance(breakdown, requiredCoverageAmt, insurableVal, tolerancePct);
                 }
             }
@@ -1416,15 +1431,22 @@ public class ValidationService {
         if (policy == null) return;
         Deque<String> queue = new ArrayDeque<>();
         if (policy.getId() != null && !policy.getId().isBlank()) queue.add(policy.getId().trim());
+        if (policy.getPolicyNumber() != null && !policy.getPolicyNumber().isBlank()) {
+            String pnum = policy.getPolicyNumber().trim();
+            excludedNumbers.add(pnum.toLowerCase(Locale.ROOT));
+            queue.add(pnum);
+        }
         if (policy.getPreviousPolicyId() != null && !policy.getPreviousPolicyId().isBlank()) queue.add(policy.getPreviousPolicyId().trim());
         if (policy.getRenewedFromPolicyId() != null && !policy.getRenewedFromPolicyId().isBlank()) queue.add(policy.getRenewedFromPolicyId().trim());
         if (policy.getReplacesPolicyId() != null && !policy.getReplacesPolicyId().isBlank()) queue.add(policy.getReplacesPolicyId().trim());
+        if (policy.getReplacedByPolicyId() != null && !policy.getReplacedByPolicyId().isBlank()) queue.add(policy.getReplacedByPolicyId().trim());
 
-        boolean isRenewalOrReplacement = (policy.getRenewedFromPolicyId() != null && !policy.getRenewedFromPolicyId().isBlank())
-                || (policy.getReplacesPolicyId() != null && !policy.getReplacesPolicyId().isBlank())
-                || (policy.getPreviousPolicyId() != null && !policy.getPreviousPolicyId().isBlank());
-        if (!isRenewalOrReplacement || candidates == null) return;
+        if (candidates == null || candidates.isEmpty()) return;
 
+        // Walk the full bidirectional lineage component (parent <-> child via previousPolicyId,
+        // renewedFromPolicyId, replacesPolicyId, replacedByPolicyId) so renewing/replacing/amending
+        // any policy in a chain never double-counts ancestors, descendants, or siblings of the same chain,
+        // while keeping genuinely independent concurrent policies isolated.
         Set<String> visitedTokens = new HashSet<>();
         while (!queue.isEmpty()) {
             String ref = queue.poll();
@@ -1434,9 +1456,14 @@ public class ValidationService {
             excludedIds.add(normRef);
             for (InsurancePolicy cand : candidates) {
                 if (cand == null) continue;
-                boolean idMatch = cand.getId() != null && cand.getId().trim().equalsIgnoreCase(normRef);
-                boolean numMatch = cand.getPolicyNumber() != null && cand.getPolicyNumber().trim().equalsIgnoreCase(normRef);
-                if (idMatch || numMatch) {
+                boolean matchesCand =
+                        (cand.getId() != null && cand.getId().trim().equalsIgnoreCase(normRef))
+                        || (cand.getPolicyNumber() != null && cand.getPolicyNumber().trim().equalsIgnoreCase(normRef))
+                        || (cand.getPreviousPolicyId() != null && cand.getPreviousPolicyId().trim().equalsIgnoreCase(normRef))
+                        || (cand.getRenewedFromPolicyId() != null && cand.getRenewedFromPolicyId().trim().equalsIgnoreCase(normRef))
+                        || (cand.getReplacesPolicyId() != null && cand.getReplacesPolicyId().trim().equalsIgnoreCase(normRef))
+                        || (cand.getReplacedByPolicyId() != null && cand.getReplacedByPolicyId().trim().equalsIgnoreCase(normRef));
+                if (matchesCand) {
                     if (cand.getId() != null && !cand.getId().isBlank()) {
                         String cid = cand.getId().trim().toLowerCase(Locale.ROOT);
                         excludedIds.add(cid);
@@ -1447,9 +1474,22 @@ public class ValidationService {
                         excludedNumbers.add(cnum);
                         if (!visitedTokens.contains(cnum)) queue.add(cand.getPolicyNumber().trim());
                     }
-                    if (cand.getPreviousPolicyId() != null && !cand.getPreviousPolicyId().isBlank()) queue.add(cand.getPreviousPolicyId().trim());
-                    if (cand.getRenewedFromPolicyId() != null && !cand.getRenewedFromPolicyId().isBlank()) queue.add(cand.getRenewedFromPolicyId().trim());
-                    if (cand.getReplacesPolicyId() != null && !cand.getReplacesPolicyId().isBlank()) queue.add(cand.getReplacesPolicyId().trim());
+                    if (cand.getPreviousPolicyId() != null && !cand.getPreviousPolicyId().isBlank()
+                            && !visitedTokens.contains(cand.getPreviousPolicyId().trim().toLowerCase(Locale.ROOT))) {
+                        queue.add(cand.getPreviousPolicyId().trim());
+                    }
+                    if (cand.getRenewedFromPolicyId() != null && !cand.getRenewedFromPolicyId().isBlank()
+                            && !visitedTokens.contains(cand.getRenewedFromPolicyId().trim().toLowerCase(Locale.ROOT))) {
+                        queue.add(cand.getRenewedFromPolicyId().trim());
+                    }
+                    if (cand.getReplacesPolicyId() != null && !cand.getReplacesPolicyId().isBlank()
+                            && !visitedTokens.contains(cand.getReplacesPolicyId().trim().toLowerCase(Locale.ROOT))) {
+                        queue.add(cand.getReplacesPolicyId().trim());
+                    }
+                    if (cand.getReplacedByPolicyId() != null && !cand.getReplacedByPolicyId().isBlank()
+                            && !visitedTokens.contains(cand.getReplacedByPolicyId().trim().toLowerCase(Locale.ROOT))) {
+                        queue.add(cand.getReplacedByPolicyId().trim());
+                    }
                 }
             }
         }

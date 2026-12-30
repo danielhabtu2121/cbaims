@@ -889,7 +889,71 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
     }
   };
 
-  const renderInsuredRangeHint = (enteredAmount?: number, policy?: InsurancePolicy | null) => {
+  const collectPolicyLineageRefs = (policy: InsurancePolicy): { ids: Set<string>; numbers: Set<string> } => {
+    const ids = new Set<string>();
+    const numbers = new Set<string>();
+    const visited = new Set<string>();
+    const queue: string[] = [];
+    const enqueue = (raw?: string | null) => {
+      if (!raw) return;
+      const trimmed = String(raw).trim();
+      if (!trimmed) return;
+      const norm = trimmed.toLowerCase();
+      if (!visited.has(norm)) queue.push(trimmed);
+    };
+    enqueue(policy.id);
+    if (policy.policyNumber) {
+      numbers.add(String(policy.policyNumber).trim().toLowerCase());
+      enqueue(policy.policyNumber);
+    }
+    enqueue(policy.previousPolicyId);
+    enqueue(policy.renewedFromPolicyId);
+    enqueue(policy.replacesPolicyId);
+    enqueue((policy as any).replacedByPolicyId);
+
+    while (queue.length > 0) {
+      const ref = queue.shift()!;
+      const norm = ref.trim().toLowerCase();
+      if (visited.has(norm)) continue;
+      visited.add(norm);
+      ids.add(norm);
+      for (const cand of policies) {
+        if (!cand) continue;
+        const fields = [
+          cand.id,
+          cand.policyNumber,
+          cand.previousPolicyId,
+          cand.renewedFromPolicyId,
+          cand.replacesPolicyId,
+          (cand as any).replacedByPolicyId,
+        ]
+          .filter(Boolean)
+          .map((x) => String(x).trim().toLowerCase());
+        if (fields.includes(norm)) {
+          if (cand.id) {
+            ids.add(String(cand.id).trim().toLowerCase());
+            enqueue(cand.id);
+          }
+          if (cand.policyNumber) {
+            numbers.add(String(cand.policyNumber).trim().toLowerCase());
+            enqueue(cand.policyNumber);
+          }
+          enqueue(cand.previousPolicyId);
+          enqueue(cand.renewedFromPolicyId);
+          enqueue(cand.replacesPolicyId);
+          enqueue((cand as any).replacedByPolicyId);
+        }
+      }
+    }
+    return { ids, numbers };
+  };
+
+  const renderInsuredRangeHint = (
+    enteredAmount?: number,
+    policy?: InsurancePolicy | null,
+    effDate?: string,
+    expDate?: string
+  ) => {
     const col = policy?.collateralId ? findCollateralById(policy.collateralId) : null;
     const minAmt =
       modalAdequacy?.requiredCoverageAmount && Number(modalAdequacy.requiredCoverageAmount) > 0
@@ -902,23 +966,84 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
         : 10;
     const maxAmt = minAmt * (1 + tolPct / 100);
     const val = Number(enteredAmount ?? policy?.insuredAmount ?? 0);
-    const isBelow = val > 0 && val + 1e-6 < minAmt;
-    const isAbove = val > maxAmt + 1e-6;
+    const allocs = Array.isArray((policy as any)?.collateralAllocations) ? (policy as any).collateralAllocations : [];
+    const isMultiCol = allocs.length > 1;
+
+    // Compute overlapping independent active coverage for the primary collateral (matching backend lineage & date rules)
+    let otherSum = 0;
+    const overlappingOthers: Array<{ label: string; period: string; amt: number }> = [];
+    if (policy?.collateralId) {
+      const { ids: lineageIds, numbers: lineageNums } = collectPolicyLineageRefs(policy);
+      const targetColId = String(policy.collateralId).trim().toLowerCase();
+      const targetColCode = col?.code ? String(col.code).trim().toLowerCase() : '';
+      const todayIso = defaultEffectiveDate;
+      const effIso = effDate ? String(effDate).slice(0, 10) : (policy.effectiveDate ? String(policy.effectiveDate).slice(0, 10) : '');
+      const expIso = expDate ? String(expDate).slice(0, 10) : (policy.expiryDate ? String(policy.expiryDate).slice(0, 10) : '');
+      for (const other of policies) {
+        if (!other) continue;
+        if (other.id && lineageIds.has(String(other.id).trim().toLowerCase())) continue;
+        if (other.policyNumber && lineageNums.has(String(other.policyNumber).trim().toLowerCase())) continue;
+        const oAllocs = Array.isArray((other as any).collateralAllocations) ? (other as any).collateralAllocations : [];
+        const matchedAlloc = oAllocs.find((a: any) => {
+          const aid = String(a?.collateralId || '').trim().toLowerCase();
+          return aid && (aid === targetColId || (targetColCode && aid === targetColCode));
+        });
+        const oCol = String(other.collateralId || '').trim().toLowerCase();
+        const sameCol = Boolean(matchedAlloc) || (oCol && (oCol === targetColId || (targetColCode && oCol === targetColCode)));
+        if (!sameCol) continue;
+        const st = String(other.status || '').trim().toLowerCase();
+        if (!['active', 'approved', 'expiring', 'expiring soon'].includes(st)) continue;
+        const oExp = other.expiryDate ? String(other.expiryDate).slice(0, 10) : '';
+        if (oExp && todayIso && oExp < todayIso) continue;
+        const oEff = other.effectiveDate ? String(other.effectiveDate).slice(0, 10) : '';
+        if (effIso && expIso && oEff && oExp) {
+          // Adjacent boundary dates are sequential, not overlapping
+          if (effIso >= oExp || expIso <= oEff) continue;
+        }
+        const oAmt = matchedAlloc ? Number(matchedAlloc.allocatedInsuredAmount || 0) : Number(other.insuredAmount || 0);
+        otherSum += oAmt;
+        overlappingOthers.push({
+          label: other.policyNumber || other.id,
+          period: oEff && oExp ? ` [${oEff} to ${oExp}]` : '',
+          amt: oAmt,
+        });
+      }
+    }
+
+    const effectiveMax = Math.max(0, maxAmt - otherSum);
+    const hasOverlap = otherSum > 0.01;
+    const isBelow = !isMultiCol && val > 0 && val + 1e-6 < minAmt;
+    const isAbove = !isMultiCol && (hasOverlap ? val > effectiveMax + 1e-6 : val > maxAmt + 1e-6);
     const toneClass = isAbove
       ? 'text-red-700 bg-red-50 border-red-200'
-      : isBelow
+      : isBelow || (hasOverlap && effectiveMax <= 0.01)
         ? 'text-amber-800 bg-amber-50 border-amber-200'
         : 'text-emerald-800 bg-emerald-50 border-emerald-200';
     return (
       <div className={`mt-1 px-2 py-1 rounded border text-[10px] leading-snug ${toneClass}`}>
-        <span className="font-semibold">Allowed range:</span>{' '}
+        <span className="font-semibold">{isMultiCol ? 'Primary collateral range:' : 'Allowed range:'}</span>{' '}
         <span className="font-bold tabular-nums">Min {defaultCurrency} {formatEtbNumber(minAmt)}</span>
         {' — '}
         <span className="font-bold tabular-nums">Max {defaultCurrency} {formatEtbNumber(maxAmt)}</span>
         <span className="opacity-80"> (+{tolPct}% tolerance)</span>
+        {isMultiCol && (
+          <div className="mt-0.5 opacity-90">
+            This policy covers {allocs.length} collaterals; allocations are scaled proportionally when validated.
+          </div>
+        )}
+        {hasOverlap && (
+          <div className="font-semibold mt-0.5 text-amber-950">
+            Other active overlapping coverage: {defaultCurrency} {formatEtbNumber(otherSum)} ({overlappingOthers.map((o) => `${o.label}${o.period}: ${defaultCurrency} ${formatEtbNumber(o.amt)}`).join(', ')}).
+            {' '}Max allowed for this policy with selected dates:{' '}
+            <span className="font-bold tabular-nums">{defaultCurrency} {formatEtbNumber(effectiveMax)}</span>.
+            {effectiveMax <= 0.01
+              ? ' Cancel/replace the overlapping policy or set start date on/after its expiry.'
+              : ''}
+          </div>
+        )}
         {isAbove && (
           <div className="font-semibold mt-0.5">
-            Too high by {defaultCurrency} {formatEtbNumber(val - maxAmt)}. Enter at most {defaultCurrency} {formatEtbNumber(maxAmt)}.
+            Too high by {defaultCurrency} {formatEtbNumber(val - (hasOverlap ? effectiveMax : maxAmt))}. Enter at most {defaultCurrency} {formatEtbNumber(hasOverlap ? effectiveMax : maxAmt)}.
           </div>
         )}
         {isBelow && (
@@ -5347,14 +5472,18 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                     </div>
                   </div>
                   <div>
-                    <input
-                      type="number"
-                      min="1"
-                      value={amendData.insuredAmount !== undefined ? amendData.insuredAmount : (selectedPolicy.insuredAmount ?? '')}
-                      onChange={(e) => setAmendData({ ...amendData, insuredAmount: e.target.value === '' ? undefined : Number(e.target.value) })}
-                      className="w-full p-1.5 border border-[#E2E8F0] rounded font-bold tabular-nums text-xs"
+                    <AmountInput
+                      value={amendData.insuredAmount !== undefined ? amendData.insuredAmount : selectedPolicy.insuredAmount}
+                      onChange={(val) => setAmendData({ ...amendData, insuredAmount: val })}
+                      placeholder="Enter insured amount"
+                      required
                     />
-                    {renderInsuredRangeHint(amendData.insuredAmount !== undefined ? amendData.insuredAmount : selectedPolicy.insuredAmount, selectedPolicy)}
+                    {renderInsuredRangeHint(
+                      amendData.insuredAmount !== undefined ? amendData.insuredAmount : selectedPolicy.insuredAmount,
+                      selectedPolicy,
+                      amendData.effectiveDate || selectedPolicy.effectiveDate,
+                      amendData.expiryDate || selectedPolicy.expiryDate
+                    )}
                   </div>
                 </div>
 
@@ -5366,12 +5495,11 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                     </div>
                   </div>
                   <div>
-                    <input
-                      type="number"
-                      min="1"
-                      value={amendData.premium !== undefined ? amendData.premium : (selectedPolicy.premium ?? '')}
-                      onChange={(e) => setAmendData({ ...amendData, premium: e.target.value === '' ? undefined : Number(e.target.value) })}
-                      className="w-full p-1.5 border border-[#E2E8F0] rounded font-bold tabular-nums text-xs"
+                    <AmountInput
+                      value={amendData.premium !== undefined ? amendData.premium : selectedPolicy.premium}
+                      onChange={(val) => setAmendData({ ...amendData, premium: val })}
+                      placeholder="Enter annual premium"
+                      required
                     />
                   </div>
                 </div>
@@ -5578,50 +5706,12 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                   placeholder="Enter renewed insured amount"
                   required
                 />
-                {renderInsuredRangeHint(typeof renewAmount === 'number' ? renewAmount : selectedPolicy.insuredAmount, selectedPolicy)}
-                {(() => {
-                  if (!selectedPolicy?.collateralId || !renewEffectiveDate || !renewExpiryDate) return null;
-                  const lineageRefs = new Set(
-                    [
-                      selectedPolicy.id,
-                      selectedPolicy.policyNumber,
-                      selectedPolicy.previousPolicyId,
-                      selectedPolicy.renewedFromPolicyId,
-                      selectedPolicy.replacesPolicyId,
-                    ]
-                      .filter(Boolean)
-                      .map((x) => String(x).trim().toLowerCase())
-                  );
-                  const overlappingOthers = policies.filter((other) => {
-                    if (!other) return false;
-                    if (lineageRefs.has(String(other.id || '').trim().toLowerCase())) return false;
-                    if (other.policyNumber && lineageRefs.has(String(other.policyNumber).trim().toLowerCase())) return false;
-                    const sameCol =
-                      other.collateralId === selectedPolicy.collateralId ||
-                      (Array.isArray((other as any).collateralAllocations) &&
-                        (other as any).collateralAllocations.some((a: any) => a?.collateralId === selectedPolicy.collateralId));
-                    if (!sameCol) return false;
-                    const st = String(other.status || '').trim().toLowerCase();
-                    if (!['active', 'approved', 'expiring', 'expiring soon'].includes(st)) return false;
-                    const oEff = other.effectiveDate ? String(other.effectiveDate).slice(0, 10) : '';
-                    const oExp = other.expiryDate ? String(other.expiryDate).slice(0, 10) : '';
-                    if (!oEff || !oExp) return true;
-                    return renewEffectiveDate < oExp && renewExpiryDate > oEff;
-                  });
-                  if (overlappingOthers.length === 0) return null;
-                  const otherSum = overlappingOthers.reduce((s, p) => s + Number(p.insuredAmount || 0), 0);
-                  return (
-                    <div className="mt-1.5 p-2 rounded border border-amber-300 bg-amber-50 text-[10px] text-amber-950 space-y-0.5">
-                      <div className="font-bold">
-                        Independent active policy coverage detected in {renewEffectiveDate} – {renewExpiryDate}: {defaultCurrency} {formatEtbNumber(otherSum)}
-                      </div>
-                      <div className="text-amber-900">
-                        {overlappingOthers.map((o) => `${o.policyNumber} [${String(o.effectiveDate || '').slice(0, 10)} to ${String(o.expiryDate || '').slice(0, 10)}]: ${defaultCurrency} ${formatEtbNumber(o.insuredAmount)}`).join('; ')}.
-                        Set renewal start date on/after expiry if this is a sequential term.
-                      </div>
-                    </div>
-                  );
-                })()}
+                {renderInsuredRangeHint(
+                  typeof renewAmount === 'number' ? renewAmount : selectedPolicy.insuredAmount,
+                  selectedPolicy,
+                  renewEffectiveDate,
+                  renewExpiryDate
+                )}
               </div>
               <div>
                 <label className="block font-semibold text-[#101828] mb-1">Renewed Annual Premium ({defaultCurrency}) <span className="text-red-600">*</span></label>
@@ -5937,7 +6027,12 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                     placeholder="Enter insured amount"
                     required
                   />
-                  {renderInsuredRangeHint(replacementPolicy.insuredAmount !== undefined ? replacementPolicy.insuredAmount : selectedPolicy.insuredAmount, selectedPolicy)}
+                  {renderInsuredRangeHint(
+                    replacementPolicy.insuredAmount !== undefined ? replacementPolicy.insuredAmount : selectedPolicy.insuredAmount,
+                    selectedPolicy,
+                    replacementPolicy.effectiveDate || defaultEffectiveDate,
+                    replacementPolicy.expiryDate || defaultExpiryDate
+                  )}
                 </div>
                 <div>
                   <label className="block font-semibold text-[#101828] mb-1">New Premium ({defaultCurrency})</label>

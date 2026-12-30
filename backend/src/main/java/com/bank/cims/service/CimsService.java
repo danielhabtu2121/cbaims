@@ -7634,9 +7634,15 @@ public class CimsService {
         candidate.setPremium(updated != null && updated.getPremium() > 0 ? updated.getPremium() : existing.getPremium());
         candidate.setEffectiveDate(updated != null && updated.getEffectiveDate() != null && !updated.getEffectiveDate().isBlank() ? updated.getEffectiveDate() : existing.getEffectiveDate());
         candidate.setExpiryDate(updated != null && updated.getExpiryDate() != null && !updated.getExpiryDate().isBlank() ? updated.getExpiryDate() : existing.getExpiryDate());
+        candidate.setPreviousPolicyId(existing.getPreviousPolicyId());
+        candidate.setRenewedFromPolicyId(existing.getRenewedFromPolicyId());
+        candidate.setReplacesPolicyId(existing.getReplacesPolicyId());
+        candidate.setReplacedByPolicyId(existing.getReplacedByPolicyId());
+        candidate.setRenewalCaseStatus(existing.getRenewalCaseStatus());
+        candidate.setRenewalActionType(existing.getRenewalActionType());
         // Rescale collateral allocations to the proposed insuredAmount before validation (matches renewal/replacement and approval-time sync)
         prepareCopiedCollateralAllocations(existing, candidate);
-        validationService.validatePolicy(candidate);
+        validationService.validatePolicyForAmendment(candidate);
 
         // Save attached amendment documents in DMS
         saveAttachedDocuments(documents, "Insurance Policy", existing.getId(), existing.getCollateralId(),
