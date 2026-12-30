@@ -980,8 +980,17 @@ export const cimsApi = {
   },
 
   async validateReleaseCollateral(collateralId: string): Promise<{ canRelease: boolean; pendingExposure: number; activeLoans: string[]; message: string }> {
-    const res = await authenticatedFetch(`${API_BASE}/collateral/validate-release?collateralId=${collateralId}`);
-    return res.json();
+    const data = await requestActionJson<any>(
+      `${API_BASE}/collateral/validate-release?collateralId=${encodeURIComponent(collateralId)}`,
+      undefined,
+      'Unable to validate collateral release eligibility.'
+    );
+    return {
+      canRelease: Boolean(data?.canRelease),
+      pendingExposure: Number(data?.pendingExposure ?? 0),
+      activeLoans: Array.isArray(data?.activeLoans) ? data.activeLoans : [],
+      message: data?.message || (data?.canRelease ? 'Collateral is clear for release.' : 'Collateral release validation blocked.'),
+    };
   },
 
   async transferCollateralSegment(collateralId: string, destSegment: string, reason: string, userId?: string): Promise<any> {

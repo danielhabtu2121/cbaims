@@ -1358,6 +1358,12 @@ public class ValidationService {
         if (policyCollateralAllocationService != null) {
             PolicyCollateralAllocationService.ResolvedCollateralPolicies resolved =
                     policyCollateralAllocationService.getPoliciesForCollateral(collateral.getId(), collateral.getCode());
+            // Collect entire policy replacement/renewal lineage so multi-hop renewals or prior replaced policies
+            // in the same chain are never double-counted against the renewal/replacement candidate itself.
+            Set<String> excludedLineageIds = new HashSet<>();
+            Set<String> excludedLineageNumbers = new HashSet<>();
+            collectPolicyLineageRefs(policy, resolved.policies, excludedLineageIds, excludedLineageNumbers);
+
             String today = LocalDate.now().toString();
             for (InsurancePolicy other : resolved.policies) {
                 if (policy.getId() != null && policy.getId().equalsIgnoreCase(other.getId())) continue;
@@ -1366,6 +1372,8 @@ public class ValidationService {
                 if (matchesPolicyRef(policy.getPreviousPolicyId(), other)) continue;
                 if (matchesPolicyRef(policy.getRenewedFromPolicyId(), other)) continue;
                 if (matchesPolicyRef(policy.getReplacesPolicyId(), other)) continue;
+                if (other.getId() != null && excludedLineageIds.contains(other.getId().trim().toLowerCase(Locale.ROOT))) continue;
+                if (other.getPolicyNumber() != null && excludedLineageNumbers.contains(other.getPolicyNumber().trim().toLowerCase(Locale.ROOT))) continue;
                 if (policy.getId() != null && other.getReplacedByPolicyId() != null
                         && policy.getId().equalsIgnoreCase(other.getReplacedByPolicyId())) continue;
                 String st = other.getStatus() != null ? other.getStatus().trim() : "";
@@ -1401,6 +1409,50 @@ public class ValidationService {
             }
         }
         return new CoverageBreakdown(thisPolicyAmt, otherTotal, otherDescriptions);
+    }
+
+    private void collectPolicyLineageRefs(InsurancePolicy policy, List<InsurancePolicy> candidates,
+                                          Set<String> excludedIds, Set<String> excludedNumbers) {
+        if (policy == null) return;
+        Deque<String> queue = new ArrayDeque<>();
+        if (policy.getId() != null && !policy.getId().isBlank()) queue.add(policy.getId().trim());
+        if (policy.getPreviousPolicyId() != null && !policy.getPreviousPolicyId().isBlank()) queue.add(policy.getPreviousPolicyId().trim());
+        if (policy.getRenewedFromPolicyId() != null && !policy.getRenewedFromPolicyId().isBlank()) queue.add(policy.getRenewedFromPolicyId().trim());
+        if (policy.getReplacesPolicyId() != null && !policy.getReplacesPolicyId().isBlank()) queue.add(policy.getReplacesPolicyId().trim());
+
+        boolean isRenewalOrReplacement = (policy.getRenewedFromPolicyId() != null && !policy.getRenewedFromPolicyId().isBlank())
+                || (policy.getReplacesPolicyId() != null && !policy.getReplacesPolicyId().isBlank())
+                || (policy.getPreviousPolicyId() != null && !policy.getPreviousPolicyId().isBlank());
+        if (!isRenewalOrReplacement || candidates == null) return;
+
+        Set<String> visitedTokens = new HashSet<>();
+        while (!queue.isEmpty()) {
+            String ref = queue.poll();
+            if (ref == null || ref.isBlank()) continue;
+            String normRef = ref.trim().toLowerCase(Locale.ROOT);
+            if (!visitedTokens.add(normRef)) continue;
+            excludedIds.add(normRef);
+            for (InsurancePolicy cand : candidates) {
+                if (cand == null) continue;
+                boolean idMatch = cand.getId() != null && cand.getId().trim().equalsIgnoreCase(normRef);
+                boolean numMatch = cand.getPolicyNumber() != null && cand.getPolicyNumber().trim().equalsIgnoreCase(normRef);
+                if (idMatch || numMatch) {
+                    if (cand.getId() != null && !cand.getId().isBlank()) {
+                        String cid = cand.getId().trim().toLowerCase(Locale.ROOT);
+                        excludedIds.add(cid);
+                        if (!visitedTokens.contains(cid)) queue.add(cand.getId().trim());
+                    }
+                    if (cand.getPolicyNumber() != null && !cand.getPolicyNumber().isBlank()) {
+                        String cnum = cand.getPolicyNumber().trim().toLowerCase(Locale.ROOT);
+                        excludedNumbers.add(cnum);
+                        if (!visitedTokens.contains(cnum)) queue.add(cand.getPolicyNumber().trim());
+                    }
+                    if (cand.getPreviousPolicyId() != null && !cand.getPreviousPolicyId().isBlank()) queue.add(cand.getPreviousPolicyId().trim());
+                    if (cand.getRenewedFromPolicyId() != null && !cand.getRenewedFromPolicyId().isBlank()) queue.add(cand.getRenewedFromPolicyId().trim());
+                    if (cand.getReplacesPolicyId() != null && !cand.getReplacesPolicyId().isBlank()) queue.add(cand.getReplacesPolicyId().trim());
+                }
+            }
+        }
     }
 
     private boolean matchesPolicyRef(String ref, InsurancePolicy candidate) {

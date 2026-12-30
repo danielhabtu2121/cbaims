@@ -51,6 +51,9 @@ public class UatFeedbackBatchIntegrationTest {
     @Autowired private WorkflowTaskRepository workflowTaskRepository;
     @Autowired private CollateralReleaseRequestRepository releaseRequestRepository;
     @Autowired private LoanCollateralLinkRepository linkRepository;
+    @Autowired private PolicyCollateralLinkRepository policyCollateralLinkRepository;
+    @Autowired private PolicyHistoryRepository policyHistoryRepository;
+    @Autowired private CimsExceptionRepository cimsExceptionRepository;
     @Autowired private AuditLogRepository auditLogRepository;
     @Autowired private CollateralTaxonomyRepository collateralTaxonomyRepository;
 
@@ -1098,5 +1101,498 @@ public class UatFeedbackBatchIntegrationTest {
         assertEquals("ins-uat-nyala", finalP3.getInsurerId());
         assertEquals("UAT Nyala Insurance S.C.", finalP3.getInsurerName());
         assertEquals("Renewed", insurancePolicyRepository.findById(p2.getId()).orElseThrow().getStatus());
+    }
+
+    @Test
+    @DisplayName("Consolidated Issue 1: Release Security validate returns activeLoans cleanly, prevents duplicates, and enforces Maker-Checker with Reject/Approve")
+    void testReleaseSecurityValidationRejectionAndApprovalWorkflow() throws Exception {
+        String roToken = login("uat_ro");
+        String rmToken = login("uat_rm");
+
+        Collateral col = new Collateral();
+        col.setId("col-rel-uat-" + UUID.randomUUID().toString().substring(0, 6));
+        col.setCode("COL-RELUAT-" + System.nanoTime() % 10000);
+        col.setCustomerId("cst-uat-a");
+        col.setType("Property");
+        col.setCategory("Commercial Building");
+        col.setValuationAmount(10_000_000);
+        col.setInsurableValue(8_000_000.0);
+        col.setHaircut(20);
+        col.setBranch(BRANCH_A);
+        col.setOwningSegment(SEG);
+        col.setStatus("Active");
+        col.setAuthStat("A");
+        col.setRecordStat("O");
+        collateralRepository.save(col);
+
+        LoanAccount loan = new LoanAccount();
+        loan.setId("fac-rel-uat-" + UUID.randomUUID().toString().substring(0, 6));
+        loan.setLoanReference("LN-REL-" + System.nanoTime() % 10000);
+        loan.setCustomerId("cst-uat-a");
+        loan.setFacilityType("Term Loan");
+        loan.setApprovedLimit(5_000_000);
+        loan.setOutstandingBalance(2_500_000);
+        loan.setBranch(BRANCH_A);
+        loan.setSegment(SEG);
+        loan.setRmUserId("uat_rm");
+        loan.setStatus("Active");
+        loanAccountRepository.save(loan);
+
+        LoanCollateralLink link = new LoanCollateralLink();
+        link.setId("lnk-rel-uat-" + UUID.randomUUID().toString().substring(0, 6));
+        link.setCollateralId(col.getId());
+        link.setLoanAccountId(loan.getId());
+        link.setFacilityId(loan.getId());
+        link.setAllocatedAmount(5_000_000);
+        link.setLinkageType("Primary");
+        link.setStatus("Active");
+        link.setAuthStat("A");
+        link.setRecordStat("O");
+        linkRepository.save(link);
+
+        // 1. Validate release while loan has balance -> canRelease=false AND activeLoans populated (not null)
+        MvcResult blockedValRes = mockMvc.perform(get("/api/collateral/validate-release")
+                        .param("collateralId", col.getId())
+                        .header("Authorization", "Bearer " + roToken))
+                .andExpect(status().isOk())
+                .andReturn();
+        JsonNode blockedJson = objectMapper.readTree(blockedValRes.getResponse().getContentAsString());
+        assertFalse(blockedJson.get("canRelease").asBoolean());
+        assertTrue(blockedJson.get("activeLoans").isArray());
+        assertTrue(blockedJson.get("activeLoans").toString().contains(loan.getLoanReference()));
+        assertTrue(blockedJson.get("pendingExposure").asDouble() > 0);
+
+        // Settle loan balance
+        loan.setOutstandingBalance(0.0);
+        loan.setStatus("Closed");
+        loanAccountRepository.save(loan);
+
+        // 2. Submit release via /api/collateral/{id}/request-release with explicit maker reason
+        MvcResult reqRes = mockMvc.perform(post("/api/collateral/" + col.getId() + "/request-release")
+                        .param("reason", "Collateral substitution approved by Credit Committee")
+                        .header("Authorization", "Bearer " + roToken))
+                .andExpect(status().isOk())
+                .andReturn();
+        JsonNode reqJson = objectMapper.readTree(reqRes.getResponse().getContentAsString());
+        String taskId = reqJson.get("workflowTaskId").asText();
+        String relReqId = reqJson.get("releaseRequestId").asText();
+        assertNotNull(taskId);
+        assertEquals("Release Pending", collateralRepository.findById(col.getId()).orElseThrow().getStatus());
+        assertEquals("Collateral substitution approved by Credit Committee",
+                releaseRequestRepository.findById(relReqId).orElseThrow().getReason());
+
+        // 3. Duplicate pending release must be blocked across both endpoints
+        mockMvc.perform(post("/api/collateral/" + col.getId() + "/request-release")
+                        .param("reason", "Duplicate attempt")
+                        .header("Authorization", "Bearer " + roToken))
+                .andExpect(status().is4xxClientError());
+
+        // 4. Maker self-approval blocked
+        mockMvc.perform(post("/api/workflow/tasks/" + taskId + "/approve")
+                        .param("comments", "Self approve attempt")
+                        .header("Authorization", "Bearer " + roToken))
+                .andExpect(status().is4xxClientError());
+
+        // 5. Checker rejects release -> collateral returns to Active (unreleased), request is REJECTED
+        mockMvc.perform(post("/api/workflow/tasks/" + taskId + "/reject")
+                        .param("comments", "Hold collateral pending audit clearance")
+                        .header("Authorization", "Bearer " + rmToken))
+                .andExpect(status().isOk());
+
+        Collateral afterReject = collateralRepository.findById(col.getId()).orElseThrow();
+        assertEquals("Active", afterReject.getStatus());
+        assertNull(afterReject.getActiveReleaseRequestId());
+        assertEquals("REJECTED", releaseRequestRepository.findById(relReqId).orElseThrow().getStatus());
+
+        // 6. Maker re-submits -> Checker approves -> ReleaseRequest becomes APPROVED
+        MvcResult reqRes2 = mockMvc.perform(post("/api/collateral/" + col.getId() + "/request-release")
+                        .param("reason", "Audit clearance received; borrower requested release")
+                        .header("Authorization", "Bearer " + roToken))
+                .andExpect(status().isOk())
+                .andReturn();
+        String taskId2 = objectMapper.readTree(reqRes2.getResponse().getContentAsString()).get("workflowTaskId").asText();
+        String relReqId2 = objectMapper.readTree(reqRes2.getResponse().getContentAsString()).get("releaseRequestId").asText();
+
+        mockMvc.perform(post("/api/workflow/tasks/" + taskId2 + "/approve")
+                        .param("comments", "Release authorized by checker")
+                        .header("Authorization", "Bearer " + rmToken))
+                .andExpect(status().isOk());
+        assertEquals("APPROVED", releaseRequestRepository.findById(relReqId2).orElseThrow().getStatus());
+    }
+
+    @Test
+    @DisplayName("Consolidated Issues 2 & 6: Underinsured report excludes 100%-covered assets & Branch/RM/Combined compliance reports return scoped data")
+    void testUnderinsuredAndBranchRmComplianceReports() throws Exception {
+        String roToken = login("uat_ro");
+
+        // Ensure branch_ro user has home segment "Head Office" (simulating real AD/branch user profile)
+        User branchRo = userRepository.findByUsernameIgnoreCase("uat_ro").orElseThrow();
+        branchRo.setSegment("Head Office");
+        userRepository.save(branchRo);
+
+        Collateral fullyCoveredCol = new Collateral();
+        fullyCoveredCol.setId("col-cov-ok-" + UUID.randomUUID().toString().substring(0, 6));
+        fullyCoveredCol.setCode("COL-COV100-" + System.nanoTime() % 10000);
+        fullyCoveredCol.setCustomerId("cst-uat-a");
+        fullyCoveredCol.setType("Property");
+        fullyCoveredCol.setCategory("Commercial Building");
+        fullyCoveredCol.setValuationAmount(10_000_000);
+        fullyCoveredCol.setInsurableValue(8_000_000.0);
+        fullyCoveredCol.setHaircut(20);
+        fullyCoveredCol.setBranch(BRANCH_A);
+        fullyCoveredCol.setOwningSegment(SEG);
+        fullyCoveredCol.setStatus("Active");
+        fullyCoveredCol.setAuthStat("A");
+        fullyCoveredCol.setRecordStat("O");
+        collateralRepository.save(fullyCoveredCol);
+
+        LoanAccount rmLoan = new LoanAccount();
+        rmLoan.setId("fac-rpt-rm-" + UUID.randomUUID().toString().substring(0, 6));
+        rmLoan.setLoanReference("LN-RPTRM-" + System.nanoTime() % 10000);
+        rmLoan.setCustomerId("cst-uat-a");
+        rmLoan.setFacilityType("Overdraft");
+        rmLoan.setApprovedLimit(5_000_000);
+        rmLoan.setOutstandingBalance(4_000_000);
+        rmLoan.setBranch(BRANCH_A);
+        rmLoan.setSegment(SEG);
+        rmLoan.setRmUserId("uat_rm");
+        rmLoan.setStatus("Active");
+        loanAccountRepository.save(rmLoan);
+
+        LoanCollateralLink rmLink = new LoanCollateralLink();
+        rmLink.setId("lnk-rpt-" + UUID.randomUUID().toString().substring(0, 6));
+        rmLink.setCollateralId(fullyCoveredCol.getId());
+        rmLink.setLoanAccountId(rmLoan.getId());
+        rmLink.setFacilityId(rmLoan.getId());
+        rmLink.setAllocatedAmount(4_000_000);
+        rmLink.setStatus("Active");
+        rmLink.setAuthStat("A");
+        rmLink.setRecordStat("O");
+        linkRepository.save(rmLink);
+
+        // Two active policies summing to 8,000,000 (100% of insurable value, >= 4M exposure), plus an Expired policy (ignored)
+        InsurancePolicy act1 = new InsurancePolicy();
+        act1.setId("pol-ok1-" + UUID.randomUUID().toString().substring(0, 6));
+        act1.setPolicyNumber("POL-OK1-" + System.nanoTime() % 10000);
+        act1.setCollateralId(fullyCoveredCol.getId());
+        act1.setCustomerId("cst-uat-a");
+        act1.setInsurerName("UAT National Insurance S.C.");
+        act1.setCoverageType("Fire and Lightning insurance");
+        act1.setInsuredAmount(5_000_000);
+        act1.setPremium(20_000);
+        act1.setEffectiveDate(LocalDate.now().minusDays(20).toString());
+        act1.setExpiryDate(LocalDate.now().plusDays(15).toString());
+        act1.setStatus("Expiring");
+        act1.setAuthStat("A");
+        act1.setRecordStat("O");
+        insurancePolicyRepository.save(act1);
+
+        InsurancePolicy act2 = new InsurancePolicy();
+        act2.setId("pol-ok2-" + UUID.randomUUID().toString().substring(0, 6));
+        act2.setPolicyNumber("POL-OK2-" + System.nanoTime() % 10000);
+        act2.setCollateralId(fullyCoveredCol.getId());
+        act2.setCustomerId("cst-uat-a");
+        act2.setInsurerName("UAT National Insurance S.C.");
+        act2.setCoverageType("Fire and Lightning insurance");
+        act2.setInsuredAmount(3_000_000);
+        act2.setPremium(12_000);
+        act2.setEffectiveDate(LocalDate.now().minusDays(10).toString());
+        act2.setExpiryDate(LocalDate.now().plusDays(200).toString());
+        act2.setStatus("Active");
+        act2.setAuthStat("A");
+        act2.setRecordStat("O");
+        insurancePolicyRepository.save(act2);
+
+        InsurancePolicy expiredPol = new InsurancePolicy();
+        expiredPol.setId("pol-exp-" + UUID.randomUUID().toString().substring(0, 6));
+        expiredPol.setPolicyNumber("POL-EXP-" + System.nanoTime() % 10000);
+        expiredPol.setCollateralId(fullyCoveredCol.getId());
+        expiredPol.setCustomerId("cst-uat-a");
+        expiredPol.setInsurerName("UAT National Insurance S.C.");
+        expiredPol.setCoverageType("Fire and Lightning insurance");
+        expiredPol.setInsuredAmount(9_000_000);
+        expiredPol.setPremium(30_000);
+        expiredPol.setEffectiveDate(LocalDate.now().minusDays(400).toString());
+        expiredPol.setExpiryDate(LocalDate.now().minusDays(40).toString());
+        expiredPol.setStatus("Expired");
+        expiredPol.setAuthStat("A");
+        expiredPol.setRecordStat("O");
+        insurancePolicyRepository.save(expiredPol);
+
+        // Genuine underinsured collateral in BRANCH_A
+        Collateral underCol = new Collateral();
+        underCol.setId("col-und-" + UUID.randomUUID().toString().substring(0, 6));
+        underCol.setCode("COL-UND-" + System.nanoTime() % 10000);
+        underCol.setCustomerId("cst-uat-a");
+        underCol.setType("Property");
+        underCol.setCategory("Building");
+        underCol.setValuationAmount(5_000_000);
+        underCol.setInsurableValue(4_000_000.0);
+        underCol.setHaircut(10);
+        underCol.setBranch(BRANCH_A);
+        underCol.setOwningSegment(SEG);
+        underCol.setStatus("Active");
+        underCol.setAuthStat("A");
+        underCol.setRecordStat("O");
+        collateralRepository.save(underCol);
+
+        // Hidden cross-branch collateral in BRANCH_B must not leak to BRANCH_A user
+        Collateral branchBCol = new Collateral();
+        branchBCol.setId("col-brb-" + UUID.randomUUID().toString().substring(0, 6));
+        branchBCol.setCode("COL-BRB-" + System.nanoTime() % 10000);
+        branchBCol.setCustomerId("cst-uat-b");
+        branchBCol.setType("Property");
+        branchBCol.setCategory("Commercial Building");
+        branchBCol.setValuationAmount(5_000_000);
+        branchBCol.setInsurableValue(5_000_000.0);
+        branchBCol.setHaircut(10);
+        branchBCol.setBranch(BRANCH_B);
+        branchBCol.setOwningSegment(SEG);
+        branchBCol.setStatus("Active");
+        branchBCol.setAuthStat("A");
+        branchBCol.setRecordStat("O");
+        collateralRepository.save(branchBCol);
+
+        // RPT-03 must NOT contain fullyCoveredCol or branchBCol, and MUST contain underCol
+        MvcResult r3Res = mockMvc.perform(get("/api/reports/data")
+                        .param("reportType", "RPT-03")
+                        .header("Authorization", "Bearer " + roToken))
+                .andExpect(status().isOk())
+                .andReturn();
+        String r3Body = r3Res.getResponse().getContentAsString();
+        assertFalse(r3Body.contains(fullyCoveredCol.getCode()), "100%-covered collateral must not appear in RPT-03");
+        assertTrue(r3Body.contains(underCol.getCode()), "Genuinely uninsured/underinsured collateral must appear in RPT-03");
+        assertFalse(r3Body.contains(branchBCol.getCode()), "Other branch collateral must stay scoped out");
+
+        // RPT-12 Branch-Wise, RPT-13 RM-Wise, RPT-14 Combined must return BRANCH_A and RM data (not wiped out by Head Office segment)
+        MvcResult r12Res = mockMvc.perform(get("/api/reports/data")
+                        .param("reportType", "RPT-12")
+                        .header("Authorization", "Bearer " + roToken))
+                .andExpect(status().isOk())
+                .andReturn();
+        String r12Body = r12Res.getResponse().getContentAsString();
+        assertTrue(r12Body.contains(BRANCH_A));
+        assertFalse(r12Body.contains(BRANCH_B));
+
+        MvcResult r13Res = mockMvc.perform(get("/api/reports/data")
+                        .param("reportType", "RPT-13")
+                        .param("rm", "uat_rm")
+                        .header("Authorization", "Bearer " + roToken))
+                .andExpect(status().isOk())
+                .andReturn();
+        assertTrue(r13Res.getResponse().getContentAsString().contains("uat_rm"));
+
+        MvcResult r14Res = mockMvc.perform(get("/api/reports/data")
+                        .param("reportType", "RPT-14")
+                        .param("branch", BRANCH_A)
+                        .param("rm", "uat_rm")
+                        .header("Authorization", "Bearer " + roToken))
+                .andExpect(status().isOk())
+                .andReturn();
+        String r14Body = r14Res.getResponse().getContentAsString();
+        assertTrue(r14Body.contains(BRANCH_A));
+        assertTrue(r14Body.contains("uat_rm"));
+
+        // Restore uat_ro segment
+        branchRo.setSegment(SEG);
+        userRepository.save(branchRo);
+    }
+
+    @Test
+    @DisplayName("Consolidated Issues 3, 4 & 7: Underinsured Exception BRMGR->RM flow, Policy Cancellation, and Lineage Renewal Over-Insurance")
+    void testUnderinsuredExceptionCancellationAndLineageRenewal() throws Exception {
+        String roToken = login("uat_ro");
+        String brmgrToken = login("uat_brmgr");
+        String rmToken = login("uat_rm");
+        String riskToken = login("uat_risk");
+
+        Collateral col = new Collateral();
+        col.setId("col-exc-can-" + UUID.randomUUID().toString().substring(0, 6));
+        col.setCode("COL-EXCCAN-" + System.nanoTime() % 10000);
+        col.setCustomerId("cst-uat-a");
+        col.setType("Property");
+        col.setCategory("Commercial Building");
+        col.setValuationAmount(10_000_000);
+        col.setInsurableValue(10_000_000.0);
+        col.setHaircut(10);
+        col.setBranch(BRANCH_A);
+        col.setOwningSegment(SEG);
+        col.setStatus("Active");
+        col.setAuthStat("A");
+        col.setRecordStat("O");
+        collateralRepository.save(col);
+
+        List<Map<String, Object>> docPayload = List.of(Map.of(
+                "type", "Insurance Policy Schedule",
+                "name", "Policy Schedule",
+                "fileName", "sched.pdf",
+                "fileSize", 1024
+        ));
+
+        // Issue 3A: Genuine Sum Insured allocation overflow (10M allocated on 1M policy) must remain rejected
+        Map<String, Object> overflowPolicyMap = new LinkedHashMap<>();
+        overflowPolicyMap.put("policyNumber", "POL-OVF-" + System.nanoTime() % 10000);
+        overflowPolicyMap.put("collateralId", col.getId());
+        overflowPolicyMap.put("customerId", "cst-uat-a");
+        overflowPolicyMap.put("insurerId", "ins-uat-test");
+        overflowPolicyMap.put("insurerName", "UAT National Insurance S.C.");
+        overflowPolicyMap.put("coverageType", "Fire and Lightning insurance");
+        overflowPolicyMap.put("insuredAmount", 1_000_000);
+        overflowPolicyMap.put("premium", 5_000);
+        overflowPolicyMap.put("effectiveDate", LocalDate.now().toString());
+        overflowPolicyMap.put("expiryDate", LocalDate.now().plusDays(360).toString());
+        overflowPolicyMap.put("collateralAllocations", List.of(Map.of("collateralId", col.getId(), "allocatedInsuredAmount", 10_000_000)));
+        Map<String, Object> overflowExcPayload = Map.of(
+                "policy", overflowPolicyMap,
+                "collateralId", col.getId(),
+                "exceptionType", "Underinsured Collateral",
+                "failedRequirement", "Coverage Adequacy Deficit",
+                "reason", "Customer partial cover",
+                "comments", "Overflow mismatch test",
+                "documents", docPayload
+        );
+        MvcResult ovfRes = mockMvc.perform(post("/api/policies/submit-exception-request")
+                        .header("Authorization", "Bearer " + roToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(overflowExcPayload)))
+                .andExpect(status().is4xxClientError())
+                .andReturn();
+        assertTrue(ovfRes.getResponse().getContentAsString().contains("Allocation overflow"));
+
+        // Issue 3B: Valid Underinsured Exception (1M Sum Insured & 1M allocated) approves cleanly through BRMGR -> RISK -> RM
+        String excPolNum = "POL-UEXC-" + System.nanoTime() % 10000;
+        Map<String, Object> validPolicyMap = new LinkedHashMap<>();
+        validPolicyMap.put("policyNumber", excPolNum);
+        validPolicyMap.put("collateralId", col.getId());
+        validPolicyMap.put("customerId", "cst-uat-a");
+        validPolicyMap.put("insurerId", "ins-uat-test");
+        validPolicyMap.put("insurerName", "UAT National Insurance S.C.");
+        validPolicyMap.put("coverageType", "Fire and Lightning insurance");
+        validPolicyMap.put("insuredAmount", 1_000_000);
+        validPolicyMap.put("premium", 5_000);
+        validPolicyMap.put("effectiveDate", LocalDate.now().toString());
+        validPolicyMap.put("expiryDate", LocalDate.now().plusDays(360).toString());
+        validPolicyMap.put("collateralAllocations", List.of(Map.of("collateralId", col.getId(), "allocatedInsuredAmount", 1_000_000)));
+        Map<String, Object> validExcPayload = Map.of(
+                "policy", validPolicyMap,
+                "collateralId", col.getId(),
+                "exceptionType", "Underinsured Collateral",
+                "failedRequirement", "Coverage Adequacy Deficit",
+                "reason", "Partial coverage approved by committee",
+                "comments", "Temporary waiver while second policy is issued",
+                "documents", docPayload
+        );
+        MvcResult excSubRes = mockMvc.perform(post("/api/policies/submit-exception-request")
+                        .header("Authorization", "Bearer " + roToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(validExcPayload)))
+                .andExpect(status().isOk())
+                .andReturn();
+        JsonNode excJson = objectMapper.readTree(excSubRes.getResponse().getContentAsString());
+        String excId = excJson.get("exceptionId").asText();
+        String polId = excJson.get("policyId").asText();
+
+        WorkflowTask excTask = workflowTaskRepository.findByEntityId(excId).get(0);
+        // Stage 1: BRMGR approves
+        mockMvc.perform(post("/api/workflow/tasks/" + excTask.getId() + "/approve")
+                        .param("comments", "BRMGR concurs with exception")
+                        .header("Authorization", "Bearer " + brmgrToken))
+                .andExpect(status().isOk());
+        // Stage 2 (if exception workflow configured BRMGR -> RISK)
+        WorkflowTask excTaskAfter1 = workflowTaskRepository.findById(excTask.getId()).orElseThrow();
+        if ("Pending".equalsIgnoreCase(excTaskAfter1.getStatus())) {
+            String nextToken = "RM".equalsIgnoreCase(excTaskAfter1.getCandidateRole()) ? rmToken : riskToken;
+            mockMvc.perform(post("/api/workflow/tasks/" + excTask.getId() + "/approve")
+                            .param("comments", "Exception cleared")
+                            .header("Authorization", "Bearer " + nextToken))
+                    .andExpect(status().isOk());
+        }
+        // Resumed parent policy task approved by RM without any Allocation Overflow
+        WorkflowTask parentPolTask = workflowTaskRepository.findByEntityId(polId).stream()
+                .filter(t -> "Insurance Policy".equalsIgnoreCase(t.getEntityType()))
+                .findFirst().orElseThrow();
+        String polCheckerToken = "BRMGR".equalsIgnoreCase(parentPolTask.getCandidateRole()) ? brmgrToken : rmToken;
+        mockMvc.perform(post("/api/workflow/tasks/" + parentPolTask.getId() + "/approve")
+                        .param("comments", "RM final authorization after exception clearance")
+                        .header("Authorization", "Bearer " + polCheckerToken))
+                .andExpect(status().isOk());
+        assertEquals("Active", insurancePolicyRepository.findById(polId).orElseThrow().getStatus());
+
+        // Issue 4: Cancel the active policy and approve cancellation -> Cancelled + links Cancelled + PolicyHistory preserved
+        MvcResult canRes = mockMvc.perform(post("/api/policies/" + polId + "/cancel")
+                        .header("Authorization", "Bearer " + roToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "reason", "Customer replaced insurance policy",
+                                "documents", docPayload
+                        ))))
+                .andExpect(status().isOk())
+                .andReturn();
+        String canTaskId = objectMapper.readTree(canRes.getResponse().getContentAsString()).get("workflowTaskId").asText();
+        WorkflowTask canTask = workflowTaskRepository.findById(canTaskId).orElseThrow();
+        String canCheckerToken = "BRMGR".equalsIgnoreCase(canTask.getCandidateRole()) ? brmgrToken : rmToken;
+        mockMvc.perform(post("/api/workflow/tasks/" + canTaskId + "/approve")
+                        .param("comments", "Policy cancellation approved")
+                        .header("Authorization", "Bearer " + canCheckerToken))
+                .andExpect(status().isOk());
+        InsurancePolicy cancelledPol = insurancePolicyRepository.findById(polId).orElseThrow();
+        assertEquals("Cancelled", cancelledPol.getStatus());
+        assertTrue(policyHistoryRepository.findByPolicyIdOrderByTimestampAsc(polId).stream()
+                .anyMatch(h -> "CANCELLATION_APPROVED".equalsIgnoreCase(h.getEventType())));
+        // Cancelling an already-cancelled policy must fail cleanly
+        mockMvc.perform(post("/api/policies/" + polId + "/cancel")
+                        .header("Authorization", "Bearer " + roToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("reason", "Duplicate cancel"))))
+                .andExpect(status().is4xxClientError());
+
+        // Issue 7: Renewal of active replacement policy excludes itself & its replaced predecessor chain even if dates overlap
+        InsurancePolicy legacyOrig = new InsurancePolicy();
+        legacyOrig.setId("pol-leg-" + UUID.randomUUID().toString().substring(0, 6));
+        legacyOrig.setPolicyNumber("POL-ORIG-" + System.nanoTime() % 10000);
+        legacyOrig.setCollateralId(col.getId());
+        legacyOrig.setCustomerId("cst-uat-a");
+        legacyOrig.setInsurerId("ins-uat-test");
+        legacyOrig.setInsurerName("UAT National Insurance S.C.");
+        legacyOrig.setCoverageType("Fire and Lightning insurance");
+        legacyOrig.setInsuredAmount(10_000_000);
+        legacyOrig.setPremium(40_000);
+        legacyOrig.setEffectiveDate(LocalDate.now().minusDays(200).toString());
+        legacyOrig.setExpiryDate(LocalDate.now().plusDays(100).toString());
+        legacyOrig.setStatus("Active");
+        legacyOrig.setAuthStat("A");
+        insurancePolicyRepository.save(legacyOrig);
+
+        InsurancePolicy repPol = new InsurancePolicy();
+        repPol.setId("pol-rep-" + UUID.randomUUID().toString().substring(0, 6));
+        repPol.setPolicyNumber("POL-REP-" + System.nanoTime() % 10000);
+        repPol.setCollateralId(col.getId());
+        repPol.setCustomerId("cst-uat-a");
+        repPol.setInsurerId("ins-uat-test");
+        repPol.setInsurerName("UAT National Insurance S.C.");
+        repPol.setCoverageType("Fire and Lightning insurance");
+        repPol.setInsuredAmount(10_000_000);
+        repPol.setPremium(40_000);
+        repPol.setReplacesPolicyId(legacyOrig.getId());
+        repPol.setPreviousPolicyId(legacyOrig.getId());
+        repPol.setEffectiveDate(LocalDate.now().minusDays(10).toString());
+        repPol.setExpiryDate(LocalDate.now().plusDays(350).toString());
+        repPol.setStatus("Active");
+        repPol.setAuthStat("A");
+        insurancePolicyRepository.save(repPol);
+
+        // Renewing repPol with a new number & overlapping effectiveDate excludes both repPol AND legacyOrig in its chain
+        mockMvc.perform(post("/api/policies/" + repPol.getId() + "/renew")
+                        .header("Authorization", "Bearer " + roToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "policyNumber", "POL-REN-CHAIN-" + System.nanoTime() % 10000,
+                                "insuredAmount", 10_000_000,
+                                "premium", 42_000,
+                                "effectiveDate", LocalDate.now().toString(),
+                                "expiryDate", LocalDate.now().plusDays(364).toString(),
+                                "documents", docPayload
+                        ))))
+                .andExpect(status().isOk());
     }
 }

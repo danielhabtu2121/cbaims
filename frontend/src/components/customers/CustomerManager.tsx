@@ -8,6 +8,7 @@ import {
   resolveAggregateCurrency,
   copyTextToClipboard,
 } from '../../utils/format.ts';
+import { fetchAllPagedRecords } from '../../utils/gridExport';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   Eye,
@@ -364,6 +365,12 @@ export const CustomerManager: React.FC<CustomerManagerProps> = ({
     {
       header: 'Linked Facilities',
       align: 'center',
+      getValue: (r) => {
+        const remote = (r as any).linkedFacilityCount;
+        return typeof remote === 'number'
+          ? remote
+          : facilities.filter((f) => f.customerId === r.id || f.customerId === r.cif).length;
+      },
       cell: (r) =>
         renderCountCell(
           (r as any).linkedFacilityCount,
@@ -373,6 +380,12 @@ export const CustomerManager: React.FC<CustomerManagerProps> = ({
     {
       header: 'Linked Collateral',
       align: 'center',
+      getValue: (r) => {
+        const remote = (r as any).linkedCollateralCount;
+        return typeof remote === 'number'
+          ? remote
+          : collaterals.filter((c) => c.customerId === r.id || c.customerId === r.cif).length;
+      },
       cell: (r) =>
         renderCountCell(
           (r as any).linkedCollateralCount,
@@ -382,6 +395,16 @@ export const CustomerManager: React.FC<CustomerManagerProps> = ({
     {
       header: 'Active Policies',
       align: 'center',
+      getValue: (r) => {
+        const remote = (r as any).activePolicyCount;
+        if (typeof remote === 'number') return remote;
+        const custColIds = collaterals
+          .filter((c) => c.customerId === r.id || c.customerId === r.cif)
+          .map((c) => c.id);
+        return policies.filter(
+          (p) => p.customerId === r.id || p.customerId === r.cif || custColIds.includes(p.collateralId)
+        ).length;
+      },
       cell: (r) => {
         const custColIds = collaterals
           .filter((c) => c.customerId === r.id || c.customerId === r.cif)
@@ -395,6 +418,7 @@ export const CustomerManager: React.FC<CustomerManagerProps> = ({
     {
       header: 'Source',
       accessorKey: 'source',
+      getValue: (r) => getSourceDisplayLabel(r),
       cell: (r) => (
         <span className="text-[11px] text-[#5B6B82] font-semibold">{getSourceDisplayLabel(r)}</span>
       ),
@@ -407,6 +431,7 @@ export const CustomerManager: React.FC<CustomerManagerProps> = ({
     {
       header: 'Action',
       align: 'right',
+      exportable: false,
       cell: (r) => (
         <button
           type="button"
@@ -556,6 +581,19 @@ export const CustomerManager: React.FC<CustomerManagerProps> = ({
         keyExtractor={(c) => c.id}
         onRowClick={(c) => load360Data(c)}
         searchPlaceholder="Search by CIF, Name, or TIN across all customers..."
+        exportConfig={{
+          fileNamePrefix: 'dashen_cbaims_customers',
+          sheetName: 'Customers',
+          subtitle: selectedSegment && selectedSegment !== 'ALL' ? `Segment: ${selectedSegment}` : 'Segment: All',
+          fetchAllRows: async (q) => {
+            const segParam = selectedSegment && selectedSegment !== 'ALL' ? selectedSegment : '';
+            try {
+              return await fetchAllPagedRecords((page, size) => cimsApi.getPagedCustomers(page, size, q, segParam));
+            } catch {
+              return pagedCustomers;
+            }
+          },
+        }}
         serverSide={{
           totalItems: totalCustomers,
           currentPage: custPage,

@@ -1210,6 +1210,18 @@ public class WorkflowExecutionService {
                         col.setDataQualityStatus(collateralDataQualityService.calculateRecordQualityStatus(col, findings));
                     }
                 } else if ("COLLATERAL_RELEASE".equalsIgnoreCase(task.getActionType())) {
+                    String relId = col.getActiveReleaseRequestId();
+                    if (relId != null && !relId.isBlank() && collateralReleaseRequestRepository != null) {
+                        CollateralReleaseRequest rel = collateralReleaseRequestRepository.findById(relId).orElse(null);
+                        if (rel != null) {
+                            rel.setStatus("RETURNED");
+                            rel.setApproverId(checkerId);
+                            rel.setDecisionDate(now);
+                            rel.setDecisionComments(comments);
+                            collateralReleaseRequestRepository.save(rel);
+                        }
+                    }
+                    col.setActiveReleaseRequestId(null);
                     col.setAuthStat("A");
                     col.setRecordStat("O");
                     col.setStatus("Active");
@@ -1417,6 +1429,18 @@ public class WorkflowExecutionService {
                     }
                     collateralRepository.save(col);
                 } else if ("COLLATERAL_RELEASE".equalsIgnoreCase(task.getActionType())) {
+                    String relId = col.getActiveReleaseRequestId();
+                    if (relId != null && !relId.isBlank() && collateralReleaseRequestRepository != null) {
+                        CollateralReleaseRequest rel = collateralReleaseRequestRepository.findById(relId).orElse(null);
+                        if (rel != null) {
+                            rel.setStatus("REJECTED");
+                            rel.setApproverId(checkerId);
+                            rel.setDecisionDate(now);
+                            rel.setDecisionComments(comments);
+                            collateralReleaseRequestRepository.save(rel);
+                        }
+                    }
+                    col.setActiveReleaseRequestId(null);
                     col.setAuthStat("A");
                     col.setRecordStat("O");
                     col.setStatus("Active");

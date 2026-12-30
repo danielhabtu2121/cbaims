@@ -73,6 +73,9 @@ public class EarlyCollateralReleaseService {
     @org.springframework.context.annotation.Lazy
     private WorkflowExecutionService workflowExecutionService;
 
+    @Autowired(required = false)
+    private WorkflowTaskRepository workflowTaskRepository;
+
     private User requireApprovalActor() {
         User actor = authorizationScopeService.currentUser();
         if (actor == null || !actor.isActive()
@@ -363,10 +366,26 @@ public class EarlyCollateralReleaseService {
                 .or(() -> collateralRepository.findByCode(dto.getCollateralId()))
                 .orElseThrow(() -> new IllegalArgumentException("Collateral not found: " + dto.getCollateralId()));
 
+        if ("Released".equalsIgnoreCase(collateral.getStatus())) {
+            throw new IllegalStateException("Collateral " + collateral.getCode() + " has already been released.");
+        }
+        if ("Release Pending".equalsIgnoreCase(collateral.getStatus())) {
+            throw new IllegalStateException("Collateral " + collateral.getCode() + " already has a release request pending approval.");
+        }
         if (collateral.getActiveReleaseRequestId() != null) {
             Optional<CollateralReleaseRequest> existingOpt = collateralReleaseRequestRepository.findById(collateral.getActiveReleaseRequestId());
-            if (existingOpt.isPresent() && ("PENDING_APPROVAL".equalsIgnoreCase(existingOpt.get().getStatus()) || "PENDING".equalsIgnoreCase(existingOpt.get().getStatus()))) {
-                throw new IllegalStateException("Collateral already has an active release request pending approval: " + collateral.getActiveReleaseRequestId());
+            if (existingOpt.isPresent() && ("PENDING_APPROVAL".equalsIgnoreCase(existingOpt.get().getStatus())
+                    || "PENDING".equalsIgnoreCase(existingOpt.get().getStatus())
+                    || ("APPROVED".equalsIgnoreCase(existingOpt.get().getStatus()) && !"COMPLETED".equalsIgnoreCase(existingOpt.get().getCbsUpdateStatus())))) {
+                throw new IllegalStateException("Collateral already has an active release request pending approval or CBS completion: " + collateral.getActiveReleaseRequestId());
+            }
+        }
+        if (workflowTaskRepository != null) {
+            boolean pendingTaskExists = workflowTaskRepository.findByEntityId(collateral.getId()).stream()
+                    .anyMatch(t -> ("Pending".equalsIgnoreCase(t.getStatus()) || "Pending Exception".equalsIgnoreCase(t.getStatus()))
+                            && t.getActionType() != null && t.getActionType().toUpperCase(Locale.ROOT).contains("COLLATERAL_RELEASE"));
+            if (pendingTaskExists) {
+                throw new IllegalStateException("Collateral " + collateral.getCode() + " already has a pending release workflow task.");
             }
         }
 
@@ -461,7 +480,8 @@ public class EarlyCollateralReleaseService {
             throw new IllegalStateException("Invalid state transition: Release request " + requestId + " is in '" + request.getStatus() + "' status and cannot be approved. Only PENDING_APPROVAL requests can be approved.");
         }
 
-        if (effectiveApprover.equalsIgnoreCase(request.getRequesterId())) {
+        if (effectiveApprover.equalsIgnoreCase(request.getRequesterId())
+                || workflowAuthorizationService.isSamePerson(request.getRequesterId(), actor)) {
             throw new IllegalArgumentException("Maker-checker violation: Requester cannot approve their own release request.");
         }
 
@@ -483,6 +503,18 @@ public class EarlyCollateralReleaseService {
         request.setDecisionDate(LocalDateTime.now().toString());
         request.setDecisionComments(comments);
         CollateralReleaseRequest saved = collateralReleaseRequestRepository.save(request);
+
+        if (workflowTaskRepository != null && saved.getWorkflowTaskId() != null && !saved.getWorkflowTaskId().isBlank()) {
+            workflowTaskRepository.findById(saved.getWorkflowTaskId()).ifPresent(wt -> {
+                if ("Pending".equalsIgnoreCase(wt.getStatus())) {
+                    wt.setStatus("Approved");
+                    wt.setCompletedAt(LocalDateTime.now().toString());
+                    wt.setCurrentStep("Approved");
+                    wt.setRemarks(comments != null && !comments.isBlank() ? comments : "Approved by " + actor.getUsername());
+                    workflowTaskRepository.save(wt);
+                }
+            });
+        }
 
         cimsService.logAudit(effectiveApprover, effectiveRole, "APPROVE_COLLATERAL_RELEASE",
                 "CollateralReleaseRequest", saved.getId(), "Status", "Pending Approval", "Approved",
@@ -508,21 +540,40 @@ public class EarlyCollateralReleaseService {
             throw new IllegalStateException("Invalid state transition: Release request " + requestId + " is in '" + request.getStatus() + "' status and cannot be rejected. Only PENDING_APPROVAL requests can be rejected.");
         }
 
-        if (effectiveApprover.equalsIgnoreCase(request.getRequesterId())) {
+        if (comments == null || comments.trim().isBlank()) {
+            throw new IllegalArgumentException("Rejection reason / comments are mandatory.");
+        }
+        if (effectiveApprover.equalsIgnoreCase(request.getRequesterId())
+                || workflowAuthorizationService.isSamePerson(request.getRequesterId(), actor)) {
             throw new IllegalArgumentException("Maker-checker violation: Requester cannot reject their own release request.");
         }
 
         request.setStatus("REJECTED");
         request.setApproverId(effectiveApprover);
         request.setDecisionDate(LocalDateTime.now().toString());
-        request.setDecisionComments(comments);
+        request.setDecisionComments(comments.trim());
         CollateralReleaseRequest saved = collateralReleaseRequestRepository.save(request);
 
-        // Clear active release request on collateral
+        // Clear active release request and restore collateral status so it remains unreleased/active
         collateralRepository.findById(request.getCollateralId()).ifPresent(c -> {
             c.setActiveReleaseRequestId(null);
+            c.setStatus("Active");
+            c.setAuthStat("A");
+            c.setRecordStat("O");
             collateralRepository.save(c);
         });
+
+        if (workflowTaskRepository != null && saved.getWorkflowTaskId() != null && !saved.getWorkflowTaskId().isBlank()) {
+            workflowTaskRepository.findById(saved.getWorkflowTaskId()).ifPresent(wt -> {
+                if ("Pending".equalsIgnoreCase(wt.getStatus())) {
+                    wt.setStatus("Rejected");
+                    wt.setCompletedAt(LocalDateTime.now().toString());
+                    wt.setCurrentStep("Rejected");
+                    wt.setRemarks(comments.trim());
+                    workflowTaskRepository.save(wt);
+                }
+            });
+        }
 
         cimsService.logAudit(effectiveApprover, effectiveRole, "REJECT_COLLATERAL_RELEASE",
                 "CollateralReleaseRequest", saved.getId(), "Status", "Pending Approval", "Rejected",
@@ -548,21 +599,39 @@ public class EarlyCollateralReleaseService {
             throw new IllegalStateException("Invalid state transition: Release request " + requestId + " is in '" + request.getStatus() + "' status and cannot be returned. Only PENDING_APPROVAL requests can be returned.");
         }
 
-        if (effectiveApprover.equalsIgnoreCase(request.getRequesterId())) {
+        if (comments == null || comments.trim().isBlank()) {
+            throw new IllegalArgumentException("Return instructions / comments are mandatory.");
+        }
+        if (effectiveApprover.equalsIgnoreCase(request.getRequesterId())
+                || workflowAuthorizationService.isSamePerson(request.getRequesterId(), actor)) {
             throw new IllegalArgumentException("Maker-checker violation: Requester cannot return their own release request.");
         }
 
         request.setStatus("RETURNED");
         request.setApproverId(effectiveApprover);
         request.setDecisionDate(LocalDateTime.now().toString());
-        request.setDecisionComments(comments);
+        request.setDecisionComments(comments.trim());
         CollateralReleaseRequest saved = collateralReleaseRequestRepository.save(request);
 
-        // Clear active release request on collateral so maker can edit or resubmit
+        // Clear active release request and restore collateral status so collateral stays Active until resubmitted/approved
         collateralRepository.findById(request.getCollateralId()).ifPresent(c -> {
             c.setActiveReleaseRequestId(null);
+            c.setStatus("Active");
+            c.setAuthStat("A");
+            c.setRecordStat("O");
             collateralRepository.save(c);
         });
+
+        if (workflowTaskRepository != null && saved.getWorkflowTaskId() != null && !saved.getWorkflowTaskId().isBlank()) {
+            workflowTaskRepository.findById(saved.getWorkflowTaskId()).ifPresent(wt -> {
+                if ("Pending".equalsIgnoreCase(wt.getStatus())) {
+                    wt.setStatus("Returned");
+                    wt.setCurrentStep("Returned to Maker");
+                    wt.setRemarks(comments.trim());
+                    workflowTaskRepository.save(wt);
+                }
+            });
+        }
 
         cimsService.logAudit(effectiveApprover, effectiveRole, "RETURN_COLLATERAL_RELEASE",
                 "CollateralReleaseRequest", saved.getId(), "Status", "Pending Approval", "Returned",

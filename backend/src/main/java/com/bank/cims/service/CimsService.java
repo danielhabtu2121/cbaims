@@ -2541,6 +2541,59 @@ public class CimsService {
 
     public Map<String, Object> validateCollateralRelease(String collateralId) {
         Map<String, Object> validation = new HashMap<>();
+        List<String> activeLoans = new ArrayList<>();
+        double pendingExposure = 0.0;
+        Collateral col = collateralRepository.findById(collateralId)
+                .or(() -> collateralRepository.findByCode(collateralId))
+                .orElse(null);
+
+        if (col != null) {
+            List<LoanCollateralLink> links = loanCollateralLinkRepository.findByCollateralId(col.getId());
+            if (links.isEmpty() && col.getCode() != null && !col.getCode().equalsIgnoreCase(col.getId())) {
+                links = loanCollateralLinkRepository.findByCollateralId(col.getCode());
+            }
+            for (LoanCollateralLink link : links) {
+                if ("Released".equalsIgnoreCase(link.getStatus()) || "Historical".equalsIgnoreCase(link.getStatus())
+                        || "Ended".equalsIgnoreCase(link.getStatus())) {
+                    continue;
+                }
+                String facId = link.getLoanAccountId() != null ? link.getLoanAccountId() : link.getFacilityId();
+                if (facId != null && !facId.isBlank()) {
+                    LoanAccount fac = loanAccountRepository.findById(facId)
+                            .or(() -> loanAccountRepository.findByLoanReference(facId))
+                            .orElse(null);
+                    if (fac != null && fac.getOutstandingBalance() > 0 && !"Closed".equalsIgnoreCase(fac.getStatus())) {
+                        String ref = fac.getLoanReference() != null && !fac.getLoanReference().isBlank()
+                                ? fac.getLoanReference()
+                                : fac.getId();
+                        if (!activeLoans.contains(ref)) {
+                            activeLoans.add(ref);
+                        }
+                        pendingExposure += fac.getOutstandingBalance();
+                    }
+                }
+            }
+        }
+
+        if (col != null && "Released".equalsIgnoreCase(col.getStatus())) {
+            validation.put("canRelease", false);
+            validation.put("eligible", false);
+            validation.put("pendingExposure", pendingExposure);
+            validation.put("activeLoans", activeLoans);
+            validation.put("reasons", List.of("Collateral " + col.getCode() + " has already been released."));
+            validation.put("message", "Collateral " + col.getCode() + " has already been released.");
+            return validation;
+        }
+        if (col != null && "Release Pending".equalsIgnoreCase(col.getStatus())) {
+            validation.put("canRelease", false);
+            validation.put("eligible", false);
+            validation.put("pendingExposure", pendingExposure);
+            validation.put("activeLoans", activeLoans);
+            validation.put("reasons", List.of("Collateral " + col.getCode() + " already has a release request pending approval."));
+            validation.put("message", "Collateral " + col.getCode() + " already has a release request pending approval.");
+            return validation;
+        }
+
         try {
             validationService.validateCollateralRelease(collateralId);
             validation.put("canRelease", true);
@@ -2551,6 +2604,8 @@ public class CimsService {
         } catch (IllegalArgumentException | IllegalStateException ex) {
             validation.put("canRelease", false);
             validation.put("eligible", false);
+            validation.put("pendingExposure", pendingExposure);
+            validation.put("activeLoans", activeLoans);
             validation.put("reasons", List.of(ex.getMessage()));
             validation.put("message", ex.getMessage());
         }
@@ -3096,7 +3151,13 @@ public class CimsService {
         // 1. Expired Policy Detection
         // ==========================================
         for (InsurancePolicy p : allPolicies) {
-            if (p.getExpiryDate() == null || p.getExpiryDate().isBlank() || "Cancelled".equalsIgnoreCase(p.getStatus()) || "Closed".equalsIgnoreCase(p.getStatus())) {
+            if (p.getExpiryDate() == null || p.getExpiryDate().isBlank()
+                    || "Cancelled".equalsIgnoreCase(p.getStatus())
+                    || "Closed".equalsIgnoreCase(p.getStatus())
+                    || "Cancellation Pending".equalsIgnoreCase(p.getStatus())
+                    || "Closure Pending".equalsIgnoreCase(p.getStatus())
+                    || "Reopen Pending".equalsIgnoreCase(p.getStatus())
+                    || "Amendment Pending".equalsIgnoreCase(p.getStatus())) {
                 continue;
             }
             try {
@@ -3353,7 +3414,11 @@ public class CimsService {
         // 9. Renewal Delay Detection (BRD US-12.1)
         // ==========================================
         for (InsurancePolicy p : allPolicies) {
-            if (p.getExpiryDate() == null || p.getExpiryDate().isBlank() || "Cancelled".equalsIgnoreCase(p.getStatus()) || "Closed".equalsIgnoreCase(p.getStatus())) {
+            if (p.getExpiryDate() == null || p.getExpiryDate().isBlank()
+                    || "Cancelled".equalsIgnoreCase(p.getStatus())
+                    || "Closed".equalsIgnoreCase(p.getStatus())
+                    || "Cancellation Pending".equalsIgnoreCase(p.getStatus())
+                    || "Closure Pending".equalsIgnoreCase(p.getStatus())) {
                 continue;
             }
             try {
@@ -6154,7 +6219,45 @@ public class CimsService {
                 .orElseThrow(() -> new IllegalArgumentException("Collateral not found: " + collateralId));
 
         assertCollateralAccess(collateral.getId());
+        if ("Released".equalsIgnoreCase(collateral.getStatus())) {
+            throw new IllegalStateException("Collateral " + collateral.getCode() + " has already been released.");
+        }
+        if ("Release Pending".equalsIgnoreCase(collateral.getStatus())) {
+            throw new IllegalStateException("Collateral " + collateral.getCode() + " already has a release request pending Checker approval.");
+        }
+        if (collateralReleaseRequestRepository != null && collateral.getActiveReleaseRequestId() != null) {
+            Optional<CollateralReleaseRequest> existingOpt = collateralReleaseRequestRepository.findById(collateral.getActiveReleaseRequestId());
+            if (existingOpt.isPresent() && ("PENDING_APPROVAL".equalsIgnoreCase(existingOpt.get().getStatus())
+                    || "PENDING".equalsIgnoreCase(existingOpt.get().getStatus())
+                    || ("APPROVED".equalsIgnoreCase(existingOpt.get().getStatus()) && !"COMPLETED".equalsIgnoreCase(existingOpt.get().getCbsUpdateStatus())))) {
+                throw new IllegalStateException("Collateral " + collateral.getCode() + " already has an active release request (" + existingOpt.get().getId() + ").");
+            }
+        }
+        boolean pendingReleaseTask = workflowTaskRepository.findByEntityId(collateral.getId()).stream()
+                .anyMatch(t -> ("Pending".equalsIgnoreCase(t.getStatus()) || "Pending Exception".equalsIgnoreCase(t.getStatus()))
+                        && t.getActionType() != null && t.getActionType().toUpperCase(Locale.ROOT).contains("COLLATERAL_RELEASE"));
+        if (pendingReleaseTask) {
+            throw new IllegalStateException("Collateral " + collateral.getCode() + " already has a pending release workflow task.");
+        }
+
         validationService.validateCollateralRelease(collateral.getId());
+
+        String previousStatus = collateral.getStatus() != null && !collateral.getStatus().isBlank() ? collateral.getStatus() : "Active";
+        CollateralReleaseRequest savedReq = null;
+        if (collateralReleaseRequestRepository != null) {
+            CollateralReleaseRequest relReq = new CollateralReleaseRequest();
+            relReq.setId("rel-req-" + UUID.randomUUID().toString().substring(0, 8));
+            relReq.setCollateralId(collateral.getId());
+            relReq.setFacilityIds("ALL");
+            relReq.setReleaseType("FULL_COLLATERAL");
+            relReq.setRequesterId(userId);
+            relReq.setReason(cleanReason);
+            relReq.setStatus("PENDING_APPROVAL");
+            relReq.setBlocked(false);
+            relReq.setCbsUpdateStatus("PENDING");
+            savedReq = collateralReleaseRequestRepository.save(relReq);
+            collateral.setActiveReleaseRequestId(savedReq.getId());
+        }
 
         collateral.setStatus("Release Pending");
         collateralRepository.save(collateral);
@@ -6163,15 +6266,24 @@ public class CimsService {
                 "Collateral", collateral.getId(), "COLLATERAL_RELEASE", userId,
                 cleanReason, null);
 
-        logAudit(userId, "USER", "REQUEST_COLLATERAL_RELEASE", "Collateral", collateral.getId(),
-                "Status", "Active", "Release Pending",
+        if (savedReq != null && wfResult.getWorkflowTaskId() != null) {
+            savedReq.setWorkflowTaskId(wfResult.getWorkflowTaskId());
+            collateralReleaseRequestRepository.save(savedReq);
+        }
+
+        logAudit(userId, resolveActorRole(userId), "REQUEST_COLLATERAL_RELEASE", "Collateral", collateral.getId(),
+                "Status", previousStatus, "Release Pending",
                 "Release requested with reason: " + cleanReason);
 
         Map<String, Object> result = new HashMap<>();
         result.put("success", true);
         result.put("workflowTaskId", wfResult.getWorkflowTaskId());
+        if (savedReq != null) {
+            result.put("releaseRequestId", savedReq.getId());
+        }
         result.put("releaseReason", cleanReason);
         result.put("message", "Collateral release request submitted for Checker approval.");
+        invalidateDashboardCache();
         return result;
     }
 
@@ -7995,6 +8107,28 @@ public class CimsService {
             throw new IllegalStateException("Policy is already cancelled or pending cancellation.");
         }
 
+        String nowTs = LocalDateTime.now().toString();
+        for (WorkflowTask openTask : workflowTaskRepository.findByEntityId(existing.getId())) {
+            if (!"Insurance Policy".equalsIgnoreCase(openTask.getEntityType())
+                    && !"Insurance".equalsIgnoreCase(openTask.getEntityType())
+                    && !"Policy".equalsIgnoreCase(openTask.getEntityType())) {
+                continue;
+            }
+            if ("Pending".equalsIgnoreCase(openTask.getStatus()) || "Pending Exception".equalsIgnoreCase(openTask.getStatus())) {
+                if ("POLICY_CASE_RESOLUTION".equalsIgnoreCase(openTask.getActionType())) {
+                    openTask.setStatus("Cancelled");
+                    openTask.setCompletedAt(nowTs);
+                    openTask.setCurrentStep("Superseded by Policy Cancellation");
+                    openTask.setRemarks("Superseded by formal cancellation request: " + reason);
+                    workflowTaskRepository.save(openTask);
+                } else {
+                    throw new IllegalStateException("Policy " + existing.getPolicyNumber()
+                            + " already has a pending workflow action (" + openTask.getActionType()
+                            + "). Complete or resolve it before cancelling the policy.");
+                }
+            }
+        }
+
         // Save attached cancellation proof documents in DMS if provided
         saveAttachedDocuments(documents, "Insurance Policy", existing.getId(), existing.getCollateralId(),
                 "Policy Cancellation Notice", userId, existing.getExpiryDate(), "Attached during policy cancellation: " + reason);
@@ -8014,7 +8148,7 @@ public class CimsService {
         appendHistory(existing, cancelNote);
         insurancePolicyRepository.save(existing);
 
-        logAudit(userId, "CRO", "POLICY_CANCELLATION", "Insurance Policy", existing.getId(), "Status", previousStatus, "Cancellation Pending",
+        logAudit(userId, resolveActorRole(userId), "POLICY_CANCELLATION", "Insurance Policy", existing.getId(), "Status", previousStatus, "Cancellation Pending",
                 "Policy cancellation requested: " + reason);
 
         String cancelPayloadJson = null;

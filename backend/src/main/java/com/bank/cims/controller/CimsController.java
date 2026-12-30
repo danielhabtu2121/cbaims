@@ -1374,11 +1374,22 @@ public class CimsController {
             String effReason = reason;
             List<Map<String, Object>> documents = null;
             if (payload != null) {
-                if ((effReason == null || effReason.isBlank()) && payload.containsKey("reason")) {
-                    effReason = (String) payload.get("reason");
+                if ((effReason == null || effReason.isBlank()) && payload.get("reason") != null) {
+                    effReason = String.valueOf(payload.get("reason"));
                 }
-                if (payload.containsKey("documents")) {
-                    documents = (List<Map<String, Object>>) payload.get("documents");
+                Object docsObj = payload.get("documents");
+                if (docsObj instanceof List<?> rawList) {
+                    List<Map<String, Object>> safeDocs = new java.util.ArrayList<>();
+                    for (Object item : rawList) {
+                        if (item instanceof Map<?, ?> m) {
+                            Map<String, Object> converted = new java.util.LinkedHashMap<>();
+                            for (Map.Entry<?, ?> e : m.entrySet()) {
+                                if (e.getKey() != null) converted.put(String.valueOf(e.getKey()), e.getValue());
+                            }
+                            safeDocs.add(converted);
+                        }
+                    }
+                    documents = safeDocs;
                 }
             }
             if (effReason == null || effReason.isBlank()) effReason = "Borrower requested cancellation";
@@ -1423,11 +1434,22 @@ public class CimsController {
             String effReason = reason;
             List<Map<String, Object>> documents = null;
             if (payload != null) {
-                if ((effReason == null || effReason.isBlank()) && payload.containsKey("reason")) {
-                    effReason = (String) payload.get("reason");
+                if ((effReason == null || effReason.isBlank()) && payload.get("reason") != null) {
+                    effReason = String.valueOf(payload.get("reason"));
                 }
-                if (payload.containsKey("documents")) {
-                    documents = (List<Map<String, Object>>) payload.get("documents");
+                Object docsObj = payload.get("documents");
+                if (docsObj instanceof List<?> rawList) {
+                    List<Map<String, Object>> safeDocs = new java.util.ArrayList<>();
+                    for (Object item : rawList) {
+                        if (item instanceof Map<?, ?> m) {
+                            Map<String, Object> converted = new java.util.LinkedHashMap<>();
+                            for (Map.Entry<?, ?> e : m.entrySet()) {
+                                if (e.getKey() != null) converted.put(String.valueOf(e.getKey()), e.getValue());
+                            }
+                            safeDocs.add(converted);
+                        }
+                    }
+                    documents = safeDocs;
                 }
             }
             if (effReason == null || effReason.isBlank()) effReason = "Facility matured without claim";
@@ -1449,11 +1471,22 @@ public class CimsController {
             String effReason = reason;
             List<Map<String, Object>> documents = null;
             if (payload != null) {
-                if ((effReason == null || effReason.isBlank()) && payload.containsKey("reason")) {
-                    effReason = (String) payload.get("reason");
+                if ((effReason == null || effReason.isBlank()) && payload.get("reason") != null) {
+                    effReason = String.valueOf(payload.get("reason"));
                 }
-                if (payload.containsKey("documents")) {
-                    documents = (List<Map<String, Object>>) payload.get("documents");
+                Object docsObj = payload.get("documents");
+                if (docsObj instanceof List<?> rawList) {
+                    List<Map<String, Object>> safeDocs = new java.util.ArrayList<>();
+                    for (Object item : rawList) {
+                        if (item instanceof Map<?, ?> m) {
+                            Map<String, Object> converted = new java.util.LinkedHashMap<>();
+                            for (Map.Entry<?, ?> e : m.entrySet()) {
+                                if (e.getKey() != null) converted.put(String.valueOf(e.getKey()), e.getValue());
+                            }
+                            safeDocs.add(converted);
+                        }
+                    }
+                    documents = safeDocs;
                 }
             }
             if (effReason == null || effReason.isBlank()) effReason = "Reopened for active facility coverage";

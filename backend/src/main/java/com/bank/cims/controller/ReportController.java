@@ -72,6 +72,7 @@ public class ReportController {
             @RequestParam(required = false) String dateFrom,
             @RequestParam(required = false) String dateTo,
             @RequestParam(required = false, defaultValue = "All") String complianceStatus,
+            @RequestParam(required = false, defaultValue = "All") String bankingType,
             @RequestHeader(value = "Authorization", required = false) String authHeader,
             @RequestHeader(value = "X-User-Id", required = false) String headerUserId) {
 
@@ -90,19 +91,26 @@ public class ReportController {
                     && !scope.branchAllowed(branch)) {
                 throw new AccessDeniedException("Requested branch is outside your assigned scope.");
             }
-            if (("All".equalsIgnoreCase(segment) || segment == null || segment.isBlank())
+            boolean isSegmentLockedOnly = !scope.isDistrictScoped()
+                    && scope.getAllowedBranches().isEmpty()
+                    && !scope.isProcessingCenterScoped()
+                    && !scope.getAllowedSegments().isEmpty();
+            if (isSegmentLockedOnly
+                    && ("All".equalsIgnoreCase(segment) || segment == null || segment.isBlank())
                     && scope.getSegment() != null && !scope.getSegment().isBlank()) {
                 effectiveSegment = scope.getSegment();
             }
             if (("All".equalsIgnoreCase(branch) || branch == null || branch.isBlank())
                     && scope.getBranch() != null && !scope.getBranch().isBlank()
-                    && scope.getAllowedBranches().size() == 1 && !scope.isDistrictScoped()) {
+                    && !scope.getAllowedBranches().isEmpty()
+                    && !scope.isDistrictScoped()
+                    && !scope.isProcessingCenterScoped()) {
                 effectiveBranch = scope.getBranch();
             }
         }
 
         List<Map<String, Object>> data = reportExecutionService.generateReportData(
-                reportType, effectiveSegment, effectiveBranch, rm, dateFrom, dateTo, complianceStatus);
+                reportType, effectiveSegment, effectiveBranch, rm, dateFrom, dateTo, complianceStatus, bankingType);
         return ResponseEntity.ok(data);
     }
 

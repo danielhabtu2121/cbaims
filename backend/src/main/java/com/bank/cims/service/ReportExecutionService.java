@@ -45,6 +45,9 @@ public class ReportExecutionService {
     @Autowired(required = false) private EffectiveInsuranceService effectiveInsuranceService;
     @Autowired(required = false) private PolicyCollateralAllocationService policyCollateralAllocationService;
     @Autowired(required = false) private AuthorizationScopeService authorizationScopeService;
+    @Autowired(required = false) private InsuranceExceptionRepository insuranceExceptionRepository;
+    @Autowired(required = false) private PortfolioAssignmentRepository portfolioAssignmentRepository;
+    @Autowired(required = false) @org.springframework.context.annotation.Lazy private ValidationService validationService;
 
     @Autowired
     @Qualifier("localObjectStoreProvider")
@@ -190,12 +193,20 @@ public class ReportExecutionService {
     public List<Map<String, Object>> generateReportData(
             String reportType, String filterSegment, String filterBranch,
             String filterRm, String dateFrom, String dateTo, String complianceStatusFilter) {
+        return generateReportData(reportType, filterSegment, filterBranch, filterRm, dateFrom, dateTo, complianceStatusFilter, null);
+    }
+
+    public List<Map<String, Object>> generateReportData(
+            String reportType, String filterSegment, String filterBranch,
+            String filterRm, String dateFrom, String dateTo, String complianceStatusFilter, String filterBankingType) {
         String type = (reportType != null ? reportType.toLowerCase(Locale.ROOT) : "");
         List<Map<String, Object>> results = new ArrayList<>();
         AuthorizationScopeService.Scope scope = (authorizationScopeService != null && authorizationScopeService.currentUser() != null)
                 ? authorizationScopeService.currentScope()
                 : null;
         boolean enforceScope = scope != null && !scope.isBankWide();
+        Map<String, Branch> branchLookup = buildBranchLookup();
+        Set<String> visibleCustomerIds = enforceScope ? resolveVisibleCustomerIdsForScope(scope) : Set.of();
 
         if (type.contains("cross") || type.contains("rpt-11")) {
             // RPT-11: Cross-Collateral & Multi-Facility Relationship Report
@@ -287,28 +298,35 @@ public class ReportExecutionService {
             return results;
         }
 
-        if (type.contains("branch-compliance") || type.contains("branch_compliance") || type.contains("branch compliance") || type.contains("rpt-12")) {
-            return generateComplianceReport(scope, enforceScope, true, filterSegment, filterBranch, filterRm, dateFrom, dateTo, complianceStatusFilter);
+        if (type.contains("branch-rm-compliance") || type.contains("branch_rm_compliance")
+                || type.contains("branch & rm") || type.contains("branch-and-rm") || type.contains("rpt-14")) {
+            return generateComplianceReport(scope, enforceScope, visibleCustomerIds, branchLookup,
+                    ComplianceGroupMode.BRANCH_AND_RM, filterSegment, filterBranch, filterRm, dateFrom, dateTo, complianceStatusFilter, filterBankingType);
         }
 
-        if (type.contains("rm-compliance") || type.contains("rm_compliance") || type.contains("rm compliance") || type.contains("rpt-13")) {
-            return generateComplianceReport(scope, enforceScope, false, filterSegment, filterBranch, filterRm, dateFrom, dateTo, complianceStatusFilter);
+        if (type.contains("branch-compliance") || type.contains("branch-wise compliance") || type.contains("branch_compliance")
+                || type.contains("branch compliance") || type.contains("rpt-12")) {
+            return generateComplianceReport(scope, enforceScope, visibleCustomerIds, branchLookup,
+                    ComplianceGroupMode.BRANCH, filterSegment, filterBranch, filterRm, dateFrom, dateTo, complianceStatusFilter, filterBankingType);
+        }
+
+        if (type.contains("rm-compliance") || type.contains("rm-wise compliance") || type.contains("rm_compliance")
+                || type.contains("rm compliance") || type.contains("rpt-13")) {
+            return generateComplianceReport(scope, enforceScope, visibleCustomerIds, branchLookup,
+                    ComplianceGroupMode.RM, filterSegment, filterBranch, filterRm, dateFrom, dateTo, complianceStatusFilter, filterBankingType);
         }
 
         if (type.contains("coverage") || type.contains("rpt-01")) {
             // RPT-01: Collateral Insurance Coverage
             List<Collateral> cols = collateralRepository.findAll();
             List<LoanAccount> allLoans = loanAccountRepository.findAll();
-            Map<String, LoanAccount> loansById = allLoans.stream().filter(f -> f.getId() != null)
-                    .collect(Collectors.toMap(LoanAccount::getId, f -> f, (a, b) -> a));
+            Map<String, LoanAccount> loansById = indexLoansByAllKeys(allLoans);
             List<LoanCollateralLink> allLinks = loanCollateralLinkRepository.findAll();
-            Map<String, List<LoanCollateralLink>> linksByFac = new HashMap<>();
-            for (LoanCollateralLink l : allLinks) {
-                if (l.getLoanAccountId() != null) linksByFac.computeIfAbsent(l.getLoanAccountId(), k -> new ArrayList<>()).add(l);
-            }
+            Map<String, List<LoanCollateralLink>> linksByFac = indexLinksByFacilityKey(allLinks);
             for (Collateral c : cols) {
-                if (enforceScope && !scope.allowsCollateral(c, Set.of())) continue;
-                if (filterBranch != null && !"All".equalsIgnoreCase(filterBranch) && !filterBranch.equalsIgnoreCase(c.getBranch())) continue;
+                if (enforceScope && !scope.allowsCollateral(c, visibleCustomerIds)) continue;
+                if (!matchesBranchFilter(filterBranch, c.getBranch(), branchLookup)) continue;
+                if (!matchesBankingTypeFilter(filterBankingType, c.getBankingType(), c.getOwningSegment())) continue;
                 if (filterSegment != null && !"All".equalsIgnoreCase(filterSegment)
                         && !ValidationService.canonicalBusinessSegmentGroup(filterSegment).equals(ValidationService.canonicalBusinessSegmentGroup(c.getOwningSegment()))) continue;
                 double effectiveInsured = c.getInsuredAmount();
@@ -317,11 +335,10 @@ public class ReportExecutionService {
                 double covPct = requiredCov > 0 ? (effectiveInsured / requiredCov) * 100.0 : 100.0;
                 if (effectiveInsuranceService != null) {
                     List<LoanCollateralLink> colLinks = allLinks.stream()
-                            .filter(l -> c.getId().equals(l.getCollateralId()) || (c.getCode() != null && c.getCode().equals(l.getCollateralId())))
+                            .filter(l -> (c.getId() != null && c.getId().equalsIgnoreCase(l.getCollateralId()))
+                                    || (c.getCode() != null && c.getCode().equalsIgnoreCase(l.getCollateralId())))
                             .toList();
-                    List<LoanAccount> colFacs = colLinks.stream()
-                            .map(l -> loansById.get(l.getLoanAccountId()))
-                            .filter(Objects::nonNull).toList();
+                    List<LoanAccount> colFacs = resolveLinkedFacilities(colLinks, loansById);
                     List<InsurancePolicy> colPols = policyCollateralAllocationService != null
                             ? policyCollateralAllocationService.getPoliciesForCollateral(c.getId(), c.getCode()).policies
                             : insurancePolicyRepository.findByCollateralId(c.getId());
@@ -339,7 +356,8 @@ public class ReportExecutionService {
                 row.put("Type", c.getType());
                 row.put("SecurityRank", "2nd".equalsIgnoreCase(c.getCollateralRank()) ? "2nd-Degree" : "1st-Degree");
                 row.put("OwnershipBreakdown", formatOwnershipBreakdown(c));
-                row.put("Branch", c.getBranch() != null ? c.getBranch() : "N/A");
+                row.put("Segment", c.getOwningSegment() != null ? c.getOwningSegment() : "Corporate");
+                row.put("Branch", canonicalBranchDisplay(c.getBranch(), branchLookup));
                 row.put("ValuationAmount", c.getValuationAmount());
                 row.put("RequiredCoverage", requiredCov);
                 row.put("InsuredAmount", effectiveInsured);
@@ -443,81 +461,77 @@ public class ReportExecutionService {
                 } catch (Exception ignored) {}
             }
         } else if (type.contains("uninsured") || type.contains("underinsured") || type.contains("rpt-03")) {
-            // RPT-03: Underinsured & Uninsured Collateral (uses authoritative EffectiveInsuranceService + policy allocations)
+            // RPT-03: Underinsured & Uninsured Collateral (uses authoritative EffectiveInsuranceService + policy allocations + approved waivers)
             List<Collateral> cols = collateralRepository.findAll();
             List<LoanAccount> allLoans = loanAccountRepository.findAll();
-            Map<String, LoanAccount> loansById = allLoans.stream().filter(f -> f.getId() != null)
-                    .collect(Collectors.toMap(LoanAccount::getId, f -> f, (a, b) -> a));
+            Map<String, LoanAccount> loansById = indexLoansByAllKeys(allLoans);
             List<LoanCollateralLink> allLinks = loanCollateralLinkRepository.findAll();
-            Map<String, List<LoanCollateralLink>> linksByFac = new HashMap<>();
-            for (LoanCollateralLink l : allLinks) {
-                if (l.getLoanAccountId() != null) linksByFac.computeIfAbsent(l.getLoanAccountId(), k -> new ArrayList<>()).add(l);
-            }
+            Map<String, List<LoanCollateralLink>> linksByFac = indexLinksByFacilityKey(allLinks);
+            Map<String, String> customerNameByKey = buildCustomerNameLookup();
             for (Collateral c : cols) {
-                if (enforceScope && !scope.allowsCollateral(c, Set.of())) continue;
-                if (filterBranch != null && !"All".equalsIgnoreCase(filterBranch) && !filterBranch.equalsIgnoreCase(c.getBranch())) continue;
+                if (enforceScope && !scope.allowsCollateral(c, visibleCustomerIds)) continue;
+                if (!matchesBranchFilter(filterBranch, c.getBranch(), branchLookup)) continue;
+                if (!matchesBankingTypeFilter(filterBankingType, c.getBankingType(), c.getOwningSegment())) continue;
                 if (filterSegment != null && !"All".equalsIgnoreCase(filterSegment)
                         && !ValidationService.canonicalBusinessSegmentGroup(filterSegment).equals(ValidationService.canonicalBusinessSegmentGroup(c.getOwningSegment()))) continue;
                 String colStat = c.getStatus() != null ? c.getStatus().trim() : "";
                 if ("Draft".equalsIgnoreCase(colStat) || "Rejected".equalsIgnoreCase(colStat) || "Released".equalsIgnoreCase(colStat) || "Cancelled".equalsIgnoreCase(colStat)) {
                     continue;
                 }
+                if (validationService != null && validationService.hasApprovedUnderinsuredException(null, c)) {
+                    continue;
+                }
                 double effectiveInsured = c.getInsuredAmount();
                 double requiredCov = (c.getInsurableValue() != null && c.getInsurableValue() > 0)
                         ? c.getInsurableValue()
                         : c.getValuationAmount();
+                double coveragePct = requiredCov > 0 ? Math.min(100.0, (effectiveInsured / requiredCov) * 100.0) : 100.0;
                 boolean isDeficient;
                 String defType;
                 double shortfall;
                 if (effectiveInsuranceService != null) {
                     List<LoanCollateralLink> colLinks = allLinks.stream()
-                            .filter(l -> c.getId().equals(l.getCollateralId()) || (c.getCode() != null && c.getCode().equals(l.getCollateralId())))
+                            .filter(l -> (c.getId() != null && c.getId().equalsIgnoreCase(l.getCollateralId()))
+                                    || (c.getCode() != null && c.getCode().equalsIgnoreCase(l.getCollateralId())))
                             .toList();
-                    List<LoanAccount> colFacs = colLinks.stream()
-                            .map(l -> loansById.get(l.getLoanAccountId()))
-                            .filter(Objects::nonNull).toList();
-                    List<InsurancePolicy> colPols;
-                    Map<String, Double> allocByPolicy = null;
-                    if (policyCollateralAllocationService != null) {
-                        PolicyCollateralAllocationService.ResolvedCollateralPolicies resolved =
-                                policyCollateralAllocationService.getPoliciesForCollateral(c.getId(), c.getCode());
-                        colPols = resolved.policies;
-                        allocByPolicy = resolved.allocatedAmountByPolicyId;
-                    } else {
-                        colPols = insurancePolicyRepository.findByCollateralId(c.getId());
-                    }
+                    List<LoanAccount> colFacs = resolveLinkedFacilities(colLinks, loansById);
+                    List<InsurancePolicy> colPols = policyCollateralAllocationService != null
+                            ? policyCollateralAllocationService.getPoliciesForCollateral(c.getId(), c.getCode()).policies
+                            : insurancePolicyRepository.findByCollateralId(c.getId());
                     EffectiveInsuranceService.CollateralProtectionResult eval =
                             effectiveInsuranceService.evaluateCollateral(c, colLinks, colFacs, colPols, LocalDate.now(), linksByFac);
-                    if (allocByPolicy != null && !allocByPolicy.isEmpty()) {
-                        EffectiveInsuranceService.PolicyCategorizationResult allocCat =
-                                effectiveInsuranceService.categorizePoliciesWithAllocations(colPols, allocByPolicy, LocalDate.now(), 30);
-                        effectiveInsured = allocCat.totalActiveSumInsured;
-                        requiredCov = eval.insuranceRequired;
-                    } else {
-                        effectiveInsured = eval.effectiveInsurance;
-                        requiredCov = eval.insuranceRequired;
-                    }
+                    effectiveInsured = eval.effectiveInsurance;
+                    requiredCov = eval.insuranceRequired;
                     if (!eval.isMandatory || requiredCov <= 0.0) {
                         continue;
                     }
                     shortfall = Math.max(0.0, requiredCov - effectiveInsured);
-                    isDeficient = shortfall > 0.01;
-                    defType = effectiveInsured <= 0.0 ? "UNINSURED" : "UNDERINSURED";
+                    isDeficient = "Uninsured".equalsIgnoreCase(eval.adequacyStatus)
+                            || "Underinsured".equalsIgnoreCase(eval.adequacyStatus);
+                    defType = effectiveInsured <= 1e-6 ? "UNINSURED" : "UNDERINSURED";
+                    coveragePct = eval.coveragePercentage;
                 } else {
                     shortfall = Math.max(0.0, requiredCov - effectiveInsured);
-                    isDeficient = effectiveInsured <= 0.0 || shortfall > 0.01;
-                    defType = effectiveInsured <= 0.0 ? "UNINSURED" : "UNDERINSURED";
+                    isDeficient = effectiveInsured <= 1e-6 || shortfall > 0.01;
+                    defType = effectiveInsured <= 1e-6 ? "UNINSURED" : "UNDERINSURED";
+                    coveragePct = requiredCov > 0 ? Math.round((effectiveInsured / requiredCov) * 1000.0) / 10.0 : 100.0;
                 }
                 if (isDeficient) {
+                    String custKey = c.getCustomerId() != null ? c.getCustomerId().trim().toLowerCase(Locale.ROOT) : "";
+                    String custName = customerNameByKey.getOrDefault(custKey, c.getCustomerId() != null ? c.getCustomerId() : "N/A");
                     Map<String, Object> row = new LinkedHashMap<>();
                     row.put("CollateralCode", c.getCode());
+                    row.put("Description", c.getDescription() != null ? c.getDescription() : c.getType());
                     row.put("CollateralType", c.getType() != null ? c.getType() : "N/A");
-                row.put("CollateralCategory", c.getCategory() != null ? c.getCategory() : "N/A");
-                row.put("Type", c.getType());
-                    row.put("Branch", c.getBranch() != null ? c.getBranch() : "N/A");
+                    row.put("CollateralCategory", c.getCategory() != null ? c.getCategory() : "N/A");
+                    row.put("Type", c.getType());
+                    row.put("CustomerName", custName);
+                    row.put("Segment", c.getOwningSegment() != null ? c.getOwningSegment() : "Corporate");
+                    row.put("Branch", canonicalBranchDisplay(c.getBranch(), branchLookup));
                     row.put("ValuationAmount", c.getValuationAmount());
                     row.put("RequiredCoverage", requiredCov);
                     row.put("InsuredAmount", effectiveInsured);
+                    row.put("CoveragePct", Math.min(100.0, Math.round(coveragePct * 10.0) / 10.0));
                     row.put("DeficiencyType", defType);
                     row.put("ShortfallAmount", shortfall);
                     row.put("Status", c.getStatus());
@@ -742,33 +756,150 @@ public class ReportExecutionService {
         return days + "d " + hours + "h";
     }
 
+    private enum ComplianceGroupMode {
+        BRANCH,
+        RM,
+        BRANCH_AND_RM
+    }
+
+    private Map<String, Branch> buildBranchLookup() {
+        Map<String, Branch> map = new HashMap<>();
+        if (branchRepository == null) return map;
+        for (Branch b : branchRepository.findAll()) {
+            if (b.getId() != null && !b.getId().isBlank()) map.put(b.getId().trim().toLowerCase(Locale.ROOT), b);
+            if (b.getCode() != null && !b.getCode().isBlank()) map.put(b.getCode().trim().toLowerCase(Locale.ROOT), b);
+            if (b.getName() != null && !b.getName().isBlank()) map.put(b.getName().trim().toLowerCase(Locale.ROOT), b);
+            if (b.getCbsBranchCode() != null && !b.getCbsBranchCode().isBlank()) map.put(b.getCbsBranchCode().trim().toLowerCase(Locale.ROOT), b);
+        }
+        return map;
+    }
+
+    private String canonicalBranchDisplay(String rawBranch, Map<String, Branch> branchLookup) {
+        if (rawBranch == null || rawBranch.isBlank()) return "Unassigned";
+        String trimmed = rawBranch.trim();
+        Branch match = branchLookup.get(trimmed.toLowerCase(Locale.ROOT));
+        if (match != null && match.getName() != null && !match.getName().isBlank()) {
+            return match.getName().trim();
+        }
+        return trimmed;
+    }
+
+    private boolean matchesBranchFilter(String filterBranch, String rawBranch, Map<String, Branch> branchLookup) {
+        if (filterBranch == null || filterBranch.isBlank() || "All".equalsIgnoreCase(filterBranch.trim())) {
+            return true;
+        }
+        if (rawBranch == null || rawBranch.isBlank()) return false;
+        String fTrim = filterBranch.trim().toLowerCase(Locale.ROOT);
+        String rTrim = rawBranch.trim().toLowerCase(Locale.ROOT);
+        if (fTrim.equals(rTrim)) return true;
+        Branch fBranch = branchLookup.get(fTrim);
+        Branch rBranch = branchLookup.get(rTrim);
+        if (fBranch != null && rBranch != null && fBranch.getId() != null && fBranch.getId().equalsIgnoreCase(rBranch.getId())) {
+            return true;
+        }
+        return canonicalBranchDisplay(rawBranch, branchLookup).equalsIgnoreCase(canonicalBranchDisplay(filterBranch, branchLookup));
+    }
+
+    private boolean matchesBankingTypeFilter(String filterBankingType, String entityBankingType, String segment) {
+        if (filterBankingType == null || filterBankingType.isBlank() || "All".equalsIgnoreCase(filterBankingType.trim())) {
+            return true;
+        }
+        String target = filterBankingType.trim().toUpperCase(Locale.ROOT);
+        String bt = entityBankingType != null ? entityBankingType.trim().toUpperCase(Locale.ROOT) : "";
+        if (bt.isBlank()) {
+            String seg = segment != null ? segment.trim().toUpperCase(Locale.ROOT) : "";
+            bt = (seg.contains("IFB") || seg.contains("INTEREST-FREE") || seg.contains("INTEREST FREE")) ? "IFB" : "CONVENTIONAL";
+        }
+        return target.equals(bt);
+    }
+
+    private Set<String> resolveVisibleCustomerIdsForScope(AuthorizationScopeService.Scope scope) {
+        if (scope == null || scope.isBankWide() || !scope.isProcessingCenterScoped()) return Set.of();
+        Set<String> custIds = new HashSet<>();
+        for (LoanAccount f : loanAccountRepository.findAll()) {
+            if (scope.allowsFacility(f, Set.of()) && f.getCustomerId() != null && !f.getCustomerId().isBlank()) {
+                custIds.add(f.getCustomerId());
+            }
+        }
+        return custIds;
+    }
+
+    private Map<String, LoanAccount> indexLoansByAllKeys(List<LoanAccount> allLoans) {
+        Map<String, LoanAccount> loansById = new HashMap<>();
+        for (LoanAccount f : allLoans) {
+            if (f.getId() != null && !f.getId().isBlank()) loansById.put(f.getId().trim().toLowerCase(Locale.ROOT), f);
+            if (f.getLoanReference() != null && !f.getLoanReference().isBlank()) loansById.put(f.getLoanReference().trim().toLowerCase(Locale.ROOT), f);
+            if (f.getLineCode() != null && !f.getLineCode().isBlank()) loansById.put(f.getLineCode().trim().toLowerCase(Locale.ROOT), f);
+        }
+        return loansById;
+    }
+
+    private Map<String, List<LoanCollateralLink>> indexLinksByFacilityKey(List<LoanCollateralLink> allLinks) {
+        Map<String, List<LoanCollateralLink>> linksByFac = new HashMap<>();
+        for (LoanCollateralLink l : allLinks) {
+            if (l.getLoanAccountId() != null && !l.getLoanAccountId().isBlank()) {
+                linksByFac.computeIfAbsent(l.getLoanAccountId(), k -> new ArrayList<>()).add(l);
+            }
+            if (l.getFacilityId() != null && !l.getFacilityId().isBlank() && !l.getFacilityId().equalsIgnoreCase(l.getLoanAccountId())) {
+                linksByFac.computeIfAbsent(l.getFacilityId(), k -> new ArrayList<>()).add(l);
+            }
+        }
+        return linksByFac;
+    }
+
+    private List<LoanAccount> resolveLinkedFacilities(List<LoanCollateralLink> colLinks, Map<String, LoanAccount> loansById) {
+        Map<String, LoanAccount> distinct = new LinkedHashMap<>();
+        for (LoanCollateralLink l : colLinks) {
+            String key = l.getLoanAccountId() != null && !l.getLoanAccountId().isBlank()
+                    ? l.getLoanAccountId()
+                    : l.getFacilityId();
+            if (key == null || key.isBlank()) continue;
+            LoanAccount fac = loansById.get(key.trim().toLowerCase(Locale.ROOT));
+            if (fac != null && fac.getId() != null) {
+                distinct.putIfAbsent(fac.getId(), fac);
+            }
+        }
+        return new ArrayList<>(distinct.values());
+    }
+
+    private Map<String, String> buildCustomerNameLookup() {
+        Map<String, String> map = new HashMap<>();
+        if (customerRepository == null) return map;
+        for (Customer cust : customerRepository.findAll()) {
+            if (cust.getName() == null || cust.getName().isBlank()) continue;
+            if (cust.getId() != null) map.put(cust.getId().trim().toLowerCase(Locale.ROOT), cust.getName());
+            if (cust.getCif() != null) map.put(cust.getCif().trim().toLowerCase(Locale.ROOT), cust.getName());
+        }
+        return map;
+    }
+
     private List<Map<String, Object>> generateComplianceReport(
             AuthorizationScopeService.Scope scope,
             boolean enforceScope,
-            boolean byBranch,
+            Set<String> visibleCustomerIds,
+            Map<String, Branch> branchLookup,
+            ComplianceGroupMode groupMode,
             String filterSegment,
             String filterBranch,
             String filterRm,
             String dateFrom,
             String dateTo,
-            String complianceStatusFilter) {
+            String complianceStatusFilter,
+            String filterBankingType) {
         LocalDate today = LocalDate.now();
         LocalDate fromDate = null;
         LocalDate toDate = null;
         try { if (dateFrom != null && !dateFrom.isBlank()) fromDate = LocalDate.parse(dateFrom.trim().substring(0, 10)); } catch (Exception ignored) {}
         try { if (dateTo != null && !dateTo.isBlank()) toDate = LocalDate.parse(dateTo.trim().substring(0, 10)); } catch (Exception ignored) {}
 
-        Map<String, LoanAccount> loansById = new HashMap<>();
-        for (LoanAccount f : loanAccountRepository.findAll()) {
-            if (f.getId() != null) loansById.put(f.getId().trim().toLowerCase(Locale.ROOT), f);
-            if (f.getLoanReference() != null) loansById.put(f.getLoanReference().trim().toLowerCase(Locale.ROOT), f);
-        }
+        Map<String, LoanAccount> loansById = indexLoansByAllKeys(loanAccountRepository.findAll());
         List<LoanCollateralLink> allLinks = loanCollateralLinkRepository.findAll();
-        Map<String, List<LoanCollateralLink>> linksByFac = new HashMap<>();
+        Map<String, List<LoanCollateralLink>> linksByFac = indexLinksByFacilityKey(allLinks);
         Map<String, List<LoanCollateralLink>> linksByCol = new HashMap<>();
         for (LoanCollateralLink l : allLinks) {
-            if (l.getLoanAccountId() != null) linksByFac.computeIfAbsent(l.getLoanAccountId(), k -> new ArrayList<>()).add(l);
-            if (l.getCollateralId() != null) linksByCol.computeIfAbsent(l.getCollateralId().trim().toLowerCase(Locale.ROOT), k -> new ArrayList<>()).add(l);
+            if (l.getCollateralId() != null && !l.getCollateralId().isBlank()) {
+                linksByCol.computeIfAbsent(l.getCollateralId().trim().toLowerCase(Locale.ROOT), k -> new ArrayList<>()).add(l);
+            }
         }
         Map<String, String> rmDisplayNames = new HashMap<>();
         if (userRepository != null) {
@@ -779,22 +910,51 @@ public class ReportExecutionService {
                 }
             }
         }
+        Map<String, String> portfolioRmByCustomerOrCol = new HashMap<>();
+        if (portfolioAssignmentRepository != null) {
+            for (PortfolioAssignment pa : portfolioAssignmentRepository.findAll()) {
+                if (!"ASSIGNED".equalsIgnoreCase(pa.getStatus())) continue;
+                String assignee = (pa.getCheckerUserId() != null && !pa.getCheckerUserId().isBlank())
+                        ? pa.getCheckerUserId().trim()
+                        : (pa.getMakerUserId() != null && !pa.getMakerUserId().isBlank() ? pa.getMakerUserId().trim() : null);
+                if (assignee == null || pa.getEntityId() == null || pa.getEntityId().isBlank()) continue;
+                String entKey = pa.getEntityId().trim().toLowerCase(Locale.ROOT);
+                if ("CUSTOMER".equalsIgnoreCase(pa.getEntityType())) {
+                    portfolioRmByCustomerOrCol.putIfAbsent("cust:" + entKey, assignee);
+                } else {
+                    portfolioRmByCustomerOrCol.putIfAbsent("ent:" + entKey, assignee);
+                }
+            }
+        }
         Map<String, List<CimsException>> openExcByCol = new HashMap<>();
         for (CimsException ex : exceptionRepository.findAll()) {
-            if ("Resolved".equalsIgnoreCase(ex.getStatus()) || "Rejected".equalsIgnoreCase(ex.getStatus())) continue;
-            if (ex.getCollateralId() != null) {
+            if ("Resolved".equalsIgnoreCase(ex.getStatus()) || "Rejected".equalsIgnoreCase(ex.getStatus())
+                    || "Cancelled".equalsIgnoreCase(ex.getStatus()) || "Approved".equalsIgnoreCase(ex.getStatus())) continue;
+            if (ex.getCollateralId() != null && !ex.getCollateralId().isBlank()) {
                 openExcByCol.computeIfAbsent(ex.getCollateralId().trim().toLowerCase(Locale.ROOT), k -> new ArrayList<>()).add(ex);
-            } else if (ex.getEntityId() != null) {
+            } else if (ex.getEntityId() != null && !ex.getEntityId().isBlank()) {
                 openExcByCol.computeIfAbsent(ex.getEntityId().trim().toLowerCase(Locale.ROOT), k -> new ArrayList<>()).add(ex);
+            }
+        }
+        Map<String, Integer> pendingInsExcCountByCol = new HashMap<>();
+        if (insuranceExceptionRepository != null) {
+            for (InsuranceException ie : insuranceExceptionRepository.findAll()) {
+                String st = ie.getApprovalStatus() != null ? ie.getApprovalStatus().trim() : "";
+                if ("Pending".equalsIgnoreCase(st) || "Pending Approval".equalsIgnoreCase(st)) {
+                    if (ie.getCollateralId() != null && !ie.getCollateralId().isBlank()) {
+                        pendingInsExcCountByCol.merge(ie.getCollateralId().trim().toLowerCase(Locale.ROOT), 1, Integer::sum);
+                    }
+                }
             }
         }
 
         Map<String, List<Collateral>> grouped = new LinkedHashMap<>();
         for (Collateral c : collateralRepository.findAll()) {
-            if (enforceScope && !scope.allowsCollateral(c, Set.of())) continue;
+            if (enforceScope && !scope.allowsCollateral(c, visibleCustomerIds)) continue;
             String cStat = c.getStatus() != null ? c.getStatus().trim() : "";
             if ("Draft".equalsIgnoreCase(cStat) || "Rejected".equalsIgnoreCase(cStat) || "Released".equalsIgnoreCase(cStat) || "Cancelled".equalsIgnoreCase(cStat)) continue;
-            if (filterBranch != null && !"All".equalsIgnoreCase(filterBranch) && !filterBranch.equalsIgnoreCase(c.getBranch())) continue;
+            if (!matchesBranchFilter(filterBranch, c.getBranch(), branchLookup)) continue;
+            if (!matchesBankingTypeFilter(filterBankingType, c.getBankingType(), c.getOwningSegment())) continue;
             if (filterSegment != null && !"All".equalsIgnoreCase(filterSegment)
                     && !ValidationService.canonicalBusinessSegmentGroup(filterSegment).equals(ValidationService.canonicalBusinessSegmentGroup(c.getOwningSegment()))) continue;
 
@@ -810,14 +970,21 @@ public class ReportExecutionService {
                 }
             }
 
-            if (byBranch) {
-                String branchKey = c.getBranch() != null && !c.getBranch().isBlank() ? c.getBranch().trim() : "Unassigned";
-                grouped.computeIfAbsent(branchKey, k -> new ArrayList<>()).add(c);
-            } else {
-                String assignedRm = resolveAssignedRm(c, linksByCol, loansById);
-                if (filterRm != null && !"All".equalsIgnoreCase(filterRm) && !filterRm.equalsIgnoreCase(assignedRm)) continue;
-                grouped.computeIfAbsent(assignedRm, k -> new ArrayList<>()).add(c);
+            String branchKey = canonicalBranchDisplay(c.getBranch(), branchLookup);
+            String assignedRm = resolveAssignedRm(c, linksByCol, loansById, portfolioRmByCustomerOrCol);
+            if (filterRm != null && !"All".equalsIgnoreCase(filterRm) && !filterRm.trim().equalsIgnoreCase(assignedRm)) {
+                continue;
             }
+
+            String groupKey;
+            if (groupMode == ComplianceGroupMode.BRANCH) {
+                groupKey = branchKey;
+            } else if (groupMode == ComplianceGroupMode.RM) {
+                groupKey = assignedRm;
+            } else {
+                groupKey = branchKey + "||" + assignedRm;
+            }
+            grouped.computeIfAbsent(groupKey, k -> new ArrayList<>()).add(c);
         }
 
         List<Map<String, Object>> out = new ArrayList<>();
@@ -842,14 +1009,20 @@ public class ReportExecutionService {
 
             for (Collateral c : groupCols) {
                 if (c.getCustomerId() != null) custIds.add(c.getCustomerId());
-                if (c.getBranch() != null) branchesSeen.add(c.getBranch());
+                if (c.getBranch() != null) branchesSeen.add(canonicalBranchDisplay(c.getBranch(), branchLookup));
                 totalMarketVal += c.getValuationAmount();
-                openExcCount += openExcByCol.getOrDefault(c.getId() != null ? c.getId().trim().toLowerCase(Locale.ROOT) : "", List.of()).size();
+                String idKey = c.getId() != null ? c.getId().trim().toLowerCase(Locale.ROOT) : "";
+                String codeKey = c.getCode() != null ? c.getCode().trim().toLowerCase(Locale.ROOT) : "";
+                openExcCount += openExcByCol.getOrDefault(idKey, List.of()).size();
+                if (!codeKey.isEmpty() && !codeKey.equals(idKey)) {
+                    openExcCount += openExcByCol.getOrDefault(codeKey, List.of()).size();
+                }
+                openExcCount += pendingInsExcCountByCol.getOrDefault(idKey, 0);
 
-                List<LoanCollateralLink> colLinks = c.getId() != null ? linksByCol.getOrDefault(c.getId().trim().toLowerCase(Locale.ROOT), List.of()) : List.of();
-                List<LoanAccount> colFacs = colLinks.stream()
-                        .map(l -> loansById.get((l.getFacilityId() != null ? l.getFacilityId() : l.getLoanAccountId() != null ? l.getLoanAccountId() : "").trim().toLowerCase(Locale.ROOT)))
-                        .filter(Objects::nonNull).toList();
+                List<LoanCollateralLink> colLinks = new ArrayList<>();
+                if (!idKey.isEmpty()) colLinks.addAll(linksByCol.getOrDefault(idKey, List.of()));
+                if (!codeKey.isEmpty() && !codeKey.equals(idKey)) colLinks.addAll(linksByCol.getOrDefault(codeKey, List.of()));
+                List<LoanAccount> colFacs = resolveLinkedFacilities(colLinks, loansById);
                 List<InsurancePolicy> colPols = policyCollateralAllocationService != null
                         ? policyCollateralAllocationService.getPoliciesForCollateral(c.getId(), c.getCode()).policies
                         : insurancePolicyRepository.findByCollateralId(c.getId());
@@ -862,7 +1035,8 @@ public class ReportExecutionService {
                     totalAct += eval.effectiveInsurance;
                     if (eval.isMandatory || eval.insuranceRequired > 0) {
                         reqCols++;
-                        if ("Adequate".equalsIgnoreCase(eval.adequacyStatus)) adequateCount++;
+                        boolean coveredByException = validationService != null && validationService.hasApprovedUnderinsuredException(null, c);
+                        if (coveredByException || "Adequate".equalsIgnoreCase(eval.adequacyStatus)) adequateCount++;
                         else if ("Underinsured".equalsIgnoreCase(eval.adequacyStatus)) underinsuredCount++;
                         else uninsuredCount++;
                     }
@@ -886,13 +1060,21 @@ public class ReportExecutionService {
             }
 
             Map<String, Object> row = new LinkedHashMap<>();
-            if (byBranch) {
+            if (groupMode == ComplianceGroupMode.BRANCH) {
                 row.put("Branch", groupKey);
-            } else {
+            } else if (groupMode == ComplianceGroupMode.RM) {
                 row.put("RmUsername", groupKey);
                 row.put("RelationshipManager", "Unassigned".equals(groupKey) ? "Unassigned"
                         : rmDisplayNames.getOrDefault(groupKey.trim().toLowerCase(Locale.ROOT), groupKey));
                 row.put("Branch", branchesSeen.isEmpty() ? "N/A" : String.join(", ", branchesSeen));
+            } else {
+                String[] parts = groupKey.split("\\|\\|", 2);
+                String brName = parts[0];
+                String rmUser = parts.length > 1 ? parts[1] : "Unassigned";
+                row.put("Branch", brName);
+                row.put("RmUsername", rmUser);
+                row.put("RelationshipManager", "Unassigned".equals(rmUser) ? "Unassigned"
+                        : rmDisplayNames.getOrDefault(rmUser.trim().toLowerCase(Locale.ROOT), rmUser));
             }
             row.put("Customers", custIds.size());
             row.put("TotalCollaterals", totalCols);
@@ -916,7 +1098,11 @@ public class ReportExecutionService {
         return out;
     }
 
-    private String resolveAssignedRm(Collateral c, Map<String, List<LoanCollateralLink>> linksByCol, Map<String, LoanAccount> loansById) {
+    private String resolveAssignedRm(
+            Collateral c,
+            Map<String, List<LoanCollateralLink>> linksByCol,
+            Map<String, LoanAccount> loansById,
+            Map<String, String> portfolioRmByCustomerOrCol) {
         if (c == null) return "Unassigned";
         List<LoanCollateralLink> colLinks = new ArrayList<>();
         if (c.getId() != null) colLinks.addAll(linksByCol.getOrDefault(c.getId().trim().toLowerCase(Locale.ROOT), List.of()));
@@ -927,12 +1113,23 @@ public class ReportExecutionService {
             if ("Released".equalsIgnoreCase(l.getStatus()) || "Historical".equalsIgnoreCase(l.getStatus()) || "Rejected".equalsIgnoreCase(l.getStatus())) {
                 continue;
             }
-            String fid = l.getFacilityId() != null ? l.getFacilityId() : l.getLoanAccountId();
+            String fid = l.getFacilityId() != null && !l.getFacilityId().isBlank() ? l.getFacilityId() : l.getLoanAccountId();
             if (fid != null) {
                 LoanAccount fac = loansById.get(fid.trim().toLowerCase(Locale.ROOT));
-                if (fac != null && fac.getRmUserId() != null && !fac.getRmUserId().isBlank()) {
-                    return fac.getRmUserId().trim();
+                if (fac != null) {
+                    if (fac.getRmUserId() != null && !fac.getRmUserId().isBlank()) return fac.getRmUserId().trim();
+                    if (fac.getAssignedCro() != null && !fac.getAssignedCro().isBlank()) return fac.getAssignedCro().trim();
                 }
+            }
+        }
+        if (portfolioRmByCustomerOrCol != null) {
+            if (c.getId() != null) {
+                String rm = portfolioRmByCustomerOrCol.get("ent:" + c.getId().trim().toLowerCase(Locale.ROOT));
+                if (rm != null && !rm.isBlank()) return rm;
+            }
+            if (c.getCustomerId() != null) {
+                String rm = portfolioRmByCustomerOrCol.get("cust:" + c.getCustomerId().trim().toLowerCase(Locale.ROOT));
+                if (rm != null && !rm.isBlank()) return rm;
             }
         }
         return "Unassigned";

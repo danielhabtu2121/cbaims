@@ -1,5 +1,6 @@
 import { showNotice } from '../../utils/feedback';
 import { formatEtbNumber } from '../../utils/format.ts';
+import { fetchAllPagedRecords } from '../../utils/gridExport';
 import React, { useState, useEffect } from 'react';
 import { CreditCard, Building2, Eye, ShieldCheck, AlertCircle, FileCheck, Layers, ArrowUpRight, Plus, X } from 'lucide-react';
 import {
@@ -181,6 +182,10 @@ export const FacilityManager: React.FC<FacilityManagerProps> = ({
     { header: 'Loan Ref No.', accessorKey: 'loanReference', sortable: true },
     {
       header: 'Customer',
+      getValue: (r) => {
+        const cust = customers.find((c) => c.id === r.customerId || c.cif === r.customerId);
+        return cust ? cust.name : ((r as any).customerName || r.customerId || '');
+      },
       cell: (r) => {
         const cust = customers.find((c) => c.id === r.customerId || c.cif === r.customerId);
         const displayName = cust ? cust.name : ((r as any).customerName || r.customerId);
@@ -216,6 +221,15 @@ export const FacilityManager: React.FC<FacilityManagerProps> = ({
     },
     {
       header: 'Pledged Collateral',
+      align: 'center',
+      getValue: (r) => {
+        if (typeof (r as any).linkedAssetCount === 'number') return (r as any).linkedAssetCount;
+        return links.filter((l) =>
+          l.loanAccountId === r.id || l.facilityId === r.id ||
+          l.loanAccountId === r.lineCode || l.facilityId === r.lineCode ||
+          l.loanAccountId === r.loanReference || l.facilityId === r.loanReference
+        ).length;
+      },
       cell: (r) => {
         const facLinks = links.filter((l) =>
           l.loanAccountId === r.id || l.facilityId === r.id ||
@@ -244,6 +258,21 @@ export const FacilityManager: React.FC<FacilityManagerProps> = ({
     },
     {
       header: 'Insurance Coverage',
+      align: 'center',
+      getValue: (r) => {
+        const facLinks = links.filter((l) =>
+          l.loanAccountId === r.id || l.facilityId === r.id ||
+          l.loanAccountId === r.lineCode || l.facilityId === r.lineCode ||
+          l.loanAccountId === r.loanReference || l.facilityId === r.loanReference
+        );
+        const colIds = facLinks.map((l) => l.collateralId);
+        const facCols = collaterals.filter((c) => colIds.includes(c.id) || colIds.includes(c.code));
+        const facColIds = facCols.map((c) => c.id);
+        const facColCodes = facCols.map((c) => c.code);
+        return policies.filter((p) =>
+          p.collateralId && (facColIds.includes(p.collateralId) || facColCodes.includes(p.collateralId) || colIds.includes(p.collateralId))
+        ).length;
+      },
       cell: (r) => {
         const facLinks = links.filter((l) =>
           l.loanAccountId === r.id || l.facilityId === r.id ||
@@ -286,6 +315,7 @@ export const FacilityManager: React.FC<FacilityManagerProps> = ({
     {
       header: 'Action',
       align: 'right',
+      exportable: false,
       cell: (r) => (
         <div className="flex items-center justify-end gap-1.5">
           <button
@@ -362,6 +392,19 @@ export const FacilityManager: React.FC<FacilityManagerProps> = ({
         columns={facilityColumns}
         keyExtractor={(f) => f.id}
         searchPlaceholder="Search by Loan Ref, Line Code, CIF, or Customer Name..."
+        exportConfig={{
+          fileNamePrefix: 'dashen_cbaims_facilities',
+          sheetName: 'Facilities',
+          subtitle: selectedSegment && selectedSegment !== 'ALL' ? `Segment: ${selectedSegment}` : 'Segment: All',
+          fetchAllRows: async (q) => {
+            const segParam = selectedSegment && selectedSegment !== 'ALL' ? selectedSegment : '';
+            try {
+              return await fetchAllPagedRecords((page, size) => cimsApi.getPagedFacilities(page, size, q.trim(), segParam));
+            } catch {
+              return pagedFacilities;
+            }
+          },
+        }}
         serverSide={{
           totalItems: totalFacilities,
           currentPage: facPage,

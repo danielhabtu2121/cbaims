@@ -1,5 +1,6 @@
 import { showNotice, confirmAction } from '../../utils/feedback';
 import { formatEtbNumber } from '../../utils/format.ts';
+import { fetchAllPagedRecords } from '../../utils/gridExport';
 import { isNonDraftRecord } from '../../utils/recordStatus.ts';
 import { resolveApplicableMandatoryDocumentRules } from '../../utils/mandatoryDocRules';
 import { AmountInput } from '../common/AmountInput';
@@ -1330,6 +1331,10 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
     {
       header: 'Customer / CIF',
       accessorKey: 'customerId',
+      getValue: (c) => {
+        const cust = customers.find((cu) => cu.id === c.customerId || cu.cif === c.customerId);
+        return cust ? `${cust.name} (${cust.cif || cust.id})` : (c.customerId || '');
+      },
       cell: (c) => {
         const cust = customers.find((cu) => cu.id === c.customerId || cu.cif === c.customerId);
         return (
@@ -1343,6 +1348,7 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
     {
       header: 'Type / Category',
       accessorKey: 'type',
+      getValue: (c) => [c.type, c.category].filter(Boolean).join(' / '),
       cell: (c) => (
         <div>
           <div className="font-semibold text-[#101828]">{c.type || c.category}</div>
@@ -1396,6 +1402,8 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
     {
       header: 'Net Security Value',
       accessorKey: 'limitContribution',
+      align: 'right',
+      getValue: (c) => Number(((c.valuationAmount || 0) * (1.0 - ((c.haircut || 0) / 100.0))).toFixed(2)),
       cell: (c) => {
         const net = (c.valuationAmount || 0) * (1.0 - ((c.haircut || 0) / 100.0));
         return (
@@ -1446,13 +1454,12 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
         });
         return (
           <span
-            className={`inline-flex items-center tabular-nums font-bold ${
-              isOverAllocated
-                ? 'px-2 py-0.5 rounded-full text-xs bg-rose-50 text-rose-700 border border-rose-200'
-                : pct > 0
-                  ? 'text-blue-800'
-                  : 'text-slate-500 font-semibold'
-            }`}
+            className={`inline-flex items-center tabular-nums font-bold ${isOverAllocated
+              ? 'px-2 py-0.5 rounded-full text-xs bg-rose-50 text-rose-700 border border-rose-200'
+              : pct > 0
+                ? 'text-blue-800'
+                : 'text-slate-500 font-semibold'
+              }`}
           >
             {formatted}%
           </span>
@@ -1471,6 +1478,7 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
     {
       header: 'Insurance Status',
       accessorKey: 'insuranceStatus',
+      getValue: (c) => c.insuranceStatus || c.status || 'Uninsured',
       cell: (c) => {
         const isFully = (c.insuranceStatus || '').toLowerCase().includes('fully') || (c.status || '').toLowerCase().includes('insured');
         const isUnder = (c.insuranceStatus || '').toLowerCase().includes('under') || (c.status || '').toLowerCase().includes('under');
@@ -1503,6 +1511,18 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
     {
       header: 'Workflow State',
       accessorKey: 'authStat',
+      getValue: (c) => {
+        const st = String(c.status || '').trim().toLowerCase();
+        return c.authStat === 'A'
+          ? 'Active / Authorized'
+          : c.authStat === 'R' || st === 'rejected'
+            ? 'Rejected'
+            : st === 'pending exception approval'
+              ? 'Pending Exception'
+              : st === 'returned'
+                ? 'Returned'
+                : 'Pending Approval';
+      },
       cell: (c) => {
         const st = String(c.status || '').trim().toLowerCase();
         const label = c.authStat === 'A'
@@ -1524,6 +1544,7 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
     },
     {
       header: 'Actions',
+      exportable: false,
       cell: (c) => (
         <div className="flex items-center gap-1.5">
           <button
@@ -1594,11 +1615,10 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
                   });
                 }
               }}
-              className={`py-1 px-2.5 text-xs flex items-center gap-1 rounded font-semibold ${
-                c.authStat === 'A' && !['Draft', 'Pending Approval', 'Pending Exception Approval', 'Rejected', 'Released', 'Closed', 'Cancelled'].includes(c.status || '')
-                  ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
-                  : 'bg-slate-200 hover:bg-slate-300 text-slate-600'
-              }`}
+              className={`py-1 px-2.5 text-xs flex items-center gap-1 rounded font-semibold ${c.authStat === 'A' && !['Draft', 'Pending Approval', 'Pending Exception Approval', 'Rejected', 'Released', 'Closed', 'Cancelled'].includes(c.status || '')
+                ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                : 'bg-slate-200 hover:bg-slate-300 text-slate-600'
+                }`}
               title="Register Insurance Policy for this collateral"
             >
               <Shield className="w-3.5 h-3.5" />
@@ -1672,9 +1692,16 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
     setLoadingRelease(true);
     try {
       const res = await onValidateRelease(selectedCol.id);
-      setReleaseCheck(res);
+      setReleaseCheck({
+        canRelease: Boolean(res?.canRelease),
+        pendingExposure: Number(res?.pendingExposure ?? 0),
+        activeLoans: Array.isArray(res?.activeLoans) ? res.activeLoans : [],
+        message: res?.message || (res?.canRelease ? 'Collateral is clear for release.' : 'Collateral release validation blocked.'),
+      });
       setReleaseReason('');
       setShowReleaseModal(true);
+    } catch (err: any) {
+      showNotice(`Unable to validate collateral release: ${err?.message || err}`);
     } finally {
       setLoadingRelease(false);
     }
@@ -2000,11 +2027,11 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
     try {
       const fileDetails = uploadDocFile
         ? {
-            fileName: uploadDocFile.name,
-            fileSize: uploadDocFile.size,
-            contentType: uploadDocFile.type || 'application/pdf',
-            fileContent: uploadDocFileContent || undefined,
-          }
+          fileName: uploadDocFile.name,
+          fileSize: uploadDocFile.size,
+          contentType: uploadDocFile.type || 'application/pdf',
+          fileContent: uploadDocFileContent || undefined,
+        }
         : undefined;
       await cimsApi.uploadDocument(
         'Collateral',
@@ -2351,6 +2378,28 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
             columns={collateralColumns}
             keyExtractor={(c) => c.id}
             searchPlaceholder="Search by Collateral Code, Description, Title Deed, LHC, Plate/Chassis, or Customer Name/CIF..."
+            exportConfig={{
+              fileNamePrefix: mainSubTab === 'cbaims' ? 'dashen_cbaims_collateral_registered' : 'dashen_cbaims_collateral',
+              sheetName: 'Collateral',
+              subtitle: [
+                mainSubTab === 'cbaims' ? 'Origin: CBAIMS Registered' : 'Origin: All',
+                selectedSegment && selectedSegment !== 'ALL' ? `Segment: ${selectedSegment}` : 'Segment: All',
+                filterRank !== 'ALL' ? `Rank Filter: ${filterRank}` : '',
+              ].filter(Boolean).join(' | '),
+              fetchAllRows: filterRank === 'ALL'
+                ? async (q) => {
+                  const segParam = selectedSegment && selectedSegment !== 'ALL' ? selectedSegment : '';
+                  const originParam = mainSubTab === 'cbaims' ? 'CBAIMS_CREATED' : 'ALL';
+                  try {
+                    return await fetchAllPagedRecords((page, size) =>
+                      cimsApi.getPagedCollaterals(page, size, q.trim(), segParam, originParam)
+                    );
+                  } catch {
+                    return pagedCollaterals;
+                  }
+                }
+                : undefined,
+            }}
             serverSide={filterRank === 'ALL' ? {
               totalItems: totalCollaterals,
               currentPage: colPage,
@@ -2498,11 +2547,18 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
                       </button>
                       <button
                         onClick={handleOpenReleaseModal}
-                        disabled={loadingRelease}
+                        disabled={loadingRelease || selectedCol.status === 'Release Pending' || selectedCol.status === 'Released'}
+                        title={selectedCol.status === 'Release Pending' ? 'A collateral release request is already pending Checker approval' : selectedCol.status === 'Released' ? 'Collateral is already released' : 'Validate and submit collateral release request'}
                         className="py-1 px-2.5 text-xs text-white font-semibold bg-white/10 hover:bg-white/20 border border-white/30 rounded-lg flex items-center gap-1.5 transition-colors shadow-2xs cursor-pointer disabled:opacity-50"
                       >
                         <Unlock className="w-3.5 h-3.5" />
-                        {loadingRelease ? 'Validating…' : 'Release Security'}
+                        {loadingRelease
+                          ? 'Validating…'
+                          : selectedCol.status === 'Release Pending'
+                            ? 'Release Pending Approval'
+                            : selectedCol.status === 'Released'
+                              ? 'Released'
+                              : 'Release Security'}
                       </button>
                     </>
                   )}
@@ -4024,20 +4080,23 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
                         Run Impact Check
                       </button>
 
-                      {!isReadOnly && isMaker && (!activeReleaseReq || activeReleaseReq.status === 'REJECTED' || activeReleaseReq.approvalStatus === 'REJECTED') && (
-                        <button
-                          onClick={() => {
-                            setReleaseReason('');
-                            setReleaseFacilityId('');
-                            setReleaseDmsDocId('');
-                            setShowEarlyReleaseModal(true);
-                          }}
-                          className="btn-primary py-1.5 px-3 text-xs flex items-center gap-1.5 bg-[#00205B] hover:bg-[#0E284E] text-white font-semibold rounded-lg"
-                        >
-                          <Unlock className="w-3.5 h-3.5" />
-                          Initiate Release Request
-                        </button>
-                      )}
+                      {!isReadOnly && isMaker
+                        && selectedCol.status !== 'Release Pending'
+                        && selectedCol.status !== 'Released'
+                        && (!activeReleaseReq || activeReleaseReq.status === 'REJECTED' || activeReleaseReq.approvalStatus === 'REJECTED' || activeReleaseReq.status === 'RETURNED') && (
+                          <button
+                            onClick={() => {
+                              setReleaseReason('');
+                              setReleaseFacilityId('');
+                              setReleaseDmsDocId('');
+                              setShowEarlyReleaseModal(true);
+                            }}
+                            className="btn-primary py-1.5 px-3 text-xs flex items-center gap-1.5 bg-[#00205B] hover:bg-[#0E284E] text-white font-semibold rounded-lg"
+                          >
+                            <Unlock className="w-3.5 h-3.5" />
+                            Initiate Release Request
+                          </button>
+                        )}
                     </div>
                   </div>
 
@@ -4309,78 +4368,101 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
                             <p className="p-2 bg-white rounded border border-slate-200 text-slate-800">{activeReleaseReq.reason}</p>
                           </div>
 
-                          {/* Checker Approval Actions (if Pending) */}
-                          {canApprove && (activeReleaseReq.status === 'PENDING_APPROVAL' || activeReleaseReq.approvalStatus === 'PENDING_APPROVAL') && (
-                            <div className="p-3 bg-indigo-50 rounded-lg border border-indigo-200 space-y-2">
-                              <strong className="block text-xs font-bold text-indigo-950">
-                                Supervisor / Checker Approval Action
-                              </strong>
-                              <input
-                                type="text"
-                                placeholder="Enter approval / rejection remarks…"
-                                value={releaseApprovalComments}
-                                onChange={(e) => setReleaseApprovalComments(e.target.value)}
-                                className="w-full p-2 border border-indigo-300 rounded text-xs bg-white"
-                              />
+                          {/* Checker Approval Actions (if Pending and not original maker) */}
+                          {canApprove
+                            && !isReadOnly
+                            && (activeReleaseReq.status === 'PENDING_APPROVAL' || activeReleaseReq.approvalStatus === 'PENDING_APPROVAL')
+                            && (!currentUser?.username || currentUser.username.toLowerCase() !== String(activeReleaseReq.requesterId || '').toLowerCase()) && (
+                              <div className="p-3 bg-indigo-50 rounded-lg border border-indigo-200 space-y-2">
+                                <strong className="block text-xs font-bold text-indigo-950">
+                                  Supervisor / Checker Approval Action
+                                </strong>
+                                <input
+                                  type="text"
+                                  placeholder="Enter approval / rejection remarks…"
+                                  value={releaseApprovalComments}
+                                  onChange={(e) => setReleaseApprovalComments(e.target.value)}
+                                  className="w-full p-2 border border-indigo-300 rounded text-xs bg-white"
+                                />
 
-                              <div className="flex justify-end gap-2 pt-1">
-                                <button
-                                  onClick={async () => {
-                                    if (!releaseApprovalComments) {
-                                      showNotice('Comments are required for rejection.');
-                                      return;
-                                    }
-                                    setProcessingReleaseApproval(true);
-                                    try {
-                                      await cimsApi.rejectReleaseRequest(activeReleaseReq.id, releaseApprovalComments);
-                                      if (selectedCol) {
-                                        await loadActiveReleaseRequest(selectedCol.id);
-                                        await loadPreReleaseImpact(selectedCol.id);
+                                <div className="flex justify-end gap-2 pt-1">
+                                  <button
+                                    onClick={async () => {
+                                      if (!releaseApprovalComments.trim()) {
+                                        showNotice('Comments are required for rejection.');
+                                        return;
                                       }
-                                      showNotice('Collateral release request rejected.');
-                                    } catch (err: any) {
-                                      showNotice(err?.message || 'Rejection failed');
-                                    } finally {
-                                      setProcessingReleaseApproval(false);
-                                    }
-                                  }}
-                                  disabled={processingReleaseApproval}
-                                  className="btn-secondary py-1.5 px-3 text-xs text-red-700 border-red-300 hover:bg-red-50 font-bold"
-                                >
-                                  Reject Request
-                                </button>
+                                      setProcessingReleaseApproval(true);
+                                      try {
+                                        if (activeReleaseReq.workflowTaskId) {
+                                          await cimsApi.rejectWorkflowTask(
+                                            activeReleaseReq.workflowTaskId,
+                                            releaseApprovalComments.trim(),
+                                            currentUser?.username,
+                                            currentUser?.role
+                                          );
+                                        } else {
+                                          await cimsApi.rejectReleaseRequest(activeReleaseReq.id, releaseApprovalComments.trim());
+                                        }
+                                        if (selectedCol) {
+                                          await loadActiveReleaseRequest(selectedCol.id);
+                                          await loadPreReleaseImpact(selectedCol.id);
+                                        }
+                                        await onRefreshData?.();
+                                        showNotice('Collateral release request rejected.');
+                                      } catch (err: any) {
+                                        showNotice(err?.message || 'Rejection failed');
+                                      } finally {
+                                        setProcessingReleaseApproval(false);
+                                      }
+                                    }}
+                                    disabled={processingReleaseApproval}
+                                    className="btn-secondary py-1.5 px-3 text-xs text-red-700 border-red-300 hover:bg-red-50 font-bold"
+                                  >
+                                    Reject Request
+                                  </button>
 
-                                <button
-                                  onClick={async () => {
-                                    if (!(preReleaseImpact.canProceedWithRelease || preReleaseImpact.canProceed)) {
-                                      showNotice('Release is blocked by Credit Policy conditions. Approval is not permitted.');
-                                      return;
-                                    }
-                                    setProcessingReleaseApproval(true);
-                                    try {
-                                      await cimsApi.approveReleaseRequest(activeReleaseReq.id, releaseApprovalComments || 'Approved by Credit Authority');
-                                      if (selectedCol) {
-                                        await loadActiveReleaseRequest(selectedCol.id);
-                                        await loadPreReleaseImpact(selectedCol.id);
+                                  <button
+                                    onClick={async () => {
+                                      if (!(preReleaseImpact.canProceedWithRelease || preReleaseImpact.canProceed)) {
+                                        showNotice('Release is blocked by Credit Policy conditions. Approval is not permitted.');
+                                        return;
                                       }
-                                      showNotice('Collateral release APPROVED. Please note that CBS loan-collateral linkage must be removed manually in CBS.');
-                                    } catch (err: any) {
-                                      showNotice(err?.message || 'Approval failed');
-                                    } finally {
-                                      setProcessingReleaseApproval(false);
-                                    }
-                                  }}
-                                  disabled={processingReleaseApproval || !(preReleaseImpact.canProceedWithRelease || preReleaseImpact.canProceed)}
-                                  className={`btn-primary py-1.5 px-3 text-xs font-bold text-white rounded flex items-center gap-1.5 ${(preReleaseImpact.canProceedWithRelease || preReleaseImpact.canProceed) ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-slate-400 cursor-not-allowed'
-                                    }`}
-                                  title={!(preReleaseImpact.canProceedWithRelease || preReleaseImpact.canProceed) ? 'Cannot approve: release is blocked by Credit Policy conditions' : 'Approve Release Request'}
-                                >
-                                  <CheckCircle className="w-4 h-4" />
-                                  Approve Early Release
-                                </button>
+                                      setProcessingReleaseApproval(true);
+                                      try {
+                                        if (activeReleaseReq.workflowTaskId) {
+                                          await cimsApi.approveWorkflowTask(
+                                            activeReleaseReq.workflowTaskId,
+                                            releaseApprovalComments.trim() || 'Approved by Credit Authority',
+                                            currentUser?.username,
+                                            currentUser?.role
+                                          );
+                                        } else {
+                                          await cimsApi.approveReleaseRequest(activeReleaseReq.id, releaseApprovalComments.trim() || 'Approved by Credit Authority');
+                                        }
+                                        if (selectedCol) {
+                                          await loadActiveReleaseRequest(selectedCol.id);
+                                          await loadPreReleaseImpact(selectedCol.id);
+                                        }
+                                        await onRefreshData?.();
+                                        showNotice('Collateral release APPROVED. Please note that CBS loan-collateral linkage must be removed manually in CBS.');
+                                      } catch (err: any) {
+                                        showNotice(err?.message || 'Approval failed');
+                                      } finally {
+                                        setProcessingReleaseApproval(false);
+                                      }
+                                    }}
+                                    disabled={processingReleaseApproval || !(preReleaseImpact.canProceedWithRelease || preReleaseImpact.canProceed)}
+                                    className={`btn-primary py-1.5 px-3 text-xs font-bold text-white rounded flex items-center gap-1.5 ${(preReleaseImpact.canProceedWithRelease || preReleaseImpact.canProceed) ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-slate-400 cursor-not-allowed'
+                                      }`}
+                                    title={!(preReleaseImpact.canProceedWithRelease || preReleaseImpact.canProceed) ? 'Cannot approve: release is blocked by Credit Policy conditions' : 'Approve Release Request'}
+                                  >
+                                    <CheckCircle className="w-4 h-4" />
+                                    Approve Early Release
+                                  </button>
+                                </div>
                               </div>
-                            </div>
-                          )}
+                            )}
 
                           {/* POST-APPROVAL NOTICE & MANUAL CBS UPDATE RECORDING */}
                           {(activeReleaseReq.status === 'APPROVED' || activeReleaseReq.approvalStatus === 'APPROVED') && (
@@ -5864,7 +5946,7 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
                   {releaseCheck.canRelease ? <CheckCircle className="w-5 h-5 text-emerald-600" /> : <AlertTriangle className="w-5 h-5 text-red-600" />}
                   <span>{releaseCheck.message}</span>
                 </div>
-                {!releaseCheck.canRelease && (
+                {!releaseCheck.canRelease && Array.isArray(releaseCheck.activeLoans) && releaseCheck.activeLoans.length > 0 && (
                   <div className="mt-2 text-[11px] text-red-700">
                     Active Outstanding Loans: <strong>{releaseCheck.activeLoans.join(', ')}</strong>
                   </div>

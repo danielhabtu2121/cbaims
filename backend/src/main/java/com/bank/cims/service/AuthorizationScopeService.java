@@ -335,10 +335,27 @@ public class AuthorizationScopeService {
         scope.branch = user.getBranch();
         scope.segment = user.getSegment();
         scope.district = user.getDistrictId() != null && !user.getDistrictId().isBlank() ? user.getDistrictId() : user.getDistrict();
+        List<UserOrgAssignment> assignments = safeAssignments(user);
         if (!isBlank(user.getProcessingCenter())) {
             scope.processingCenter = Scope.canonicalProcessingCenter(user.getProcessingCenter());
+        } else {
+            for (UserOrgAssignment a : assignments) {
+                if (!isBlank(a.getProcessingCenter())) {
+                    scope.processingCenter = Scope.canonicalProcessingCenter(a.getProcessingCenter());
+                    if (a.isPrimary()) break;
+                }
+            }
         }
         String userBt = user.getBankingType() != null ? user.getBankingType().trim().toUpperCase(Locale.ROOT) : "ALL";
+        if (!"CONVENTIONAL".equals(userBt) && !"IFB".equals(userBt)) {
+            for (UserOrgAssignment a : assignments) {
+                String aBt = a.getBankingType() != null ? a.getBankingType().trim().toUpperCase(Locale.ROOT) : "ALL";
+                if ("CONVENTIONAL".equals(aBt) || "IFB".equals(aBt)) {
+                    userBt = aBt;
+                    if (a.isPrimary()) break;
+                }
+            }
+        }
         if ("CONVENTIONAL".equals(userBt) || "IFB".equals(userBt)) {
             scope.bankingType = userBt;
         } else {
@@ -370,7 +387,8 @@ public class AuthorizationScopeService {
                 || READ_ONLY_BANK_WIDE_ROLES.contains(rawRole)
                 || (isExplicitGovRoleOnly && !hasExplicitDistrict);
         // Head-office users without an operating branch are not branch restricted.
-        boolean headOffice = isHeadOffice(user.getBranch()) || isHeadOffice(user.getSegment());
+        boolean hasOperatingBranch = !isBlank(user.getBranch()) && !isHeadOffice(user.getBranch());
+        boolean headOffice = !hasOperatingBranch && (isHeadOffice(user.getBranch()) || isHeadOffice(user.getSegment()));
 
         if (isBankWideRole) {
             scope.bankWide = true;
@@ -395,7 +413,6 @@ public class AuthorizationScopeService {
             return scope;
         }
 
-        List<UserOrgAssignment> assignments = safeAssignments(user);
         boolean isDistrictScoped = parsedRoles.stream().anyMatch(DISTRICT_SCOPED_ROLES::contains)
                 || (isExplicitGovRoleOnly && hasExplicitDistrict);
 

@@ -103,17 +103,20 @@ export const ReportCatalog: React.FC<ReportCatalogProps> = ({
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [subFilter, setSubFilter] = useState<string>('All'); // For report-specific filters (e.g. renewal window, severity)
   const [serverReportRows, setServerReportRows] = useState<Record<string, any[]>>({});
+  const [serverReportError, setServerReportError] = useState<string | null>(null);
   const [loadingServerReport, setLoadingServerReport] = useState<boolean>(false);
 
   useEffect(() => {
-    const serverBackedCodes = ['RPT-02', 'RPT-11', 'RPT-12', 'RPT-13'];
+    const serverBackedCodes = ['RPT-01', 'RPT-02', 'RPT-03', 'RPT-11', 'RPT-12', 'RPT-13', 'RPT-14'];
     if (activeTab !== 'preview' || !serverBackedCodes.includes(selectedReportCode)) {
       return;
     }
     let cancelled = false;
     setLoadingServerReport(true);
+    setServerReportError(null);
     const params = new URLSearchParams();
     params.set('reportType', selectedReportCode);
+    if (filterBankingType && filterBankingType !== 'All') params.set('bankingType', filterBankingType);
     if (filterSegment && filterSegment !== 'All') params.set('segment', filterSegment);
     if (filterBranch && filterBranch !== 'All') params.set('branch', filterBranch);
     if (filterRm && filterRm !== 'All') params.set('rm', filterRm);
@@ -123,20 +126,37 @@ export const ReportCatalog: React.FC<ReportCatalogProps> = ({
     if (effComp && effComp !== 'All') params.set('complianceStatus', effComp);
 
     authenticatedFetch(`/api/reports/data?${params.toString()}`)
-      .then((res) => (res.ok ? res.json() : []))
+      .then(async (res) => {
+        if (!res.ok) {
+          const txt = await res.text().catch(() => '');
+          let msg = `Failed to load ${selectedReportCode} report (${res.status}).`;
+          try {
+            const parsed = JSON.parse(txt);
+            if (parsed?.message || parsed?.error) msg = parsed.message || parsed.error;
+          } catch {
+            if (txt) msg = txt;
+          }
+          throw new Error(msg);
+        }
+        return res.json();
+      })
       .then((data) => {
         if (!cancelled && Array.isArray(data)) {
           setServerReportRows((prev) => ({ ...prev, [selectedReportCode]: data }));
         }
       })
-      .catch(() => {})
+      .catch((err: any) => {
+        if (!cancelled) {
+          setServerReportError(err?.message || `Unable to load ${selectedReportCode} report.`);
+        }
+      })
       .finally(() => {
         if (!cancelled) setLoadingServerReport(false);
       });
     return () => {
       cancelled = true;
     };
-  }, [activeTab, selectedReportCode, filterSegment, filterBranch, filterRm, dateFrom, dateTo, complianceStatusFilter, subFilter]);
+  }, [activeTab, selectedReportCode, filterBankingType, filterSegment, filterBranch, filterRm, dateFrom, dateTo, complianceStatusFilter, subFilter]);
 
   // Schedule Modal
   const [showScheduleModal, setShowScheduleModal] = useState(false);
@@ -230,6 +250,12 @@ export const ReportCatalog: React.FC<ReportCatalogProps> = ({
       desc: 'Relationship Manager compliance scorecard attributing collateral & insurance adequacy strictly to each RM-managed facility portfolio.',
       category: 'Compliance & Governance',
     },
+    {
+      code: 'RPT-14',
+      name: 'Branch & RM Combined Compliance Report',
+      desc: 'Granular compliance breakdown grouped by both Branch and Relationship Manager with combined filtering across organizational scope.',
+      category: 'Compliance & Governance',
+    },
   ];
 
   // Helper maps for high-performance cross-referencing
@@ -276,8 +302,24 @@ export const ReportCatalog: React.FC<ReportCatalogProps> = ({
     rpt13Rows.forEach((r: any) => {
       if (r.RmUsername && r.RmUsername !== 'Unassigned') set.add(String(r.RmUsername));
     });
+    const rpt14Rows = serverReportRows['RPT-14'] || [];
+    rpt14Rows.forEach((r: any) => {
+      if (r.RmUsername && r.RmUsername !== 'Unassigned') set.add(String(r.RmUsername));
+    });
     return Array.from(set).sort();
   }, [facilities, serverReportRows]);
+
+  const branchNameByToken = useMemo(() => {
+    const map = new Map<string, string>();
+    branches.forEach((b) => {
+      if (!b?.name) return;
+      if (b.id) map.set(String(b.id).trim().toLowerCase(), b.name);
+      if (b.code) map.set(String(b.code).trim().toLowerCase(), b.name);
+      map.set(String(b.name).trim().toLowerCase(), b.name);
+      if ((b as any).cbsBranchCode) map.set(String((b as any).cbsBranchCode).trim().toLowerCase(), b.name);
+    });
+    return map;
+  }, [branches]);
 
   // ==========================================
   // DYNAMIC REPORT GENERATOR DISPATCHER
@@ -295,7 +337,17 @@ export const ReportCatalog: React.FC<ReportCatalogProps> = ({
     // Helper matcher
     const matchGeneral = (row: Record<string, any>) => {
       if (seg !== 'All' && row['Segment'] && row['Segment'] !== seg) return false;
-      if (br !== 'All' && row['Branch'] && row['Branch'] !== br) return false;
+      if (br !== 'All' && row['Branch']) {
+        const canonicalFilterBr = branchNameByToken.get(br.trim().toLowerCase()) || br;
+        const rowBr = String(row['Branch']).trim();
+        const canonicalRowBr = branchNameByToken.get(rowBr.toLowerCase()) || rowBr;
+        if (
+          canonicalRowBr.toLowerCase() !== canonicalFilterBr.toLowerCase() &&
+          !rowBr.toLowerCase().split(',').map((s) => (branchNameByToken.get(s.trim().toLowerCase()) || s.trim()).toLowerCase()).includes(canonicalFilterBr.toLowerCase())
+        ) {
+          return false;
+        }
+      }
       if (q) {
         const terms = q.split(/\s+/).filter(Boolean);
         const rowStr = Object.values(row)
@@ -317,56 +369,49 @@ export const ReportCatalog: React.FC<ReportCatalogProps> = ({
           { header: 'Description', key: 'Description' },
           { header: 'Category', key: 'Category' },
           { header: 'Security Rank', key: 'Security Rank' },
-          { header: 'Borrower / Customer', key: 'Customer Name' },
           { header: 'Ownership Breakdown', key: 'Ownership Breakdown' },
           { header: 'Valuation (ETB)', key: 'Valuation', align: 'right', isCurrency: true },
+          { header: 'Required Coverage (ETB)', key: 'Required Coverage', align: 'right', isCurrency: true },
           { header: 'Insured Amount (ETB)', key: 'Insured Amount', align: 'right', isCurrency: true },
           { header: 'Coverage %', key: 'Coverage %', align: 'right', isPercent: true },
           { header: 'Coverage Gap (ETB)', key: 'Coverage Gap', align: 'right', isCurrency: true, isDanger: true },
-          { header: 'Insurance Status', key: 'Insurance Status', isStatus: true },
+          { header: 'Status', key: 'Insurance Status', isStatus: true },
           { header: 'Segment', key: 'Segment' },
           { header: 'Branch', key: 'Branch' },
         ];
 
-        const allRows = collaterals.map((c) => {
-          const val = c.valuationAmount || 0;
-          const ins = c.insuredAmount || 0;
-          const gap = Math.max(0, val - ins);
-          const pct = val > 0 ? (ins / val) * 100 : 100;
-          const ownersList = (c.owners || []).filter((o) => !o.status || o.status === 'Active');
-          const ownershipSummary =
-            ownersList.length > 0
-              ? ownersList.map((o) => `${o.name || 'Owner'} (${Number(o.percentage ?? 100).toFixed(1)}%)`).join('; ')
-              : `${c.ownerType || 'Borrower-owned'} (100%)`;
-          return {
-            'Collateral Code': c.code,
-            Description: c.description,
-            Category: c.category,
-            'Security Rank': c.collateralRank === '2nd' ? '2nd-Degree' : '1st-Degree',
-            'Customer Name': customerMap[c.customerId || ''] || c.customerId || 'Bank Customer',
-            'Ownership Breakdown': ownershipSummary,
-            Valuation: val,
-            'Insured Amount': ins,
-            'Coverage %': `${pct.toFixed(1)}%`,
-            'Coverage Gap': gap,
-            'Insurance Status': c.insuranceStatus || c.status || 'Active',
-            Segment: c.owningSegment || 'Retail',
-            Branch: c.branch || 'Head Office',
-          };
-        });
+        const serverR1 = serverReportRows['RPT-01'];
+        const allRows = Array.isArray(serverR1)
+          ? serverR1.map((sr: any) => ({
+              'Collateral Code': sr.CollateralCode || 'N/A',
+              Description: sr.CollateralType || sr.Type || 'Asset',
+              Category: sr.CollateralCategory || 'N/A',
+              'Security Rank': sr.SecurityRank || '1st-Degree',
+              'Ownership Breakdown': sr.OwnershipBreakdown || 'Borrower-owned (100%)',
+              Valuation: Number(sr.ValuationAmount || 0),
+              'Required Coverage': Number(sr.RequiredCoverage ?? sr.ValuationAmount ?? 0),
+              'Insured Amount': Number(sr.InsuredAmount || 0),
+              'Coverage %': `${Number(sr.CoveragePct ?? 100).toFixed(1)}%`,
+              'Coverage Gap': Number(sr.CoverageGap || 0),
+              'Insurance Status': sr.Status || 'Active',
+              Segment: sr.Segment || 'Corporate',
+              Branch: sr.Branch || 'Head Office',
+            }))
+          : [];
 
         rows = allRows.filter(matchGeneral);
 
         const totalVal = rows.reduce((s, r) => s + (r.Valuation || 0), 0);
+        const totalReq = rows.reduce((s, r) => s + (r['Required Coverage'] || 0), 0);
         const totalIns = rows.reduce((s, r) => s + (r['Insured Amount'] || 0), 0);
         const totalGap = rows.reduce((s, r) => s + (r['Coverage Gap'] || 0), 0);
-        const avgPct = totalVal > 0 ? (totalIns / totalVal) * 100 : 0;
+        const avgPct = totalReq > 0 ? (totalIns / totalReq) * 100 : (totalVal > 0 ? (totalIns / totalVal) * 100 : 0);
 
         kpis = [
           { label: 'Pledged Assets Audited', value: rows.length.toLocaleString(), subtext: 'In current scope' },
-          { label: 'Total Collateral Valuation', value: `ETB ${(totalVal / 1e6).toFixed(1)}M`, subtext: `ETB ${formatEtbNumber(totalVal)}` },
+          { label: 'Required Coverage', value: `ETB ${(totalReq / 1e6).toFixed(1)}M`, subtext: `Valuation: ETB ${(totalVal / 1e6).toFixed(1)}M` },
           { label: 'Total Active Insurance', value: `ETB ${(totalIns / 1e6).toFixed(1)}M`, subtext: `ETB ${formatEtbNumber(totalIns)}`, color: 'text-emerald-700' },
-          { label: 'Net Insurance Compliance', value: `${avgPct.toFixed(1)}%`, subtext: `Gap: ETB ${(totalGap / 1e6).toFixed(1)}M`, color: avgPct >= 80 ? 'text-emerald-700' : 'text-amber-700' },
+          { label: 'Net Insurance Compliance', value: `${Math.min(100, avgPct).toFixed(1)}%`, subtext: `Gap: ETB ${(totalGap / 1e6).toFixed(1)}M`, color: avgPct >= 80 ? 'text-emerald-700' : 'text-amber-700' },
         ];
         break;
       }
@@ -504,6 +549,7 @@ export const ReportCatalog: React.FC<ReportCatalogProps> = ({
           { header: 'Category', key: 'Category' },
           { header: 'Customer Name', key: 'Customer Name' },
           { header: 'Valuation (ETB)', key: 'Valuation', align: 'right', isCurrency: true },
+          { header: 'Required Coverage (ETB)', key: 'Required Coverage', align: 'right', isCurrency: true },
           { header: 'Insured Amount (ETB)', key: 'Insured Amount', align: 'right', isCurrency: true },
           { header: 'Shortfall / Gap (ETB)', key: 'Shortfall', align: 'right', isCurrency: true, isDanger: true },
           { header: 'Coverage %', key: 'Coverage %', align: 'right', isPercent: true },
@@ -512,83 +558,44 @@ export const ReportCatalog: React.FC<ReportCatalogProps> = ({
           { header: 'Branch', key: 'Branch' },
         ];
 
-        const activePolicyCoverageByCol = new Map<string, number>();
-        const todayIso = new Date().toISOString().slice(0, 10);
-        policies.forEach((p) => {
-          const st = String(p.status || '').trim().toLowerCase();
-          if (st !== 'active' && st !== 'approved' && st !== 'expiring soon') return;
-          if (p.expiryDate && p.expiryDate.slice(0, 10) < todayIso) return;
-          const allocs = Array.isArray((p as any).collateralAllocations) ? (p as any).collateralAllocations : [];
-          if (allocs.length > 0) {
-            allocs.forEach((a: any) => {
-              const cid = String(a.collateralId || '').trim().toLowerCase();
-              if (!cid) return;
-              const amt = Number(a.allocatedInsuredAmount ?? 0);
-              activePolicyCoverageByCol.set(cid, (activePolicyCoverageByCol.get(cid) || 0) + amt);
-            });
-          } else if (p.collateralId) {
-            const cid = String(p.collateralId).trim().toLowerCase();
-            activePolicyCoverageByCol.set(cid, (activePolicyCoverageByCol.get(cid) || 0) + Number(p.insuredAmount || 0));
-          }
-        });
-
-        const resolveEffectiveIns = (c: Collateral) => {
-          const byId = activePolicyCoverageByCol.get(String(c.id || '').trim().toLowerCase()) || 0;
-          const byCode = c.code ? (activePolicyCoverageByCol.get(String(c.code).trim().toLowerCase()) || 0) : 0;
-          return Math.max(Number(c.insuredAmount || 0), byId, byCode);
-        };
-
-        const resolveRequiredIns = (c: Collateral) => {
-          const insVal = Number((c as any).insurableValue || 0);
-          if (insVal > 0) return insVal;
-          const val = Number(c.valuationAmount || 0);
-          const land = Number((c as any).landValue || 0);
-          return land > 0 && val > land ? val - land : val;
-        };
-
-        const allRows = collaterals
-          .filter((c) => {
-            const cStat = String(c.status || '').trim().toLowerCase();
-            if (['draft', 'rejected', 'released', 'cancelled'].includes(cStat)) return false;
-            const insStat = String(c.insuranceStatus || '').trim().toLowerCase();
-            if (insStat === 'not required') return false;
-            const req = resolveRequiredIns(c);
-            const ins = resolveEffectiveIns(c);
-            if (req <= 0) return false;
-            if (ins + 0.01 >= req) return false;
-            return true;
-          })
-          .map((c) => {
-            const val = resolveRequiredIns(c);
-            const ins = resolveEffectiveIns(c);
-            const shortfall = Math.max(0, val - ins);
-            const pct = val > 0 ? Math.min(100, (ins / val) * 100) : 0;
-            const defType = ins <= 0 ? 'Zero Insurance (Uninsured)' : 'Coverage Shortfall (Underinsured)';
-            return {
-              'Collateral Code': c.code,
-              Description: c.description,
-              Category: c.category,
-              'Customer Name': customerMap[c.customerId || ''] || c.customerId || 'Bank Customer',
-              Valuation: val,
-              'Insured Amount': ins,
-              Shortfall: shortfall,
-              'Coverage %': `${pct.toFixed(1)}%`,
-              'Deficiency Type': defType,
-              Segment: c.owningSegment || 'Corporate',
-              Branch: c.branch || 'Head Office',
-            };
-          });
+        const serverR3 = serverReportRows['RPT-03'];
+        const allRows = Array.isArray(serverR3)
+          ? serverR3.map((sr: any) => {
+              const reqCov = Number(sr.RequiredCoverage ?? sr.ValuationAmount ?? 0);
+              const effIns = Number(sr.InsuredAmount ?? 0);
+              const gap = Number(sr.ShortfallAmount ?? Math.max(0, reqCov - effIns));
+              const pct = Number(sr.CoveragePct ?? (reqCov > 0 ? Math.min(100, (effIns / reqCov) * 100) : 0));
+              const defRaw = String(sr.DeficiencyType || '').toUpperCase();
+              const defType = defRaw === 'UNINSURED' || effIns <= 1e-6
+                ? 'Zero Insurance (Uninsured)'
+                : 'Coverage Shortfall (Underinsured)';
+              return {
+                'Collateral Code': sr.CollateralCode || 'N/A',
+                Description: sr.Description || sr.CollateralType || sr.Type || 'Pledged Asset',
+                Category: sr.CollateralCategory || 'N/A',
+                'Customer Name': sr.CustomerName || 'Bank Customer',
+                Valuation: Number(sr.ValuationAmount || 0),
+                'Required Coverage': reqCov,
+                'Insured Amount': effIns,
+                Shortfall: gap,
+                'Coverage %': `${pct.toFixed(1)}%`,
+                'Deficiency Type': defType,
+                Segment: sr.Segment || 'Corporate',
+                Branch: sr.Branch || 'Head Office',
+              };
+            })
+          : [];
 
         rows = allRows.filter(matchGeneral);
 
-        const totalVal = rows.reduce((s, r) => s + (r.Valuation || 0), 0);
+        const totalReq = rows.reduce((s, r) => s + (r['Required Coverage'] || 0), 0);
         const totalShortfall = rows.reduce((s, r) => s + (r.Shortfall || 0), 0);
-        const uninsuredCount = rows.filter((r) => r['Insured Amount'] === 0).length;
-        const underinsuredCount = rows.filter((r) => r['Insured Amount'] > 0).length;
+        const uninsuredCount = rows.filter((r) => (r['Insured Amount'] || 0) <= 1e-6).length;
+        const underinsuredCount = rows.filter((r) => (r['Insured Amount'] || 0) > 1e-6).length;
 
         kpis = [
           { label: 'Deficient Collaterals', value: rows.length.toLocaleString(), subtext: 'Assets with coverage gap', color: 'text-red-700' },
-          { label: 'Total Valuation Exposed', value: `ETB ${(totalVal / 1e6).toFixed(1)}M`, subtext: 'Pledged asset value' },
+          { label: 'Required Coverage Exposed', value: `ETB ${(totalReq / 1e6).toFixed(1)}M`, subtext: 'Applicable insured base' },
           { label: 'Total Insurance Shortfall', value: `ETB ${(totalShortfall / 1e6).toFixed(1)}M`, subtext: 'Mandatory coverage deficit', color: 'text-red-700' },
           { label: 'Uninsured vs Underinsured', value: `${uninsuredCount} / ${underinsuredCount}`, subtext: 'Zero cover / Partial cover' },
         ];
@@ -1088,9 +1095,11 @@ export const ReportCatalog: React.FC<ReportCatalogProps> = ({
           { header: 'Adequately Insured', key: 'Adequately Insured', align: 'center' },
           { header: 'Underinsured', key: 'Underinsured', align: 'center' },
           { header: 'Uninsured', key: 'Uninsured', align: 'center' },
+          { header: 'Active Policies', key: 'Active Policies', align: 'center' },
           { header: 'Expiring <=30d', key: 'Expiring 30d', align: 'center' },
           { header: 'Expired Policies', key: 'Expired Policies', align: 'center' },
           { header: 'Open Exceptions', key: 'Open Exceptions', align: 'center' },
+          { header: 'Secured Exposure (ETB)', key: 'Total Exposure', align: 'right', isCurrency: true },
           { header: 'Required Insurance (ETB)', key: 'Required Insurance', align: 'right', isCurrency: true },
           { header: 'Active Insurance (ETB)', key: 'Active Insurance', align: 'right', isCurrency: true },
           { header: 'Insurance Gap (ETB)', key: 'Insurance Gap', align: 'right', isCurrency: true, isDanger: true },
@@ -1107,9 +1116,11 @@ export const ReportCatalog: React.FC<ReportCatalogProps> = ({
           'Adequately Insured': sr.AdequatelyInsured ?? 0,
           Underinsured: sr.Underinsured ?? 0,
           Uninsured: sr.Uninsured ?? 0,
+          'Active Policies': sr.ActivePolicies ?? 0,
           'Expiring 30d': sr.ExpiringWithin30Days ?? 0,
           'Expired Policies': sr.ExpiredPolicies ?? 0,
           'Open Exceptions': sr.OpenExceptions ?? 0,
+          'Total Exposure': Number(sr.TotalExposure || 0),
           'Required Insurance': Number(sr.InsuranceRequired || 0),
           'Active Insurance': Number(sr.ActiveInsurance || 0),
           'Insurance Gap': Number(sr.InsuranceGap || 0),
@@ -1141,12 +1152,16 @@ export const ReportCatalog: React.FC<ReportCatalogProps> = ({
           { header: 'Branch(es)', key: 'Branch' },
           { header: 'Customers', key: 'Customers', align: 'center' },
           { header: 'Collaterals', key: 'Total Collaterals', align: 'center' },
+          { header: 'Ins. Required', key: 'Ins Required Assets', align: 'center' },
           { header: 'Adequately Insured', key: 'Adequately Insured', align: 'center' },
           { header: 'Underinsured', key: 'Underinsured', align: 'center' },
           { header: 'Uninsured', key: 'Uninsured', align: 'center' },
+          { header: 'Active Policies', key: 'Active Policies', align: 'center' },
           { header: 'Expiring <=30d', key: 'Expiring 30d', align: 'center' },
           { header: 'Expired Policies', key: 'Expired Policies', align: 'center' },
           { header: 'Open Exceptions', key: 'Open Exceptions', align: 'center' },
+          { header: 'Required Insurance (ETB)', key: 'Required Insurance', align: 'right', isCurrency: true },
+          { header: 'Active Insurance (ETB)', key: 'Active Insurance', align: 'right', isCurrency: true },
           { header: 'Insurance Gap (ETB)', key: 'Insurance Gap', align: 'right', isCurrency: true, isDanger: true },
           { header: 'Compliance Rate', key: 'Compliance Rate', align: 'right', isPercent: true },
           { header: 'Compliance Status', key: 'Compliance Status', isStatus: true },
@@ -1159,12 +1174,16 @@ export const ReportCatalog: React.FC<ReportCatalogProps> = ({
           Branch: sr.Branch || 'N/A',
           Customers: sr.Customers ?? 0,
           'Total Collaterals': sr.TotalCollaterals ?? 0,
+          'Ins Required Assets': sr.InsuranceRequiredAssets ?? 0,
           'Adequately Insured': sr.AdequatelyInsured ?? 0,
           Underinsured: sr.Underinsured ?? 0,
           Uninsured: sr.Uninsured ?? 0,
+          'Active Policies': sr.ActivePolicies ?? 0,
           'Expiring 30d': sr.ExpiringWithin30Days ?? 0,
           'Expired Policies': sr.ExpiredPolicies ?? 0,
           'Open Exceptions': sr.OpenExceptions ?? 0,
+          'Required Insurance': Number(sr.InsuranceRequired || 0),
+          'Active Insurance': Number(sr.ActiveInsurance || 0),
           'Insurance Gap': Number(sr.InsuranceGap || 0),
           'Compliance Rate': `${Number(sr.ComplianceRatePct ?? 100).toFixed(1)}%`,
           'Compliance Status': sr.ComplianceStatus || 'Compliant',
@@ -1179,6 +1198,67 @@ export const ReportCatalog: React.FC<ReportCatalogProps> = ({
           { label: 'Compliant Portfolios', value: (rows.length - rmBreaches).toLocaleString(), subtext: 'Zero active gaps', color: 'text-emerald-700' },
           { label: 'Portfolios With Gaps', value: rmBreaches.toLocaleString(), subtext: 'Action required', color: rmBreaches > 0 ? 'text-amber-700' : 'text-emerald-700' },
           { label: 'Total RM Exposure Gap', value: `ETB ${(totalGap / 1e6).toFixed(1)}M`, subtext: `ETB ${formatEtbNumber(totalGap)}`, color: totalGap > 0 ? 'text-red-700' : 'text-emerald-700' },
+        ];
+        break;
+      }
+
+      // ----------------------------------------------------
+      // RPT-14: Branch & RM Combined Compliance Report
+      // ----------------------------------------------------
+      case 'RPT-14': {
+        columns = [
+          { header: 'Branch', key: 'Branch' },
+          { header: 'RM User ID', key: 'RM User' },
+          { header: 'Relationship Manager', key: 'Relationship Manager' },
+          { header: 'Customers', key: 'Customers', align: 'center' },
+          { header: 'Collaterals', key: 'Total Collaterals', align: 'center' },
+          { header: 'Ins. Required', key: 'Ins Required Assets', align: 'center' },
+          { header: 'Adequately Insured', key: 'Adequately Insured', align: 'center' },
+          { header: 'Underinsured', key: 'Underinsured', align: 'center' },
+          { header: 'Uninsured', key: 'Uninsured', align: 'center' },
+          { header: 'Active Policies', key: 'Active Policies', align: 'center' },
+          { header: 'Expiring <=30d', key: 'Expiring 30d', align: 'center' },
+          { header: 'Expired Policies', key: 'Expired Policies', align: 'center' },
+          { header: 'Open Exceptions', key: 'Open Exceptions', align: 'center' },
+          { header: 'Required Insurance (ETB)', key: 'Required Insurance', align: 'right', isCurrency: true },
+          { header: 'Active Insurance (ETB)', key: 'Active Insurance', align: 'right', isCurrency: true },
+          { header: 'Insurance Gap (ETB)', key: 'Insurance Gap', align: 'right', isCurrency: true, isDanger: true },
+          { header: 'Compliance Rate', key: 'Compliance Rate', align: 'right', isPercent: true },
+          { header: 'Compliance Status', key: 'Compliance Status', isStatus: true },
+        ];
+
+        const rawCombined = serverReportRows['RPT-14'] || [];
+        const allRows = rawCombined.map((sr: any) => ({
+          Branch: sr.Branch || 'N/A',
+          'RM User': sr.RmUsername || 'Unassigned',
+          'Relationship Manager': sr.RelationshipManager || sr.RmUsername || 'Unassigned',
+          Customers: sr.Customers ?? 0,
+          'Total Collaterals': sr.TotalCollaterals ?? 0,
+          'Ins Required Assets': sr.InsuranceRequiredAssets ?? 0,
+          'Adequately Insured': sr.AdequatelyInsured ?? 0,
+          Underinsured: sr.Underinsured ?? 0,
+          Uninsured: sr.Uninsured ?? 0,
+          'Active Policies': sr.ActivePolicies ?? 0,
+          'Expiring 30d': sr.ExpiringWithin30Days ?? 0,
+          'Expired Policies': sr.ExpiredPolicies ?? 0,
+          'Open Exceptions': sr.OpenExceptions ?? 0,
+          'Required Insurance': Number(sr.InsuranceRequired || 0),
+          'Active Insurance': Number(sr.ActiveInsurance || 0),
+          'Insurance Gap': Number(sr.InsuranceGap || 0),
+          'Compliance Rate': `${Number(sr.ComplianceRatePct ?? 100).toFixed(1)}%`,
+          'Compliance Status': sr.ComplianceStatus || 'Compliant',
+        }));
+
+        rows = allRows.filter(matchGeneral);
+        const totalCols = rows.reduce((s, r) => s + Number(r['Total Collaterals'] || 0), 0);
+        const totalGap = rows.reduce((s, r) => s + Number(r['Insurance Gap'] || 0), 0);
+        const breaches = rows.filter((r) => r['Compliance Status'] !== 'Compliant').length;
+
+        kpis = [
+          { label: 'Branch / RM Slices', value: rows.length.toLocaleString(), subtext: 'Combined governance view' },
+          { label: 'Total Portfolio Assets', value: totalCols.toLocaleString(), subtext: 'Active collateral base' },
+          { label: 'Slices With Gaps', value: breaches.toLocaleString(), subtext: 'Branch & RM exceptions/gaps', color: breaches > 0 ? 'text-amber-700' : 'text-emerald-700' },
+          { label: 'Total Insurance Gap', value: `ETB ${(totalGap / 1e6).toFixed(1)}M`, subtext: `ETB ${formatEtbNumber(totalGap)}`, color: totalGap > 0 ? 'text-red-700' : 'text-emerald-700' },
         ];
         break;
       }
@@ -1203,6 +1283,7 @@ export const ReportCatalog: React.FC<ReportCatalogProps> = ({
     customerMap,
     insurers,
     serverReportRows,
+    branchNameByToken,
   ]);
 
   const activeReportDef = reportDefinitions.find((r) => r.code === selectedReportCode);
@@ -1608,23 +1689,21 @@ export const ReportCatalog: React.FC<ReportCatalogProps> = ({
                 </div>
               )}
 
-              {(selectedReportCode === 'RPT-12' || selectedReportCode === 'RPT-13') && (
+              {(selectedReportCode === 'RPT-12' || selectedReportCode === 'RPT-13' || selectedReportCode === 'RPT-14') && (
                 <>
-                  {selectedReportCode === 'RPT-13' && (
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-slate-500 font-semibold">RM:</span>
-                      <select
-                        value={filterRm}
-                        onChange={(e) => setFilterRm(e.target.value)}
-                        className="py-1.5 px-2.5 rounded-lg border border-slate-300 text-xs font-semibold bg-white text-slate-700 shadow-2xs focus:ring-1 focus:ring-[#00205B]"
-                      >
-                        <option value="All">All RMs</option>
-                        {availableRms.map((rm) => (
-                          <option key={rm} value={rm}>{rm}</option>
-                        ))}
-                      </select>
-                    </div>
-                  )}
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-slate-500 font-semibold">RM:</span>
+                    <select
+                      value={filterRm}
+                      onChange={(e) => setFilterRm(e.target.value)}
+                      className="py-1.5 px-2.5 rounded-lg border border-slate-300 text-xs font-semibold bg-white text-slate-700 shadow-2xs focus:ring-1 focus:ring-[#00205B]"
+                    >
+                      <option value="All">All RMs</option>
+                      {availableRms.map((rm) => (
+                        <option key={rm} value={rm}>{rm}</option>
+                      ))}
+                    </select>
+                  </div>
                   <div className="flex items-center gap-1.5">
                     <span className="text-slate-500 font-semibold">Compliance:</span>
                     <select
@@ -1685,7 +1764,9 @@ export const ReportCatalog: React.FC<ReportCatalogProps> = ({
               <span className="font-semibold">
                 {loadingServerReport
                   ? 'Refreshing report data...'
-                  : <>Showing <strong className="text-[#00205B]">{currentReportResult.rows.length}</strong> records in scope</>}
+                  : serverReportError
+                    ? <span className="text-red-700 font-bold">Error: {serverReportError}</span>
+                    : <>Showing <strong className="text-[#00205B]">{currentReportResult.rows.length}</strong> records in scope</>}
               </span>
               <span className="text-[11px] text-slate-500 font-medium">Live Portfolio Report — Dashen Bank CBAIMS</span>
             </div>
@@ -1838,7 +1919,9 @@ export const ReportCatalog: React.FC<ReportCatalogProps> = ({
                   status: schedStatus,
                   expiryPeriod: schedExpiryPeriod,
                 };
+                const matchedReportDef = reportDefinitions.find((r) => r.name === schedReportName);
                 await onSaveScheduledReport({
+                  reportType: matchedReportDef?.code || schedReportName,
                   reportName: schedReportName,
                   cronSchedule: schedCron,
                   recipientsJson: schedRecipients,

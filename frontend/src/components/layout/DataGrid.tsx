@@ -1,10 +1,19 @@
-import React, { useState, useMemo } from 'react';
-import { Search, Download, Eye, ArrowUpDown, ChevronLeft, ChevronRight, SlidersHorizontal, X } from 'lucide-react';
+import React, { useState, useMemo, useRef, useEffect } from 'react';
+import { Search, Download, Eye, ArrowUpDown, ChevronLeft, ChevronRight, SlidersHorizontal, X, FileSpreadsheet, FileText, ChevronDown } from 'lucide-react';
+import {
+  ExportColumnDef,
+  ExportFormat,
+  exportRowsAsCsv,
+  exportRowsAsXlsx,
+  exportRowsAsPdf,
+} from '../../utils/gridExport';
 
 export interface ColumnDef<T> {
   header: string;
   accessorKey?: keyof T | string;
   getValue?: (row: T) => any;
+  exportValue?: (row: T) => any;
+  exportable?: boolean;
   cell?: (row: T) => React.ReactNode;
   align?: 'left' | 'center' | 'right';
   sortable?: boolean;
@@ -22,6 +31,13 @@ interface ServerSidePagination {
   onSearchChange: (q: string) => void;
 }
 
+export interface DataGridExportConfig<T> {
+  fileNamePrefix?: string;
+  sheetName?: string;
+  subtitle?: string;
+  fetchAllRows?: (searchQuery: string) => Promise<T[]>;
+}
+
 interface DataGridProps<T> {
   data: T[];
   columns: ColumnDef<T>[];
@@ -33,6 +49,7 @@ interface DataGridProps<T> {
   pageSizeOptions?: number[];
   searchPlaceholder?: string;
   serverSide?: ServerSidePagination;
+  exportConfig?: DataGridExportConfig<T>;
 }
 
 export function DataGrid<T extends Record<string, any>>({
@@ -46,6 +63,7 @@ export function DataGrid<T extends Record<string, any>>({
   pageSizeOptions = [25, 50, 100],
   searchPlaceholder = 'Search records...',
   serverSide,
+  exportConfig,
 }: DataGridProps<T>) {
   const [search, setSearch] = useState('');
   const [pageSize, setPageSize] = useState(pageSizeOptions[0]);
@@ -60,6 +78,25 @@ export function DataGrid<T extends Record<string, any>>({
     return init;
   });
   const [showColToggle, setShowColToggle] = useState(false);
+  const [showExportMenu, setShowExportMenu] = useState(false);
+  const [exportingFormat, setExportingFormat] = useState<ExportFormat | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
+  const exportMenuRef = useRef<HTMLDivElement | null>(null);
+  const colMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const onDocClick = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (showExportMenu && exportMenuRef.current && !exportMenuRef.current.contains(target)) {
+        setShowExportMenu(false);
+      }
+      if (showColToggle && colMenuRef.current && !colMenuRef.current.contains(target)) {
+        setShowColToggle(false);
+      }
+    };
+    document.addEventListener('mousedown', onDocClick);
+    return () => document.removeEventListener('mousedown', onDocClick);
+  }, [showExportMenu, showColToggle]);
 
   const effectiveSearch = serverSide ? serverSide.searchQuery : search;
   const effectivePageSize = serverSide ? serverSide.pageSize : pageSize;
@@ -129,28 +166,71 @@ export function DataGrid<T extends Record<string, any>>({
     }
   };
 
-  // CSV Export
-  const exportCSV = () => {
-    const activeCols = columns.filter((col, idx) => visibleColumns[col.header || String(idx)]);
-    const headers = activeCols.map((c) => `"${c.header}"`).join(',');
-    const rows = sortedData.map((row) =>
-      activeCols
-        .map((c) => {
-          const val = c.getValue
-            ? c.getValue(row)
-            : (c.accessorKey ? row[c.accessorKey as string] : '');
-          return `"${String(val ?? '').replace(/"/g, '""')}"`;
-        })
-        .join(',')
-    );
-    const csvContent = 'data:text/csv;charset=utf-8,' + [headers, ...rows].join('\n');
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `${(title || 'cims_export').toLowerCase().replace(/\s+/g, '_')}_${Date.now()}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+  // Multi-format Export (CSV / Excel XLSX / PDF) respecting active filters, search, and visible columns
+  const handleExport = async (format: ExportFormat) => {
+    setShowExportMenu(false);
+    setExportError(null);
+    setExportingFormat(format);
+    try {
+      const activeCols = columns.filter((col, idx) => {
+        if (col.exportable === false) return false;
+        const headerLower = (col.header || '').trim().toLowerCase();
+        if (col.exportable === undefined && (headerLower === 'action' || headerLower === 'actions')) {
+          return false;
+        }
+        return visibleColumns[col.header || String(idx)] !== false;
+      });
+      const exportCols: ExportColumnDef<T>[] = activeCols.map((c) => ({
+        header: c.header,
+        align: c.align,
+        getValue: (row: T) => {
+          if (c.exportValue) return c.exportValue(row);
+          if (c.getValue) return c.getValue(row);
+          return c.accessorKey ? row[c.accessorKey as string] : '';
+        },
+      }));
+
+      let rowsToExport = sortedData;
+      if (exportConfig?.fetchAllRows) {
+        const fetched = await exportConfig.fetchAllRows(effectiveSearch);
+        if (Array.isArray(fetched)) {
+          if (sortKey) {
+            const sortCol = columns.find((col) => col.accessorKey === sortKey);
+            rowsToExport = [...fetched].sort((a, b) => {
+              const valA = sortCol?.getValue ? sortCol.getValue(a) : a[sortKey];
+              const valB = sortCol?.getValue ? sortCol.getValue(b) : b[sortKey];
+              if (valA === valB) return 0;
+              if (valA === undefined || valA === null) return 1;
+              if (valB === undefined || valB === null) return -1;
+              const res = valA < valB ? -1 : 1;
+              return sortOrder === 'asc' ? res : -res;
+            });
+          } else {
+            rowsToExport = fetched;
+          }
+        }
+      }
+
+      const filePrefix = exportConfig?.fileNamePrefix || title || 'cims_export';
+      const filterMeta = [
+        exportConfig?.subtitle || '',
+        effectiveSearch.trim() ? `Search: "${effectiveSearch.trim()}"` : '',
+      ]
+        .filter(Boolean)
+        .join(' | ');
+
+      if (format === 'CSV') {
+        exportRowsAsCsv(rowsToExport, exportCols, filePrefix);
+      } else if (format === 'XLSX') {
+        exportRowsAsXlsx(rowsToExport, exportCols, filePrefix, exportConfig?.sheetName || title || 'Portfolio');
+      } else {
+        exportRowsAsPdf(rowsToExport, exportCols, title || 'Portfolio Export', filterMeta || undefined, filePrefix);
+      }
+    } catch (err: any) {
+      setExportError(err?.message || `Unable to export ${format} file.`);
+    } finally {
+      setExportingFormat(null);
+    }
   };
 
   return (
@@ -200,9 +280,13 @@ export function DataGrid<T extends Record<string, any>>({
           </div>
 
           {/* Columns Toggle */}
-          <div className="relative">
+          <div className="relative" ref={colMenuRef}>
             <button
-              onClick={() => setShowColToggle(!showColToggle)}
+              type="button"
+              onClick={() => {
+                setShowColToggle(!showColToggle);
+                setShowExportMenu(false);
+              }}
               className="btn-secondary py-1.5 px-3 text-xs flex items-center gap-1.5 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 rounded-lg transition-colors font-medium shadow-2xs"
               title="Show/Hide Columns"
             >
@@ -234,17 +318,64 @@ export function DataGrid<T extends Record<string, any>>({
             )}
           </div>
 
-          {/* Export Dropdown */}
-          <button
-            onClick={exportCSV}
-            className="btn-secondary py-1.5 px-3 text-xs flex items-center gap-1.5 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 rounded-lg transition-colors font-medium shadow-2xs"
-            title="Export CSV"
-          >
-            <Download className="w-3.5 h-3.5 text-slate-500" />
-            <span>Export</span>
-          </button>
+          {/* Multi-Format Export Dropdown (CSV / Excel XLSX / PDF) */}
+          <div className="relative" ref={exportMenuRef}>
+            <button
+              type="button"
+              disabled={exportingFormat !== null}
+              onClick={() => {
+                setShowExportMenu((prev) => !prev);
+                setShowColToggle(false);
+              }}
+              className="btn-secondary py-1.5 px-3 text-xs flex items-center gap-1.5 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 rounded-lg transition-colors font-medium shadow-2xs disabled:opacity-60 cursor-pointer"
+              title="Export filtered data as CSV, Excel (.xlsx), or PDF"
+            >
+              <Download className="w-3.5 h-3.5 text-slate-500" />
+              <span>{exportingFormat ? `Exporting ${exportingFormat}…` : 'Export'}</span>
+              <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+            </button>
+            {showExportMenu && (
+              <div className="absolute right-0 mt-2 w-48 bg-white border border-slate-200 rounded-xl shadow-lg p-1.5 z-50">
+                <div className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400 border-b border-slate-100 mb-1">
+                  Export Format
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleExport('CSV')}
+                  className="w-full text-left px-2.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 rounded-lg flex items-center gap-2 cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5 text-slate-600" />
+                  <span>CSV (.csv)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleExport('XLSX')}
+                  className="w-full text-left px-2.5 py-2 text-xs font-medium text-emerald-800 hover:bg-emerald-50 rounded-lg flex items-center gap-2 cursor-pointer"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-700" />
+                  <span>Excel (.xlsx)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleExport('PDF')}
+                  className="w-full text-left px-2.5 py-2 text-xs font-medium text-rose-800 hover:bg-rose-50 rounded-lg flex items-center gap-2 cursor-pointer"
+                >
+                  <FileText className="w-3.5 h-3.5 text-rose-700" />
+                  <span>PDF (.pdf)</span>
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </div>
+      {exportError && (
+        <div className="px-4 py-2 bg-red-50 border-b border-red-200 text-xs text-red-700 flex items-center justify-between">
+          <span>Export error: {exportError}</span>
+          <button type="button" onClick={() => setExportError(null)} className="text-red-500 hover:text-red-700 font-bold">
+            ✕
+          </button>
+        </div>
+      )}
 
       {/* Grid Table */}
       <div className="overflow-x-auto">

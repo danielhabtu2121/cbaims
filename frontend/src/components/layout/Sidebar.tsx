@@ -121,6 +121,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       { id: 'notifications', label: 'Notifications', icon: Bell, section: 'Communications', page: 'notifications' },
 
       { id: 'cbs-sim', label: 'CBS Sync & Console', icon: Cpu, section: 'Integration & System', page: 'cbs-sim' },
+      { id: 'reports', label: 'Reports & Compliance', icon: BarChart3, section: 'Integration & System', page: 'reports' },
       { id: 'parameters', label: 'System Parameters', icon: Sliders, section: 'Integration & System', page: 'admin', adminTab: 'parameters' },
       { id: 'holidays', label: 'Holiday Calendar', icon: Calendar, section: 'Integration & System', page: 'admin', adminTab: 'holidays' },
       { id: 'audit', label: 'Audit Trail', icon: History, section: 'Integration & System', page: 'audit' },
