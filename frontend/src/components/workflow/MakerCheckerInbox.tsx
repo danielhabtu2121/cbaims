@@ -466,7 +466,9 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
         c.cif === policy?.customerId
     );
 
-    // Match Facility / Linked Loans
+    // Match Facility / Linked Loans (strictly scoped to task links/allocations; never infer customer facilities for collateral/policy tasks)
+    const isCustomerTask = /^customer$/i.test((task.entityType || '').trim());
+    const payloadAllocations: any[] = Array.isArray(payload.allocations) ? payload.allocations : [];
     const taskFacilities: LoanAccount[] = facilities.filter((f) => {
       if (
         f.id === task.entityId ||
@@ -477,17 +479,33 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
         (exception && (f.id === exception.facilityId || f.loanReference === (exception as any).loanReference))
       )
         return true;
+      if (
+        payloadAllocations.some(
+          (a) =>
+            a &&
+            (f.id === a.facilityId ||
+              f.id === a.loanAccountId ||
+              f.lineCode === a.facilityId ||
+              f.lineCode === a.loanAccountId)
+        )
+      )
+        return true;
       if (activeLink && (f.id === activeLink.loanAccountId || (activeLink as any).facilityId === f.id || f.lineCode === activeLink.loanAccountId))
         return true;
       if (collateral) {
-        const hasLink = allLinksPool.some(
-          (l) =>
+        const hasLink = allLinksPool.some((l) => {
+          const st = (l.relationshipStatus || l.status || '').trim();
+          if (['Released', 'Closed', 'Cancelled', 'Rejected', 'Ended', 'Terminated'].includes(st) || l.authStat === 'R') {
+            return false;
+          }
+          return (
             (l.collateralId === collateral?.id || l.collateralId === collateral?.code) &&
             (l.loanAccountId === f.id || (l as any).facilityId === f.id || l.loanAccountId === f.lineCode)
-        );
+          );
+        });
         if (hasLink) return true;
       }
-      if (customer && (f.customerId === customer.id || f.customerId === customer.cif)) return true;
+      if (isCustomerTask && customer && (f.customerId === customer.id || f.customerId === customer.cif)) return true;
       return false;
     });
 
@@ -496,12 +514,18 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
       customer = customers.find((c) => c.id === taskFacilities[0].customerId || c.cif === taskFacilities[0].customerId);
     }
 
-    // Match Existing Links
-    const relevantLinks = allLinksPool.filter(
-      (l) =>
-        (collateral && (l.collateralId === collateral.id || l.collateralId === collateral.code)) ||
-        (customer && (l.customerId === customer.id || (l as any).borrowerCif === customer.cif))
-    );
+    // Match Existing Links (scoped strictly to the target collateral/link, never unrelated customer collaterals)
+    const isCollateralTask = Boolean(collateral) || /collateral/i.test(task.entityType || '');
+    const relevantLinks = allLinksPool.filter((l) => {
+      if (activeLink && l.id === activeLink.id) return true;
+      if (collateral) {
+        return l.collateralId === collateral.id || l.collateralId === collateral.code;
+      }
+      if (isCollateralTask) {
+        return l.collateralId === task.entityId;
+      }
+      return isCustomerTask && Boolean(customer && (l.customerId === customer.id || (l as any).borrowerCif === customer.cif));
+    });
 
     // Match Documents (covering collateralId, entityId, link consentDocumentRef, exception docs, and deduplicated)
     const docMap = new Map<string, OwnershipDocument>();

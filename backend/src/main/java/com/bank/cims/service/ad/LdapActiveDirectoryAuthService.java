@@ -352,7 +352,8 @@ public class LdapActiveDirectoryAuthService implements ActiveDirectoryAuthServic
     private KeyStore loadCustomTrustStore(String pathStr, String password, String type) throws Exception {
         Path path = Path.of(pathStr);
         if (!Files.exists(path)) {
-            throw new IllegalStateException("AD truststore file not found at configured path: " + pathStr);
+            log.error("AD truststore file not found at configured path: {}", pathStr);
+            throw new IllegalStateException("Active Directory secure connection configuration is invalid. Please contact IT Support.");
         }
         String lower = pathStr.toLowerCase(Locale.ROOT);
         if (lower.endsWith(".crt") || lower.endsWith(".cer") || lower.endsWith(".pem")) {

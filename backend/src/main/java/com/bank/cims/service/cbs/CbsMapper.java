@@ -386,6 +386,52 @@ public class CbsMapper {
         return FACILITY_TYPE_MAP.getOrDefault(key, rawType.trim());
     }
 
+    /**
+     * Resolves whether a credit facility is a revolving line of credit or overdraft
+     * from its CBS product code or resolved facility type description.
+     */
+    public static boolean resolveRevolvingLine(String productCode, String facilityType) {
+        if (productCode != null && !productCode.isBlank()) {
+            String pc = productCode.trim().toUpperCase(Locale.ROOT);
+            if (pc.equals("OD") || pc.equals("ODRAFT") || pc.equals("CURRNT")
+                    || pc.equals("REVC") || pc.equals("RVCF") || pc.equals("RCFI") || pc.equals("SRVF")
+                    || pc.endsWith("OD")) {
+                return true;
+            }
+        }
+        if (facilityType != null && !facilityType.isBlank()) {
+            String ft = facilityType.trim().toLowerCase(Locale.ROOT);
+            return ft.contains("revolving")
+                    || ft.contains("overdraft")
+                    || ft.contains("line of credit")
+                    || ft.contains("credit line")
+                    || ft.endsWith(" od")
+                    || ft.equals("od");
+        }
+        return false;
+    }
+
+    /**
+     * Derives available facility headroom according to CBAIMS business rules:
+     * - If an explicit positive CBS/simulator available amount is provided, preserve it.
+     * - Revolving lines: undrawn limit = max(0, approvedLimit - max(0, outstandingBalance)).
+     * - Non-revolving term facilities: unutilized if not yet drawn (outstanding <= 0), 0 once drawn.
+     */
+    public static double deriveAvailableAmount(double approvedLimit, double outstandingBalance, boolean revolvingLine, double explicitAvailableAmount) {
+        if (explicitAvailableAmount > 0.0) {
+            return explicitAvailableAmount;
+        }
+        double effectiveLimit = Math.max(0.0, approvedLimit);
+        double effectiveBalance = Math.max(0.0, outstandingBalance);
+        if (revolvingLine) {
+            return Math.max(0.0, effectiveLimit - effectiveBalance);
+        }
+        if (effectiveBalance <= 0.0 && effectiveLimit > 0.0) {
+            return effectiveLimit;
+        }
+        return 0.0;
+    }
+
     public static String resolveCollateralType(String rawType) {
         if (rawType == null || rawType.isBlank()) return "Empty / Unspecified";
         String key = rawType.trim().toUpperCase(java.util.Locale.ROOT);
@@ -616,12 +662,15 @@ public class CbsMapper {
 
         la.setFacilityType(cf.getFacilityType());
         la.setLineCurrency(cf.getLineCurrency() != null ? cf.getLineCurrency() : "ETB");
-        la.setRevolvingLine(cf.isRevolvingLine());
+        boolean isRev = cf.isRevolvingLine()
+                || (existing != null && existing.isRevolvingLine())
+                || resolveRevolvingLine(null, cf.getFacilityType());
+        la.setRevolvingLine(isRev);
         la.setLineStartDate(cf.getLineStartDate());
         la.setLineExpiryDate(cf.getLineExpiryDate());
         la.setApprovedLimit(cf.getApprovedLimit());
         la.setOutstandingBalance(cf.getOutstandingAmount());
-        la.setAvailableAmount(cf.getAvailableAmount());
+        la.setAvailableAmount(deriveAvailableAmount(cf.getApprovedLimit(), cf.getOutstandingAmount(), isRev, cf.getAvailableAmount()));
         la.setCollateralContribution(cf.getCollateralContribution());
         la.setCollateralPct(cf.getCollateralPct());
         String segment = resolveBusinessSegment(cf.getBusinessSegment());
@@ -1008,6 +1057,11 @@ public class CbsMapper {
         } else {
             la.setOutstandingBalance(0.0);
         }
+
+        boolean isRev = (existing != null && existing.isRevolvingLine())
+                || resolveRevolvingLine(row.getProductCode(), la.getFacilityType());
+        la.setRevolvingLine(isRev);
+        la.setAvailableAmount(deriveAvailableAmount(la.getApprovedLimit(), la.getOutstandingBalance(), isRev, 0.0));
 
         if (row.getMaturityDate() != null) {
             la.setLineExpiryDate(row.getMaturityDate().toString());

@@ -12,16 +12,31 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDateTime;
 import java.util.*;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 @Service
 public class NotificationService {
     private static final Logger log = LoggerFactory.getLogger(NotificationService.class);
 
     private static final String MASKED_SECRET = "••••••••";
+    private static final ExecutorService ASYNC_DISPATCH_EXECUTOR = Executors.newFixedThreadPool(4, runnable -> {
+        Thread t = new Thread(runnable, "cbaims-notif-dispatch");
+        t.setDaemon(true);
+        return t;
+    });
+
+    @Autowired(required = false)
+    private PlatformTransactionManager transactionManager;
 
     @Autowired
     private NotificationRepository notificationRepository;
@@ -61,6 +76,41 @@ public class NotificationService {
             String entityType,
             String entityId,
             Map<String, Object> context) {
+        return sendNotificationInternal(channel, templateCode, recipient, recipientName,
+                defaultSubject, defaultBody, entityType, entityId, context, false);
+    }
+
+    /**
+     * Persists the notification inside the caller's transaction immediately, then dispatches external
+     * Email/SMS transport asynchronously after commit so interactive HTTP requests and scheduled jobs
+     * never hold PostgreSQL row locks or hit gateway HTTP 504 timeouts waiting on SMTP/DataPower sockets.
+     */
+    @Transactional(noRollbackFor = {IllegalArgumentException.class, IllegalStateException.class})
+    public Notification sendNotificationAsyncAfterCommit(
+            String channel,
+            String templateCode,
+            String recipient,
+            String recipientName,
+            String defaultSubject,
+            String defaultBody,
+            String entityType,
+            String entityId,
+            Map<String, Object> context) {
+        return sendNotificationInternal(channel, templateCode, recipient, recipientName,
+                defaultSubject, defaultBody, entityType, entityId, context, true);
+    }
+
+    private Notification sendNotificationInternal(
+            String channel,
+            String templateCode,
+            String recipient,
+            String recipientName,
+            String defaultSubject,
+            String defaultBody,
+            String entityType,
+            String entityId,
+            Map<String, Object> context,
+            boolean deferLiveTransport) {
 
         String effectiveChannel = (channel != null && !channel.isBlank()) ? channel : "Email";
         String effectiveTemplateCode = (templateCode != null && !templateCode.isBlank()) ? templateCode : "GENERAL_ALERT";
@@ -166,6 +216,36 @@ public class NotificationService {
             return saved;
         }
 
+        boolean requiresLiveExternalCall = ("SMS".equalsIgnoreCase(effectiveChannel)
+                && !effectiveRecipient.isBlank()
+                && smsIntegrationService != null
+                && smsIntegrationService.isEnabled()
+                && !"SIMULATOR".equalsIgnoreCase(smsIntegrationService.getProviderMode()))
+                || (!"In-App".equalsIgnoreCase(effectiveChannel)
+                && !"SMS".equalsIgnoreCase(effectiveChannel)
+                && !effectiveRecipient.isBlank()
+                && outlookIntegrationService != null
+                && outlookIntegrationService.isEnabled());
+
+        if (deferLiveTransport && requiresLiveExternalCall) {
+            String providerMode = "SMS".equalsIgnoreCase(effectiveChannel)
+                    ? smsIntegrationService.getProviderMode()
+                    : outlookIntegrationService.getProviderMode();
+            n.setChannelProvider(providerMode);
+            n.setStatus("Pending");
+            Notification savedPending;
+            try {
+                savedPending = notificationRepository.saveAndFlush(n);
+            } catch (org.springframework.dao.DataIntegrityViolationException dive) {
+                if (dedupeKey != null && !dedupeKey.isBlank()) {
+                    return notificationRepository.findByDedupeKey(dedupeKey).orElse(n);
+                }
+                throw dive;
+            }
+            scheduleAfterCommitExternalDispatch(savedPending.getId());
+            return savedPending;
+        }
+
         NotificationDispatchResult dispatchResult;
         if ("In-App".equalsIgnoreCase(effectiveChannel)) {
             dispatchResult = NotificationDispatchResult.success("INAPP-" + System.currentTimeMillis() + "-" + UUID.randomUUID().toString().substring(0, 6), "INTERNAL_IN_APP", "Sent");
@@ -207,6 +287,66 @@ public class NotificationService {
                 return notificationRepository.findByDedupeKey(dedupeKey).orElse(n);
             }
             throw dive;
+        }
+    }
+
+    private void scheduleAfterCommitExternalDispatch(String notificationId) {
+        if (notificationId == null || notificationId.isBlank()) return;
+        Runnable task = () -> ASYNC_DISPATCH_EXECUTOR.submit(() -> executeDeferredExternalDispatch(notificationId));
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    task.run();
+                }
+            });
+        } else {
+            task.run();
+        }
+    }
+
+    private void executeDeferredExternalDispatch(String notificationId) {
+        try {
+            Notification pending = notificationRepository.findById(notificationId).orElse(null);
+            if (pending == null || !"Pending".equalsIgnoreCase(pending.getStatus())) {
+                return;
+            }
+            NotificationDispatchResult dispatchResult;
+            if ("SMS".equalsIgnoreCase(pending.getChannel())) {
+                dispatchResult = smsIntegrationService.sendSms(
+                        pending.getRecipient(), pending.getMessageBody(), pending.getEntityType(), pending.getEntityId());
+            } else {
+                dispatchResult = outlookIntegrationService.sendOutlookEmail(
+                        pending.getRecipient(), pending.getRecipientName(),
+                        pending.getSubject(), pending.getMessageBody(),
+                        pending.getEntityType(), pending.getEntityId());
+            }
+            Runnable applyUpdate = () -> {
+                Notification fresh = notificationRepository.findById(notificationId).orElse(null);
+                if (fresh == null) return;
+                fresh.setChannelProvider(dispatchResult.getProvider());
+                fresh.setDeliveryReference(dispatchResult.getDeliveryReference());
+                fresh.setStatus(dispatchResult.getStatus());
+                fresh.setErrorMessage(dispatchResult.getErrorMessage());
+                fresh.setSentAt(dispatchResult.getTimestamp());
+                if ("Sent".equalsIgnoreCase(dispatchResult.getStatus()) || "Disabled".equalsIgnoreCase(dispatchResult.getStatus())) {
+                    fresh.setProcessedAt(dispatchResult.getTimestamp());
+                    fresh.setNextRetryAt(null);
+                } else if (isTransientFailure(dispatchResult.getStatus(), dispatchResult.getErrorMessage())
+                        && fresh.getRetryCount() < fresh.getMaxAttempts()) {
+                    fresh.setNextRetryAt(computeNextRetryAt(fresh.getRetryCount() + 1));
+                }
+                notificationRepository.save(fresh);
+            };
+            if (transactionManager != null) {
+                TransactionTemplate tx = new TransactionTemplate(transactionManager);
+                tx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+                tx.executeWithoutResult(status -> applyUpdate.run());
+            } else {
+                applyUpdate.run();
+            }
+        } catch (Exception ex) {
+            log.warn("Deferred notification dispatch failed for id={}: {}", notificationId, ex.getMessage());
         }
     }
 

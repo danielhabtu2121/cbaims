@@ -233,6 +233,11 @@ export interface Customer {
   authStat?: 'U' | 'A' | 'R' | string;
   draftPayloadJson?: string;
   requiresEsgReview?: boolean;
+  validityStatus?: string;
+  effectiveStatus?: string;
+  workflowStatus?: string;
+  daysToExpiry?: number;
+  overdue?: boolean;
 }
 
 export interface LoanAccount {
@@ -1123,6 +1128,11 @@ export interface InsurancePolicy {
   authStat?: 'U' | 'A' | 'R' | string;
   draftPayloadJson?: string;
   requiresEsgReview?: boolean;
+  validityStatus?: string;
+  effectiveStatus?: string;
+  workflowStatus?: string;
+  daysToExpiry?: number;
+  overdue?: boolean;
 }
 
 export interface InsuranceComplianceDto {

@@ -169,16 +169,48 @@ public class CollateralFacilityRelationshipService {
                 .collect(Collectors.toList());
     }
 
+    private List<LoanCollateralLink> collectLinksForFacility(LoanAccount facility) {
+        if (facility == null) return Collections.emptyList();
+        Set<String> facKeysUpper = new LinkedHashSet<>();
+        if (facility.getId() != null && !facility.getId().isBlank()) facKeysUpper.add(facility.getId().trim().toUpperCase(Locale.ROOT));
+        if (facility.getLoanReference() != null && !facility.getLoanReference().isBlank()) facKeysUpper.add(facility.getLoanReference().trim().toUpperCase(Locale.ROOT));
+        if (facility.getLineCode() != null && !facility.getLineCode().isBlank()) facKeysUpper.add(facility.getLineCode().trim().toUpperCase(Locale.ROOT));
+        if (facility.getAccountNumber() != null && !facility.getAccountNumber().isBlank()) facKeysUpper.add(facility.getAccountNumber().trim().toUpperCase(Locale.ROOT));
+        if (facility.getCbsFacilityId() != null && !facility.getCbsFacilityId().isBlank()) facKeysUpper.add(facility.getCbsFacilityId().trim().toUpperCase(Locale.ROOT));
+        if (facKeysUpper.isEmpty()) return Collections.emptyList();
+
+        Map<String, LoanCollateralLink> byId = new LinkedHashMap<>();
+        for (LoanCollateralLink l : loanCollateralLinkRepository.findActiveByFacilityKeysUpper(facKeysUpper)) {
+            if (l.getId() != null) byId.putIfAbsent(l.getId(), l);
+        }
+        // Also retain any inactive/historical links matched by id or lineCode for full relationship history visibility
+        if (facility.getId() != null) {
+            for (LoanCollateralLink l : loanCollateralLinkRepository.findByLoanAccountId(facility.getId())) {
+                if (l.getId() != null) byId.putIfAbsent(l.getId(), l);
+            }
+            for (LoanCollateralLink l : loanCollateralLinkRepository.findByFacilityId(facility.getId())) {
+                if (l.getId() != null) byId.putIfAbsent(l.getId(), l);
+            }
+        }
+        if (facility.getLineCode() != null && !facility.getLineCode().isBlank()) {
+            for (LoanCollateralLink l : loanCollateralLinkRepository.findByFacilityId(facility.getLineCode())) {
+                if (l.getId() != null) byId.putIfAbsent(l.getId(), l);
+            }
+        }
+        if (facility.getLoanReference() != null && !facility.getLoanReference().isBlank()) {
+            for (LoanCollateralLink l : loanCollateralLinkRepository.findByLoanAccountId(facility.getLoanReference())) {
+                if (l.getId() != null) byId.putIfAbsent(l.getId(), l);
+            }
+        }
+        return new ArrayList<>(byId.values());
+    }
+
     public List<CollateralFacilityLinkDto> getRelationshipsForFacility(String facilityId) {
         LoanAccount facility = resolveFacility(facilityId);
         if (facility == null) return Collections.emptyList();
         assertFacilityVisibleToCurrentActor(facility);
 
-        List<LoanCollateralLink> links = loanCollateralLinkRepository.findByLoanAccountId(facility.getId());
-        if (links.isEmpty() && facility.getLineCode() != null) {
-            links = loanCollateralLinkRepository.findByFacilityId(facility.getLineCode());
-        }
-
+        List<LoanCollateralLink> links = collectLinksForFacility(facility);
         return links.stream()
                 .map(l -> toDto(l, null, facility))
                 .collect(Collectors.toList());
@@ -386,7 +418,13 @@ public class CollateralFacilityRelationshipService {
         summary.setCurrency(fac.getLineCurrency() != null ? fac.getLineCurrency() : "ETB");
         summary.setApprovedLimit(fac.getApprovedLimit());
         summary.setOutstandingBalance(fac.getOutstandingBalance());
-        summary.setAvailableAmount(fac.getAvailableAmount() > 0 ? fac.getAvailableAmount() : Math.max(0, fac.getApprovedLimit() - fac.getOutstandingBalance()));
+        boolean effectiveRevolving = fac.isRevolvingLine() || com.bank.cims.service.cbs.CbsMapper.resolveRevolvingLine(null, fac.getFacilityType());
+        summary.setRevolvingLine(effectiveRevolving);
+        summary.setAvailableAmount(com.bank.cims.service.cbs.CbsMapper.deriveAvailableAmount(
+                fac.getApprovedLimit(), fac.getOutstandingBalance(), effectiveRevolving, fac.getAvailableAmount()));
+        summary.setCbsSyncStatus(fac.getCbsSyncStatus());
+        summary.setCbsSyncedAt(fac.getCbsSyncedAt());
+        summary.setSource(fac.getSource());
         summary.setBusinessSegment(fac.getSegment());
         summary.setBranch(fac.getBranch());
         summary.setStatus(fac.getStatus());
@@ -399,15 +437,21 @@ public class CollateralFacilityRelationshipService {
                 });
 
         List<CollateralFacilityLinkDto> linkDtos = getRelationshipsForFacility(fac.getId());
-        summary.setSecuringCollaterals(linkDtos);
 
         List<CollateralFacilityLinkDto> activeLinks = linkDtos.stream()
-                .filter(l -> "Active".equalsIgnoreCase(l.getRelationshipStatus())
-                        && !"Ended".equalsIgnoreCase(l.getRelationshipStatus())
-                        && !"Released".equalsIgnoreCase(l.getRelationshipStatus())
-                        && !"Historical".equalsIgnoreCase(l.getRelationshipStatus()))
+                .filter(l -> {
+                    String st = l.getRelationshipStatus() != null ? l.getRelationshipStatus().trim() : "";
+                    if (st.isEmpty()) return true;
+                    return !"Ended".equalsIgnoreCase(st)
+                            && !"Released".equalsIgnoreCase(st)
+                            && !"Historical".equalsIgnoreCase(st)
+                            && !"Rejected".equalsIgnoreCase(st)
+                            && !"Cancelled".equalsIgnoreCase(st)
+                            && !"Draft".equalsIgnoreCase(st);
+                })
                 .collect(Collectors.toList());
 
+        summary.setSecuringCollaterals(activeLinks);
         summary.setLinkedCollateralCount(activeLinks.size());
 
         double totalAllocated = activeLinks.stream().mapToDouble(CollateralFacilityLinkDto::getAllocatedAmount).sum();
@@ -417,7 +461,25 @@ public class CollateralFacilityRelationshipService {
         summary.setTotalAllocatedCollateral(totalAllocated);
         summary.setTotalNetCollateralValue(totalNsv);
         summary.setTotalMarketValuation(totalMv);
-        summary.setCollateralCoveragePct(fac.getOutstandingBalance() > 0 ? (totalAllocated / fac.getOutstandingBalance()) * 100.0 : (totalAllocated > 0 ? 100.0 : 0.0));
+        double effectiveContribution = totalAllocated > 0 ? totalAllocated : fac.getCollateralContribution();
+        summary.setCollateralContribution(effectiveContribution);
+        double covPct = fac.getOutstandingBalance() > 0 ? (totalAllocated / fac.getOutstandingBalance()) * 100.0 : (totalAllocated > 0 ? 100.0 : 0.0);
+        summary.setCollateralCoveragePct(covPct);
+        summary.setCollateralPct(fac.getCollateralPct() > 0 ? fac.getCollateralPct() : Math.round(covPct * 100.0) / 100.0);
+
+        // Collect all active policies covering the linked collaterals
+        Set<String> linkedColKeysUpper = new LinkedHashSet<>();
+        for (CollateralFacilityLinkDto l : activeLinks) {
+            if (l.getCollateralId() != null && !l.getCollateralId().isBlank()) linkedColKeysUpper.add(l.getCollateralId().trim().toUpperCase(Locale.ROOT));
+            if (l.getCollateralCode() != null && !l.getCollateralCode().isBlank()) linkedColKeysUpper.add(l.getCollateralCode().trim().toUpperCase(Locale.ROOT));
+        }
+        if (!linkedColKeysUpper.isEmpty()) {
+            Map<String, InsurancePolicy> polById = new LinkedHashMap<>();
+            for (InsurancePolicy p : insurancePolicyRepository.findByCollateralKeysUpper(linkedColKeysUpper)) {
+                if (p.getId() != null) polById.putIfAbsent(p.getId(), p);
+            }
+            summary.setSecuringPolicies(new ArrayList<>(polById.values()));
+        }
 
         // Total active recognized insurance on securing collaterals
         double totalInsurance = activeLinks.stream().mapToDouble(CollateralFacilityLinkDto::getActiveInsuranceAmount).sum();
@@ -3006,7 +3068,9 @@ public class CollateralFacilityRelationshipService {
             dto.setFacilityCurrency(loan.getLineCurrency() != null ? loan.getLineCurrency() : "ETB");
             dto.setApprovedLimit(loan.getApprovedLimit());
             dto.setOutstandingBalance(loan.getOutstandingBalance());
-            dto.setAvailableAmount(loan.getAvailableAmount() > 0 ? loan.getAvailableAmount() : Math.max(0, loan.getApprovedLimit() - loan.getOutstandingBalance()));
+            boolean isRev = loan.isRevolvingLine() || com.bank.cims.service.cbs.CbsMapper.resolveRevolvingLine(null, loan.getFacilityType());
+            dto.setAvailableAmount(com.bank.cims.service.cbs.CbsMapper.deriveAvailableAmount(
+                    loan.getApprovedLimit(), loan.getOutstandingBalance(), isRev, loan.getAvailableAmount()));
             dto.setBusinessSegment(loan.getSegment());
             dto.setBranch(loan.getBranch());
             dto.setRelationshipManager(loan.getRmUserId());
@@ -3089,7 +3153,7 @@ public class CollateralFacilityRelationshipService {
         }
 
         if (loan != null) {
-            List<LoanCollateralLink> activeLinks = loanCollateralLinkRepository.findByLoanAccountId(loan.getId()).stream()
+            List<LoanCollateralLink> activeLinks = collectLinksForFacility(loan).stream()
                     .filter(l -> l.isEffectiveActive())
                     .collect(Collectors.toList());
             double totalColContribution = activeLinks.stream().mapToDouble(LoanCollateralLink::getAllocatedAmount).sum();

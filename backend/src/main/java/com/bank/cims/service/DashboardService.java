@@ -3022,11 +3022,19 @@ public class DashboardService {
                 row.setPolicyId(effectivePolicy.getId());
                 row.setPolicyNumber(effectivePolicy.getPolicyNumber());
                 row.setInsurerName(effectivePolicy.getInsurerName());
-                row.setPolicyStatus(effectivePolicy.getStatus());
                 row.setExpiryDate(effectivePolicy.getExpiryDate());
                 LocalDate exp = parseDate(effectivePolicy.getExpiryDate());
+                String rawPolStatus = effectivePolicy.getStatus() != null ? effectivePolicy.getStatus().trim() : "Active";
                 if (exp != null) {
-                    row.setDaysToExpiry((int) java.time.temporal.ChronoUnit.DAYS.between(ds.currentDate, exp));
+                    int daysLeft = (int) java.time.temporal.ChronoUnit.DAYS.between(ds.currentDate, exp);
+                    row.setDaysToExpiry(daysLeft);
+                    if (daysLeft < 0 && ("Active".equalsIgnoreCase(rawPolStatus) || "Expiring".equalsIgnoreCase(rawPolStatus) || "Approved".equalsIgnoreCase(rawPolStatus))) {
+                        row.setPolicyStatus("Expired");
+                    } else {
+                        row.setPolicyStatus(rawPolStatus);
+                    }
+                } else {
+                    row.setPolicyStatus(rawPolStatus);
                 }
             }
 
@@ -5238,10 +5246,14 @@ public class DashboardService {
 
         checkLeafEntityAccess(scope, facility.getBranch(), facility.getSegment());
 
-        List<LoanCollateralLink> links = loanCollateralLinkRepository.findByFacilityId(facility.getId());
-        if (links.isEmpty() && facility.getLoanReference() != null) {
-            links = loanCollateralLinkRepository.findByFacilityId(facility.getLoanReference());
-        }
+        Set<String> facKeysUpper = new LinkedHashSet<>();
+        if (facility.getId() != null) facKeysUpper.add(facility.getId().trim().toUpperCase(Locale.ROOT));
+        if (facility.getLoanReference() != null) facKeysUpper.add(facility.getLoanReference().trim().toUpperCase(Locale.ROOT));
+        if (facility.getLineCode() != null) facKeysUpper.add(facility.getLineCode().trim().toUpperCase(Locale.ROOT));
+        if (facility.getAccountNumber() != null) facKeysUpper.add(facility.getAccountNumber().trim().toUpperCase(Locale.ROOT));
+        List<LoanCollateralLink> links = facKeysUpper.isEmpty()
+                ? List.of()
+                : loanCollateralLinkRepository.findActiveByFacilityKeysUpper(facKeysUpper);
 
         LocalDate today = getCurrentSystemDate();
         List<Map<String, Object>> securityMatrix = new ArrayList<>();

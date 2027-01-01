@@ -352,6 +352,73 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
   const defaultEffectiveDate = isoDate(today);
   const defaultExpiryDate = addDaysIso(defaultEffectiveDate, MAX_POLICY_COVERAGE_DAYS);
 
+  const resolvePolicyDisplayState = (p: InsurancePolicy) => {
+    const daysLeft = p.daysToExpiry !== undefined && p.daysToExpiry !== null
+      ? Number(p.daysToExpiry)
+      : getPolicyDurationDays(defaultEffectiveDate, p.expiryDate);
+    const isExpired = daysLeft !== null && daysLeft < 0;
+    const isExpiringSoon = daysLeft !== null && daysLeft >= 0 && daysLeft <= 30;
+    const rawStatus = (p.status || 'Active').trim();
+    const caseStatus = (p.renewalCaseStatus || '').trim().toUpperCase();
+    const rawLower = rawStatus.toLowerCase();
+
+    const validityLabel = p.validityStatus || (
+      daysLeft === null ? 'Unknown' : isExpired ? 'Expired' : isExpiringSoon ? 'Approaching Expiry' : 'Valid'
+    );
+
+    let workflowLabel = p.workflowStatus || '';
+    let isWorkflowOrTerminal = false;
+    if (['renewed', 'replaced', 'cancelled', 'closed', 'rejected'].includes(rawLower)) {
+      workflowLabel = rawStatus;
+      isWorkflowOrTerminal = true;
+    } else if (caseStatus === 'AMENDMENT_PENDING' || rawLower === 'amendment pending') {
+      workflowLabel = 'Amendment Pending';
+      isWorkflowOrTerminal = true;
+    } else if (caseStatus === 'PENDING_RENEWAL' || rawLower === 'pending renewal') {
+      workflowLabel = 'Pending Renewal';
+      isWorkflowOrTerminal = true;
+    } else if (
+      ['CANCELLATION_PENDING', 'CLOSURE_PENDING', 'REOPEN_PENDING'].includes(caseStatus) ||
+      rawLower.includes('pending') ||
+      rawLower === 'draft' ||
+      rawLower === 'returned'
+    ) {
+      workflowLabel = workflowLabel || rawStatus;
+      isWorkflowOrTerminal = true;
+    }
+
+    let displayStatus = rawStatus;
+    if (isWorkflowOrTerminal) {
+      displayStatus = workflowLabel || rawStatus;
+    } else if (isExpired) {
+      displayStatus = 'Expired';
+    } else if (isExpiringSoon && ['active', 'approved'].includes(rawLower)) {
+      displayStatus = 'Expiring';
+    } else if (p.effectiveStatus) {
+      displayStatus = p.effectiveStatus;
+    }
+
+    const variant: 'success' | 'warning' | 'danger' | 'neutral' =
+      displayStatus === 'Active'
+        ? 'success'
+        : ['Draft', 'Returned', 'Renewed', 'Replaced', 'Closed'].includes(displayStatus)
+          ? 'neutral'
+          : ['Expired', 'Rejected', 'Cancelled', 'Lapsed', 'Overdue'].includes(displayStatus)
+            ? 'danger'
+            : 'warning';
+
+    return {
+      daysLeft,
+      isExpired,
+      isExpiringSoon,
+      validityLabel,
+      workflowLabel,
+      isWorkflowOrTerminal,
+      displayStatus,
+      variant,
+    };
+  };
+
   const [selectedPolicy, setSelectedPolicy] = useState<InsurancePolicy | null>(null);
   const [showDetailModal, setShowDetailModal] = useState(false);
 
@@ -2434,10 +2501,10 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
       accessorKey: 'expiryDate',
       getValue: (p) => p.expiryDate || '',
       cell: (p) => {
-        const exp = new Date(p.expiryDate);
-        const daysLeft = Math.ceil((exp.getTime() - today.getTime()) / (1000 * 3600 * 24));
-        const isExpired = daysLeft <= 0;
-        const isExpiring = daysLeft > 0 && daysLeft <= 30;
+        const state = resolvePolicyDisplayState(p);
+        const daysLeft = state.daysLeft ?? 0;
+        const isExpired = state.isExpired;
+        const isExpiring = state.isExpiringSoon;
 
         return (
           <div>
@@ -2445,7 +2512,13 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
               {p.expiryDate}
             </div>
             <div className="text-[10px] text-[#5B6472]">
-              {isExpired ? `${Math.abs(daysLeft)} days overdue` : `${daysLeft} days remaining`}
+              {state.daysLeft === null
+                ? 'No expiry date'
+                : isExpired
+                  ? `${Math.abs(daysLeft)} days overdue`
+                  : daysLeft === 0
+                    ? 'Expires today'
+                    : `${daysLeft} days remaining`}
             </div>
             {(p.lastReminderDate || p.nextNotificationAt) && (
               <div className="text-[10px] text-[#5B6472] font-mono">
@@ -2460,27 +2533,25 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
     {
       header: 'Status',
       accessorKey: 'status',
-      cell: (p) => (
-        <div className="space-y-1">
-          <StatusChip
-            label={p.status}
-            variant={
-              p.status === 'Active'
-                ? 'success'
-                : p.status === 'Pending Approval' || p.status === 'Pending Renewal' || p.status === 'Pending Exception Approval' || p.status === 'Expiring'
-                  ? 'warning'
-                  : p.status === 'Draft' || p.status === 'Returned' || p.status === 'Renewed' || p.status === 'Replaced'
-                    ? 'neutral'
-                    : 'danger'
-            }
-          />
-          {p.renewalCaseStatus && p.renewalCaseStatus !== 'NONE' && p.renewalCaseStatus !== 'ACTIVE' && (
-            <div className="text-[10px] font-semibold text-[#00205B]">
-              Case: {p.renewalCaseStatus.replace(/_/g, ' ')}
-            </div>
-          )}
-        </div>
-      ),
+      getValue: (p) => resolvePolicyDisplayState(p).displayStatus,
+      cell: (p) => {
+        const state = resolvePolicyDisplayState(p);
+        return (
+          <div className="space-y-1">
+            <StatusChip label={state.displayStatus} variant={state.variant} />
+            {state.isWorkflowOrTerminal && state.isExpired && (
+              <div className="text-[10px] font-semibold text-rose-700">
+                Coverage: Expired ({Math.abs(state.daysLeft || 0)}d overdue)
+              </div>
+            )}
+            {p.renewalCaseStatus && p.renewalCaseStatus !== 'NONE' && p.renewalCaseStatus !== 'ACTIVE' && !state.workflowLabel.toLowerCase().includes('pending') && (
+              <div className="text-[10px] font-semibold text-[#00205B]">
+                Case: {p.renewalCaseStatus.replace(/_/g, ' ')}
+              </div>
+            )}
+          </div>
+        );
+      },
     },
     {
       header: 'Authorization Status',
@@ -2675,15 +2746,15 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                     {selectedPolicy.policyNumber} — {selectedPolicy.insurerName}
                   </h2>
                   <StatusChip
-                    label={selectedPolicy.status}
-                    variant={
-                      selectedPolicy.status === 'Active'
-                        ? 'success'
-                        : selectedPolicy.status === 'Pending Approval' || selectedPolicy.status === 'Pending Renewal'
-                          ? 'warning'
-                          : 'danger'
-                    }
+                    label={resolvePolicyDisplayState(selectedPolicy).displayStatus}
+                    variant={resolvePolicyDisplayState(selectedPolicy).variant}
                   />
+                  {resolvePolicyDisplayState(selectedPolicy).isWorkflowOrTerminal && (
+                    <StatusChip
+                      label={`Validity: ${resolvePolicyDisplayState(selectedPolicy).validityLabel}`}
+                      variant={resolvePolicyDisplayState(selectedPolicy).isExpired ? 'danger' : resolvePolicyDisplayState(selectedPolicy).isExpiringSoon ? 'warning' : 'success'}
+                    />
+                  )}
                   <StatusChip
                     label={selectedPolicy.authStat === 'A' ? 'Authorized' : selectedPolicy.authStat === 'R' ? 'Rejected' : 'Pending Authorization'}
                     variant={selectedPolicy.authStat === 'A' ? 'success' : selectedPolicy.authStat === 'R' ? 'danger' : 'warning'}
@@ -3411,9 +3482,12 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                       <div className="text-base font-bold text-[#00205B]">{selectedPolicy.endorsementCount || 0}</div>
                     </div>
                     <div className="cims-card p-3">
-                      <div className="text-[10px] text-[#5B6472] font-semibold">LIFECYCLE STATUS</div>
-                      <div className="mt-1">
-                        <StatusChip label={selectedPolicy.status} />
+                      <div className="text-[10px] text-[#5B6472] font-semibold">COVERAGE &amp; WORKFLOW STATUS</div>
+                      <div className="mt-1 flex flex-wrap gap-1.5">
+                        <StatusChip
+                          label={resolvePolicyDisplayState(selectedPolicy).displayStatus}
+                          variant={resolvePolicyDisplayState(selectedPolicy).variant}
+                        />
                       </div>
                     </div>
                     <div className="cims-card p-3">

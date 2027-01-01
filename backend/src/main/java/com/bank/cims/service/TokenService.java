@@ -153,7 +153,7 @@ public class TokenService {
             return "cims_tkn." + payloadBase64 + "." + signature;
         } catch (Exception e) {
             log.error("Failed to generate token", e);
-            throw new RuntimeException("Token generation failure: " + e.getMessage());
+            throw new RuntimeException("Unable to establish your session right now. Please try again.");
         }
     }
 
@@ -179,7 +179,7 @@ public class TokenService {
             return "cims_tkn." + payloadBase64 + "." + signature;
         } catch (Exception e) {
             log.error("Failed to generate onboarding token", e);
-            throw new RuntimeException("Onboarding token generation failure: " + e.getMessage());
+            throw new RuntimeException("Unable to start your onboarding session right now. Please try again.");
         }
     }
 

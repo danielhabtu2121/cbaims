@@ -334,9 +334,19 @@ export const ReportCatalog: React.FC<ReportCatalogProps> = ({
     let rows: Record<string, any>[] = [];
     let kpis: ReportKpi[] = [];
 
+    const normalizeSegGroup = (raw?: string | null) => {
+      const s = String(raw || '').trim().toLowerCase();
+      if (!s || s === 'all') return 'ALL';
+      if (s.includes('corp')) return 'CORPORATE';
+      if (s.includes('msme') || s.includes('sme')) return 'MSME';
+      if (s.includes('retail') || s.includes('consumer') || s.includes('personal')) return 'RETAIL';
+      if (s.includes('ifb') || s.includes('interest')) return 'IFB';
+      return s.toUpperCase();
+    };
+
     // Helper matcher
     const matchGeneral = (row: Record<string, any>) => {
-      if (seg !== 'All' && row['Segment'] && row['Segment'] !== seg) return false;
+      if (seg !== 'All' && row['Segment'] && normalizeSegGroup(row['Segment']) !== normalizeSegGroup(seg)) return false;
       if (br !== 'All' && row['Branch']) {
         const canonicalFilterBr = branchNameByToken.get(br.trim().toLowerCase()) || br;
         const rowBr = String(row['Branch']).trim();
@@ -393,7 +403,7 @@ export const ReportCatalog: React.FC<ReportCatalogProps> = ({
               'Insured Amount': Number(sr.InsuredAmount || 0),
               'Coverage %': `${Number(sr.CoveragePct ?? 100).toFixed(1)}%`,
               'Coverage Gap': Number(sr.CoverageGap || 0),
-              'Insurance Status': sr.Status || 'Active',
+              'Insurance Status': sr.AdequacyStatus || sr.Status || 'Active',
               Segment: sr.Segment || 'Corporate',
               Branch: sr.Branch || 'Head Office',
             }))
@@ -548,6 +558,7 @@ export const ReportCatalog: React.FC<ReportCatalogProps> = ({
           { header: 'Asset Description', key: 'Description' },
           { header: 'Category', key: 'Category' },
           { header: 'Customer Name', key: 'Customer Name' },
+          { header: 'Policy Number(s)', key: 'Policy Numbers' },
           { header: 'Valuation (ETB)', key: 'Valuation', align: 'right', isCurrency: true },
           { header: 'Required Coverage (ETB)', key: 'Required Coverage', align: 'right', isCurrency: true },
           { header: 'Insured Amount (ETB)', key: 'Insured Amount', align: 'right', isCurrency: true },
@@ -574,6 +585,7 @@ export const ReportCatalog: React.FC<ReportCatalogProps> = ({
                 Description: sr.Description || sr.CollateralType || sr.Type || 'Pledged Asset',
                 Category: sr.CollateralCategory || 'N/A',
                 'Customer Name': sr.CustomerName || 'Bank Customer',
+                'Policy Numbers': sr.PolicyNumbers || 'No Active Policy',
                 Valuation: Number(sr.ValuationAmount || 0),
                 'Required Coverage': reqCov,
                 'Insured Amount': effIns,

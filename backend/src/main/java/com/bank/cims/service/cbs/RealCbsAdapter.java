@@ -679,7 +679,9 @@ public class RealCbsAdapter implements CbsAdapter {
         f.setProcessingCenter(CbsMapper.resolveCorporateProcessingCenter(r.getProcessingCenter(), effectiveBt, resolvedSeg));
         f.setApprovedLimit(r.getSancationAmount() != null ? r.getSancationAmount().doubleValue() : 0.0);
         f.setOutstandingAmount(r.getOutstandingBalance() != null ? r.getOutstandingBalance().doubleValue() : 0.0);
-        f.setAvailableAmount(0.0);
+        boolean isRev = CbsMapper.resolveRevolvingLine(r.getProductCode(), f.getFacilityType());
+        f.setRevolvingLine(isRev);
+        f.setAvailableAmount(CbsMapper.deriveAvailableAmount(f.getApprovedLimit(), f.getOutstandingAmount(), isRev, 0.0));
         if (r.getValueDate() != null) f.setLineStartDate(r.getValueDate().toString());
         if (r.getMaturityDate() != null) f.setLineExpiryDate(r.getMaturityDate().toString());
         String actStatus = r.getAccountStatus();

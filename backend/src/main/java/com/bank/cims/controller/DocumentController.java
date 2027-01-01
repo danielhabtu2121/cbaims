@@ -1048,13 +1048,15 @@ public class DocumentController {
         cimsService.logAudit(actor.getUsername(), actor.getRole(), "PREVIEW_DOCUMENT", "Document", doc.getId(), "FilePreview", "Vault", doc.getName(), "Previewed document: " + doc.getName() + " (v" + doc.getVersion() + ")");
         String fileName = doc.getFileName() != null ? doc.getFileName() : (doc.getName().endsWith(".pdf") ? doc.getName() : doc.getName() + ".pdf");
         String fileContent = doc.getFileContent();
+        byte[] storedBytes = null;
         if ((fileContent == null || fileContent.isBlank()) && doc.getDmsRef() != null && !doc.getDmsRef().isBlank()) {
-            byte[] storedBytes = dmsStorageService.retrieveDocument(doc.getDmsRef());
+            storedBytes = dmsStorageService.retrieveDocument(doc.getDmsRef());
             if (storedBytes != null && storedBytes.length > 0) {
                 String mime = doc.getContentType() != null && !doc.getContentType().isBlank() ? doc.getContentType() : "application/pdf";
                 fileContent = "data:" + mime + ";base64," + java.util.Base64.getEncoder().encodeToString(storedBytes);
             }
         }
+        String sha256Checksum = computeSha256Checksum(storedBytes, fileContent);
 
         Map<String, Object> previewData = new java.util.LinkedHashMap<>();
         previewData.put("id", doc.getId());
@@ -1072,10 +1074,37 @@ public class DocumentController {
         previewData.put("uploadedBy", doc.getUploadedBy());
         previewData.put("remarks", doc.getRemarks());
         previewData.put("fileContent", fileContent);
+        previewData.put("sha256Checksum", sha256Checksum);
         previewData.put("previewSupported", true);
 
         return ResponseEntity.ok()
                 .header(HttpHeaders.CONTENT_DISPOSITION, "inline; filename=\"" + fileName + "\"")
                 .body(previewData);
+    }
+
+    private String computeSha256Checksum(byte[] rawBytes, String fileContent) {
+        try {
+            byte[] payload = rawBytes;
+            if ((payload == null || payload.length == 0) && fileContent != null && !fileContent.isBlank()) {
+                int commaIdx = fileContent.indexOf(',');
+                if (fileContent.startsWith("data:") && commaIdx > 0 && fileContent.substring(0, commaIdx).contains(";base64")) {
+                    payload = java.util.Base64.getDecoder().decode(fileContent.substring(commaIdx + 1).trim());
+                } else {
+                    payload = fileContent.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                }
+            }
+            if (payload == null || payload.length == 0) {
+                return null;
+            }
+            java.security.MessageDigest digest = java.security.MessageDigest.getInstance("SHA-256");
+            byte[] hash = digest.digest(payload);
+            StringBuilder hex = new StringBuilder(hash.length * 2);
+            for (byte b : hash) {
+                hex.append(String.format("%02x", b));
+            }
+            return hex.toString();
+        } catch (Exception ex) {
+            return null;
+        }
     }
 }

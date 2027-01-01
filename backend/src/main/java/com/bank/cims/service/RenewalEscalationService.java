@@ -70,7 +70,7 @@ public class RenewalEscalationService {
                                 escCtx.put("districtName", districtName);
                                 escCtx.put("dedupeKey", dk);
                                 escCtx.put("policyId", p.getId());
-                                cimsService.sendNotification(channel, "RENEWAL_ESCALATION_" + stage.code, recipient, u.getFullName(), subj, body, "Insurance Policy", p.getId(), escCtx);
+                                cimsService.sendNotificationAsync(channel, "RENEWAL_ESCALATION_" + stage.code, recipient, u.getFullName(), subj, body, "Insurance Policy", p.getId(), escCtx);
                                 cimsService.logAudit("SYSTEM", "SYSADMIN", "RENEWAL_ESCALATION_SENT", "InsurancePolicy", p.getId(), "Stage", "", stage.code,
                                         "Escalated renewal (" + stage.label + ") to " + role + (isCopy ? " [CC]" : "") + " for " + u.getUsername());
                                 escalated++;
@@ -163,7 +163,7 @@ public class RenewalEscalationService {
                     perDirectorContext.put("recipientUserId", dd.getId());
                     perDirectorContext.put("targetRole", "DISTDIR");
                     perDirectorContext.put("dedupeKey", dk);
-                    cimsService.sendNotification(channel, "POST_EXPIRY_ESCALATION_15_CONSOLIDATED", recipient, dd.getFullName(), reportSubject, reportText, "DistrictHierarchy", districtName, perDirectorContext);
+                    cimsService.sendNotificationAsync(channel, "POST_EXPIRY_ESCALATION_15_CONSOLIDATED", recipient, dd.getFullName(), reportSubject, reportText, "DistrictHierarchy", districtName, perDirectorContext);
                 }
 
                 cimsService.logAudit("SYSTEM", "SYSADMIN", "DISTRICT_CONSOLIDATED_OVERDUE_REPORT", "DistrictHierarchy",

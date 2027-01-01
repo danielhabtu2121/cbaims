@@ -131,25 +131,25 @@ public class OutlookIntegrationService {
 
     public int getConnectionTimeoutMs() {
         try {
-            return Integer.parseInt(getParam("notification_outlook_connection_timeout_ms", "10000"));
+            return Integer.parseInt(getParam("notification_outlook_connection_timeout_ms", "5000"));
         } catch (Exception e) {
-            return 10000;
+            return 5000;
         }
     }
 
     public int getReadTimeoutMs() {
         try {
-            return Integer.parseInt(getParam("notification_outlook_read_timeout_ms", "15000"));
+            return Integer.parseInt(getParam("notification_outlook_read_timeout_ms", "8000"));
         } catch (Exception e) {
-            return 15000;
+            return 8000;
         }
     }
 
     public int getWriteTimeoutMs() {
         try {
-            return Integer.parseInt(getParam("notification_outlook_write_timeout_ms", "15000"));
+            return Integer.parseInt(getParam("notification_outlook_write_timeout_ms", "8000"));
         } catch (Exception e) {
-            return 15000;
+            return 8000;
         }
     }
 
@@ -398,9 +398,14 @@ public class OutlookIntegrationService {
     }
 
     public String generateOutlookHtml(String recipientName, String subject, String body, String entityType, String entityId) {
-        String cleanName = recipientName != null && !recipientName.isBlank() ? recipientName : "Valued Banking Colleague";
-        String cleanSubject = subject != null ? subject : "CBAIMS Dual-Control & Portfolio Alert";
-        String cleanBody = body != null ? body.replace("\n", "<br/>") : "Please review the pending transaction in CBAIMS.";
+        String cleanName = recipientName != null && !recipientName.isBlank() ? recipientName.trim() : "Valued Banking Colleague";
+        String cleanSubject = subject != null ? sanitizeDuplicatePrefixes(subject) : "CBAIMS Dual-Control & Portfolio Alert";
+        String strippedBody = stripLeadingGreeting(body);
+        strippedBody = sanitizeDuplicatePrefixes(strippedBody);
+        String cleanBody = !strippedBody.isBlank()
+                ? strippedBody.replace("\n", "<br/>")
+                : "Please review the pending transaction in CBAIMS.";
+        String cleanEntityRef = entityId != null && !entityId.isBlank() ? sanitizeDuplicatePrefixes(entityId) : "N/A";
 
         return """
             <!DOCTYPE html>
@@ -457,9 +462,21 @@ public class OutlookIntegrationService {
                 cleanName,
                 cleanBody,
                 entityType != null ? entityType : "Portfolio Asset",
-                entityId != null ? entityId : "N/A",
+                cleanEntityRef,
                 LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")),
                 EMAIL_DISCLAIMER
         );
+    }
+
+    private String stripLeadingGreeting(String rawBody) {
+        if (rawBody == null || rawBody.isBlank()) return "";
+        return rawBody.replaceFirst("(?is)^\\s*(?:dear|hello)\\s+[^,\\r\\n:]+[,:]\\s*(?:\\r?\\n)*", "").trim();
+    }
+
+    private String sanitizeDuplicatePrefixes(String text) {
+        if (text == null || text.isBlank()) return text;
+        return text
+                .replaceAll("(?i)\\bcol-col-([a-z0-9-]+)\\b", "COL-$1")
+                .replaceAll("(?i)\\bpol-pol-([a-z0-9-]+)\\b", "POL-$1");
     }
 }

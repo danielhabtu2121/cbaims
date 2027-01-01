@@ -29,6 +29,9 @@ public interface LoanCollateralLinkRepository extends JpaRepository<LoanCollater
     void deleteByCollateralId(String collateralId);
     void deleteByLoanAccountId(String loanAccountId);
 
-    @org.springframework.data.jpa.repository.Query("SELECT l.loanAccountId, COUNT(DISTINCT l.collateralId) FROM LoanCollateralLink l WHERE l.loanAccountId IN :loanIds AND (l.status IS NULL OR UPPER(l.status) <> 'RELEASED') GROUP BY l.loanAccountId")
+    @org.springframework.data.jpa.repository.Query("SELECT l.loanAccountId, COUNT(DISTINCT l.collateralId) FROM LoanCollateralLink l WHERE l.loanAccountId IN :loanIds AND (l.status IS NULL OR UPPER(l.status) NOT IN ('RELEASED', 'ENDED', 'CANCELLED', 'REJECTED', 'HISTORICAL')) GROUP BY l.loanAccountId")
     List<Object[]> countActiveCollateralsByLoanAccountIds(@org.springframework.data.repository.query.Param("loanIds") Collection<String> loanIds);
+
+    @org.springframework.data.jpa.repository.Query("SELECT l FROM LoanCollateralLink l WHERE (l.status IS NULL OR UPPER(l.status) NOT IN ('RELEASED', 'ENDED', 'CANCELLED', 'REJECTED', 'HISTORICAL')) AND (UPPER(TRIM(l.loanAccountId)) IN :facKeys OR (l.facilityId IS NOT NULL AND UPPER(TRIM(l.facilityId)) IN :facKeys) OR (l.accountNumber IS NOT NULL AND UPPER(TRIM(l.accountNumber)) IN :facKeys))")
+    List<LoanCollateralLink> findActiveByFacilityKeysUpper(@org.springframework.data.repository.query.Param("facKeys") Collection<String> facKeys);
 }

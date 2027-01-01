@@ -253,11 +253,26 @@ public class CimsController {
                 PageRequest.of(Math.max(page, 0), safeSize));
         List<LoanAccount> items = result.getContent();
         if (!items.isEmpty()) {
-            List<String> loanIds = items.stream().map(LoanAccount::getId).toList();
-            Map<String, Integer> countByLoanId = new java.util.HashMap<>();
-            for (Object[] row : loanCollateralLinkRepository.countActiveCollateralsByLoanAccountIds(loanIds)) {
-                if (row[0] != null && row[1] != null) {
-                    countByLoanId.put(row[0].toString(), ((Number) row[1]).intValue());
+            Set<String> allFacKeysUpper = new java.util.LinkedHashSet<>();
+            for (LoanAccount la : items) {
+                if (la.getId() != null && !la.getId().isBlank()) allFacKeysUpper.add(la.getId().trim().toUpperCase(java.util.Locale.ROOT));
+                if (la.getLoanReference() != null && !la.getLoanReference().isBlank()) allFacKeysUpper.add(la.getLoanReference().trim().toUpperCase(java.util.Locale.ROOT));
+                if (la.getLineCode() != null && !la.getLineCode().isBlank()) allFacKeysUpper.add(la.getLineCode().trim().toUpperCase(java.util.Locale.ROOT));
+                if (la.getAccountNumber() != null && !la.getAccountNumber().isBlank()) allFacKeysUpper.add(la.getAccountNumber().trim().toUpperCase(java.util.Locale.ROOT));
+            }
+            Map<String, java.util.Set<String>> colKeysByFacKey = new java.util.HashMap<>();
+            if (!allFacKeysUpper.isEmpty()) {
+                for (LoanCollateralLink l : loanCollateralLinkRepository.findActiveByFacilityKeysUpper(allFacKeysUpper)) {
+                    String colKey = l.getCollateralId() != null ? l.getCollateralId().trim().toUpperCase(java.util.Locale.ROOT) : null;
+                    if (colKey == null || colKey.isEmpty()) continue;
+                    for (String k : List.of(
+                            l.getLoanAccountId() != null ? l.getLoanAccountId().trim().toUpperCase(java.util.Locale.ROOT) : "",
+                            l.getFacilityId() != null ? l.getFacilityId().trim().toUpperCase(java.util.Locale.ROOT) : "",
+                            l.getAccountNumber() != null ? l.getAccountNumber().trim().toUpperCase(java.util.Locale.ROOT) : "")) {
+                        if (!k.isEmpty()) {
+                            colKeysByFacKey.computeIfAbsent(k, ignored -> new java.util.HashSet<>()).add(colKey);
+                        }
+                    }
                 }
             }
             java.util.Set<String> custIds = items.stream()
@@ -271,7 +286,21 @@ public class CimsController {
                 }
             }
             for (LoanAccount la : items) {
-                la.setLinkedAssetCount(countByLoanId.getOrDefault(la.getId(), 0));
+                java.util.Set<String> matchedCols = new java.util.HashSet<>();
+                for (String key : List.of(
+                        la.getId() != null ? la.getId().trim().toUpperCase(java.util.Locale.ROOT) : "",
+                        la.getLoanReference() != null ? la.getLoanReference().trim().toUpperCase(java.util.Locale.ROOT) : "",
+                        la.getLineCode() != null ? la.getLineCode().trim().toUpperCase(java.util.Locale.ROOT) : "",
+                        la.getAccountNumber() != null ? la.getAccountNumber().trim().toUpperCase(java.util.Locale.ROOT) : "")) {
+                    if (!key.isEmpty() && colKeysByFacKey.containsKey(key)) {
+                        matchedCols.addAll(colKeysByFacKey.get(key));
+                    }
+                }
+                la.setLinkedAssetCount(matchedCols.size());
+                boolean isRev = la.isRevolvingLine() || com.bank.cims.service.cbs.CbsMapper.resolveRevolvingLine(null, la.getFacilityType());
+                la.setRevolvingLine(isRev);
+                la.setAvailableAmount(com.bank.cims.service.cbs.CbsMapper.deriveAvailableAmount(
+                        la.getApprovedLimit(), la.getOutstandingBalance(), isRev, la.getAvailableAmount()));
                 if (la.getCustomerId() != null && custNameById.containsKey(la.getCustomerId())) {
                     la.setCustomerName(custNameById.get(la.getCustomerId()));
                 }
@@ -502,11 +531,13 @@ public class CimsController {
                     ));
                 }
             } catch (Exception e) {
-                // If CBS simulator/adapter threw an exception, fail closed
+                // If CBS simulator/adapter threw an exception, fail closed without exposing raw adapter details
+                org.slf4j.LoggerFactory.getLogger(CimsController.class)
+                        .warn("CBS CIF verification failed for CIF {}: {}", suppliedCif, e.getMessage());
                 return ResponseEntity.badRequest().body(Map.of(
                         "success", false,
-                        "error", "Core Banking System CIF verification error: " + e.getMessage()
-                    ));
+                        "error", "Unable to verify this Customer Identification Number with Core Banking at the moment. Please try again later."
+                ));
             }
         } else {
             // 2. Third-Party Owner / Non-CIF Customer Duplicate Detection (Audit Finding 20)
@@ -759,8 +790,21 @@ public class CimsController {
 
     @GetMapping("/facilities/{facilityId}/collateral")
     public ResponseEntity<List<Collateral>> getCollateralsForFacility(@PathVariable String facilityId) {
-        List<LoanCollateralLink> links = loanCollateralLinkRepository.findByLoanAccountId(facilityId);
-        List<String> colIds = links.stream().map(LoanCollateralLink::getCollateralId).distinct().toList();
+        Set<String> keys = new java.util.LinkedHashSet<>();
+        if (facilityId != null && !facilityId.isBlank()) {
+            keys.add(facilityId.trim().toUpperCase(java.util.Locale.ROOT));
+            loanAccountRepository.findById(facilityId)
+                    .or(() -> loanAccountRepository.findByLoanReference(facilityId))
+                    .or(() -> loanAccountRepository.findFirstByLineCodeIgnoreCase(facilityId))
+                    .ifPresent(la -> {
+                        if (la.getId() != null) keys.add(la.getId().trim().toUpperCase(java.util.Locale.ROOT));
+                        if (la.getLoanReference() != null) keys.add(la.getLoanReference().trim().toUpperCase(java.util.Locale.ROOT));
+                        if (la.getLineCode() != null) keys.add(la.getLineCode().trim().toUpperCase(java.util.Locale.ROOT));
+                        if (la.getAccountNumber() != null) keys.add(la.getAccountNumber().trim().toUpperCase(java.util.Locale.ROOT));
+                    });
+        }
+        List<LoanCollateralLink> links = keys.isEmpty() ? List.of() : loanCollateralLinkRepository.findActiveByFacilityKeysUpper(keys);
+        List<String> colIds = links.stream().map(LoanCollateralLink::getCollateralId).filter(Objects::nonNull).distinct().toList();
         return ResponseEntity.ok(collateralRepository.findAllById(colIds).stream()
                 .filter(c -> {
                     try {
@@ -1100,7 +1144,9 @@ public class CimsController {
         } catch (IllegalArgumentException | IllegalStateException e) {
             return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage()));
         } catch (Exception e) {
-            return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage() != null ? e.getMessage() : "Policy registration failed"));
+            org.slf4j.LoggerFactory.getLogger(CimsController.class)
+                    .warn("Policy registration failed for actor {}: {}", userId, e.getMessage());
+            return ResponseEntity.badRequest().body(Map.of("success", false, "message", "Unable to register insurance policy. Please verify the policy details and try again."));
         }
     }
 

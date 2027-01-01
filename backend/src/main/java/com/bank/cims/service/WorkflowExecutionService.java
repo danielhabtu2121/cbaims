@@ -949,21 +949,9 @@ public class WorkflowExecutionService {
                     recalculatePolicyCollateralExposures(pol);
                     recordStructuredPolicyHistory(pol.getId(), "REGISTRATION_APPROVED", "Pending Approval", "Active", pol.getVersion(), checkerId, comments, task.getId(), null);
                 }
-                Set<String> affectedCollateralIds = new LinkedHashSet<>();
-                if (pol.getCollateralId() != null && !pol.getCollateralId().isBlank()) {
-                    affectedCollateralIds.add(pol.getCollateralId());
-                }
-                if (policyCollateralLinkRepository != null) {
-                    for (PolicyCollateralLink pl : policyCollateralLinkRepository.findByPolicyId(pol.getId())) {
-                        if (pl.getCollateralId() != null && !pl.getCollateralId().isBlank()) {
-                            affectedCollateralIds.add(pl.getCollateralId());
-                        }
-                    }
-                }
-                for (String cid : affectedCollateralIds) {
-                    try {
-                        exposureCalculationService.calculateExposureAndAdequacy(cid);
-                    } catch (Exception ignored) {}
+                if ("POLICY_ENDORSEMENT".equalsIgnoreCase(task.getActionType())
+                        || "POLICY_CASE_RESOLUTION".equalsIgnoreCase(task.getActionType())) {
+                    recalculatePolicyCollateralExposures(pol);
                 }
             }
         } else if ("Customer".equalsIgnoreCase(entityType)) {
@@ -2217,28 +2205,128 @@ public class WorkflowExecutionService {
                 User maker = userRepository.findById(task.getMakerId())
                         .or(() -> userRepository.findByUsername(task.getMakerId()))
                         .orElse(null);
-                String subject = "Dual-Control " + decision + " Notice: " + task.getActionType() + " (" + task.getEntityId() + ")";
-                String body = "Dear " + (maker != null && maker.getFullName() != null ? maker.getFullName() : task.getMakerId())
-                        + ",\n\nYour transaction decision: " + decision + " by " + checkerId + " (" + checkerRole + ").\n"
-                        + "• Entity: " + task.getEntityType() + " (" + task.getEntityId() + ")\n"
-                        + "• Remarks: " + (comments != null ? comments : decision);
+                User checker = checkerId != null
+                        ? userRepository.findById(checkerId).or(() -> userRepository.findByUsername(checkerId)).orElse(null)
+                        : null;
+                String makerDisplayName = maker != null && maker.getFullName() != null && !maker.getFullName().isBlank()
+                        ? maker.getFullName().trim() : task.getMakerId();
+                String checkerDisplay = checker != null && checker.getFullName() != null && !checker.getFullName().isBlank()
+                        ? checker.getFullName().trim()
+                        : checkerId;
+                if (checkerRole != null && !checkerRole.isBlank()) {
+                    checkerDisplay = checkerDisplay + " (" + checkerRole + ")";
+                }
+                String readableAction = formatWorkflowActionLabel(task.getActionType());
+                String readableEntity = formatReadableEntityType(task.getEntityType());
+                String businessRef = resolveNotificationBusinessRef(task.getEntityType(), task.getEntityId());
+                String cleanRemarks = comments != null && !comments.isBlank() ? comments.trim() : decision;
+
+                String subject = "Dual-Control " + decision + " Notice: " + readableAction + " (" + businessRef + ")";
+                String body = "Dear " + makerDisplayName
+                        + ",\n\nYour transaction decision: " + decision + " by " + checkerDisplay + ".\n"
+                        + "• Entity: " + readableEntity + " (" + businessRef + ")\n"
+                        + "• Remarks: " + cleanRemarks;
                 String recipient = maker != null && maker.getEmail() != null && !maker.getEmail().isBlank()
                         ? maker.getEmail() : task.getMakerId();
                 String channel = maker != null && maker.getEmail() != null && !maker.getEmail().isBlank()
                         ? "Email" : "In-App";
-                notificationService.sendNotification(
+                notificationService.sendNotificationAsyncAfterCommit(
                         channel,
                         templateCode,
                         recipient,
-                        maker != null ? maker.getFullName() : task.getMakerId(),
+                        makerDisplayName,
                         subject,
                         body,
-                        task.getEntityType(),
-                        task.getEntityId(),
+                        readableEntity,
+                        businessRef,
                         Map.of("recipientUserId", maker != null ? maker.getId() : task.getMakerId())
                 );
             } catch (Exception ignored) {}
         }
+    }
+
+    private String resolveNotificationBusinessRef(String entityType, String entityId) {
+        if (entityId == null || entityId.isBlank()) return "N/A";
+        String et = entityType != null ? entityType.trim().toLowerCase(Locale.ROOT) : "";
+        final String lookupId = entityId.trim();
+        String resolved = lookupId;
+        try {
+            if (et.contains("collateral") && !et.contains("link") && !et.contains("release")) {
+                Collateral col = findCollateral(lookupId);
+                if (col != null && col.getCode() != null && !col.getCode().isBlank()) {
+                    resolved = col.getCode().trim();
+                }
+            } else if (et.contains("policy") || et.contains("insurance")) {
+                InsurancePolicy pol = findInsurancePolicy(lookupId);
+                if (pol != null && pol.getPolicyNumber() != null && !pol.getPolicyNumber().isBlank()) {
+                    resolved = pol.getPolicyNumber().trim();
+                }
+            } else if (et.contains("customer")) {
+                Customer cust = customerRepository.findById(lookupId)
+                        .or(() -> customerRepository.findFirstByCifIgnoreCase(lookupId))
+                        .orElse(null);
+                if (cust != null && cust.getCif() != null && !cust.getCif().isBlank()) {
+                    resolved = cust.getCif().trim();
+                }
+            } else if ((et.contains("facility") || et.contains("loan")) && !et.contains("link")) {
+                LoanAccount la = loanAccountRepository.findById(lookupId).orElse(null);
+                if (la != null && la.getLoanReference() != null && !la.getLoanReference().isBlank()) {
+                    resolved = la.getLoanReference().trim();
+                }
+            } else if (et.contains("exception")) {
+                CimsException exc = cimsExceptionRepository.findById(lookupId).orElse(null);
+                if (exc != null && exc.getEntityId() != null && !exc.getEntityId().isBlank()) {
+                    return resolveNotificationBusinessRef(exc.getEntityType(), exc.getEntityId());
+                }
+            }
+        } catch (Exception ignored) {}
+        return resolved
+                .replaceAll("(?i)^col-col-([a-z0-9-]+)$", "COL-$1")
+                .replaceAll("(?i)^pol-pol-([a-z0-9-]+)$", "POL-$1");
+    }
+
+    private String formatWorkflowActionLabel(String actionType) {
+        if (actionType == null || actionType.isBlank()) return "Workflow Request";
+        return switch (actionType.trim().toUpperCase(Locale.ROOT)) {
+            case "COLLATERAL_REGISTRATION" -> "Collateral Registration";
+            case "COLLATERAL_RELEASE" -> "Collateral Release";
+            case "COLLATERAL_ENRICHMENT" -> "Collateral Data Enrichment";
+            case "POLICY_REGISTRATION" -> "Insurance Policy Registration";
+            case "POLICY_AMENDMENT" -> "Insurance Policy Amendment";
+            case "POLICY_RENEWAL" -> "Insurance Policy Renewal";
+            case "POLICY_REPLACEMENT" -> "Insurance Policy Replacement";
+            case "POLICY_CANCELLATION" -> "Insurance Policy Cancellation";
+            case "POLICY_CLOSURE" -> "Insurance Policy Closure";
+            case "POLICY_REOPEN" -> "Insurance Policy Reopening";
+            case "POLICY_ENDORSEMENT" -> "Insurance Policy Endorsement";
+            case "POLICY_CASE_RESOLUTION" -> "Overdue Policy Resolution";
+            case "LINK_CREATION" -> "Facility-Collateral Linkage";
+            case "LINK_UPDATE" -> "Facility-Collateral Allocation Update";
+            case "LINK_REMOVAL" -> "Facility-Collateral Deallocation";
+            default -> {
+                String cleaned = actionType.trim().replace('_', ' ').toLowerCase(Locale.ROOT);
+                String[] words = cleaned.split("\\s+");
+                StringBuilder sb = new StringBuilder();
+                for (String w : words) {
+                    if (w.isEmpty()) continue;
+                    if (!sb.isEmpty()) sb.append(' ');
+                    sb.append(Character.toUpperCase(w.charAt(0))).append(w.substring(1));
+                }
+                yield sb.toString();
+            }
+        };
+    }
+
+    private String formatReadableEntityType(String entityType) {
+        if (entityType == null || entityType.isBlank()) return "Record";
+        String et = entityType.trim();
+        if ("LoanCollateralLink".equalsIgnoreCase(et) || "CollateralFacilityLink".equalsIgnoreCase(et)) {
+            return "Facility-Collateral Link";
+        }
+        if ("CimsException".equalsIgnoreCase(et)) {
+            return "Compliance Exception";
+        }
+        return et;
     }
 
     private boolean resolveEntityRequiresEsgReview(String entityType, String entityId, String actionType, boolean fallbackFlag) {
@@ -2435,9 +2523,18 @@ public class WorkflowExecutionService {
                 : pol.getDraftPayloadJson();
         if (rawJson == null || rawJson.isBlank()) return;
         try {
-            com.fasterxml.jackson.databind.JsonNode root = new com.fasterxml.jackson.databind.ObjectMapper().readTree(rawJson);
+            com.fasterxml.jackson.databind.ObjectMapper mapper = com.fasterxml.jackson.databind.json.JsonMapper.builder()
+                    .enable(com.fasterxml.jackson.core.json.JsonReadFeature.ALLOW_UNESCAPED_CONTROL_CHARS)
+                    .build();
+            com.fasterxml.jackson.databind.JsonNode root = mapper.readTree(rawJson);
             com.fasterxml.jackson.databind.JsonNode proposed = root.path("proposedAmendment");
-            if (proposed.isMissingNode() || !proposed.isObject()) return;
+            if (proposed.isMissingNode() || !proposed.isObject()) {
+                if (root.isObject() && (root.has("insurerName") || root.has("insuredAmount") || root.has("expiryDate") || root.has("coverageType"))) {
+                    proposed = root;
+                } else {
+                    return;
+                }
+            }
             if (proposed.hasNonNull("insurerId") && !proposed.get("insurerId").asText().isBlank()) {
                 pol.setInsurerId(proposed.get("insurerId").asText().trim());
             }
@@ -2447,11 +2544,13 @@ public class WorkflowExecutionService {
             if (proposed.hasNonNull("coverageType") && !proposed.get("coverageType").asText().isBlank()) {
                 pol.setCoverageType(proposed.get("coverageType").asText().trim());
             }
-            if (proposed.hasNonNull("insuredAmount") && proposed.get("insuredAmount").asDouble() > 0) {
-                pol.setInsuredAmount(proposed.get("insuredAmount").asDouble());
+            double nextInsured = parseJsonDouble(proposed.get("insuredAmount"));
+            if (nextInsured > 0) {
+                pol.setInsuredAmount(nextInsured);
             }
-            if (proposed.hasNonNull("premium") && proposed.get("premium").asDouble() > 0) {
-                pol.setPremium(proposed.get("premium").asDouble());
+            double nextPremium = parseJsonDouble(proposed.get("premium"));
+            if (nextPremium > 0) {
+                pol.setPremium(nextPremium);
             }
             if (proposed.hasNonNull("effectiveDate") && !proposed.get("effectiveDate").asText().isBlank()) {
                 pol.setEffectiveDate(proposed.get("effectiveDate").asText().trim());
@@ -2459,14 +2558,35 @@ public class WorkflowExecutionService {
             if (proposed.hasNonNull("expiryDate") && !proposed.get("expiryDate").asText().isBlank()) {
                 pol.setExpiryDate(proposed.get("expiryDate").asText().trim());
             }
-            if (proposed.hasNonNull("version") && proposed.get("version").asInt() > pol.getVersion()) {
-                pol.setVersion(proposed.get("version").asInt());
+            int proposedVer = parseJsonInt(proposed.get("version"));
+            if (proposedVer > pol.getVersion()) {
+                pol.setVersion(proposedVer);
             } else {
                 pol.setVersion(pol.getVersion() + 1);
             }
         } catch (Exception e) {
             throw new IllegalStateException("Unable to read proposed policy amendment details from workflow payload: "
                     + (e.getMessage() != null ? e.getMessage() : "invalid amendment JSON"), e);
+        }
+    }
+
+    private double parseJsonDouble(com.fasterxml.jackson.databind.JsonNode node) {
+        if (node == null || node.isNull() || node.isMissingNode()) return 0.0;
+        if (node.isNumber()) return node.asDouble();
+        try {
+            return Double.parseDouble(node.asText().replace(",", "").trim());
+        } catch (Exception e) {
+            return 0.0;
+        }
+    }
+
+    private int parseJsonInt(com.fasterxml.jackson.databind.JsonNode node) {
+        if (node == null || node.isNull() || node.isMissingNode()) return 0;
+        if (node.isInt() || node.isNumber()) return node.asInt();
+        try {
+            return Integer.parseInt(node.asText().trim());
+        } catch (Exception e) {
+            return 0;
         }
     }
 

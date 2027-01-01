@@ -294,7 +294,7 @@ public class DashboardController {
             @RequestParam(required = false) String sortDir) {
         String csv = dashboardService.exportPortfolioCsv(userId, segment, district, branch, category, status, expiry, search, sortField, sortDir);
         return ResponseEntity.ok()
-                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"CDIMS_Portfolio_Export.csv\"")
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"CBAIMS_Portfolio_Export.csv\"")
                 .contentType(MediaType.parseMediaType("text/csv"))
                 .body(csv);
     }

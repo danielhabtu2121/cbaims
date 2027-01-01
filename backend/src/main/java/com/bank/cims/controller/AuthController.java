@@ -47,7 +47,7 @@ public class AuthController {
         } catch (IllegalStateException e) {
             return ResponseEntity.status(403).body(Map.of("success", false, "message", e.getMessage()));
         } catch (Exception e) {
-            return ResponseEntity.status(500).body(Map.of("success", false, "message", "Authentication service error: " + e.getMessage()));
+            return ResponseEntity.status(500).body(Map.of("success", false, "message", "Sign-in is temporarily unavailable. Please try again in a few moments."));
         }
     }
 

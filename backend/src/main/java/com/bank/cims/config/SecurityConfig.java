@@ -53,7 +53,7 @@ public class SecurityConfig {
                 response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
                 response.setContentType("application/json");
                 response.setCharacterEncoding("UTF-8");
-                response.getWriter().write("{\"success\":false,\"error\":\"Authentication required. Please log in to access CIMS resources.\"}");
+                response.getWriter().write("{\"success\":false,\"error\":\"Authentication required. Please sign in to access CBAIMS.\"}");
             }))
             .addFilterBefore(apiRateLimitFilter, UsernamePasswordAuthenticationFilter.class)
             .addFilterBefore(jwtTokenAuthenticationFilter, UsernamePasswordAuthenticationFilter.class)

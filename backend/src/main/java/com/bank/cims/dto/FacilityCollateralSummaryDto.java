@@ -17,6 +17,12 @@ public class FacilityCollateralSummaryDto {
     private double approvedLimit;
     private double outstandingBalance;
     private double availableAmount;
+    private boolean revolvingLine;
+    private double collateralContribution;
+    private double collateralPct;
+    private String cbsSyncStatus;
+    private String cbsSyncedAt;
+    private String source;
     private String businessSegment;
     private String branch;
     private String status;
@@ -37,6 +43,7 @@ public class FacilityCollateralSummaryDto {
 
     // Detailed linked collaterals
     private List<CollateralFacilityLinkDto> securingCollaterals = new ArrayList<>();
+    private List<com.bank.cims.model.InsurancePolicy> securingPolicies = new ArrayList<>();
 
     public FacilityCollateralSummaryDto() {}
 
@@ -79,6 +86,24 @@ public class FacilityCollateralSummaryDto {
     public double getAvailableAmount() { return availableAmount; }
     public void setAvailableAmount(double availableAmount) { this.availableAmount = availableAmount; }
 
+    public boolean isRevolvingLine() { return revolvingLine; }
+    public void setRevolvingLine(boolean revolvingLine) { this.revolvingLine = revolvingLine; }
+
+    public double getCollateralContribution() { return collateralContribution; }
+    public void setCollateralContribution(double collateralContribution) { this.collateralContribution = collateralContribution; }
+
+    public double getCollateralPct() { return collateralPct; }
+    public void setCollateralPct(double collateralPct) { this.collateralPct = collateralPct; }
+
+    public String getCbsSyncStatus() { return cbsSyncStatus; }
+    public void setCbsSyncStatus(String cbsSyncStatus) { this.cbsSyncStatus = cbsSyncStatus; }
+
+    public String getCbsSyncedAt() { return cbsSyncedAt; }
+    public void setCbsSyncedAt(String cbsSyncedAt) { this.cbsSyncedAt = cbsSyncedAt; }
+
+    public String getSource() { return source; }
+    public void setSource(String source) { this.source = source; }
+
     public String getBusinessSegment() { return businessSegment; }
     public void setBusinessSegment(String businessSegment) { this.businessSegment = businessSegment; }
 
@@ -120,4 +145,7 @@ public class FacilityCollateralSummaryDto {
 
     public List<CollateralFacilityLinkDto> getSecuringCollaterals() { return securingCollaterals; }
     public void setSecuringCollaterals(List<CollateralFacilityLinkDto> securingCollaterals) { this.securingCollaterals = securingCollaterals; }
+
+    public List<com.bank.cims.model.InsurancePolicy> getSecuringPolicies() { return securingPolicies; }
+    public void setSecuringPolicies(List<com.bank.cims.model.InsurancePolicy> securingPolicies) { this.securingPolicies = securingPolicies; }
 }

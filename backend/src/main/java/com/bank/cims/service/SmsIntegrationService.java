@@ -138,9 +138,9 @@ public class SmsIntegrationService {
 
     public int getTimeoutMs() {
         try {
-            return Integer.parseInt(getParam("notification_sms_timeout_ms", "15000"));
+            return Integer.parseInt(getParam("notification_sms_timeout_ms", "8000"));
         } catch (Exception e) {
-            return 15000;
+            return 8000;
         }
     }
 
@@ -216,7 +216,8 @@ public class SmsIntegrationService {
         }
 
         if (!hasClientCredentials()) {
-            throw new IllegalStateException("Dashen DataPower SMS credentials missing: CBAIMS_SMS_CLIENT_ID and CBAIMS_SMS_CLIENT_SECRET environment variables not configured.");
+            log.warn("Dashen DataPower SMS credentials missing: CBAIMS_SMS_CLIENT_ID and CBAIMS_SMS_CLIENT_SECRET environment variables not configured.");
+            throw new IllegalStateException("SMS gateway credentials are not configured on the server. Please configure them or contact IT Operations.");
         }
 
         String clientId = getClientId();

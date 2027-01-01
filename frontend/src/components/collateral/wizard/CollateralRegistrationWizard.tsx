@@ -1120,7 +1120,8 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
       });
     }
 
-    const resolvedCollateralId = draftCollateralId || `col-${regCode.toLowerCase()}`;
+    const normalizedCodeId = regCode.trim().toLowerCase();
+    const resolvedCollateralId = draftCollateralId || (normalizedCodeId.startsWith('col-') ? normalizedCodeId : `col-${normalizedCodeId}`);
     const draftPayloadJson = statusToSet === 'Draft'
       ? JSON.stringify({
         currentStep,

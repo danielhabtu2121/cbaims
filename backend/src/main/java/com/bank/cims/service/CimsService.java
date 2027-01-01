@@ -460,6 +460,80 @@ public class CimsService {
                     p.setCustomerCif(custKey);
                 }
             }
+            populatePolicyValidityMetadata(p);
+        }
+    }
+
+    public void populatePolicyValidityMetadata(InsurancePolicy p) {
+        if (p == null) return;
+        LocalDate effectiveToday;
+        try {
+            effectiveToday = LocalDate.parse(getSimulatedSystemDate().substring(0, 10));
+        } catch (Exception e) {
+            effectiveToday = LocalDate.now();
+        }
+        int expiringDays = configurationService != null ? configurationService.getPolicyExpiringStatusDays() : 30;
+        Integer daysToExp = null;
+        if (p.getExpiryDate() != null && !p.getExpiryDate().isBlank()) {
+            try {
+                LocalDate exp = LocalDate.parse(p.getExpiryDate().trim().substring(0, 10));
+                daysToExp = (int) ChronoUnit.DAYS.between(effectiveToday, exp);
+            } catch (Exception ignored) {}
+        }
+        p.setDaysToExpiry(daysToExp);
+        boolean isExpiredByDate = daysToExp != null && daysToExp < 0;
+        p.setOverdue(isExpiredByDate);
+
+        if (daysToExp != null) {
+            if (isExpiredByDate) {
+                p.setValidityStatus("Expired");
+            } else if (daysToExp <= expiringDays) {
+                p.setValidityStatus("Approaching Expiry");
+            } else {
+                p.setValidityStatus("Valid");
+            }
+        } else {
+            p.setValidityStatus("Unknown");
+        }
+
+        String dbStatus = p.getStatus() != null ? p.getStatus().trim() : "Active";
+        String caseStatus = p.getRenewalCaseStatus() != null ? p.getRenewalCaseStatus().trim().toUpperCase(Locale.ROOT) : "";
+        String lowerStatus = dbStatus.toLowerCase(Locale.ROOT);
+
+        if ("Renewed".equalsIgnoreCase(dbStatus) || "Replaced".equalsIgnoreCase(dbStatus)
+                || "Cancelled".equalsIgnoreCase(dbStatus) || "Closed".equalsIgnoreCase(dbStatus)
+                || "Rejected".equalsIgnoreCase(dbStatus)) {
+            p.setWorkflowStatus(dbStatus);
+            p.setEffectiveStatus(dbStatus);
+            return;
+        }
+
+        if ("AMENDMENT_PENDING".equals(caseStatus) || "Amendment Pending".equalsIgnoreCase(dbStatus)) {
+            p.setWorkflowStatus("Amendment Pending");
+            p.setEffectiveStatus("Pending Approval".equalsIgnoreCase(dbStatus) ? "Amendment Pending" : dbStatus);
+            return;
+        }
+        if ("PENDING_RENEWAL".equals(caseStatus) || "Pending Renewal".equalsIgnoreCase(dbStatus)) {
+            p.setWorkflowStatus("Pending Renewal");
+            p.setEffectiveStatus("Pending Renewal");
+            return;
+        }
+        if ("CANCELLATION_PENDING".equals(caseStatus) || "Cancellation Pending".equalsIgnoreCase(dbStatus)
+                || "CLOSURE_PENDING".equals(caseStatus) || "Closure Pending".equalsIgnoreCase(dbStatus)
+                || "REOPEN_PENDING".equals(caseStatus) || "Reopen Pending".equalsIgnoreCase(dbStatus)
+                || lowerStatus.contains("pending") || "Draft".equalsIgnoreCase(dbStatus) || "Returned".equalsIgnoreCase(dbStatus)) {
+            p.setWorkflowStatus(dbStatus);
+            p.setEffectiveStatus(dbStatus);
+            return;
+        }
+
+        p.setWorkflowStatus("Authorized");
+        if (isExpiredByDate) {
+            p.setEffectiveStatus("Expired");
+        } else if (daysToExp != null && daysToExp <= expiringDays) {
+            p.setEffectiveStatus("Expiring");
+        } else {
+            p.setEffectiveStatus(dbStatus);
         }
     }
 
@@ -1717,8 +1791,20 @@ public class CimsService {
 
     // --- Outbound Notifications Engine ---
     public void sendNotification(String channel, String templateCode, String recipient, String recipientName, String defaultSubject, String defaultBody, String entityType, String entityId, Map<String, Object> context) {
+        sendNotificationInternal(channel, templateCode, recipient, recipientName, defaultSubject, defaultBody, entityType, entityId, context, false);
+    }
+
+    public void sendNotificationAsync(String channel, String templateCode, String recipient, String recipientName, String defaultSubject, String defaultBody, String entityType, String entityId, Map<String, Object> context) {
+        sendNotificationInternal(channel, templateCode, recipient, recipientName, defaultSubject, defaultBody, entityType, entityId, context, true);
+    }
+
+    private void sendNotificationInternal(String channel, String templateCode, String recipient, String recipientName, String defaultSubject, String defaultBody, String entityType, String entityId, Map<String, Object> context, boolean deferExternalTransport) {
         if (notificationService != null) {
-            notificationService.sendNotification(channel, templateCode, recipient, recipientName, defaultSubject, defaultBody, entityType, entityId, context);
+            if (deferExternalTransport) {
+                notificationService.sendNotificationAsyncAfterCommit(channel, templateCode, recipient, recipientName, defaultSubject, defaultBody, entityType, entityId, context);
+            } else {
+                notificationService.sendNotification(channel, templateCode, recipient, recipientName, defaultSubject, defaultBody, entityType, entityId, context);
+            }
             return;
         }
         try {
@@ -4110,7 +4196,7 @@ public class CimsService {
                                     if (notificationRepository.findByDedupeKey(dk).isEmpty()) {
                                         Map<String, Object> emailCtx = new HashMap<>(ctx);
                                         emailCtx.put("dedupeKey", dk);
-                                        sendNotification("Email", templateCode, c.getEmail(), c.getName(), subject, defaultBody, "Insurance Policy", policy.getId(), emailCtx);
+                                        sendNotificationAsync("Email", templateCode, c.getEmail(), c.getName(), subject, defaultBody, "Insurance Policy", policy.getId(), emailCtx);
                                         dispatched++;
                                     }
                                 } catch (Exception ex) {
@@ -4123,7 +4209,7 @@ public class CimsService {
                                     if (notificationRepository.findByDedupeKey(dk).isEmpty()) {
                                         Map<String, Object> smsCtx = new HashMap<>(ctx);
                                         smsCtx.put("dedupeKey", dk);
-                                        sendNotification("SMS", templateCode, c.getPhone(), c.getName(), subject, defaultBody, "Insurance Policy", policy.getId(), smsCtx);
+                                        sendNotificationAsync("SMS", templateCode, c.getPhone(), c.getName(), subject, defaultBody, "Insurance Policy", policy.getId(), smsCtx);
                                         dispatched++;
                                     }
                                 } catch (Exception ex) {
@@ -4227,7 +4313,7 @@ public class CimsService {
             digestContext.put("policyId", sample.policy.getId());
 
             try {
-                sendNotification(channel, "PORTFOLIO_EXPIRY_DIGEST", recipient, user.getFullName(), subject, body, "Portfolio", "PORTFOLIO-" + user.getId(), digestContext);
+                sendNotificationAsync(channel, "PORTFOLIO_EXPIRY_DIGEST", recipient, user.getFullName(), subject, body, "Portfolio", "PORTFOLIO-" + user.getId(), digestContext);
                 logAudit("SYSTEM", "SYSADMIN", "REMINDER_SENT", "ReminderRecipient", user.getId(), "Channel", "", channel,
                         "Consolidated expiry reminder sent for " + lines.size() + " policy/policies under " + sample.schedule.getName());
                 sentToday.put(user.getId(), already + 1);
@@ -7612,6 +7698,11 @@ public class CimsService {
                 && !"Approved".equalsIgnoreCase(existing.getStatus())) {
             throw new IllegalStateException("Policy amendment is only permitted for Active, Expiring, or Approved policies. Current status: " + existing.getStatus());
         }
+        if ("AMENDMENT_PENDING".equalsIgnoreCase(existing.getRenewalCaseStatus())
+                || (workflowTaskRepository != null && workflowTaskRepository.findByEntityId(existing.getId()).stream()
+                    .anyMatch(t -> "Pending".equalsIgnoreCase(t.getStatus()) && "POLICY_AMENDMENT".equalsIgnoreCase(t.getActionType())))) {
+            throw new IllegalStateException("A policy amendment is already pending approval for policy " + existing.getPolicyNumber() + ".");
+        }
 
         String previousStatus = existing.getStatus();
         int prevVersion = existing.getVersion();
@@ -7697,7 +7788,21 @@ public class CimsService {
             diffMap.put("proposedAmendment", propMap);
             amendmentPayloadJson = objectMapper.writeValueAsString(diffMap);
         } catch (Exception ex) {
-            amendmentPayloadJson = snapshot;
+            amendmentPayloadJson = String.format(Locale.ROOT,
+                    "{\"policyId\":\"%s\",\"policyNumber\":\"%s\",\"reason\":\"%s\",\"previousPolicy\":{\"status\":\"%s\",\"version\":%d},\"proposedAmendment\":{\"version\":%d,\"insurerId\":\"%s\",\"insurerName\":\"%s\",\"coverageType\":\"%s\",\"insuredAmount\":%.2f,\"premium\":%.2f,\"effectiveDate\":\"%s\",\"expiryDate\":\"%s\"}}",
+                    safe(existing.getId()),
+                    safe(existing.getPolicyNumber()),
+                    safe(reason),
+                    safe(previousStatus),
+                    prevVersion,
+                    newVersion,
+                    safe(candidate.getInsurerId()),
+                    safe(candidate.getInsurerName()),
+                    safe(candidate.getCoverageType()),
+                    candidate.getInsuredAmount(),
+                    candidate.getPremium(),
+                    safe(candidate.getEffectiveDate()),
+                    safe(candidate.getExpiryDate()));
         }
 
         existing.setAmendmentReason(reason);

@@ -120,7 +120,7 @@ public class SecurityAuthenticationInterceptor implements HandlerInterceptor {
         boolean mutating = "POST".equals(method) || "PUT".equals(method) || "PATCH".equals(method) || "DELETE".equals(method);
         if (mutating && isReadOnlyRole(user.getRole()) && !isSelfServiceEndpoint(uri)) {
             writeError(response, HttpServletResponse.SC_FORBIDDEN,
-                    "Read-only account: role '" + user.getRole() + "' cannot modify records. Audit access is strictly read-only.");
+                    "Your account has read-only access and cannot create, modify, or approve records.");
             return false;
         }
 

@@ -674,6 +674,7 @@ public class CbsThreeViewImportService {
 
         List<Collateral> collateralsToSave = new ArrayList<>();
         Set<String> affectedColIds = new HashSet<>();
+        Set<LoanAccount> affectedFacilities = new LinkedHashSet<>();
 
         // Group rows by collateral code to handle multiple embedded linkage lines
         Map<String, List<CbsCollateralViewRow>> rowsByColCode = new LinkedHashMap<>();
@@ -823,7 +824,10 @@ public class CbsThreeViewImportService {
                             link.setCbsSyncStatus("Synced");
                             link.setCbsSyncedAt(startTime);
                             loanCollateralLinkRepository.save(link);
+                            affectedFacilities.add(matchedFacility);
                             linkImported++;
+                        } else {
+                            affectedFacilities.add(matchedFacility);
                         }
                     } else {
                         linkUnresolved++;
@@ -859,6 +863,25 @@ public class CbsThreeViewImportService {
         // =====================================================================
         // STAGE 4: EXPOSURE RECALCULATION & QUALITY RE-ASSESSMENT
         // =====================================================================
+        for (LoanAccount fac : affectedFacilities) {
+            try {
+                java.util.Set<String> facKeys = new java.util.LinkedHashSet<>();
+                if (fac.getId() != null) facKeys.add(fac.getId().trim().toUpperCase(Locale.ROOT));
+                if (fac.getLoanReference() != null) facKeys.add(fac.getLoanReference().trim().toUpperCase(Locale.ROOT));
+                if (fac.getLineCode() != null) facKeys.add(fac.getLineCode().trim().toUpperCase(Locale.ROOT));
+                if (fac.getAccountNumber() != null) facKeys.add(fac.getAccountNumber().trim().toUpperCase(Locale.ROOT));
+                List<LoanCollateralLink> facLinks = facKeys.isEmpty() ? List.of() : loanCollateralLinkRepository.findActiveByFacilityKeysUpper(facKeys);
+                double contrib = facLinks.stream().mapToDouble(l -> l.getAllocatedAmount() > 0 ? l.getAllocatedAmount() : l.getLinkedAmount()).sum();
+                fac.setCollateralContribution(contrib);
+                double pct = fac.getOutstandingBalance() > 0
+                        ? (contrib / fac.getOutstandingBalance()) * 100.0
+                        : (fac.getApprovedLimit() > 0 ? (contrib / fac.getApprovedLimit()) * 100.0 : (contrib > 0 ? 100.0 : 0.0));
+                fac.setCollateralPct(Math.round(pct * 100.0) / 100.0);
+                loanAccountRepository.save(fac);
+            } catch (Exception ex) {
+                log.warn("Skipped post-import facility aggregate update for {}: {}", fac.getId(), ex.getMessage());
+            }
+        }
         for (String colId : affectedColIds) {
             try {
                 exposureCalculationService.calculateExposureAndAdequacy(colId);

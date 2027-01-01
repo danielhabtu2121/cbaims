@@ -601,7 +601,8 @@ public class WorkflowController {
                 cimsService.approveWorkflowTask(id, authorized.getUsername(), authorized.getRole(), comments);
                 approved++;
             } catch (RuntimeException e) {
-                failures.add(id + ": " + (e.getMessage() == null ? "approval failed" : e.getMessage()));
+                String reason = e.getMessage() != null && !e.getMessage().isBlank() ? e.getMessage() : "Approval could not be completed";
+                failures.add("Task could not be approved: " + reason);
             }
         }
         boolean success = failures.isEmpty();

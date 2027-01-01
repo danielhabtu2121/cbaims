@@ -496,7 +496,7 @@ public class AuthService {
 
         User user = userRepository.findById(authenticatedUserId.trim())
                 .or(() -> userRepository.findByUsername(authenticatedUserId.trim()))
-                .orElseThrow(() -> new IllegalArgumentException("User not found: " + authenticatedUserId));
+                .orElseThrow(() -> new IllegalArgumentException("Signed-in user account could not be found."));
 
         if ("ACTIVE_DIRECTORY".equalsIgnoreCase(user.getAuthSource()) || user.getPassword() == null) {
             throw new IllegalStateException("Password changes for Active Directory accounts must be performed through your corporate domain credentials.");
@@ -618,7 +618,7 @@ public class AuthService {
             }
             return hexString.toString();
         } catch (Exception e) {
-            throw new RuntimeException("SHA-256 hashing error: " + e.getMessage());
+            throw new RuntimeException("Unable to complete authentication processing.");
         }
     }
 

@@ -62,36 +62,42 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(MissingServletRequestParameterException.class)
     public ResponseEntity<Map<String, Object>> missingParameter(MissingServletRequestParameterException e) {
+        log.warn("Missing required request parameter '{}'", e.getParameterName());
         return build(HttpStatus.BAD_REQUEST,
-                "Required Request Rule Violation: Required parameter '" + e.getParameterName() + "' is missing.",
+                "A required input value is missing. Please complete all required fields and try again.",
                 "MISSING_PARAMETER",
-                "Supply a valid value for parameter '" + e.getParameterName() + "' and retry.");
+                "Complete all mandatory fields and resubmit.");
     }
 
     @ExceptionHandler(MethodArgumentTypeMismatchException.class)
     public ResponseEntity<Map<String, Object>> typeMismatch(MethodArgumentTypeMismatchException e) {
+        log.warn("Parameter type mismatch on '{}' for value '{}'", e.getName(), e.getValue());
         return build(HttpStatus.BAD_REQUEST,
-                "Invalid Parameter Format: '" + e.getName() + "' received value '" + e.getValue() + "' which does not match expected format.",
+                "One of the entered values is not in a valid format. Please verify your entries and try again.",
                 "INVALID_PARAMETER_FORMAT",
-                "Provide a valid " + (e.getRequiredType() != null ? e.getRequiredType().getSimpleName() : "value") + " for '" + e.getName() + "'.");
+                "Check numeric fields, dates, and selections before resubmitting.");
     }
 
     @ExceptionHandler(HttpMessageNotReadableException.class)
     public ResponseEntity<Map<String, Object>> unreadableBody(HttpMessageNotReadableException e) {
+        log.warn("Unreadable request body: {}", e.getMessage());
         return build(HttpStatus.BAD_REQUEST,
-                "Malformed Request Payload: The request body could not be read. Check JSON numeric fields, dates (YYYY-MM-DD), and required selections.",
+                "Submitted data could not be processed. Check numeric values, date formats, and required selections.",
                 "MALFORMED_PAYLOAD",
-                "Verify field types and date formats before resubmitting.");
+                "Verify field entries and date formats before resubmitting.");
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public ResponseEntity<Map<String, Object>> methodArgNotValid(MethodArgumentNotValidException e) {
         String details = e.getBindingResult().getFieldErrors().stream()
-                .map(fe -> fe.getField() + ": " + fe.getDefaultMessage())
+                .map(fe -> fe.getDefaultMessage() != null && !fe.getDefaultMessage().isBlank()
+                        ? fe.getDefaultMessage()
+                        : "Invalid input")
+                .distinct()
                 .collect(Collectors.joining("; "));
         String msg = hasText(details)
-                ? "Field Validation Rule Violation: " + details
-                : "Submitted form data failed field validation checks.";
+                ? details
+                : "Submitted form data failed validation checks. Please review highlighted inputs.";
         return build(HttpStatus.BAD_REQUEST, msg, "FIELD_VALIDATION_FAILED",
                 "Correct the highlighted fields and retry.");
     }
@@ -130,24 +136,31 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler({MaxUploadSizeExceededException.class, MultipartException.class})
     public ResponseEntity<Map<String, Object>> uploadSizeExceeded(Exception e) {
-        log.warn("Upload rule error: {}", e.getMessage());
+        log.warn("Upload size limit error: {}", e.getMessage());
         return build(HttpStatus.PAYLOAD_TOO_LARGE,
-                "Upload Size Limit Rule: The uploaded file or request exceeds the configured multipart limit. Retry or check server proxy body size limits.",
+                "The uploaded file exceeds the maximum allowed size. Please upload a smaller file and try again.",
                 "UPLOAD_SIZE_LIMIT",
-                "Retry the upload or contact system admin if gateway proxy body limits need adjustment.");
+                "Reduce file size or split attachments before retrying.");
     }
 
     @ExceptionHandler({org.springframework.web.servlet.resource.NoResourceFoundException.class, org.springframework.web.servlet.NoHandlerFoundException.class})
     public ResponseEntity<Map<String, Object>> notFound(Exception e) {
-        return build(HttpStatus.NOT_FOUND, "The requested API endpoint does not exist.", "NOT_FOUND", null);
+        return build(HttpStatus.NOT_FOUND, "The requested resource could not be found.", "NOT_FOUND", null);
     }
+
+    private static final String GENERIC_TECHNICAL_FALLBACK =
+            "We could not process your request due to a temporary system or data validation issue. Please review your entries and try again.";
 
     @ExceptionHandler(Exception.class)
     public ResponseEntity<Map<String, Object>> generic(Exception e) {
-        log.error("Unhandled exception caught by GlobalExceptionHandler: ", e);
+        String ref = java.util.UUID.randomUUID().toString().substring(0, 8).toUpperCase(Locale.ROOT);
+        log.error("Unhandled exception [ref={}] caught by GlobalExceptionHandler: ", ref, e);
         String msg = translateTechnicalMessage(e);
-        return build(HttpStatus.INTERNAL_SERVER_ERROR, msg, "SYSTEM_RULE_ERROR",
-                "Please review the rule details above or refresh the page and retry.");
+        if (!hasText(msg) || isLikelyTechnicalMessage(msg) || GENERIC_TECHNICAL_FALLBACK.equals(msg)) {
+            msg = "System Validation Error: We could not complete your request due to an unexpected processing issue. Please try again or contact support (Reference: " + ref + ").";
+        }
+        return build(HttpStatus.INTERNAL_SERVER_ERROR, msg, "SYSTEM_ERROR",
+                "Please refresh the page and retry, or share the reference code with IT Support.");
     }
 
     public static ResponseEntity<Map<String, Object>> buildErrorResponse(
@@ -221,27 +234,50 @@ public class GlobalExceptionHandler {
         String low = raw.toLowerCase(Locale.ROOT);
 
         if (low.contains("batch update returned unexpected row count")) {
-            return "Concurrent Update Conflict: A concurrent change or stale record version prevented this save from completing cleanly. Please refresh the record and retry.";
+            return "Concurrent Modification Conflict: Another change updated this record before yours could be saved. Please refresh the record and try again.";
         }
         if (low.contains("duplicate key") || low.contains("unique constraint") || low.contains("unique index")) {
-            return "Duplicate Identifier Rule Violation: A record with the same unique code, policy number, reference, or identifier already exists.";
+            return "Duplicate Identifier Rule Violation: A record with the same unique code, policy number, or reference already exists.";
         }
         if (low.contains("numeric field overflow") || low.contains("value too long")) {
-            return "Field Capacity / Numeric Precision Rule Violation: One of the submitted numbers, percentages, or text fields exceeds the column limit.";
+            return "Field Capacity / Numeric Precision Rule Violation: One of the entered amounts or text fields exceeds the maximum allowed length.";
         }
         if (low.contains("violates foreign key") || low.contains("referential integrity")) {
-            return "Referential Integrity Rule Violation: A referenced customer, facility, collateral, or parent record could not be found or is still linked.";
+            return "A linked customer, facility, collateral, or parent record could not be found or is still in use.";
         }
         if (low.contains("null value in column") || low.contains("not-null property")) {
-            return "Mandatory Field Rule Violation: A required database field was left blank. Verify all required fields are completed.";
+            return "A mandatory field is missing. Please complete all required fields and try again.";
         }
         if (low.contains("hikari") || low.contains("unable to acquire jdbc connection") || low.contains("connection timed out")) {
-            return "Database Connection Pool Busy: The database connection pool experienced temporary contention. Wait a few seconds and retry.";
+            return "The system is experiencing temporary database load. Please wait a few seconds and try again.";
         }
-        if (!hasText(raw) || low.contains("org.hibernate") || low.contains("jdbc") || low.contains("sql")) {
-            return "System Validation Error: The request could not be processed due to a database constraint or state conflict. Refresh and check your inputs.";
+        if (!hasText(raw) || isLikelyTechnicalMessage(raw)) {
+            return GENERIC_TECHNICAL_FALLBACK;
         }
         return raw;
+    }
+
+    private static boolean isLikelyTechnicalMessage(String raw) {
+        if (!hasText(raw)) return true;
+        String low = raw.toLowerCase(Locale.ROOT);
+        return low.contains("org.hibernate")
+                || low.contains("org.springframework")
+                || low.contains("com.bank.cims")
+                || low.contains("psqlexception")
+                || low.contains("sqlexception")
+                || low.contains("jdbc")
+                || low.contains("sql")
+                || low.contains("check constraint")
+                || low.contains("does not exist")
+                || low.contains("invalid input syntax")
+                || low.contains("cannot invoke")
+                || low.contains("nullpointer")
+                || low.contains("entitynotfound")
+                || low.contains("unable to find")
+                || low.contains("indexoutofbounds")
+                || low.contains("numberformatexception")
+                || low.contains("jsonprocessing")
+                || low.contains("jackson");
     }
 
     private String translateTechnicalMessage(Throwable t) {

@@ -102,7 +102,7 @@ public class ReportController {
             }
             if (("All".equalsIgnoreCase(branch) || branch == null || branch.isBlank())
                     && scope.getBranch() != null && !scope.getBranch().isBlank()
-                    && !scope.getAllowedBranches().isEmpty()
+                    && scope.getAllowedBranches().size() == 1
                     && !scope.isDistrictScoped()
                     && !scope.isProcessingCenterScoped()) {
                 effectiveBranch = scope.getBranch();

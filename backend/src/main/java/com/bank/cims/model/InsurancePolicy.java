@@ -258,6 +258,21 @@ public class InsurancePolicy {
     @Column(name = "requires_esg_review")
     private boolean requiresEsgReview = false;
 
+    @Transient
+    private String validityStatus;
+
+    @Transient
+    private String effectiveStatus;
+
+    @Transient
+    private String workflowStatus;
+
+    @Transient
+    private Integer daysToExpiry;
+
+    @Transient
+    private Boolean overdue;
+
     public java.util.List<OwnershipDocument> getDocuments() { return documents; }
     public void setDocuments(java.util.List<OwnershipDocument> documents) { this.documents = documents; }
 
@@ -275,4 +290,19 @@ public class InsurancePolicy {
 
     public boolean isRequiresEsgReview() { return requiresEsgReview; }
     public void setRequiresEsgReview(boolean requiresEsgReview) { this.requiresEsgReview = requiresEsgReview; }
+
+    public String getValidityStatus() { return validityStatus; }
+    public void setValidityStatus(String validityStatus) { this.validityStatus = validityStatus; }
+
+    public String getEffectiveStatus() { return effectiveStatus; }
+    public void setEffectiveStatus(String effectiveStatus) { this.effectiveStatus = effectiveStatus; }
+
+    public String getWorkflowStatus() { return workflowStatus; }
+    public void setWorkflowStatus(String workflowStatus) { this.workflowStatus = workflowStatus; }
+
+    public Integer getDaysToExpiry() { return daysToExpiry; }
+    public void setDaysToExpiry(Integer daysToExpiry) { this.daysToExpiry = daysToExpiry; }
+
+    public Boolean getOverdue() { return overdue; }
+    public void setOverdue(Boolean overdue) { this.overdue = overdue; }
 }
