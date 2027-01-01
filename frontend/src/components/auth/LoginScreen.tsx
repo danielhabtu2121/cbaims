@@ -436,7 +436,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                     required
                     value={forgotIdentifier}
                     onChange={(e) => setForgotIdentifier(e.target.value)}
-                    placeholder="e.g. brmgr_user or brmgr@bank.com"
+                    placeholder="e.g. abebe.bikila or abebe.bikila@dashenbanksc.com"
                   />
 
                   <div className="flex items-center justify-end gap-2.5 pt-2">

@@ -1,4 +1,5 @@
 import { formatEtbNumber } from '../../utils/format.ts';
+import { formatRoleLabel, formatEntityTypeLabel, formatStatusLabel } from '../../utils/formatters';
 import React, { useState, useEffect, useMemo } from 'react';
 import {
   RotateCw,
@@ -583,7 +584,7 @@ export const ExceptionManager: React.FC<ExceptionManagerProps> = ({
       cell: (r) => (
         <div className="text-xs">
           <span className="inline-block px-1.5 py-0.5 rounded text-[10.5px] font-bold bg-[#EAF2F9] text-[#00205B]">
-            {r.assignedToRole || 'RO'}
+            {formatRoleLabel(r.assignedToRole || 'RO')}
           </span>
           <div className="text-[10.5px] text-[#101828] font-medium mt-0.5">
             {r.assignedToUser || r.assignedToUserId || <span className="text-amber-600 italic">Unassigned</span>}
@@ -684,7 +685,7 @@ export const ExceptionManager: React.FC<ExceptionManagerProps> = ({
           </div>
 
           <div>
-            <label className="block text-[11px] font-bold text-[#101828] mb-1">Exception Category (BRD)</label>
+            <label className="block text-[11px] font-bold text-[#101828] mb-1">Exception Category</label>
             <select
               value={filterType}
               onChange={(e) => setFilterType(e.target.value)}
@@ -865,7 +866,6 @@ export const ExceptionManager: React.FC<ExceptionManagerProps> = ({
                   <StatusChip label={selectedExc.status} />
                 </div>
                 <div className="text-xs text-blue-200 flex flex-wrap gap-x-3 gap-y-1">
-                  <span>ID: <strong className="font-mono text-white">{selectedExc.id}</strong></span>
                   <span>Detected: {selectedExc.detectedAt?.substring(0, 16) || 'N/A'}</span>
                   <span>Escalation Level: <strong>Level {selectedExc.escalationLevel || 0}</strong></span>
                 </div>
@@ -898,8 +898,8 @@ export const ExceptionManager: React.FC<ExceptionManagerProps> = ({
               {/* SECTION 1: EXCEPTION SUMMARY */}
               <div className="cims-card p-4 bg-[#EFF5FB] border-[#DCE9F5] space-y-2">
                 <div className="flex items-center justify-between text-[11px] font-bold uppercase text-[#00205B] tracking-wider">
-                  <span>Section 1: Exception Summary</span>
-                  <span className="font-mono text-[10px] text-[#5B6472]">Source: {selectedExc.detectionSource || 'AUTOMATED_SCANNER'}</span>
+                  <span>Exception Summary</span>
+                  <span className="text-[10px] text-[#5B6472]">Source: {formatStatusLabel(selectedExc.detectionSource || 'AUTOMATED_SCANNER')}</span>
                 </div>
                 <div className="text-[#101828] text-xs leading-relaxed font-medium">
                   {selectedExc.description}
@@ -907,7 +907,7 @@ export const ExceptionManager: React.FC<ExceptionManagerProps> = ({
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-2 pt-2 border-t border-[#DCE9F5] text-[11px]">
                   <div>
                     <span className="text-[#5B6472] block">Entity Type</span>
-                    <strong className="text-[#00205B]">{selectedExc.entityType}</strong>
+                    <strong className="text-[#00205B]">{formatEntityTypeLabel(selectedExc.entityType)}</strong>
                   </div>
                   <div>
                     <span className="text-[#5B6472] block">Severity Level</span>
@@ -1196,7 +1196,7 @@ export const ExceptionManager: React.FC<ExceptionManagerProps> = ({
                 <div className="flex items-center justify-between text-[11px] font-bold uppercase text-[#00205B] tracking-wider">
                   <span className="flex items-center gap-1.5">
                     <UserCheck className="w-4 h-4 text-[#00205B]" />
-                    Section 3: Ownership & Controlled Assignment
+                    Ownership &amp; Controlled Assignment
                   </span>
                   <span className="font-mono text-[10px] text-[#5B6472]">
                     Assigned: {selectedExc.assignedAt?.substring(0, 16) || 'At Detection'} by {selectedExc.assignedBy || 'SYSTEM'}
@@ -1206,7 +1206,7 @@ export const ExceptionManager: React.FC<ExceptionManagerProps> = ({
                 <div className="p-2.5 bg-white border border-[#DCE9F5] rounded grid grid-cols-2 gap-2 text-xs">
                   <div>
                     <span className="text-[#5B6472] block text-[10px]">Current Assigned Role</span>
-                    <strong className="text-[#00205B]">{selectedExc.assignedToRole || 'RO'}</strong>
+                    <strong className="text-[#00205B]">{formatRoleLabel(selectedExc.assignedToRole || 'RO')}</strong>
                   </div>
                   <div>
                     <span className="text-[#5B6472] block text-[10px]">Current Assigned User</span>
@@ -1242,7 +1242,7 @@ export const ExceptionManager: React.FC<ExceptionManagerProps> = ({
                           onChange={(e) => setAssignedRole(e.target.value)}
                           className="w-full p-1.5 border border-[#E2E8F0] rounded text-xs bg-white"
                         >
-                          <option value="">-- Keep Role ({selectedExc.assignedToRole}) --</option>
+                          <option value="">-- Keep Role ({formatRoleLabel(selectedExc.assignedToRole)}) --</option>
                           <option value="RO">RO (Relationship Officer)</option>
                           <option value="CRO">CRO (Credit Relationship Officer)</option>
                           <option value="BRO">BRO (Branch Relationship Officer)</option>

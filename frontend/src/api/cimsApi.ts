@@ -1,3 +1,4 @@
+import { toUserFriendlyError } from '../utils/errorUtils';
 import {
   Customer,
   LoanAccount,
@@ -124,11 +125,18 @@ export function authenticatedFetch(input: RequestInfo | URL, init: RequestInit =
       const rawText = await cloned.text();
       if (!rawText || !rawText.trim()) {
         if (!response.ok) {
+          const fallbackMsg = response.status === 401
+            ? 'Your session has expired. Please sign in again.'
+            : response.status === 403
+              ? 'You do not have permission to perform this action.'
+              : response.status === 413
+                ? 'The uploaded file is too large. Please reduce the file size and try again.'
+                : 'We could not complete your request. Please try again.';
           return {
             success: false,
             status: response.status,
-            error: `Server returned empty error response (HTTP ${response.status}).`,
-            message: `Server returned empty error response (HTTP ${response.status}).`,
+            error: fallbackMsg,
+            message: fallbackMsg,
           };
         }
         return {};
@@ -138,12 +146,12 @@ export function authenticatedFetch(input: RequestInfo | URL, init: RequestInit =
       } catch {
         const cleaned = rawText.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 220);
         const ruleMsg = response.status === 413
-          ? 'Upload / Request Size Limit Rule Exceeded (HTTP 413). The request exceeds the proxy or server body size ceiling.'
+          ? 'The attached file exceeds the maximum allowed upload size. Please upload a smaller file.'
           : response.status >= 500
-            ? `Service Error (HTTP ${response.status}): ${cleaned || 'The backend service returned a non-JSON error page.'}`
+            ? 'The service encountered an unexpected error. Please try again shortly.'
             : !response.ok
-              ? `Request Rejected (HTTP ${response.status}): ${cleaned || 'Server returned non-JSON validation content.'}`
-              : `Unexpected Non-JSON Response (HTTP ${response.status}): Expected JSON data from API endpoint.${cleaned ? ` (${cleaned})` : ''}`;
+              ? toUserFriendlyError(cleaned, 'Your request could not be completed. Please review your entries and try again.')
+              : 'Received an unexpected response from the server. Please refresh and try again.';
         if (!response.ok) {
           return { success: false, status: response.status, error: ruleMsg, message: ruleMsg };
         }
@@ -187,7 +195,8 @@ function clearSession() {
 }
 
 function createApiError(response: Response, payload: any, fallbackMessage: string) {
-  const error = new Error(payload?.error || payload?.message || fallbackMessage) as Error & { status: number };
+  const rawMessage = payload?.error || payload?.message || fallbackMessage;
+  const error = new Error(toUserFriendlyError(rawMessage, fallbackMessage)) as Error & { status: number };
   error.status = response.status;
   return error;
 }
@@ -212,7 +221,7 @@ async function requestJson<T>(url: string, options: RequestInit = {}): Promise<T
   let payload: any = null;
   try { payload = text ? JSON.parse(text) : null; } catch { payload = text; }
   if (!response.ok) {
-    throw createApiError(response, payload, `Request failed with HTTP ${response.status}`);
+    throw createApiError(response, payload, 'We could not complete your request. Please try again.');
   }
   if ((options.method || 'GET').toUpperCase() !== 'GET') invalidateStateCache();
   return payload as T;
@@ -296,14 +305,14 @@ export const cimsApi = {
           success: false,
           message: res.status === 401
             ? 'Invalid username or password.'
-            : `Service returned HTTP ${res.status}. Please try again shortly.`
+            : 'Unable to reach the authentication service. Please try again shortly.'
         };
       }
       if (!res.ok) {
         return {
           success: false,
           code: data?.code,
-          message: data?.message || data?.error || `Authentication failed (HTTP ${res.status}).`
+          message: toUserFriendlyError(data?.message || data?.error, 'Sign-in could not be completed. Please try again.')
         };
       }
       if (data?.success && data?.onboardingRequired && data?.onboardingToken) {
@@ -843,7 +852,7 @@ export const cimsApi = {
     invalidateStateCache();
     const payload = await res.json().catch(() => null);
     if (!res.ok) {
-      const msg = payload?.message || payload?.error || `CBS sync failed with HTTP ${res.status}`;
+      const msg = toUserFriendlyError(payload?.message || payload?.error, 'Core Banking synchronization could not be completed.');
       return {
         success: false,
         message: msg,
@@ -867,7 +876,7 @@ export const cimsApi = {
     invalidateStateCache();
     const payload = await res.json().catch(() => null);
     if (!res.ok) {
-      const msg = payload?.message || payload?.error || `CBS sync failed with HTTP ${res.status}`;
+      const msg = toUserFriendlyError(payload?.message || payload?.error, 'Core Banking synchronization could not be completed.');
       return {
         success: false,
         message: msg,
@@ -1580,7 +1589,7 @@ export const cimsApi = {
       headers: authHeaders(),
     });
     if (!res.ok) {
-      throw new Error(`Failed to download document (HTTP ${res.status})`);
+      throw new Error('Unable to download the requested document. Please try again.');
     }
     const blob = await res.blob();
     const url = window.URL.createObjectURL(blob);

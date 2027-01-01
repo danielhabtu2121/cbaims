@@ -2097,7 +2097,7 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
                       <div className="flex items-center justify-between">
                         <div>
                           <label className="text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider block">
-                            Candidate Credit Facilities (Section 35)
+                            Candidate Credit Facilities
                           </label>
                           <span className="text-[11px] text-slate-500 dark:text-slate-400">
                             Search and select an eligible loan facility to secure with this collateral asset
@@ -2502,7 +2502,7 @@ export const CollateralFacilityLinkModal: React.FC<CollateralFacilityLinkModalPr
                           <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
                             <div>
                               <label className="text-xs font-bold text-amber-900 dark:text-amber-300 uppercase tracking-wider block mb-1">
-                                Legal Relationship to Borrower * (US-04.4)
+                                Legal Relationship to Borrower *
                               </label>
                               <select
                                 value={relationshipToBorrower}

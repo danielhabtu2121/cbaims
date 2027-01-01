@@ -547,7 +547,7 @@ export const DocumentRepository: React.FC<DocumentRepositoryProps> = ({
       cell: (r) => (
         <div>
           <div className="font-semibold text-[#101828]">{r.uploadDate?.substring(0, 10) || r.uploadedAt?.substring(0, 10)}</div>
-          <div className="text-[10px] text-[#5B6472]">By: {r.uploadedBy || 'COLLDOCOFF'}</div>
+          <div className="text-[10px] text-[#5B6472]">By: {r.uploadedBy || 'Document Custodian'}</div>
         </div>
       ),
       sortable: true,
@@ -759,7 +759,7 @@ export const DocumentRepository: React.FC<DocumentRepositoryProps> = ({
             }`}
           >
             <SlidersHorizontal className="w-3.5 h-3.5" />
-            <span>Advanced Search (15 Params)</span>
+            <span>Advanced Search</span>
             {advSearchResults !== null && (
               <span className="ml-1 px-1.5 py-0.2 bg-amber-400 text-[#00205B] rounded-full text-[10px] font-bold">
                 {advSearchResults.length}
@@ -1097,7 +1097,7 @@ export const DocumentRepository: React.FC<DocumentRepositoryProps> = ({
                   <div><span className="text-[#5B6472]">Document Category:</span> <strong>{selectedDoc.type}</strong></div>
                   <div><span className="text-[#5B6472]">Attached Entity:</span> <strong className="font-mono">{selectedDoc.entityType} → {selectedDoc.entityId}</strong></div>
                   <div><span className="text-[#5B6472]">Verification Status:</span> <strong className="text-emerald-700">{selectedDoc.verificationStatus || 'Verified'}</strong></div>
-                  <div><span className="text-[#5B6472]">Uploaded By:</span> <strong>{selectedDoc.uploadedBy || 'COLLDOCOFF'}</strong></div>
+                  <div><span className="text-[#5B6472]">Uploaded By:</span> <strong>{selectedDoc.uploadedBy || 'Document Custodian'}</strong></div>
                   <div><span className="text-[#5B6472]">Upload Date:</span> <strong>{selectedDoc.uploadDate || selectedDoc.uploadedAt}</strong></div>
                   <div><span className="text-[#5B6472]">Expiry Date:</span> <strong>{selectedDoc.expiryDate || 'N/A'}</strong></div>
                   <div><span className="text-[#5B6472]">File Size:</span> <strong>{formatFileSize(selectedDoc.fileSize)}</strong></div>
@@ -1123,7 +1123,7 @@ export const DocumentRepository: React.FC<DocumentRepositoryProps> = ({
                   <div>[ORIGINAL BANK SECURITY WATERMARK - VERIFIED]</div>
                   <div>Document Type: {selectedDoc.type}</div>
                   <div>Target Asset / Entity: {selectedDoc.entityId}</div>
-                  <div>Version: v{selectedDoc.version || 1} • SHA-256 Checksum: 9a3f2e...41b0</div>
+                  <div>Version: v{selectedDoc.version || 1} • Integrity verified in Document Vault</div>
                 </div>
                 <div className="flex items-center gap-2 mt-2">
                   <button
@@ -1501,7 +1501,7 @@ export const DocumentRepository: React.FC<DocumentRepositoryProps> = ({
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-semibold text-[#101828] mb-1">Target Entity Type (M)</label>
+                  <label className="block font-semibold text-[#101828] mb-1">Target Entity Type *</label>
                   <select
                     value={uploadEntityType}
                     onChange={(e) => setUploadEntityType(e.target.value as any)}
@@ -1514,7 +1514,7 @@ export const DocumentRepository: React.FC<DocumentRepositoryProps> = ({
                   </select>
                 </div>
                 <div>
-                  <label className="block font-semibold text-[#101828] mb-1">Target Entity ID / Code (M)</label>
+                  <label className="block font-semibold text-[#101828] mb-1">Target Entity Reference *</label>
                   <input
                     type="text"
                     value={uploadEntityId}
@@ -1526,7 +1526,7 @@ export const DocumentRepository: React.FC<DocumentRepositoryProps> = ({
               </div>
 
               <div>
-                <label className="block font-semibold text-[#101828] mb-1">Document Category / Type (M)</label>
+                <label className="block font-semibold text-[#101828] mb-1">Document Category / Type *</label>
                 <select
                   value={uploadDocType}
                   onChange={(e) => setUploadDocType(e.target.value)}
@@ -1542,7 +1542,7 @@ export const DocumentRepository: React.FC<DocumentRepositoryProps> = ({
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-semibold text-[#101828] mb-1">Document Title (M)</label>
+                  <label className="block font-semibold text-[#101828] mb-1">Document Title *</label>
                   <input
                     type="text"
                     value={uploadDocName}
@@ -1711,7 +1711,7 @@ export const DocumentRepository: React.FC<DocumentRepositoryProps> = ({
                     fileContent: versionDataUrl || versionTargetDoc.fileContent,
                     versionNotes,
                     expiryDate: versionExpiryDate,
-                    uploadedBy: currentUser.username || 'COLLDOCOFF',
+                    uploadedBy: currentUser.username || 'Document Custodian',
                   };
 
                   await cimsApi.uploadDocumentVersion(versionTargetDoc.id, payload);

@@ -1,4 +1,5 @@
 import { formatEtbNumber } from '../../../utils/format.ts';
+import { formatStatusLabel } from '../../../utils/formatters';
 import React, { useState, useMemo } from 'react';
 import {
   AlertTriangle,
@@ -289,12 +290,12 @@ export const OperationalHotspotsV2: React.FC<OperationalHotspotsV2Props> = ({
                   <tr key={item.id || idx} className="hover:bg-slate-50/80 transition-colors">
                     <td className="p-3">
                       <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold border ${sevBadge}`}>
-                        {sev}
+                        {formatStatusLabel(sev)}
                       </span>
                     </td>
                     <td className="p-3">
                       <div className="font-bold text-slate-900">{item.title}</div>
-                      <div className="text-[11px] text-slate-500">{item.type}</div>
+                      <div className="text-[11px] text-slate-500">{formatStatusLabel(item.type)}</div>
                     </td>
                     <td className="p-3">
                       <div className="font-mono font-bold text-blue-700">{item.code || item.id}</div>

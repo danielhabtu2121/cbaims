@@ -1,4 +1,6 @@
 import { confirmAction } from '../../utils/feedback';
+import { formatRoleLabel } from '../../utils/formatters';
+import { toUserFriendlyError } from '../../utils/errorUtils';
 import React, { useState, useEffect } from 'react';
 import {
   Settings,
@@ -234,9 +236,9 @@ const PARAM_FIELD_SPECS: Record<string, ParamFieldSpec> = {
     ],
   },
   notification_outlook_sender_email: { label: 'Sender Mailbox Email', kind: 'email', placeholder: 'CBAIMS@dashenbanksc.com', badge: 'Runtime' },
-  notification_outlook_smtp_host: { label: 'SMTP Host', kind: 'text', placeholder: 'smtp.office365.com or 10.40.30.112', badge: 'Runtime' },
+  notification_outlook_smtp_host: { label: 'SMTP Host', kind: 'text', placeholder: 'Configured SMTP host or mail relay', badge: 'Runtime' },
   notification_outlook_smtp_port: { label: 'SMTP Port', kind: 'integer', min: 1, max: 65535, badge: 'Runtime' },
-  notification_outlook_smtp_starttls: { label: 'Require STARTTLS', kind: 'boolean', helper: 'Automatically disabled for internal relay 10.40.30.112.', badge: 'Runtime' },
+  notification_outlook_smtp_starttls: { label: 'Require STARTTLS', kind: 'boolean', helper: 'Automatically adjusted for internal bank mail relays.', badge: 'Runtime' },
   notification_outlook_smtp_username: { label: 'SMTP Username', kind: 'text', allowBlank: true, placeholder: 'Optional for internal relay', badge: 'Runtime' },
   notification_outlook_smtp_password: { label: 'SMTP Password', kind: 'password', allowBlank: true, helper: 'Leave blank to keep the currently stored password.', badge: 'Runtime' },
   notification_outlook_connection_timeout_ms: { label: 'SMTP Connect Timeout', kind: 'integer', unit: 'ms', min: 1000, max: 120000, badge: 'Runtime' },
@@ -2105,10 +2107,11 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
               <button
                 onClick={async () => {
                   try {
-                    const res = await cimsApi.getImpactPreview({ changeType: 'DEACTIVATE_USER', targetId: 'TEST_CORP_RO_BOLE' });
+                    const sampleRo = allUsers.find((u: any) => ['RO', 'CRO', 'BRO'].includes(u.role)) || allUsers[0];
+                    const res = await cimsApi.getImpactPreview({ changeType: 'DEACTIVATE_USER', targetId: sampleRo?.username || sampleRo?.id || '' });
                     setImpactPreview(res);
                   } catch (e: any) {
-                    showToast(e.message || 'Simulation error');
+                    showToast(toUserFriendlyError(e, 'Simulation could not be completed.'));
                   }
                 }}
                 className="btn-ghost py-1 px-2.5 text-xs border border-purple-300 rounded bg-white hover:bg-purple-50 text-purple-900"
@@ -2265,7 +2268,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 />
               </div>
               <div>
-                <label className="block font-semibold text-slate-700 mb-1">New Maker User (RO / CRO)</label>
+                <label className="block font-semibold text-slate-700 mb-1">New Relationship Officer</label>
                 <select
                   value={reassignForm.newMakerId}
                   onChange={(e) => setReassignForm({ ...reassignForm, newMakerId: e.target.value })}
@@ -2273,12 +2276,12 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 >
                   <option value="">Select Maker...</option>
                   {allUsers.filter((u: any) => ['CRO', 'BRO', 'RO', 'COLLDOCOFF'].includes(u.role)).map((u: any) => (
-                    <option key={u.id} value={u.username || u.id}>{u.fullName} ({u.username}) - {u.role}</option>
+                    <option key={u.id} value={u.username || u.id}>{u.fullName} ({u.username}) - {formatRoleLabel(u.role)}</option>
                   ))}
                 </select>
               </div>
               <div>
-                <label className="block font-semibold text-slate-700 mb-1">New Checker User (RM / BM)</label>
+                <label className="block font-semibold text-slate-700 mb-1">New Checker / Approver</label>
                 <select
                   value={reassignForm.newCheckerId}
                   onChange={(e) => setReassignForm({ ...reassignForm, newCheckerId: e.target.value })}
@@ -2286,7 +2289,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 >
                   <option value="">Select Checker...</option>
                   {allUsers.filter((u: any) => ['BRMGR', 'SRM', 'CRM', 'BRM', 'DISTDIR', 'HODEPT'].includes(u.role)).map((u: any) => (
-                    <option key={u.id} value={u.username || u.id}>{u.fullName} ({u.username}) - {u.role}</option>
+                    <option key={u.id} value={u.username || u.id}>{u.fullName} ({u.username}) - {formatRoleLabel(u.role)}</option>
                   ))}
                 </select>
               </div>
@@ -2477,7 +2480,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                     <tr key={u.id || u.userId} className="hover:bg-[#EFF5FB]">
                       <td className="p-3 font-semibold text-[#00205B]">{u.username}</td>
                       <td className="p-3">{u.name || u.fullName}</td>
-                      <td className="p-3 font-bold text-[#00205B]">{u.role}</td>
+                      <td className="p-3 font-bold text-[#00205B]">{formatRoleLabel(u.role)}</td>
                       <td className="p-3">{u.branch}</td>
                       <td className="p-3">{u.segment}</td>
                       <td className="p-3">
@@ -2521,7 +2524,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                           onClick={() => {
                             setSelectedEmailUser(u);
                             setEmailSubject(`CBAIMS Notification: Test Dispatch to ${u.name || u.fullName || u.username}`);
-                            setEmailBody(`Dear ${u.name || u.fullName || u.username},\n\nThis is an administrative test notification dispatched from the CBAIMS Admin Console to verify your configured email channel connectivity.\n\nAccount: ${u.username}\nRole: ${u.role}\nBranch: ${u.branch}\nSegment: ${u.segment}\n\nThank you,\nCBAIMS System Administration`);
+                            setEmailBody(`Dear ${u.name || u.fullName || u.username},\n\nThis is an administrative test notification dispatched from the CBAIMS Admin Console to verify your configured email channel connectivity.\n\nAccount: ${u.username}\nRole: ${formatRoleLabel(u.role)}\nBranch: ${u.branch}\nSegment: ${u.segment}\n\nThank you,\nCBAIMS System Administration`);
                             setEmailResult(null);
                             setEmailError('');
                             setShowSendEmailModal(true);
@@ -2981,7 +2984,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
         <div className="space-y-4">
           <div className="flex justify-between items-center bg-white p-4 rounded-lg border border-[#E2E8F0]">
             <div>
-              <h3 className="text-sm font-bold text-[#101828]">Policy Expiry Pre-Alert Reminder Schedules (US-09.2)</h3>
+              <h3 className="text-sm font-bold text-[#101828]">Policy Expiry Pre-Alert Reminder Schedules</h3>
               <p className="text-xs text-[#5B6472]">Configured working-day offsets below trigger the reminder engine; changes are applied to runtime scheduling immediately after save.</p>
             </div>
             <button
@@ -3711,7 +3714,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                                       {envVar && (
                                         <div className="mt-1">
                                           <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
-                                            ENV: {envVar}
+                                            Managed by Server Config
                                           </span>
                                         </div>
                                       )}
@@ -3719,7 +3722,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                                     <td className="p-3">
                                       {statusLabel === 'Legacy' ? (
                                         <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
-                                          Legacy
+                                          Superseded
                                         </span>
                                       ) : statusLabel === 'Reference' ? (
                                         <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700 border border-slate-200">
@@ -3849,7 +3852,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
             <div>
               <h3 className="text-sm font-bold text-[#101828] flex items-center gap-2">
                 <Shield className="w-4 h-4 text-[#00205B]" />
-                Credit Policy Insurance Coverage Rules (BR-18)
+                Credit Policy Insurance Coverage Rules
               </h3>
               <p className="text-xs text-[#5B6472]">
                 Configure required coverage percentages and over-insurance tolerances by collateral type and business segment.
@@ -5701,7 +5704,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 <div className="p-2.5 bg-amber-50 border border-amber-200 text-amber-900 text-xs rounded flex items-start gap-1.5">
                   <AlertCircle className="w-4 h-4 shrink-0 text-amber-600 mt-0.5" />
                   <span>
-                    Overridden on server by environment variable <code className="font-bold">{envOverrideVar}</code>. Changes saved here take effect only when that variable is unset.
+                    Managed on the server via external configuration. Changes saved here apply when server overrides are unset.
                   </span>
                 </div>
               )}
@@ -5958,7 +5961,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
             <div className="flex justify-between items-center border-b border-[#E2E8F0] pb-3">
               <h3 className="text-base font-bold text-[#00205B] flex items-center gap-2">
                 <Shield className="w-5 h-5 text-[#00205B]" />
-                {editingCoverageRule.id ? 'Edit Insurance Coverage Rule (BR-18)' : 'Add Insurance Coverage Rule (BR-18)'}
+                {editingCoverageRule.id ? 'Edit Insurance Coverage Rule' : 'Add Insurance Coverage Rule'}
               </h3>
               <button
                 onClick={() => setShowCoverageRuleModal(false)}

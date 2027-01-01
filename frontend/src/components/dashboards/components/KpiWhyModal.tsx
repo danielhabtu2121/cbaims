@@ -73,7 +73,7 @@ export const KpiWhyModal: React.FC<KpiWhyModalProps> = ({
           ) : !explanation ? (
             <div className="py-12 text-center text-slate-500">
               <AlertTriangle className="w-8 h-8 text-amber-500 mx-auto mb-2" />
-              <p>Unable to retrieve explanatory decomposition for {kpiKey}.</p>
+              <p>Unable to retrieve the breakdown for this metric right now.</p>
             </div>
           ) : (
             <>
@@ -81,7 +81,7 @@ export const KpiWhyModal: React.FC<KpiWhyModalProps> = ({
               <div className="bg-slate-900 text-white rounded-xl p-4 space-y-2 shadow-inner">
                 <div className="flex items-center justify-between text-[11px] font-bold text-emerald-400 uppercase tracking-wider">
                   <span>Calculation Formula</span>
-                  <span className="text-slate-400 font-normal">CIMS Standard</span>
+                  <span className="text-slate-400 font-normal">CBAIMS Standard</span>
                 </div>
                 <div className="font-mono text-sm sm:text-base text-emerald-300 font-bold bg-slate-950/80 p-3 rounded-lg border border-slate-800">
                   {explanation.formula}

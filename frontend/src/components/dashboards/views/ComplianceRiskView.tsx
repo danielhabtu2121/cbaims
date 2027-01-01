@@ -146,7 +146,7 @@ export const ComplianceRiskView: React.FC<ComplianceRiskViewProps> = ({
           <div style={{ fontSize: '20px', fontWeight: 800, color: '#0E284E', marginTop: '4px' }}>
             {formatCurrency(summary.totalInsuranceRequired)}
           </div>
-          <div style={{ fontSize: '11px', color: '#64748B' }}>MAX(Exposure, Market Val)</div>
+          <div style={{ fontSize: '11px', color: '#64748B' }}>Greater of exposure or market value</div>
         </div>
 
         <div style={kpiCardStyle}>

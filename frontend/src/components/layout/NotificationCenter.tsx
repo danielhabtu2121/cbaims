@@ -2,6 +2,7 @@ import React from 'react';
 import { X, Bell, RotateCw } from 'lucide-react';
 import { NotificationItem } from '../../types';
 import { StatusChip } from './StatusChip';
+import { formatEntityTypeLabel } from '../../utils/formatters';
 
 interface NotificationCenterProps {
   isOpen: boolean;
@@ -91,13 +92,8 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '6px' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '11px', fontWeight: 700, color: '#00205B' }}>
-                      <Bell style={{ width: '13px', height: '13px' }} /> {n.entityType || 'System Notice'}
+                      <Bell style={{ width: '13px', height: '13px' }} /> {formatEntityTypeLabel(n.entityType) || 'System Notice'}
                     </span>
-                    {n.entityId && (
-                      <span style={{ fontSize: '10px', color: '#5B6B82', fontFamily: 'monospace' }}>
-                        [{n.entityId}]
-                      </span>
-                    )}
                   </div>
                   <StatusChip label={n.status === 'Sent' ? 'Active' : n.status} size="sm" />
                 </div>

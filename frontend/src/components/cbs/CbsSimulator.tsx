@@ -1,5 +1,7 @@
 import { showNotice } from '../../utils/feedback';
 import { formatEtbNumber } from '../../utils/format.ts';
+import { toUserFriendlyError } from '../../utils/errorUtils';
+import { formatStatusLabel } from '../../utils/formatters';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   AlertTriangle,
@@ -88,13 +90,13 @@ export const CbsSimulator: React.FC<CbsSimulatorProps> = ({
   const [showConfigModal, setShowConfigModal] = useState(false);
   const [cbsConfig, setCbsConfig] = useState<any | null>(null);
   const [configForm, setConfigForm] = useState({
-    jdbcUrl: 'jdbc:oracle:thin:@//10.41.30.114:1521/FCUBUAT',
-    username: 'CBAIMSUSER',
+    jdbcUrl: '',
+    username: '',
     password: '',
-    schema: 'FCUBSLIVE',
-    customerView: 'FCUBSLIVE.STVWCBS_CBAIMS_CUSTOMER',
-    facilityView: 'FCUBSLIVE.STVWCBS_CBAIMS_FACILITY',
-    collateralView: 'FCUBSLIVE.STVWCBS_CBAIMS_COLLATERAL',
+    schema: '',
+    customerView: '',
+    facilityView: '',
+    collateralView: '',
   });
   const [showPassword, setShowPassword] = useState(false);
   const [testingConnection, setTestingConnection] = useState(false);
@@ -136,7 +138,7 @@ export const CbsSimulator: React.FC<CbsSimulatorProps> = ({
       await loadStatus();
       await loadCbsConfig();
     } catch (err: any) {
-      showNotice(`Failed to switch CBS mode: ${err.message}`);
+      showNotice(toUserFriendlyError(err, 'Unable to switch Core Banking connection mode.'), 'error');
     } finally {
       setSwitchingMode(false);
     }
@@ -154,7 +156,7 @@ export const CbsSimulator: React.FC<CbsSimulatorProps> = ({
       setTestResult(res);
       await loadStatus();
     } catch (err: any) {
-      setTestResult({ status: 'ERROR', message: err.message });
+      setTestResult({ status: 'ERROR', message: toUserFriendlyError(err, 'Connection test could not be completed.') });
     } finally {
       setTestingConnection(false);
     }
@@ -167,7 +169,7 @@ export const CbsSimulator: React.FC<CbsSimulatorProps> = ({
       const res = await cimsApi.validateCbsSchema();
       setSchemaResult(res);
     } catch (err: any) {
-      setSchemaResult({ status: 'ERROR', message: err.message });
+      setSchemaResult({ status: 'ERROR', message: toUserFriendlyError(err, 'Schema verification could not be completed.') });
     } finally {
       setValidatingSchema(false);
     }
@@ -626,7 +628,7 @@ export const CbsSimulator: React.FC<CbsSimulatorProps> = ({
               </span>
             </div>
             <p style={{ fontSize: '12px', color: '#334155', margin: '2px 0 0 0' }}>
-              Connected to CBS Oracle at <code>10.41.30.114:1521/FCUBUAT</code> (Schema: <code>FCUBSLIVE</code>).
+              Connected to the configured read-only Core Banking database gateway.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -675,16 +677,15 @@ export const CbsSimulator: React.FC<CbsSimulatorProps> = ({
           <div style={{ flex: 1 }}>
             <div className="flex items-center gap-2">
               <strong style={{ fontSize: '13px', color: '#B8860B' }}>
-                ⚠ Simulated CBS Environment (Core Banking Stand-in)
+                Training &amp; Sandbox Core Banking Environment
               </strong>
               <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-200">
-                SIMULATOR
+                SANDBOX
               </span>
             </div>
             <p style={{ fontSize: '12px', color: '#5B6B82', margin: '2px 0 0 0' }}>
-              Data entered here represents mock core-banking source data for development &amp; testing.
-              The integration boundary follows the single <code>CbsAdapter</code> contract. Use <strong>Sync</strong> on any record or{' '}
-              <strong>Sync All Pending</strong> to push into CIMS canonical tables.
+              Records entered here are used for training and sandbox synchronization verification.
+              Use <strong>Sync</strong> on any record or <strong>Sync All Pending</strong> to update CBAIMS.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -799,7 +800,7 @@ export const CbsSimulator: React.FC<CbsSimulatorProps> = ({
                 </span>
               </div>
               <p className="text-[11px] text-[#5B6472] mt-1 line-clamp-2" title={liveStatus?.connectionMessage}>
-                {liveStatus?.connectionMessage || 'CBS Simulator active and connected to cbs_sim schema.'}
+                {liveStatus?.connectionMessage || 'Training & Sandbox Core Banking connector ready.'}
               </p>
             </div>
           </div>
@@ -1077,7 +1078,7 @@ export const CbsSimulator: React.FC<CbsSimulatorProps> = ({
                 type="text"
                 value={logSearchTerm}
                 onChange={(e) => setLogSearchTerm(e.target.value)}
-                placeholder="Search logs by Entity ID, Sync ID, or Error message..."
+                placeholder="Search logs by reference or status details..."
                 className="w-full p-1.5 border border-[#E2E8F0] rounded text-xs"
               />
             </div>
@@ -1089,9 +1090,9 @@ export const CbsSimulator: React.FC<CbsSimulatorProps> = ({
                 className="p-1.5 border border-[#E2E8F0] rounded text-xs"
               >
                 <option value="ALL">All Results</option>
-                <option value="SUCCESS">SUCCESS</option>
-                <option value="PARTIAL_SUCCESS">PARTIAL_SUCCESS</option>
-                <option value="FAILED">FAILED</option>
+                <option value="SUCCESS">Success</option>
+                <option value="PARTIAL_SUCCESS">Partial Success</option>
+                <option value="FAILED">Failed</option>
               </select>
             </div>
             <div className="flex items-center gap-2">
@@ -2273,7 +2274,7 @@ export const CbsSimulator: React.FC<CbsSimulatorProps> = ({
                   type="text"
                   value={configForm.jdbcUrl}
                   onChange={(e) => setConfigForm({ ...configForm, jdbcUrl: e.target.value })}
-                  placeholder="jdbc:oracle:thin:@//10.41.30.114:1521/FCUBUAT"
+                  placeholder="jdbc:oracle:thin:@//<host>:<port>/<service_name>"
                   className="w-full text-xs font-mono p-2.5 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#00205B]"
                 />
                 <span className="text-[11px] text-slate-500 mt-0.5 block">
@@ -2291,7 +2292,7 @@ export const CbsSimulator: React.FC<CbsSimulatorProps> = ({
                     type="text"
                     value={configForm.username}
                     onChange={(e) => setConfigForm({ ...configForm, username: e.target.value })}
-                    placeholder="CBAIMSUSER"
+                    placeholder="Service account username"
                     className="w-full text-xs font-mono p-2.5 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#00205B]"
                   />
                 </div>
@@ -2326,7 +2327,7 @@ export const CbsSimulator: React.FC<CbsSimulatorProps> = ({
                   type="text"
                   value={configForm.schema}
                   onChange={(e) => setConfigForm({ ...configForm, schema: e.target.value })}
-                  placeholder="FCUBSLIVE"
+                  placeholder="Schema name"
                   className="w-full text-xs font-mono p-2.5 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#00205B]"
                 />
               </div>
@@ -2380,13 +2381,12 @@ export const CbsSimulator: React.FC<CbsSimulatorProps> = ({
                     ) : (
                       <XCircle className="w-4 h-4 text-rose-600" />
                     )}
-                    <span>Diagnostic Result: {testResult.status}</span>
+                    <span>Diagnostic Result: {formatStatusLabel(testResult.status)}</span>
                   </div>
-                  <p className="text-[11px] leading-relaxed">{testResult.message}</p>
+                  <p className="text-[11px] leading-relaxed">{toUserFriendlyError(testResult.message, 'Unable to reach Core Banking gateway.')}</p>
                   {testResult.status === 'NETWORK_UNAVAILABLE' && (
                     <p className="text-[10px] mt-1.5 text-slate-600 bg-white/70 p-2 rounded border border-rose-100">
-                      💡 <strong>Bank DMZ Requirement:</strong> The Oracle host (<code>10.41.30.114:1521</code>) is protected behind the bank core banking firewall.
-                      Egress is authorized from server <code>172.22.10.55</code>. Connect via the bank VPN or deploy this service onto the authorized server.
+                      <strong>Bank Firewall Requirement:</strong> The Core Banking database host is protected behind the bank core firewall and requires an authorized application server route.
                     </p>
                   )}
                 </div>

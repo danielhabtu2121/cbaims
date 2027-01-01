@@ -1,4 +1,5 @@
 import { ToastType } from '../components/common/Toast';
+import { toUserFriendlyError } from './errorUtils';
 
 export interface ConfirmOptions {
   title?: string;
@@ -71,9 +72,10 @@ function inferToastType(message: string): ToastType {
  * Falls back safely to console.warn if FeedbackHost is not yet mounted.
  */
 export function showNotice(rawMessage: unknown, type?: ToastType, title?: string): void {
-  const message = String(rawMessage ?? '').trim();
-  if (!message) return;
-  const resolvedType = type || inferToastType(message);
+  const initialMessage = String(rawMessage ?? '').trim();
+  if (!initialMessage) return;
+  const resolvedType = type || inferToastType(initialMessage);
+  const message = resolvedType === 'error' ? toUserFriendlyError(initialMessage) : initialMessage;
   if (toastListeners.size === 0) {
     console.info(`[${resolvedType.toUpperCase()}] ${message}`);
     return;

@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
+import { formatRoleLabel, formatEntityTypeLabel, formatActionTypeLabel, formatFieldLabel } from '../../utils/formatters';
 import {
   History,
   Eye,
@@ -62,18 +63,6 @@ export const AuditTrailViewer: React.FC<AuditTrailViewerProps> = ({ auditLogs, c
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
-
-  // Compute deterministic SHA-256 styled digest for audit record immutability
-  const computeAuditDigest = (log: AuditLog) => {
-    const raw = `${log.id}:${log.timestamp}:${log.userId}:${log.actionType}:${log.entityType}:${log.entityId}:${log.fieldName || ''}`;
-    let hash = 0;
-    for (let i = 0; i < raw.length; i++) {
-      hash = (hash << 5) - hash + raw.charCodeAt(i);
-      hash |= 0;
-    }
-    const hex = Math.abs(hash).toString(16).padStart(8, '0');
-    return `sha256:${hex}8a1f7d9ce2b4c5`;
-  };
 
   // Helper to format relative time
   const formatTimeAgo = (dateStr?: string) => {
@@ -281,24 +270,19 @@ export const AuditTrailViewer: React.FC<AuditTrailViewerProps> = ({ auditLogs, c
         timestamp: log.timestamp,
         operator: {
           userId: log.userId,
-          roleCode: log.roleCode || log.userRole || 'USER',
-          terminalIp: log.ipAddress || '127.0.0.1',
+          role: formatRoleLabel(log.roleCode || log.userRole || 'USER'),
+          channel: log.ipAddress || 'Internal Portal',
         },
         event: {
-          actionType: log.actionType,
-          entityType: log.entityType,
+          actionType: formatActionTypeLabel(log.actionType),
+          entityType: formatEntityTypeLabel(log.entityType),
           entityId: log.entityId,
-          mutatedField: log.fieldName,
+          mutatedField: formatFieldLabel(log.fieldName),
           mutationSummary: {
             stateBefore: log.oldValue || log.stateBeforeJson || 'Initial State',
             stateAfter: log.newValue || log.stateAfterJson || 'Final State',
           },
           auditComments: log.comments || 'Direct business mutation logged in audit repository.',
-        },
-        cryptographicProof: {
-          digest: computeAuditDigest(log),
-          algorithm: 'SHA-256 (Append-Only Tamper-Evident Ledger)',
-          regulatoryCompliance: 'NBE Banking Directives / Basel III Audit Standard',
         },
       },
       null,
@@ -386,12 +370,12 @@ export const AuditTrailViewer: React.FC<AuditTrailViewerProps> = ({ auditLogs, c
       ),
     },
     {
-      header: 'Client Terminal / IP',
+      header: 'Access Channel',
       accessorKey: 'ipAddress',
       cell: (r) => (
-        <div className="flex items-center gap-1.5 text-xs text-slate-600 font-mono">
+        <div className="flex items-center gap-1.5 text-xs text-slate-600">
           <Globe className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-          <span>{r.ipAddress || '127.0.0.1'}</span>
+          <span>{r.ipAddress || 'Internal Portal'}</span>
         </div>
       ),
     },
@@ -618,26 +602,26 @@ export const AuditTrailViewer: React.FC<AuditTrailViewerProps> = ({ auditLogs, c
               <div>
                 <span className="text-slate-500 text-[11px] block">Operator:</span>
                 <strong className="text-[#00205B] font-bold">{selectedLog.userId}</strong>
-                <span className="text-[10px] text-slate-500 block font-mono">
-                  {selectedLog.roleCode || selectedLog.userRole || 'RO'}
+                <span className="text-[10px] text-slate-500 block">
+                  {formatRoleLabel(selectedLog.roleCode || selectedLog.userRole || 'RO')}
                 </span>
               </div>
               <div>
-                <span className="text-slate-500 text-[11px] block">Target Entity ID:</span>
-                <strong className="text-[#00205B] font-mono font-bold truncate block" title={selectedLog.entityId}>
+                <span className="text-slate-500 text-[11px] block">Target Entity Reference:</span>
+                <strong className="text-[#00205B] font-bold truncate block" title={selectedLog.entityId}>
                   {selectedLog.entityId}
                 </strong>
-                <span className="text-[10px] text-slate-500 block">{selectedLog.entityType}</span>
+                <span className="text-[10px] text-slate-500 block">{formatEntityTypeLabel(selectedLog.entityType)}</span>
               </div>
               <div>
-                <span className="text-slate-500 text-[11px] block">Terminal & IP:</span>
-                <strong className="text-slate-800 font-mono block">{selectedLog.ipAddress || '127.0.0.1'}</strong>
-                <span className="text-[10px] text-emerald-700 font-semibold block">Internal LAN ✓</span>
+                <span className="text-slate-500 text-[11px] block">Access Channel:</span>
+                <strong className="text-slate-800 block">{selectedLog.ipAddress || 'Internal Portal'}</strong>
+                <span className="text-[10px] text-emerald-700 font-semibold block">Internal Network</span>
               </div>
               <div>
-                <span className="text-slate-500 text-[11px] block">Field Mutated:</span>
-                <strong className="text-[#00205B] font-mono block truncate" title={selectedLog.fieldName || 'Record State'}>
-                  {selectedLog.fieldName || 'RECORD_STATE'}
+                <span className="text-slate-500 text-[11px] block">Field Updated:</span>
+                <strong className="text-[#00205B] block truncate" title={formatFieldLabel(selectedLog.fieldName)}>
+                  {formatFieldLabel(selectedLog.fieldName) || 'Record Status'}
                 </strong>
                 <span className="text-[10px] text-slate-500 block">Dual Control Verified</span>
               </div>
@@ -849,7 +833,7 @@ export const AuditTrailViewer: React.FC<AuditTrailViewerProps> = ({ auditLogs, c
                       </div>
                       <div>
                         <span className="text-slate-500">Primary Field Affected:</span>
-                        <div className="font-mono font-semibold text-slate-800">{selectedLog.fieldName || 'RECORD_AUTH_STAT'}</div>
+                        <div className="font-semibold text-slate-800">{formatFieldLabel(selectedLog.fieldName) || 'Record Status'}</div>
                       </div>
                       <div>
                         <span className="text-slate-500">Transaction Status:</span>
@@ -877,8 +861,8 @@ export const AuditTrailViewer: React.FC<AuditTrailViewerProps> = ({ auditLogs, c
                         </div>
                       </div>
                       <div>
-                        <span className="text-slate-500">Terminal Client IP:</span>
-                        <div className="font-mono font-bold text-slate-800">{selectedLog.ipAddress || '127.0.0.1'}</div>
+                        <span className="text-slate-500">Access Channel:</span>
+                        <div className="font-semibold text-slate-800">{selectedLog.ipAddress || 'Internal Portal'}</div>
                       </div>
                       <div>
                         <span className="text-slate-500">Authentication Channel:</span>
@@ -895,38 +879,21 @@ export const AuditTrailViewer: React.FC<AuditTrailViewerProps> = ({ auditLogs, c
                     </div>
                   </div>
 
-                  {/* Cryptographic Proof Card */}
+                  {/* Audit Integrity Card */}
                   <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-xs space-y-3">
                     <h4 className="font-bold text-sm text-[#00205B] border-b border-slate-200 pb-2 flex items-center justify-between">
                       <span className="flex items-center gap-2">
                         <Lock className="w-4 h-4 text-emerald-600" />
-                        Cryptographic Proof & Immutability Guarantee
+                        Audit Trail Integrity Guarantee
                       </span>
                       <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 font-bold text-[10px]">
-                        NBE Directives Certified
+                        Append-Only Audit Store
                       </span>
                     </h4>
 
                     <p className="text-slate-600 text-xs leading-relaxed">
-                      Pursuant to National Bank of Ethiopia banking supervision directives and international Basel standards, this audit log entry is written to an immutable append-only record store. Any modification or deletion is cryptographically sealed and forbidden.
+                      This audit log entry is stored in an append-only audit repository for regulatory traceability and dual-control oversight.
                     </p>
-
-                    <div className="p-3 bg-slate-50 rounded-lg border border-slate-200 flex items-center justify-between gap-3">
-                      <div className="min-w-0">
-                        <span className="text-[10px] text-slate-400 block font-bold">SHA-256 RECORD DIGEST:</span>
-                        <span className="font-mono text-[11px] text-slate-800 font-bold truncate block">
-                          {computeAuditDigest(selectedLog)}
-                        </span>
-                      </div>
-                      <button
-                        onClick={() => copyToClipboard(computeAuditDigest(selectedLog), setCopiedHash)}
-                        className="px-2.5 py-1 bg-white hover:bg-slate-100 border border-slate-300 rounded text-slate-700 font-bold text-xs flex items-center gap-1 shrink-0 cursor-pointer"
-                        title="Copy cryptographic digest"
-                      >
-                        {copiedHash ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
-                        <span>{copiedHash ? 'Copied' : 'Copy'}</span>
-                      </button>
-                    </div>
                   </div>
                 </div>
               )}
@@ -936,20 +903,17 @@ export const AuditTrailViewer: React.FC<AuditTrailViewerProps> = ({ auditLogs, c
                   <div className="flex items-center justify-between">
                     <div className="text-xs font-bold text-slate-700 flex items-center gap-2">
                       <FileJson className="w-4 h-4 text-blue-600" />
-                      <span>Complete System Audit Record JSON:</span>
+                      <span>Structured Audit Record Summary:</span>
                     </div>
-                    <button
-                      onClick={() => copyToClipboard(JSON.stringify(selectedLog, null, 2), setCopiedJson)}
-                      className="px-3 py-1 bg-[#00205B] hover:bg-[#0E284E] text-white rounded-lg font-bold text-xs flex items-center gap-1.5 cursor-pointer shadow-xs"
-                    >
-                      {copiedJson ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-                      <span>{copiedJson ? 'Copied to Clipboard!' : 'Copy Entire JSON'}</span>
-                    </button>
                   </div>
-
-                  <pre className="p-4 bg-slate-900 text-emerald-400 border border-slate-800 rounded-xl font-mono text-[11px] overflow-x-auto shadow-inner leading-relaxed">
-                    {JSON.stringify(selectedLog, null, 2)}
-                  </pre>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-slate-50 border border-slate-200 rounded-xl p-4 text-xs">
+                    <div><span className="text-slate-500 block">Action</span><strong>{formatActionTypeLabel(selectedLog.actionType)}</strong></div>
+                    <div><span className="text-slate-500 block">Entity Type</span><strong>{formatEntityTypeLabel(selectedLog.entityType)}</strong></div>
+                    <div><span className="text-slate-500 block">Field</span><strong>{formatFieldLabel(selectedLog.fieldName) || 'Record State'}</strong></div>
+                    <div><span className="text-slate-500 block">Role</span><strong>{formatRoleLabel(selectedLog.roleCode || selectedLog.userRole)}</strong></div>
+                    <div><span className="text-slate-500 block">Previous Value</span><strong>{selectedLog.oldValue || '—'}</strong></div>
+                    <div><span className="text-slate-500 block">New Value</span><strong>{selectedLog.newValue || '—'}</strong></div>
+                  </div>
                 </div>
               )}
             </div>

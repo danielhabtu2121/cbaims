@@ -1,5 +1,7 @@
 import { showNotice, confirmAction } from '../../utils/feedback';
 import { formatEtbNumber } from '../../utils/format.ts';
+import { toUserFriendlyError } from '../../utils/errorUtils';
+import { formatRoleLabel, formatEntityTypeLabel } from '../../utils/formatters';
 import { inferFieldProfile, supportsTitleDeedOrLhcProfile, supportsUnderConstructionProfile, supportsPhysicalLocationProfile } from '../../utils/collateralFieldProfiles';
 import React, { useState, useEffect, useMemo } from 'react';
 import {
@@ -1311,19 +1313,19 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
         await onApproveTask(targetTaskId, checkerRemarks.trim());
         setPersistedOutcome({
           type: 'success',
-          message: `Request ${targetTaskId} successfully APPROVED and recorded in immutable dual-control audit ledger.`,
+          message: 'Request successfully approved and recorded in the dual-control audit log.',
         });
       } else if (targetAction === 'Reject') {
         await onRejectTask(targetTaskId, checkerRemarks.trim());
         setPersistedOutcome({
           type: 'success',
-          message: `Request ${targetTaskId} REJECTED with recorded justification.`,
+          message: 'Request rejected with recorded justification.',
         });
       } else if (targetAction === 'Return') {
         await onReturnTask(targetTaskId, checkerRemarks.trim());
         setPersistedOutcome({
           type: 'success',
-          message: `Request ${targetTaskId} RETURNED to maker for correction with instructions.`,
+          message: 'Request returned to maker for correction with instructions.',
         });
       }
 
@@ -1802,13 +1804,13 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
                             <span className="font-semibold text-slate-800">
                               {formatActionType(t.actionType)}
                             </span>
-                            <div className="text-[10px] text-slate-500">{t.entityType}</div>
+                            <div className="text-[10px] text-slate-500">{formatEntityTypeLabel(t.entityType)}</div>
                             <div className="text-[10px] font-semibold text-[#00205B] mt-0.5">
                               {t.currentStep || `Stage ${t.currentStageOrder || 1} of ${t.totalStages || 1}`}
                             </div>
                             {t.candidateRole && (
                               <div className="text-[10px] text-slate-500">
-                                Stage Role: <span className="font-mono font-bold text-[#00205B]">{t.candidateRole}</span>
+                                Approver Role: <span className="font-semibold text-[#00205B]">{formatRoleLabel(t.candidateRole)}</span>
                               </div>
                             )}
                           </td>
@@ -2004,10 +2006,10 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
                         }}
                         className="hover:bg-slate-50 cursor-pointer"
                       >
-                        <td className="p-3 font-mono font-bold text-[#00205B]">{t.id}</td>
+                        <td className="p-3 font-medium text-[#00205B]">{ctx.collateral?.code || ctx.policy?.policyNumber || ctx.customer?.cif || ctx.taskFacilities?.[0]?.loanReference || t.entityId}</td>
                         <td className="p-3 font-semibold">{formatActionType(t.actionType)}</td>
-                        <td className="p-3 font-mono text-slate-600">
-                          <div>{t.entityType}: {ctx.collateral?.code || ctx.policy?.policyNumber || t.entityId}</div>
+                        <td className="p-3 text-slate-600">
+                          <div>{formatEntityTypeLabel(t.entityType)}: {ctx.collateral?.code || ctx.policy?.policyNumber || t.entityId}</div>
                         </td>
                         <td className="p-3">
                           <div className="font-semibold text-[#00205B]">{customerName}</div>
@@ -2030,7 +2032,7 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
                         <td className="p-3">
                           <div className="font-bold text-[#00205B]">{t.currentStep || `Stage ${t.currentStageOrder || 1} of ${t.totalStages || 1}`}</div>
                           <div className="text-[10px] text-slate-600">
-                            Role: <span className="font-mono font-semibold">{t.candidateRole}</span>
+                            Role: <span className="font-semibold">{formatRoleLabel(t.candidateRole)}</span>
                             {t.assignedApproverName ? ` (${t.assignedApproverName})` : ''}
                           </div>
                         </td>
@@ -2394,10 +2396,10 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
                           }}
                           className="hover:bg-slate-50 cursor-pointer"
                         >
-                          <td className="p-3 font-mono font-bold text-[#00205B]">{t.id}</td>
+                          <td className="p-3 font-medium text-[#00205B]">{ctx.collateral?.code || ctx.policy?.policyNumber || ctx.customer?.cif || ctx.taskFacilities?.[0]?.loanReference || t.entityId}</td>
                           <td className="p-3 font-semibold">{formatActionType(t.actionType)}</td>
-                          <td className="p-3 font-mono text-slate-600">
-                            {t.entityType}: {ctx.collateral?.code || ctx.policy?.policyNumber || t.entityId}
+                          <td className="p-3 text-slate-600">
+                            {formatEntityTypeLabel(t.entityType)}: {ctx.collateral?.code || ctx.policy?.policyNumber || t.entityId}
                           </td>
                           <td className="p-3">
                             <div className="font-semibold text-[#00205B]">{customerName}</div>
@@ -2420,8 +2422,8 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
                                 </span>
                               )}
                             </div>
-                            <div className="text-[10px] text-slate-600 font-mono">
-                              {t.candidateRole}{t.assignedApproverName ? ` • ${t.assignedApproverName}` : ''}
+                            <div className="text-[10px] text-slate-600">
+                              {formatRoleLabel(t.candidateRole)}{t.assignedApproverName ? ` • ${t.assignedApproverName}` : ''}
                             </div>
                           </td>
                           <td className="p-3 text-slate-600">
@@ -3915,7 +3917,7 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
                       isSelectedTaskMakerSelf
                         ? 'Maker cannot reject their own submission.'
                         : isSelectedTaskWrongStageRole
-                          ? `Current stage requires ${selectedTask.candidateRole} role.`
+                          ? `Current stage requires ${formatRoleLabel(selectedTask.candidateRole)} role.`
                           : 'Reject this request'
                     }
                   >
@@ -3936,7 +3938,7 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
                     className="btn-secondary py-2 px-4 text-xs bg-amber-50 border border-amber-300 text-amber-900 hover:bg-amber-100 rounded-lg font-semibold disabled:opacity-40"
                     title={
                       isSelectedTaskWrongStageRole
-                        ? `Current stage requires ${selectedTask.candidateRole} role.`
+                        ? `Current stage requires ${formatRoleLabel(selectedTask.candidateRole)} role.`
                         : 'Return to Maker for specific correction'
                     }
                   >
@@ -3959,7 +3961,7 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
                       isSelectedTaskMakerSelf
                         ? 'Self-approval prohibited (Four-Eyes Principle)'
                         : isSelectedTaskWrongStageRole
-                          ? `Awaiting Stage ${selectedTask.currentStageOrder || 1} Approver (${selectedTask.candidateRole})`
+                          ? `Awaiting Stage ${selectedTask.currentStageOrder || 1} Approver (${formatRoleLabel(selectedTask.candidateRole)})`
                           : 'Authorize and seal transaction'
                     }
                   >
@@ -3967,7 +3969,7 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
                     {isSelectedTaskMakerSelf
                       ? 'Self-Approval Prohibited'
                       : isSelectedTaskWrongStageRole
-                        ? `Awaiting ${selectedTask.candidateRole} (Stage ${selectedTask.currentStageOrder || 1})`
+                        ? `Awaiting ${formatRoleLabel(selectedTask.candidateRole)} (Stage ${selectedTask.currentStageOrder || 1})`
                         : currentUser.canApprove === false
                           ? 'Authorization Restricted'
                           : 'Approve & Advance'}
@@ -4160,7 +4162,7 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
                 </div>
               )}
               <div>
-                <label className="block font-semibold text-slate-800 mb-1">Delegate To (Officer) (M)</label>
+                <label className="block font-semibold text-slate-800 mb-1">Delegate To (Officer) *</label>
                 {eligibleDelegatesLoading ? (
                   <div className="p-2 text-slate-500 border border-slate-200 rounded-lg bg-slate-50">
                     Loading eligible officers...
@@ -4178,7 +4180,7 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
                   >
                     {eligibleDelegates.map((u) => (
                       <option key={u.userId} value={u.userId}>
-                        {u.name} ({u.role}{u.branch ? ` — ${u.branch}` : u.district ? ` — ${u.district}` : ''})
+                        {u.name} ({formatRoleLabel(u.role)}{u.branch ? ` — ${u.branch}` : u.district ? ` — ${u.district}` : ''})
                       </option>
                     ))}
                   </select>
@@ -4187,7 +4189,7 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-semibold text-slate-800 mb-1">Start Date (M)</label>
+                  <label className="block font-semibold text-slate-800 mb-1">Start Date *</label>
                   <input
                     type="date"
                     required
@@ -4197,7 +4199,7 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold text-slate-800 mb-1">End Date (M)</label>
+                  <label className="block font-semibold text-slate-800 mb-1">End Date *</label>
                   <input
                     type="date"
                     required
@@ -4209,7 +4211,7 @@ export const MakerCheckerInbox: React.FC<MakerCheckerInboxProps> = ({
               </div>
 
               <div>
-                <label className="block font-semibold text-slate-800 mb-1">Delegation Reason (M)</label>
+                <label className="block font-semibold text-slate-800 mb-1">Delegation Reason *</label>
                 <textarea
                   required
                   rows={2}

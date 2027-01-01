@@ -30,6 +30,7 @@ import {
   UserSession,
 } from '../../../types';
 import { cimsApi } from '../../../api/cimsApi';
+import { toUserFriendlyError } from '../../../utils/errorUtils';
 
 interface DataQualityWorkbenchProps {
   currentUser: UserSession;
@@ -86,7 +87,7 @@ export const DataQualityWorkbench: React.FC<DataQualityWorkbenchProps> = ({
       const h = await cimsApi.getCbsHealth();
       setCbsHealth(h);
     } catch (err: any) {
-      setCbsHealth({ mode: 'UNKNOWN', status: 'ERROR', message: err.message });
+      setCbsHealth({ mode: 'UNKNOWN', status: 'ERROR', message: toUserFriendlyError(err, 'Core Banking health check could not be completed.') });
     } finally {
       setCheckingHealth(false);
     }
@@ -98,7 +99,7 @@ export const DataQualityWorkbench: React.FC<DataQualityWorkbenchProps> = ({
       const s = await cimsApi.validateCbsSchema();
       setSchemaReport(s);
     } catch (err: any) {
-      setSchemaReport({ status: 'ERROR', message: err.message });
+      setSchemaReport({ status: 'ERROR', message: toUserFriendlyError(err, 'Core Banking validation check could not be completed.') });
     } finally {
       setCheckingSchema(false);
     }
@@ -145,7 +146,7 @@ export const DataQualityWorkbench: React.FC<DataQualityWorkbenchProps> = ({
       const preview = await cimsApi.previewCbsThreeViews().catch(() => cimsApi.previewCbsImport());
       setPreviewData(preview);
     } catch (err: any) {
-      setImportMessage(`Error generating preview: ${err.message}`);
+      setImportMessage(toUserFriendlyError(err, 'Unable to generate import preview.'));
     } finally {
       setLoadingPreview(false);
     }
@@ -171,7 +172,7 @@ export const DataQualityWorkbench: React.FC<DataQualityWorkbenchProps> = ({
       loadActiveQueueData();
       if (onRefreshData) onRefreshData();
     } catch (err: any) {
-      setImportMessage(`Import failed: ${err.message}`);
+      setImportMessage(toUserFriendlyError(err, 'Import could not be completed. Please try again.'));
     } finally {
       setRunningImport(false);
     }
@@ -641,7 +642,7 @@ export const DataQualityWorkbench: React.FC<DataQualityWorkbenchProps> = ({
                           )}
                         </div>
                         <p className="text-[11px] text-slate-500">
-                          Target: 10.41.31.114:1521/FCUBUAT (Schema: FCUBSLIVE) | Egress: 172.22.10.55
+                          Read-only Core Banking integration gateway (Configured server connection)
                         </p>
                       </div>
                     </div>
@@ -759,8 +760,8 @@ export const DataQualityWorkbench: React.FC<DataQualityWorkbenchProps> = ({
                         <h5 className="font-semibold text-slate-900 text-xs">
                           CBS Three-View Import Pre-Validation Scope
                         </h5>
-                        <span className="text-[11px] font-mono px-2 py-0.5 bg-slate-100 rounded text-slate-600">
-                          Mode: {previewData.cbsMode || 'SIMULATOR'}
+                        <span className="text-[11px] font-medium px-2 py-0.5 bg-slate-100 rounded text-slate-600">
+                          Mode: {previewData.cbsMode === 'SIMULATOR' ? 'Training / Sandbox' : previewData.cbsMode || 'Read-Only Sync'}
                         </span>
                       </div>
 

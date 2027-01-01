@@ -227,7 +227,12 @@ export function DataGrid<T extends Record<string, any>>({
         exportRowsAsPdf(rowsToExport, exportCols, title || 'Portfolio Export', filterMeta || undefined, filePrefix);
       }
     } catch (err: any) {
-      setExportError(err?.message || `Unable to export ${format} file.`);
+      const cleanMsg = String(err?.message || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+      setExportError(
+        cleanMsg && !/Exception|ORA-|SQL|JDBC|HTTP \d{3}/i.test(cleanMsg)
+          ? cleanMsg
+          : `Unable to export ${format} file right now. Please try again.`
+      );
     } finally {
       setExportingFormat(null);
     }

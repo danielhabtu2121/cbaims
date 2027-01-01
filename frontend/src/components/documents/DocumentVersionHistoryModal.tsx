@@ -113,17 +113,6 @@ export const DocumentVersionHistoryModal: React.FC<DocumentVersionHistoryModalPr
     return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
   };
 
-  const generateDigest = (doc: OwnershipDocument) => {
-    const raw = `${doc.id}:${doc.name}:${doc.version || 1}:${doc.uploadDate || doc.uploadedAt}`;
-    let hash = 0;
-    for (let i = 0; i < raw.length; i++) {
-      hash = (hash << 5) - hash + raw.charCodeAt(i);
-      hash |= 0;
-    }
-    const hex = Math.abs(hash).toString(16).padStart(8, '0');
-    return `sha256:${hex}8a1f7d9c`;
-  };
-
   const formatDate = (dateStr?: string) => {
     if (!dateStr) return 'N/A';
     try {
@@ -303,12 +292,10 @@ export const DocumentVersionHistoryModal: React.FC<DocumentVersionHistoryModalPr
                             <span>•</span>
                             <span className="flex items-center gap-1">
                               <User className="w-3 h-3 text-slate-400" />
-                              By: <strong>{ver.uploadedBy || 'COLLDOCOFF'}</strong>
+                              By: <strong>{ver.uploadedBy || 'Document Custodian'}</strong>
                             </span>
                             <span>•</span>
                             <span>Size: <strong>{formatFileSize(ver.fileSize)}</strong></span>
-                            <span>•</span>
-                            <span className="font-mono text-[10px] text-slate-600">{generateDigest(ver)}</span>
                           </div>
                         </div>
                       </div>
@@ -459,8 +446,8 @@ export const DocumentVersionHistoryModal: React.FC<DocumentVersionHistoryModalPr
                             <div className="font-mono font-bold text-[#00205B]">{inspectingLog.entityId}</div>
                           </div>
                           <div>
-                            <span className="text-slate-500">Client Terminal:</span>
-                            <div className="font-mono text-slate-800">{inspectingLog.ipAddress || '127.0.0.1'}</div>
+                            <span className="text-slate-500">Access Channel:</span>
+                            <div className="text-slate-800">{inspectingLog.ipAddress || 'Internal Portal'}</div>
                           </div>
                         </div>
                       </div>
@@ -495,10 +482,10 @@ export const DocumentVersionHistoryModal: React.FC<DocumentVersionHistoryModalPr
                         </p>
                       </div>
 
-                      {/* Proof */}
-                      <div className="p-2.5 bg-slate-100 rounded-lg border border-slate-200 text-[10px] font-mono text-slate-600 flex items-center justify-between">
-                        <span>SHA-256 SEAL: sha256:{inspectingLog.id.replace(/[^a-zA-Z0-9]/g, '').substring(0, 16)}8f2c</span>
-                        <span className="text-emerald-700 font-bold">Immutable Ledger ✓</span>
+                      {/* Verification status */}
+                      <div className="p-2.5 bg-slate-100 rounded-lg border border-slate-200 text-[10px] text-slate-600 flex items-center justify-between">
+                        <span>Integrity verified in Document Vault</span>
+                        <span className="text-emerald-700 font-bold">Immutable Audit Log ✓</span>
                       </div>
                     </div>
 

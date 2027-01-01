@@ -37,11 +37,11 @@ function formatPdfCell(val: any): string {
 }
 
 function sanitizeFileSlug(prefix: string): string {
-  const clean = (prefix || 'cims_export')
+  const clean = (prefix || 'cbaims_export')
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '_')
     .replace(/^_+|_+$/g, '');
-  return clean || 'cims_export';
+  return clean || 'cbaims_export';
 }
 
 export function exportRowsAsCsv<T>(

@@ -152,7 +152,7 @@ export const UserFormFields: React.FC<UserFormFieldsProps> = ({
           onChange={(e) => {
             if (!isIdentityLocked) setEditingUser({ ...editingUser, username: e.target.value });
           }}
-          placeholder="e.g. brmgr_bole, cro_agro"
+          placeholder="e.g. abebe.bikila"
           className={`input-field w-full font-mono font-semibold ${isIdentityLocked ? 'bg-slate-100 text-slate-600 cursor-not-allowed' : ''}`}
         />
       </div>
@@ -486,7 +486,7 @@ export const UserFormFields: React.FC<UserFormFieldsProps> = ({
           </label>
           <input
             type="password"
-            placeholder={editingUser.id ? 'Leave blank to keep current password' : 'Leave blank for default (password123)'}
+            placeholder={editingUser.id ? 'Leave blank to keep current password' : 'Leave blank to set a system-generated temporary password'}
             value={editingUser.password || ''}
             onChange={(e) => setEditingUser({ ...editingUser, password: e.target.value })}
             className="input-field w-full"

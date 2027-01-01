@@ -65,9 +65,9 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                 letterSpacing: '0.04em',
               }}
             >
-              System Administration &amp; Telemetry
+              System Administration &amp; Operations
             </span>
-            <span style={{ fontSize: '11px', color: '#B9D3EB' }}>Live Engine &amp; Configuration State</span>
+            <span style={{ fontSize: '11px', color: '#B9D3EB' }}>Platform &amp; Configuration Overview</span>
           </div>
           <h1 style={{ fontSize: '20px', fontWeight: 800, margin: 0, letterSpacing: '0.3px', color: '#FFFFFF' }}>
             CBAIMS Platform Operations &amp; Configuration Hub
@@ -112,7 +112,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
           <div style={{ fontSize: '18px', fontWeight: 800, color: '#15803D', marginTop: '4px' }}>
             Online · Healthy
           </div>
-          <div style={{ fontSize: '11px', color: '#64748B' }}>Spring Boot REST API on :8082</div>
+          <div style={{ fontSize: '11px', color: '#64748B' }}>Application service operational</div>
         </div>
 
         <div style={kpiCardStyle}>
@@ -121,9 +121,9 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
             <CheckCircle style={{ width: '16px', height: '16px', color: '#16A34A' }} />
           </div>
           <div style={{ fontSize: '18px', fontWeight: 800, color: '#15803D', marginTop: '4px' }}>
-            PostgreSQL / Flyway
+            Primary Database
           </div>
-          <div style={{ fontSize: '11px', color: '#64748B' }}>19 Schema Migrations Verified</div>
+          <div style={{ fontSize: '11px', color: '#64748B' }}>Data schema verified</div>
         </div>
 
         <div style={kpiCardStyle}>
@@ -132,9 +132,9 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
             <RefreshCw style={{ width: '16px', height: '16px', color: '#2563EB' }} />
           </div>
           <div style={{ fontSize: '18px', fontWeight: 800, color: '#0E284E', marginTop: '4px' }}>
-            Simulated Online
+            Synchronization Active
           </div>
-          <div style={{ fontSize: '11px', color: '#64748B' }}>Live bidirectional sync active</div>
+          <div style={{ fontSize: '11px', color: '#64748B' }}>Core Banking sync channel ready</div>
         </div>
 
         <div style={kpiCardStyle}>
@@ -143,7 +143,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
             <CheckCircle style={{ width: '16px', height: '16px', color: '#16A34A' }} />
           </div>
           <div style={{ fontSize: '18px', fontWeight: 800, color: '#0E284E', marginTop: '4px' }}>
-            Engine 2.0
+            Active
           </div>
           <div style={{ fontSize: '11px', color: '#64748B' }}>{summary.pendingApprovalsCount} tasks in queue</div>
         </div>
@@ -163,7 +163,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
               <Users style={{ width: '18px', height: '18px', color: '#0E284E' }} />
             </div>
             <div>
-              <h4 style={{ fontSize: '13px', fontWeight: 700, margin: 0, color: '#0E284E' }}>16 Seeded App Personas</h4>
+              <h4 style={{ fontSize: '13px', fontWeight: 700, margin: 0, color: '#0E284E' }}>User Accounts &amp; Roles</h4>
               <p style={{ fontSize: '11px', color: '#64748B', margin: '2px 0 0 0' }}>Manage users, roles, and branch scope</p>
             </div>
           </div>

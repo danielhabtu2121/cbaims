@@ -42,6 +42,8 @@ import {
   Cell,
 } from 'recharts';
 import { UserSession, BusinessSegment, Branch, CollateralTaxonomy, KpiExplanation } from '../../types';
+import { formatStatusLabel } from '../../utils/formatters';
+import { toUserFriendlyError } from '../../utils/errorUtils';
 import { cimsApi } from '../../api/cimsApi';
 import { FiveTierKpiStrip } from './components/FiveTierKpiStrip';
 import { OperationalHotspotsV2 } from './components/OperationalHotspotsV2';
@@ -327,10 +329,10 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
               <div
                 key={bt.bankingType}
                 className={`relative overflow-hidden bg-white border rounded-2xl p-5 shadow-[0_1px_3px_rgba(15,23,42,0.04)] transition-all duration-200 space-y-4 ${isSelected
-                    ? isIfb
-                      ? 'border-emerald-500 ring-2 ring-emerald-100 shadow-md'
-                      : 'border-[#00205B] ring-2 ring-blue-100 shadow-md'
-                    : 'border-slate-200/80 hover:shadow-md'
+                  ? isIfb
+                    ? 'border-emerald-500 ring-2 ring-emerald-100 shadow-md'
+                    : 'border-[#00205B] ring-2 ring-blue-100 shadow-md'
+                  : 'border-slate-200/80 hover:shadow-md'
                   }`}
               >
                 <div className={`absolute top-0 left-0 right-0 h-[3px] ${isIfb ? 'bg-emerald-600' : 'bg-[#00205B]'}`} />
@@ -791,59 +793,11 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
     );
   };
 
+  // Removed top organizational hierarchy bar before the search bar (Part 2 cleanup);
+  // keep search bar and contextual back navigation for drilled-down levels below it.
+
   return (
     <div className="space-y-4">
-      {/* Dynamic Breadcrumb Bar */}
-      <div className="bg-white/95 backdrop-blur-xs border border-slate-200/80 rounded-2xl px-4 py-2.5 shadow-[0_1px_3px_rgba(15,23,42,0.04)] flex items-center justify-between flex-wrap gap-2">
-        <div className="flex items-center gap-1.5 text-xs text-slate-500 overflow-x-auto py-0.5">
-          <Layers className="w-4 h-4 text-[#00205B] shrink-0 mr-1" />
-          {breadcrumbs.map((crumb, idx) => {
-            const isLast = idx === breadcrumbs.length - 1;
-            return (
-              <React.Fragment key={idx}>
-                {idx > 0 && <ChevronRight className="w-3.5 h-3.5 text-slate-300 shrink-0" />}
-                <button
-                  onClick={() => !isLast && handleCrumbClick(crumb.level)}
-                  disabled={isLast}
-                  className={`transition-all px-2.5 py-1 rounded-lg ${isLast
-                    ? 'text-white bg-[#00205B] cursor-default font-bold shadow-xs'
-                    : 'text-slate-600 font-semibold hover:text-[#00205B] hover:bg-slate-100 cursor-pointer'
-                    }`}
-                >
-                  {crumb.label}
-                </button>
-              </React.Fragment>
-            );
-          })}
-        </div>
-
-        <div className="flex items-center gap-2">
-          {breadcrumbs.length > 1 && (
-            <button
-              onClick={() => {
-                const prev = breadcrumbs[breadcrumbs.length - 2];
-                if (prev) handleCrumbClick(prev.level);
-              }}
-              className="px-3 py-1.5 text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-200 rounded-lg flex items-center gap-1.5 transition-all cursor-pointer"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" /> Back Up
-            </button>
-          )}
-          <button
-            onClick={async () => {
-              cimsApi.invalidateState();
-              await loadLevelData();
-              if (onRefreshTelemetry) onRefreshTelemetry();
-            }}
-            disabled={isLoading}
-            className="p-1.5 text-xs text-slate-600 hover:text-[#00205B] hover:bg-slate-100 border border-slate-200 rounded-lg transition-all cursor-pointer"
-            title="Refresh Level Data"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
-          </button>
-        </div>
-      </div>
-
       {/* Enterprise Global Search Bar (Omnisearch with Hotkey / or Ctrl+K) */}
       <EnterpriseGlobalSearchBar
         userId={currentUser.userId || currentUser.username}
@@ -854,6 +808,32 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
         onDrillToFacility={drillToFacility}
         onDrillToCollateral={drillToCollateral}
       />
+
+      {breadcrumbs.length > 1 && (
+        <div className="flex items-center justify-end gap-2">
+          <button
+            onClick={() => {
+              const prev = breadcrumbs[breadcrumbs.length - 2];
+              if (prev) handleCrumbClick(prev.level);
+            }}
+            className="px-3 py-1.5 text-xs font-bold text-slate-700 bg-white hover:bg-slate-100 border border-slate-200 rounded-lg inline-flex items-center gap-1.5 transition-all cursor-pointer shadow-2xs"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" /> Back
+          </button>
+          <button
+            onClick={async () => {
+              cimsApi.invalidateState();
+              await loadLevelData();
+              if (onRefreshTelemetry) onRefreshTelemetry();
+            }}
+            disabled={isLoading}
+            className="p-1.5 text-xs text-slate-600 hover:text-[#00205B] bg-white hover:bg-slate-100 border border-slate-200 rounded-lg transition-all cursor-pointer shadow-2xs"
+            title="Refresh View"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
+          </button>
+        </div>
+      )}
 
       {/* Loading Skeleton & Error State */}
       {isLoading && (
@@ -882,7 +862,7 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
           <AlertCircle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
           <div>
             <div className="font-bold text-sm">Data Loading Error</div>
-            <div className="text-xs mt-0.5">{error}</div>
+            <div className="text-xs mt-0.5">{toUserFriendlyError(error, 'Unable to load dashboard analytics right now.')}</div>
             <button
               onClick={loadLevelData}
               className="mt-2 px-3 py-1 bg-red-600 hover:bg-red-700 text-white rounded text-xs font-bold transition-all"
@@ -1730,12 +1710,12 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
                 <h3 className="text-base font-bold text-[#101828] mb-3">Branches & Corporate Centers</h3>
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                   {data.branches?.map((brn: any) => (
-                      <div
-                        key={brn.branchName}
-                        onClick={() => drillToBranch(brn.branchName)}
-                        className="relative overflow-hidden bg-white border border-slate-200/80 hover:border-[#00205B]/40 rounded-2xl p-5 shadow-[0_1px_3px_rgba(15,23,42,0.04)] hover:shadow-md hover:-translate-y-0.5 cursor-pointer transition-all duration-200 group flex flex-col justify-between"
-                      >
-                        <div className="absolute top-0 left-0 right-0 h-[3px] bg-[#00205B]/80 group-hover:bg-[#D48806] transition-colors" />
+                    <div
+                      key={brn.branchName}
+                      onClick={() => drillToBranch(brn.branchName)}
+                      className="relative overflow-hidden bg-white border border-slate-200/80 hover:border-[#00205B]/40 rounded-2xl p-5 shadow-[0_1px_3px_rgba(15,23,42,0.04)] hover:shadow-md hover:-translate-y-0.5 cursor-pointer transition-all duration-200 group flex flex-col justify-between"
+                    >
+                      <div className="absolute top-0 left-0 right-0 h-[3px] bg-[#00205B]/80 group-hover:bg-[#D48806] transition-colors" />
                       <div>
                         <div className="flex items-center justify-between mb-2">
                           <span className="p-2 bg-slate-100 text-slate-700 rounded-lg group-hover:bg-[#2C6295] group-hover:text-white transition-colors">
@@ -2429,7 +2409,7 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
                     ETB {formatEtbNumber(Number(data.summary?.totalExposure ?? 0))}
                   </div>
                   <div className="text-[11px] text-[#5B6472] mt-1">
-                    Approved Limits: ETB {formatEtbNumber(Number(data.summary?.approvedLimits ?? 0))}
+                    Active credit facilities: {data.summary?.facilitiesCount ?? 0}
                   </div>
                 </div>
 
@@ -2536,9 +2516,8 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
                     <table className="w-full text-xs text-left">
                       <thead className="bg-slate-50 border-b border-[#E2E8F0] text-[#5B6472] uppercase text-[10px]">
                         <tr>
-                          <th className="p-3">Facility Ref / Line</th>
+                          <th className="p-3">Facility Ref</th>
                           <th className="p-3">Type</th>
-                          <th className="p-3">Approved Limit</th>
                           <th className="p-3">Outstanding Balance</th>
                           <th className="p-3">Linked Security</th>
                           <th className="p-3">Insurance Required</th>
@@ -2553,7 +2532,6 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
                           <tr key={f.id} className="hover:bg-slate-50 transition-colors">
                             <td className="p-3 font-mono font-bold text-[#1F4E7A]">{f.facilityReference || f.loanReference || f.lineCode}</td>
                             <td className="p-3 font-semibold">{f.facilityType}</td>
-                            <td className="p-3 font-bold">ETB {formatEtbNumber(Number(f.approvedLimit ?? 0))}</td>
                             <td className="p-3 font-bold text-[#1F4E7A]">ETB {formatEtbNumber(Number(f.outstandingBalance ?? 0))}</td>
                             <td className="p-3 font-semibold text-slate-800">
                               {f.securityValue !== undefined ? `ETB ${formatEtbNumber(Number(f.securityValue))}` : '—'}
@@ -2762,12 +2740,12 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
               {/* Financial & Protection KPIs Strip (§14.2 & §14.3) */}
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
                 <div className="bg-white border border-[#E2E8F0] rounded-xl p-4 shadow-xs">
-                  <div className="text-xs font-semibold text-[#5B6472]">Approved Facility Limit</div>
+                  <div className="text-xs font-semibold text-[#5B6472]">Outstanding Facility Balance</div>
                   <div className="text-xl font-black text-[#101828] mt-1">
-                    ETB {formatEtbNumber(Number(data.financialKpis?.approvedLimit ?? data.facility?.approvedLimit ?? 0))}
+                    ETB {formatEtbNumber(Number(data.financialKpis?.outstandingBalance ?? data.facility?.outstandingBalance ?? 0))}
                   </div>
-                  <div className="text-[11px] text-[#1F4E7A] font-bold mt-1">
-                    Outstanding: ETB {formatEtbNumber(Number(data.financialKpis?.outstandingBalance ?? data.facility?.outstandingBalance ?? 0))}
+                  <div className="text-[11px] text-[#5B6472] mt-1">
+                    {data.facility?.revolvingLine ? 'Revolving Facility' : 'Non-Revolving Facility'}
                   </div>
                 </div>
 
@@ -2787,7 +2765,7 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
                     ETB {formatEtbNumber(Number(data.financialKpis?.insuranceRequirement ?? 0))}
                   </div>
                   <div className="text-[11px] text-[#5B6472] mt-1">
-                    Rule: MAX(Outstanding, Market Value)
+                    Greater of Outstanding Balance or Collateral Value
                   </div>
                 </div>
 
@@ -3444,7 +3422,7 @@ export const HierarchicalDashboard: React.FC<HierarchicalDashboardProps> = ({
                             <td className="p-3">
                               <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${e.authStat === 'A' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
                                 }`}>
-                                {e.authStat === 'A' ? 'Authorized' : e.authStat}
+                                {formatStatusLabel(e.authStat)}
                               </span>
                             </td>
                             <td className="p-3 text-slate-700">{e.description}</td>

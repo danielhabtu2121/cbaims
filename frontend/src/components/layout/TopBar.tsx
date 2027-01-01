@@ -1,4 +1,5 @@
 import { formatEtbNumber } from '../../utils/format.ts';
+import { formatRoleLabel } from '../../utils/formatters';
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import {
   Shield,
@@ -673,7 +674,7 @@ export const TopBar: React.FC<TopBarProps> = ({
 
             <div className="hidden md:block leading-tight">
               <div className="text-xs font-bold text-white truncate max-w-[120px]">{currentUser.name}</div>
-              <div className="text-[10px] text-[#D48806] font-semibold">{currentUser.role}</div>
+              <div className="text-[10px] text-[#D48806] font-semibold">{formatRoleLabel(currentUser.role)}</div>
             </div>
 
             <ChevronDown className="w-3.5 h-3.5 text-blue-200" />
@@ -684,7 +685,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             <div className="absolute right-0 mt-2 w-56 bg-white rounded-xl border border-slate-200 shadow-xl py-1 text-slate-800 z-50 animate-fadeIn">
               <div className="px-4 py-3 border-b border-slate-100 bg-slate-50/70 rounded-t-xl">
                 <div className="text-xs font-bold text-slate-900">{currentUser.name}</div>
-                <div className="text-[11px] text-blue-700 font-semibold">{currentUser.roleName || currentUser.role}</div>
+                <div className="text-[11px] text-blue-700 font-semibold">{currentUser.roleName || formatRoleLabel(currentUser.role)}</div>
                 <div className="text-[10px] text-slate-500 mt-0.5 truncate">{currentUser.branch}</div>
               </div>
 

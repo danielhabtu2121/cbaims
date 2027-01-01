@@ -1,6 +1,7 @@
 import { formatEtbNumber } from '../../utils/format.ts';
 import React, { useEffect, useState } from 'react';
 import { cimsApi } from '../../api/cimsApi';
+import { toUserFriendlyError } from '../../utils/errorUtils';
 import { CbsRelationshipReconciliationDto, CbsRelationshipReconciliationItem } from '../../types';
 
 interface CbsRelationshipReconcileModalProps {
@@ -28,7 +29,7 @@ export const CbsRelationshipReconcileModal: React.FC<CbsRelationshipReconcileMod
         setLoading(false);
       })
       .catch((err) => {
-        setError(err.message || 'Failed to reconcile CBS relationships.');
+        setError(toUserFriendlyError(err, 'Failed to reconcile Core Banking relationships.'));
         setLoading(false);
       });
   };
@@ -107,13 +108,10 @@ export const CbsRelationshipReconcileModal: React.FC<CbsRelationshipReconcileMod
             </div>
             <div>
               <h3 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                CBS vs CIMS Relationship Reconciliation Engine
-                <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-indigo-100 dark:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300">
-                  CLTB_ACC_COLL_LINK_DTLS
-                </span>
+                Core Banking vs CBAIMS Relationship Reconciliation
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Reconciliation layer between Core Banking System link records and CIMS relationship masters (Section 28 & 29)
+                Reconciliation layer comparing Core Banking link records with CBAIMS facility-collateral relationships
               </p>
             </div>
           </div>

@@ -51,6 +51,7 @@ import {
   EntryTimeExceptionRequest,
 } from '../../../types';
 import { authenticatedFetch, cimsApi } from '../../../api/cimsApi';
+import { toUserFriendlyError } from '../../../utils/errorUtils';
 import { canMutate, findScreenPermission, isReadOnlyUser } from '../../../auth/session';
 import { formatEtbNumber, parseEtb } from '../../../utils/format';
 import { canonicalDocKey, resolveApplicableMandatoryDocumentRules } from '../../../utils/mandatoryDocRules';
@@ -200,14 +201,14 @@ async function parseJsonResponse<T = any>(res: Response, fallbackMessage: string
       parsed = JSON.parse(text);
     } catch {
       if (res.status === 413) {
-        throw new Error('Uploaded attachments exceed the server request size limit (HTTP 413). Please upload smaller files or fewer documents at once.');
+        throw new Error('Uploaded attachments exceed the allowed size limit. Please upload smaller files or fewer documents at once.');
       }
       const snippet = text.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 180);
-      throw new Error(`${fallbackMessage} (HTTP ${res.status}${snippet ? `: ${snippet}` : ''})`);
+      throw new Error(toUserFriendlyError(snippet, fallbackMessage));
     }
   }
   if (!res.ok || parsed?.success === false) {
-    throw new Error(parsed?.error || parsed?.message || `${fallbackMessage} (HTTP ${res.status})`);
+    throw new Error(toUserFriendlyError(parsed?.error || parsed?.message, fallbackMessage));
   }
   return (parsed ?? {}) as T;
 }
@@ -2023,7 +2024,7 @@ export const CollateralRegistrationWizard: React.FC<CollateralRegistrationWizard
                     </div>
                     <div>
                       <span className="block text-[10px] text-slate-500">Home Branch</span>
-                      <span className="font-semibold">{selectedBorrower.branch || 'Bole Special Branch'}</span>
+                      <span className="font-semibold">{selectedBorrower.branch || currentUser.branch || 'Assigned Branch'}</span>
                     </div>
                   </div>
 

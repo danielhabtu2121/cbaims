@@ -18,6 +18,7 @@ import {
   OrganizationalUnit,
 } from '../../types';
 import { cimsApi } from '../../api/cimsApi';
+import { formatRoleLabel, formatStatusLabel } from '../../utils/formatters';
 import {
   UserFormFields,
   buildNormalizedUserPayload,
@@ -384,7 +385,7 @@ export const EmployeeOnboardingScreen: React.FC<EmployeeOnboardingScreenProps> =
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
               <div>
                 <div className="text-slate-500">Requested Role</div>
-                <div className="font-bold text-[#00205B]">{accessRequest.requestedRole}</div>
+                <div className="font-bold text-[#00205B]">{formatRoleLabel(accessRequest.requestedRole)}</div>
               </div>
               <div>
                 <div className="text-slate-500">Branch / Center / Sector</div>
@@ -397,13 +398,13 @@ export const EmployeeOnboardingScreen: React.FC<EmployeeOnboardingScreenProps> =
               <div>
                 <div className="text-slate-500">Required Approver Role</div>
                 <div className="font-semibold text-slate-800">
-                  {accessRequest.approvalTier} ({accessRequest.requiredApproverRole})
+                  {formatStatusLabel(accessRequest.approvalTier)} ({formatRoleLabel(accessRequest.requiredApproverRole)})
                 </div>
               </div>
               <div>
                 <div className="text-slate-500">Assigned Approver(s)</div>
                 <div className={`font-semibold ${accessRequest.assignedApproverName ? 'text-emerald-800' : 'text-amber-700'}`}>
-                  {accessRequest.assignedApproverName || `No active ${accessRequest.requiredApproverRole} assigned`}
+                  {accessRequest.assignedApproverName || `Awaiting ${formatRoleLabel(accessRequest.requiredApproverRole)} assignment`}
                 </div>
               </div>
             </div>

@@ -1007,7 +1007,7 @@ export const ReportCatalog: React.FC<ReportCatalogProps> = ({
             Role: a.userRole || 'ANALYST',
             Action: a.actionType || 'ACCESS_VIEW',
             'Target Resource': `${a.entityType || 'Repository'}: ${a.entityId || 'Master'}`,
-            Channel: a.ipAddress || 'Internal Bank Intranet (10.12.4.88)',
+            Channel: a.ipAddress || 'Internal Bank Intranet',
             'Security Level': isPrivileged ? 'PRIVILEGED / SENSITIVE' : 'STANDARD BUSINESS',
             Result: 'Success (Verified)',
             'Audit Details': a.comments || 'Standard operational activity logged',
@@ -1934,7 +1934,7 @@ export const ReportCatalog: React.FC<ReportCatalogProps> = ({
               className="p-5 space-y-3"
             >
               <div>
-                <label className="block font-semibold text-slate-800 mb-1">Select Report (M)</label>
+                <label className="block font-semibold text-slate-800 mb-1">Select Report *</label>
                 <select
                   value={schedReportName}
                   onChange={(e) => setSchedReportName(e.target.value)}
@@ -1949,7 +1949,7 @@ export const ReportCatalog: React.FC<ReportCatalogProps> = ({
               </div>
 
               <div>
-                <label className="block font-semibold text-slate-800 mb-1">Cron Cadence (M)</label>
+                <label className="block font-semibold text-slate-800 mb-1">Schedule Expression *</label>
                 <input
                   type="text"
                   required
@@ -1961,7 +1961,7 @@ export const ReportCatalog: React.FC<ReportCatalogProps> = ({
               </div>
 
               <div>
-                <label className="block font-semibold text-slate-800 mb-1">Recipient Email(s) (M)</label>
+                <label className="block font-semibold text-slate-800 mb-1">Recipient Email(s) *</label>
                 <input
                   type="text"
                   required
@@ -2046,7 +2046,7 @@ export const ReportCatalog: React.FC<ReportCatalogProps> = ({
               </div>
 
               <div>
-                <label className="block font-semibold text-slate-800 mb-1">Export Format (M)</label>
+                <label className="block font-semibold text-slate-800 mb-1">Export Format *</label>
                 <select
                   value={schedFormat}
                   onChange={(e) => setSchedFormat(e.target.value as any)}

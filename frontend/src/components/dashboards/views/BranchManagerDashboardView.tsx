@@ -104,7 +104,7 @@ export const BranchManagerDashboardView: React.FC<BranchManagerDashboardViewProp
             </span>
           </div>
           <h1 style={{ fontSize: '20px', fontWeight: 800, margin: 0, letterSpacing: '0.3px', color: '#FFFFFF' }}>
-            {summary.scopeBanner?.displayScope || 'Bole Special Branch Portfolio'}
+            {summary.scopeBanner?.displayScope || 'Branch Portfolio Overview'}
           </h1>
         </div>
 
@@ -378,7 +378,7 @@ export const BranchManagerDashboardView: React.FC<BranchManagerDashboardViewProp
         rows={portfolioRows}
         onNavigate={onNavigate}
         title="Branch Collateral &amp; Insurance Portfolio"
-        subtitle="Complete live roster for Bole Special Branch"
+        subtitle="Active collateral and insurance records for this branch"
       />
     </div>
   );

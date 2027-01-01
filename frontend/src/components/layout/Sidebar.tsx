@@ -355,7 +355,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         {!collapsed && (
           <div className="flex items-center gap-2 text-[11px] text-blue-200/70 font-medium pl-1">
             <span className="w-2 h-2 rounded-full bg-emerald-400 inline-block animate-pulse" />
-            <span className="text-[10.5px]">Production Online</span>
+            <span className="text-[10.5px]">System Online</span>
           </div>
         )}
         <button

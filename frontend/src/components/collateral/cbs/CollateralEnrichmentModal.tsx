@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { toUserFriendlyError } from '../../../utils/errorUtils';
 import {
   Edit,
   Save,
@@ -322,7 +323,7 @@ export const CollateralEnrichmentModal: React.FC<CollateralEnrichmentModalProps>
 
       await Promise.all([loadDocumentsAndExceptions(), loadFindings()]);
     } catch (err: any) {
-      setDocFeedback({ type: 'error', text: err.message || 'Failed to upload document to DMS.' });
+      setDocFeedback({ type: 'error', text: toUserFriendlyError(err, 'Failed to upload document. Please try again.') });
     } finally {
       setIsUploading(false);
     }
@@ -382,7 +383,7 @@ export const CollateralEnrichmentModal: React.FC<CollateralEnrichmentModalProps>
 
       await Promise.all([loadDocumentsAndExceptions(), loadFindings()]);
     } catch (err: any) {
-      setDocFeedback({ type: 'error', text: err.message || 'Failed to submit exception request.' });
+      setDocFeedback({ type: 'error', text: toUserFriendlyError(err, 'Failed to submit exception request. Please try again.') });
     } finally {
       setIsSubmittingException(false);
     }
@@ -391,7 +392,7 @@ export const CollateralEnrichmentModal: React.FC<CollateralEnrichmentModalProps>
   const handleDownload = async (docId: string, fileName: string) => {
     try {
       const res = await authenticatedFetch(`/api/documents/${docId}/download`);
-      if (!res.ok) throw new Error('Download failed with status ' + res.status);
+      if (!res.ok) throw new Error('Unable to download the requested document. Please try again.');
       const blob = await res.blob();
       const blobUrl = window.URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -402,7 +403,7 @@ export const CollateralEnrichmentModal: React.FC<CollateralEnrichmentModalProps>
       a.remove();
       window.URL.revokeObjectURL(blobUrl);
     } catch (err: any) {
-      setDocFeedback({ type: 'error', text: 'Failed to download document: ' + err.message });
+      setDocFeedback({ type: 'error', text: toUserFriendlyError(err, 'Unable to download the requested document.') });
     }
   };
 
@@ -619,7 +620,7 @@ export const CollateralEnrichmentModal: React.FC<CollateralEnrichmentModalProps>
       onSuccess(res);
       onClose();
     } catch (err: any) {
-      setErrorMsg(err.message || 'Failed to save enrichment.');
+      setErrorMsg(toUserFriendlyError(err, 'Failed to save collateral updates.'));
     } finally {
       setSubmitting(false);
     }
@@ -1753,8 +1754,8 @@ export const CollateralEnrichmentModal: React.FC<CollateralEnrichmentModalProps>
           {activeTab === 'audit' && (
             <div className="space-y-4">
               <div className="p-3 bg-blue-50 border border-blue-200 rounded-lg text-xs text-blue-900">
-                <strong>Provenance Guarantee (Section 6.3):</strong> Every modified field will be logged to
-                immutable provenance tables comparing the original CBS value against your new CBAIMS operational value.
+                <strong>Audit Trail Guarantee:</strong> Every modified field is recorded in the
+                audit trail comparing the original Core Banking value against your updated CBAIMS operational value.
               </div>
 
               <div className="space-y-1">

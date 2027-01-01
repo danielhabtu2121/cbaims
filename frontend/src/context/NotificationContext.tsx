@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useCallback, useEffect, useRef } from 'react';
 import { ToastContainer, ToastMessage, ToastType } from '../components/common/Toast';
+import { toUserFriendlyError } from '../utils/errorUtils';
 import { AlertCircle, HelpCircle, Check, X } from 'lucide-react';
 
 export interface ConfirmOptions {
@@ -50,11 +51,12 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
   const showToast = useCallback(
     (message: string, type: ToastType = 'info', title?: string, duration: number = 5000) => {
       const id = 'toast-' + Date.now() + '-' + Math.random().toString(36).substr(2, 5);
+      const displayMessage = type === 'error' ? toUserFriendlyError(message) : message;
       const newToast: ToastMessage = {
         id,
         type,
         title,
-        message,
+        message: displayMessage,
         duration,
       };
       setToasts((prev) => [...prev.slice(-4), newToast]);

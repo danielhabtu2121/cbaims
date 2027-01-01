@@ -2,6 +2,8 @@ import { showNotice, confirmAction } from '../../utils/feedback';
 import { AmountInput } from '../common/AmountInput';
 import { formatEtbNumber } from '../../utils/format.ts';
 import { isApprovedRecord, isNonDraftRecord } from '../../utils/recordStatus.ts';
+import { toUserFriendlyError } from '../../utils/errorUtils';
+import { formatRoleLabel, formatEntityTypeLabel } from '../../utils/formatters';
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import {
   FileCheck,
@@ -1478,7 +1480,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
 
       const res = await cimsApi.submitPolicyExceptionRequest(reqPayload, currentUser?.username || 'CRO_USER');
       setWizardPolicy((prev) => ({ ...prev, status: 'Pending Exception Approval' }));
-      showNotice(`✓ Exception Created Successfully!\n\nException ID: ${res.exceptionId}\nStatus: Pending Exception Approval\n\nPolicy ${draftPol.policyNumber} has been saved and routed to the configured approver. Upon exception approval, the transaction will automatically resume into the standard workflow without re-keying.`);
+      showNotice(`✓ Exception Request Submitted\n\nStatus: Pending Exception Approval\n\nPolicy ${draftPol.policyNumber} has been saved and routed to the configured approver. Upon exception approval, the transaction will automatically resume into the standard workflow without re-keying.`);
 
       setShowExceptionModal(false);
       closeWizardModal();
@@ -1486,7 +1488,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
         await onReload();
       }
     } catch (err: any) {
-      showNotice(`Exception submission failed: ${err.message || err}`);
+      showNotice(toUserFriendlyError(err, 'Exception submission failed. Please review the form and try again.'), 'error');
     } finally {
       setExceptionSubmitting(false);
     }
@@ -2212,7 +2214,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
       showNotice('Insurance Policy Draft saved successfully. You can reopen and submit it from Workflow Approval > Drafts.');
       closeWizardModal();
     } catch (err: any) {
-      showNotice(`Draft save failed: ${err.message || err}`);
+      showNotice(toUserFriendlyError(err, 'Unable to save insurance policy draft.'), 'error');
     } finally {
       setSavingDraft(false);
     }
@@ -2481,12 +2483,12 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
       ),
     },
     {
-      header: 'Auth Stat',
+      header: 'Authorization Status',
       accessorKey: 'authStat',
-      getValue: (p) => (p.authStat === 'A' ? 'Authorized (A)' : p.authStat === 'R' ? 'Rejected (R)' : 'Pending Auth (U)'),
+      getValue: (p) => (p.authStat === 'A' ? 'Authorized' : p.authStat === 'R' ? 'Rejected' : 'Pending Approval'),
       cell: (p) => (
         <StatusChip
-          label={p.authStat === 'A' ? 'Authorized (A)' : p.authStat === 'R' ? 'Rejected (R)' : 'Pending Auth (U)'}
+          label={p.authStat === 'A' ? 'Authorized' : p.authStat === 'R' ? 'Rejected' : 'Pending Approval'}
           variant={p.authStat === 'A' ? 'success' : p.authStat === 'R' ? 'danger' : 'warning'}
         />
       ),
@@ -3095,20 +3097,22 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                   {/* Full Policy Registration Fields, Period & Linked Collaterals */}
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div className="cims-card p-4 space-y-1.5">
-                      <h4 className="font-bold text-[#101828] border-b border-[#E2E8F0] pb-1">Complete Policy Registration Details</h4>
+                      <h4 className="font-bold text-[#101828] border-b border-[#E2E8F0] pb-1">Policy Registration Details</h4>
                       <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
-                        <div><span className="text-[#5B6472]">Policy ID:</span> <strong className="font-mono">{selectedPolicy.id}</strong></div>
                         <div><span className="text-[#5B6472]">Policy Number:</span> <strong className="font-mono">{selectedPolicy.policyNumber}</strong></div>
                         <div><span className="text-[#5B6472]">Insurer Name:</span> <strong>{selectedPolicy.insurerName}</strong></div>
-                        <div><span className="text-[#5B6472]">Insurer ID:</span> <strong className="font-mono">{selectedPolicy.insurerId || '—'}</strong></div>
                         <div><span className="text-[#5B6472]">Coverage Type:</span> <strong>{selectedPolicy.coverageType}</strong></div>
-                        <div><span className="text-[#5B6472]">Version / Mod No:</span> <strong>v{selectedPolicy.version || 1} (Mod {selectedPolicy.modNo ?? 1})</strong></div>
+                        <div><span className="text-[#5B6472]">Policy Revision:</span> <strong>v{selectedPolicy.version || 1}</strong></div>
                         <div><span className="text-[#5B6472]">Start / Effective Date:</span> <strong>{selectedPolicy.effectiveDate || '—'}</strong></div>
                         <div><span className="text-[#5B6472]">Expiry Date:</span> <strong>{selectedPolicy.expiryDate || '—'}</strong></div>
                         <div><span className="text-[#5B6472]">Linked Facility / Loan:</span> <strong className="font-mono">{selectedPolicy.loanAccountId || '—'}</strong></div>
                         <div><span className="text-[#5B6472]">Endorsements:</span> <strong>{selectedPolicy.endorsementCount ?? 0}</strong></div>
-                        <div><span className="text-[#5B6472]">Renewed From:</span> <strong className="font-mono">{selectedPolicy.renewedFromPolicyId || selectedPolicy.previousPolicyId || '—'}</strong></div>
-                        <div><span className="text-[#5B6472]">Replaces / Replaced By:</span> <strong className="font-mono">{selectedPolicy.replacesPolicyId || selectedPolicy.replacedByPolicyId || '—'}</strong></div>
+                        {(selectedPolicy.renewedFromPolicyId || selectedPolicy.previousPolicyId) && (
+                          <div><span className="text-[#5B6472]">Prior Policy Reference:</span> <strong className="font-mono">{selectedPolicy.renewedFromPolicyId || selectedPolicy.previousPolicyId}</strong></div>
+                        )}
+                        {(selectedPolicy.replacesPolicyId || selectedPolicy.replacedByPolicyId) && (
+                          <div><span className="text-[#5B6472]">Replacement Policy:</span> <strong className="font-mono">{selectedPolicy.replacesPolicyId || selectedPolicy.replacedByPolicyId}</strong></div>
+                        )}
                         {selectedPolicy.amendmentReason && (
                           <div className="col-span-2"><span className="text-[#5B6472]">Amendment Reason:</span> <strong>{selectedPolicy.amendmentReason}</strong></div>
                         )}
@@ -3563,8 +3567,8 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
                             {policyHistoryData.workflowTasks.map((wt: any, idx: number) => (
                               <div key={wt.id || idx} className="p-2 rounded border border-slate-200 bg-slate-50 text-xs flex justify-between gap-2">
                                 <div>
-                                  <span className="font-bold text-[#00205B]">{wt.actionName || wt.processCode}</span>
-                                  {' '}({wt.makerId || 'Maker'} → {wt.checkerId || wt.assignedToRole || 'Checker'})
+                                  <span className="font-bold text-[#00205B]">{wt.actionName || formatEntityTypeLabel(wt.processCode)}</span>
+                                  {' '}({wt.makerId || 'Maker'} → {wt.checkerId || formatRoleLabel(wt.assignedToRole || 'Checker')})
                                   {(wt.checkerComments || wt.comments || wt.returnReason) && (
                                     <div className="text-[11px] text-slate-600 mt-0.5">
                                       Comments: {wt.checkerComments || wt.comments || wt.returnReason}

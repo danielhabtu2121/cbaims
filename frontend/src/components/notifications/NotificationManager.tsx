@@ -23,6 +23,7 @@ import { NotificationItem, UserSession } from '../../types';
 import { DataGrid, ColumnDef } from '../layout/DataGrid';
 import { StatusChip } from '../layout/StatusChip';
 import { cimsApi } from '../../api/cimsApi';
+import { toUserFriendlyError } from '../../utils/errorUtils';
 
 interface NotificationManagerProps {
   notifications: NotificationItem[];
@@ -159,11 +160,11 @@ export const NotificationManager: React.FC<NotificationManagerProps> = ({
       } else {
         setModalFeedback({
           type: 'error',
-          message: `SMS dispatch failed: ${result.errorMessage || 'Unknown DataPower error'}`,
+          message: toUserFriendlyError(result.errorMessage, 'SMS delivery could not be completed.'),
         });
       }
     } catch (e: any) {
-      setModalFeedback({ type: 'error', message: e.message || 'SMS connection test failed.' });
+      setModalFeedback({ type: 'error', message: toUserFriendlyError(e, 'SMS connection test failed.') });
     } finally {
       setTesting(false);
     }
@@ -428,7 +429,7 @@ export const NotificationManager: React.FC<NotificationManagerProps> = ({
             <div className="col-span-2">
               <span className="text-[#5B6472] block">OAuth 2.0 Token Endpoint:</span>
               <span className="font-mono text-[10px] text-[#00205B] truncate block">
-                {smsGateway?.tokenUrl || 'https://datapower-cp4iuat.dashenbanksc.com:9443/.../oauth2/token'}
+                {smsGateway?.tokenUrl || 'Configured SMS Gateway Token Endpoint'}
               </span>
             </div>
             <div>
@@ -802,7 +803,7 @@ export const NotificationManager: React.FC<NotificationManagerProps> = ({
                     Security & Credential Fallback Policy
                   </div>
                   <p className="text-[#5B6472]">
-                    Credentials can also be supplied via server environment variables <code className="text-[#00205B] font-bold">CBAIMS_SMTP_USERNAME</code> and <code className="text-[#00205B] font-bold">CBAIMS_SMTP_PASSWORD</code>. TLS certificate verification is always strictly enforced.
+                    Credentials may also be managed securely via server-side environment configuration. TLS certificate verification is always strictly enforced.
                   </p>
                 </div>
               </div>
@@ -812,7 +813,8 @@ export const NotificationManager: React.FC<NotificationManagerProps> = ({
                   <label className="block text-[11px] font-semibold text-[#5B6472] mb-1">OAuth Token Endpoint URL</label>
                   <input
                     className="input-field w-full font-mono text-xs"
-                    value={editingConfig['notification_sms_token_url'] ?? editingConfig['sms_token_url'] ?? 'https://datapower-cp4iuat.dashenbanksc.com:9443/dashen-bank/sandbox/oauth19/oauth2/token'}
+                    placeholder="https://<gateway-host>/.../oauth2/token"
+                    value={editingConfig['notification_sms_token_url'] ?? editingConfig['sms_token_url'] ?? ''}
                     onChange={(e) => setEditingConfig({ ...editingConfig, notification_sms_token_url: e.target.value })}
                   />
                 </div>
@@ -821,7 +823,8 @@ export const NotificationManager: React.FC<NotificationManagerProps> = ({
                   <label className="block text-[11px] font-semibold text-[#5B6472] mb-1">SMS Dispatch Endpoint URL</label>
                   <input
                     className="input-field w-full font-mono text-xs"
-                    value={editingConfig['notification_sms_api_url'] ?? editingConfig['sms_url'] ?? 'https://datapower-cp4iuat.dashenbanksc.com:9443/dashen-bank/sandbox/SMS/send'}
+                    placeholder="https://<gateway-host>/.../SMS/send"
+                    value={editingConfig['notification_sms_api_url'] ?? editingConfig['sms_url'] ?? ''}
                     onChange={(e) => setEditingConfig({ ...editingConfig, notification_sms_api_url: e.target.value })}
                   />
                 </div>
@@ -876,7 +879,7 @@ export const NotificationManager: React.FC<NotificationManagerProps> = ({
                     Security & Credential Fallback Policy
                   </div>
                   <p className="text-[#5B6472]">
-                    Credentials can also be supplied via server environment variables <code className="text-[#00205B] font-bold">CBAIMS_SMS_CLIENT_ID</code> and <code className="text-[#00205B] font-bold">CBAIMS_SMS_CLIENT_SECRET</code>. Tokens are cached safely in server memory until 60 seconds before expiry.
+                    Gateway credentials may also be supplied securely via server configuration. Access tokens are cached in memory prior to expiry.
                   </p>
                 </div>
               </div>

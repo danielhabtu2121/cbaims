@@ -68,7 +68,7 @@ export const ExecutiveDashboardView: React.FC<ExecutiveDashboardViewProps> = ({
             <Activity style={{ width: '18px', height: '18px', color: '#D48806' }} />
             <span>Executive Portfolio KPIs &amp; Risk Metrics</span>
           </h2>
-          <span style={{ fontSize: '12px', color: '#64748B' }}>Real-time aggregated backend telemetry</span>
+          <span style={{ fontSize: '12px', color: '#64748B' }}>Bank-Wide Consolidated View</span>
         </div>
 
         <div
@@ -85,7 +85,7 @@ export const ExecutiveDashboardView: React.FC<ExecutiveDashboardViewProps> = ({
               {formatCurrency(summary.totalOutstandingExposure)}
             </div>
             <div style={{ fontSize: '11px', color: '#64748B', marginTop: '4px' }}>
-              {summary.totalFacilitiesCount} active loan facilities (N:M safe)
+              {summary.totalFacilitiesCount} active loan facilities
             </div>
           </div>
 
@@ -118,7 +118,7 @@ export const ExecutiveDashboardView: React.FC<ExecutiveDashboardViewProps> = ({
               {formatCurrency(summary.totalInsuranceRequired)}
             </div>
             <div style={{ fontSize: '11px', color: '#64748B', marginTop: '4px' }}>
-              MAX(Exposure, Valuation)
+              Greater of exposure or valuation
             </div>
           </div>
 

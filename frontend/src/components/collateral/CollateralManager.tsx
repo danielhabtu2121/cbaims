@@ -1,5 +1,7 @@
 import { showNotice, confirmAction } from '../../utils/feedback';
 import { formatEtbNumber } from '../../utils/format.ts';
+import { toUserFriendlyError } from '../../utils/errorUtils';
+import { formatStatusLabel } from '../../utils/formatters';
 import { fetchAllPagedRecords } from '../../utils/gridExport';
 import { isNonDraftRecord } from '../../utils/recordStatus.ts';
 import { resolveApplicableMandatoryDocumentRules } from '../../utils/mandatoryDocRules';
@@ -239,6 +241,19 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
   const [manualCbsNotes, setManualCbsNotes] = useState('');
   const [submittingManualCbs, setSubmittingManualCbs] = useState(false);
 
+  // In-app input modal state (replaces native browser prompt())
+  const [inputPromptModal, setInputPromptModal] = useState<{
+    title: string;
+    label: string;
+    placeholder?: string;
+    confirmLabel: string;
+    confirmVariant?: 'primary' | 'danger';
+    required?: boolean;
+    onConfirm: (value: string) => Promise<void> | void;
+  } | null>(null);
+  const [inputPromptValue, setInputPromptValue] = useState('');
+  const [inputPromptSubmitting, setInputPromptSubmitting] = useState(false);
+
   // Top-Level Sub-Tabs (Section 4)
   const [mainSubTab, setMainSubTab] = useState<'overview' | 'cbaims' | 'cbs' | 'quality' | 'cross-branch'>('overview');
   const [filterOrigin, setFilterOrigin] = useState<'ALL' | 'CBAIMS_REGISTERED' | 'CBS_IMPORTED'>('ALL');
@@ -458,7 +473,7 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
     valuationMethod: 'Independent Professional Valuation',
     currency: defaultCurrency,
     owningSegment: segments?.find((s) => s.active !== false)?.name || 'Corporate Banking',
-    branch: currentUser.branch || 'Bole Special Branch',
+    branch: currentUser.branch || 'Assigned Branch',
     status: 'Pending Approval',
     insuranceStatus: 'Uninsured',
     gpsX: undefined,
@@ -1603,7 +1618,7 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
                   !['Draft', 'Pending Approval', 'Pending Exception Approval', 'Rejected', 'Released', 'Closed', 'Cancelled'].includes(c.status || '');
                 if (!isEligibleForInsurance) {
                   showNotice(
-                    `Collateral "${c.code || c.id}" is not currently eligible for insurance policy registration.\n\nCurrent Status: ${c.status || 'Unknown'} (Auth: ${c.authStat || 'U'}).\nOnly Active, fully authorized collaterals that have not been released or cancelled can be insured.`
+                    `Collateral "${c.code || c.id}" is not currently eligible for insurance policy registration.\n\nCurrent Status: ${c.status || 'Unknown'} (${formatStatusLabel(c.authStat || 'U')}).\nOnly Active, fully authorized collaterals that have not been released or cancelled can be insured.`
                   );
                   return;
                 }
@@ -1729,7 +1744,7 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
       valuationMethod: 'Independent Professional Valuation',
       currency: defaultCurrency,
       owningSegment: segments?.find((s) => s.active !== false)?.name || 'Corporate Banking',
-      branch: currentUser.branch || 'Bole Special Branch',
+      branch: currentUser.branch || 'Assigned Branch',
       status: 'Pending Approval',
       insuranceStatus: 'Uninsured',
       gpsX: undefined,
@@ -3992,24 +4007,40 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
                                   {(ex.supervisorStatus === 'PENDING' || ex.approvalStatus === 'Pending') && (
                                     <>
                                       <button
-                                        onClick={async () => {
-                                          const notes = prompt('Enter supervisor approval comments:');
-                                          if (notes !== null) {
-                                            await cimsApi.approveInsuranceException(ex.id, notes);
-                                            await loadAdequacyAssessment(selectedCol.id);
-                                          }
+                                        onClick={() => {
+                                          setInputPromptValue('');
+                                          setInputPromptModal({
+                                            title: 'Approve Insurance Exception',
+                                            label: 'Supervisor approval comments (optional)',
+                                            placeholder: 'Enter approval notes or conditions...',
+                                            confirmLabel: 'Approve Exception',
+                                            confirmVariant: 'primary',
+                                            required: false,
+                                            onConfirm: async (notes) => {
+                                              await cimsApi.approveInsuranceException(ex.id, notes);
+                                              await loadAdequacyAssessment(selectedCol.id);
+                                            },
+                                          });
                                         }}
                                         className="btn-primary py-1 px-2 text-[11px] bg-emerald-600 hover:bg-emerald-700 text-white font-bold"
                                       >
                                         Approve Exception
                                       </button>
                                       <button
-                                        onClick={async () => {
-                                          const reason = prompt('Enter supervisor rejection comments:');
-                                          if (reason) {
-                                            await cimsApi.rejectInsuranceException(ex.id, reason);
-                                            await loadAdequacyAssessment(selectedCol.id);
-                                          }
+                                        onClick={() => {
+                                          setInputPromptValue('');
+                                          setInputPromptModal({
+                                            title: 'Reject Insurance Exception',
+                                            label: 'Supervisor rejection comments *',
+                                            placeholder: 'Enter the reason for rejecting this exception request...',
+                                            confirmLabel: 'Reject Exception',
+                                            confirmVariant: 'danger',
+                                            required: true,
+                                            onConfirm: async (reason) => {
+                                              await cimsApi.rejectInsuranceException(ex.id, reason);
+                                              await loadAdequacyAssessment(selectedCol.id);
+                                            },
+                                          });
                                         }}
                                         className="btn-secondary py-1 px-2 text-[11px] text-red-700 hover:bg-red-50 border-red-200 font-bold"
                                       >
@@ -4296,7 +4327,7 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
                       {/* Affected Cross-Collateralized Facilities Table */}
                       <div className="bg-white rounded-xl border border-slate-200 shadow-2xs overflow-hidden w-full max-w-full">
                         <div className="p-3 bg-slate-50 border-b border-slate-200 font-bold text-xs text-[#00205B] flex justify-between items-center">
-                          <span>Cross-Collateralized Facilities Impact Analysis (BR-03)</span>
+                          <span>Cross-Collateralized Facilities Impact Analysis</span>
                           <span className="text-[10px] text-slate-500">Evaluates all facilities, not just proposed detachment</span>
                         </div>
                         {preReleaseImpact.affectedFacilities?.length === 0 ? (
@@ -4627,7 +4658,7 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
                           onClick={() => setShowM3ReconcileModal(true)}
                           className="px-2.5 py-1 text-[11px] font-semibold rounded-lg bg-purple-50 hover:bg-purple-100 text-purple-700 border border-purple-200 flex items-center gap-1 transition-colors"
                         >
-                          🔄 CBS Reconciliation (Section 29)
+                          🔄 Core Banking Reconciliation
                         </button>
                       </div>
                     </div>
@@ -4847,7 +4878,7 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
                                 <td className="p-2.5">
                                   <div className="flex flex-col gap-0.5">
                                     <StatusChip label={l.relationshipStatus || 'Active'} />
-                                    <span className="text-[9px] font-mono text-slate-400">Src: {l.source || 'CIMS'}</span>
+                                    <span className="text-[10px] text-slate-500">Source: {formatStatusLabel(l.source || 'CBAIMS_REGISTERED')}</span>
                                   </div>
                                 </td>
                                 <td className="p-2.5 text-right">
@@ -4893,18 +4924,23 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
                                         </button>
                                         <button
                                           type="button"
-                                          onClick={async () => {
-                                            const reason = prompt(`Enter change reason for ending link with ${l.loanReference || l.facilityId}:`, 'Obligation settled or facility closed');
-                                            if (reason === null) return;
-                                            try {
-                                              const userId = currentUser?.userId || currentUser?.username || 'CRO_OFFICER';
-                                              await cimsApi.endCollateralFacilityLink(l.id, reason, userId);
-                                              loadM3SecuredFacilities(selectedCol.id);
-                                              loadCollateral360(selectedCol.id);
-                                              onRefreshData?.();
-                                            } catch (err: any) {
-                                              showNotice(`Failed to end relationship: ${err.message || 'Error'}`);
-                                            }
+                                          onClick={() => {
+                                            setInputPromptValue('Obligation settled or facility closed');
+                                            setInputPromptModal({
+                                              title: 'End Facility-Collateral Relationship',
+                                              label: `Reason for ending link with ${l.loanReference || l.facilityId} *`,
+                                              placeholder: 'Enter business reason for ending this relationship...',
+                                              confirmLabel: 'End Relationship',
+                                              confirmVariant: 'danger',
+                                              required: true,
+                                              onConfirm: async (reason) => {
+                                                const userId = currentUser?.userId || currentUser?.username || '';
+                                                await cimsApi.endCollateralFacilityLink(l.id, reason, userId);
+                                                loadM3SecuredFacilities(selectedCol.id);
+                                                loadCollateral360(selectedCol.id);
+                                                onRefreshData?.();
+                                              },
+                                            });
                                           }}
                                           className="py-1 px-2 text-[10px] font-semibold text-red-600 hover:text-red-800 border border-red-200 rounded"
                                           title="End Relationship"
@@ -6591,7 +6627,7 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
             <div className="flex justify-between items-center border-b border-slate-200 pb-3">
               <h3 className="text-sm font-bold text-[#00205B] flex items-center gap-2">
                 <ShieldAlert className="w-4 h-4 text-[#D48806]" />
-                Request Insurance Coverage Exception (BR-07 / BR-12)
+                Request Insurance Coverage Exception
               </h3>
               <button
                 onClick={() => setShowAdequacyExceptionModal(false)}
@@ -6964,7 +7000,7 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
                       await loadActiveReleaseRequest(selectedCol.id);
                     }
                   } catch (err: any) {
-                    showNotice(`Failed to record CBS update: ${err.message || err}`);
+                    showNotice(toUserFriendlyError(err, 'Failed to record Core Banking update.'), 'error');
                   } finally {
                     setSubmittingManualCbs(false);
                   }
@@ -6972,6 +7008,65 @@ export const CollateralManager: React.FC<CollateralManagerProps> = ({
                 className="btn-primary bg-[#00205B] hover:bg-[#0E284E] text-white font-bold"
               >
                 {submittingManualCbs ? 'Saving…' : 'Save CBS Update Record'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {inputPromptModal && (
+        <div className="fixed inset-0 z-[60] bg-black/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl p-5 max-w-md w-full shadow-2xl space-y-3 text-xs">
+            <div className="flex justify-between items-center border-b border-slate-200 pb-2.5">
+              <h3 className="text-sm font-bold text-[#00205B]">{inputPromptModal.title}</h3>
+              <button
+                type="button"
+                onClick={() => setInputPromptModal(null)}
+                className="text-slate-400 hover:text-slate-600 text-base font-bold"
+              >
+                ✕
+              </button>
+            </div>
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">{inputPromptModal.label}</label>
+              <textarea
+                rows={3}
+                value={inputPromptValue}
+                onChange={(e) => setInputPromptValue(e.target.value)}
+                placeholder={inputPromptModal.placeholder}
+                className="w-full p-2 border border-slate-300 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-[#00205B]"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setInputPromptModal(null)}
+                disabled={inputPromptSubmitting}
+                className="btn-secondary text-xs"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={inputPromptSubmitting || (inputPromptModal.required && !inputPromptValue.trim())}
+                onClick={async () => {
+                  setInputPromptSubmitting(true);
+                  try {
+                    await inputPromptModal.onConfirm(inputPromptValue.trim());
+                    setInputPromptModal(null);
+                  } catch (err: any) {
+                    showNotice(toUserFriendlyError(err, 'Unable to complete the requested action.'), 'error');
+                  } finally {
+                    setInputPromptSubmitting(false);
+                  }
+                }}
+                className={`px-4 py-1.5 rounded-lg text-xs font-bold text-white ${
+                  inputPromptModal.confirmVariant === 'danger'
+                    ? 'bg-red-600 hover:bg-red-700'
+                    : 'bg-[#00205B] hover:bg-[#0E284E]'
+                } disabled:opacity-50`}
+              >
+                {inputPromptSubmitting ? 'Processing…' : inputPromptModal.confirmLabel}
               </button>
             </div>
           </div>

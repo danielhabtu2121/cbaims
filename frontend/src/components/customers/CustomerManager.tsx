@@ -41,6 +41,8 @@ import { DataGrid, ColumnDef } from '../layout/DataGrid';
 import { StatusChip } from '../layout/StatusChip';
 import { Modal } from '../common/Modal';
 import { cimsApi } from '../../api/cimsApi';
+import { formatActionTypeLabel, formatEntityTypeLabel, formatFieldLabel, formatRoleLabel } from '../../utils/formatters';
+import { toUserFriendlyError } from '../../utils/errorUtils';
 
 interface CustomerManagerProps {
   customers: Customer[];
@@ -282,7 +284,7 @@ export const CustomerManager: React.FC<CustomerManagerProps> = ({
   const availableBranches =
     branches && branches.length
       ? branches.filter((b) => b.active !== false)
-      : [{ id: 'current-branch', name: currentUser.branch || 'Bole Special Branch', active: true } as Branch];
+      : (currentUser.branch ? [{ id: 'current-branch', name: currentUser.branch, active: true } as Branch] : []);
 
   const canMaintain = isMakerRole && !!onMaintainCustomer;
 
@@ -331,7 +333,7 @@ export const CustomerManager: React.FC<CustomerManagerProps> = ({
       await onMaintainCustomer(selectedCustomer.id, changes);
       setShowMaintainModal(false);
     } catch (e: any) {
-      setMaintainError(e?.message || 'Unable to submit the change for approval.');
+      setMaintainError(toUserFriendlyError(e, 'Unable to submit the change for approval.'));
     } finally {
       setMaintainSubmitting(false);
     }
@@ -491,12 +493,10 @@ export const CustomerManager: React.FC<CustomerManagerProps> = ({
     [currentCollaterals]
   );
 
-  const totalFacilityLimit = currentFacilities.reduce((sum, f) => sum + (f.approvedLimit || 0), 0);
   const totalOutstanding = currentFacilities.reduce((sum, f) => sum + (f.outstandingBalance || 0), 0);
   const totalCollateralVal = currentCollaterals.reduce((sum, c) => sum + (c.valuationAmount || 0), 0);
   const totalInsuredAmt = currentPolicies.reduce((sum, p) => sum + (p.insuredAmount || 0), 0);
 
-  const utilizationPct = totalFacilityLimit > 0 ? Math.min(100, (totalOutstanding / totalFacilityLimit) * 100) : 0;
   const colCoveragePct = totalOutstanding > 0 ? (totalCollateralVal / totalOutstanding) * 100 : 0;
   const insCoveragePct = totalCollateralVal > 0 ? (totalInsuredAmt / totalCollateralVal) * 100 : 0;
 
@@ -541,7 +541,6 @@ export const CustomerManager: React.FC<CustomerManagerProps> = ({
     };
   };
 
-  const limitKpi = formatKpiDisplay(totalFacilityLimit, facCurrencyMeta);
   const outstandingKpi = formatKpiDisplay(totalOutstanding, facCurrencyMeta);
   const collateralKpi = formatKpiDisplay(totalCollateralVal, colCurrencyMeta);
   const insuredKpi = formatKpiDisplay(totalInsuredAmt, colCurrencyMeta);
@@ -678,13 +677,7 @@ export const CustomerManager: React.FC<CustomerManagerProps> = ({
         {selectedCustomer && (
           <>
             {/* Quick KPI Bar */}
-            <div className="grid grid-cols-2 md:grid-cols-4 bg-slate-50 border-b border-slate-200 p-3.5 text-center text-xs shrink-0 gap-3">
-              <div className="min-w-0" title={limitKpi.tooltip}>
-                <div className="text-slate-500 text-[11px] font-semibold truncate">Total Approved Limits</div>
-                <div className="text-[#00205B] font-bold text-sm tabular-nums truncate">
-                  {loading360 && !customer360 ? '—' : limitKpi.display}
-                </div>
-              </div>
+            <div className="grid grid-cols-1 md:grid-cols-3 bg-slate-50 border-b border-slate-200 p-3.5 text-center text-xs shrink-0 gap-3">
               <div className="min-w-0" title={outstandingKpi.tooltip}>
                 <div className="text-slate-500 text-[11px] font-semibold truncate">Total Outstanding Exposure</div>
                 <div className="text-[#00205B] font-bold text-sm tabular-nums truncate">
@@ -817,19 +810,7 @@ export const CustomerManager: React.FC<CustomerManagerProps> = ({
                       )}
 
                       {/* Exposure / Collateral / Insurance Visual Ratios */}
-                      <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                        <div className="cims-card p-3.5 space-y-1.5">
-                          <div className="flex justify-between text-[11px]">
-                            <span className="font-semibold text-slate-600">Facility Utilization</span>
-                            <span className="font-bold text-[#00205B] tabular-nums">{utilizationPct.toFixed(1)}%</span>
-                          </div>
-                          <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
-                            <div
-                              className="h-full bg-[#00205B] rounded-full transition-all"
-                              style={{ width: `${Math.min(100, utilizationPct)}%` }}
-                            />
-                          </div>
-                        </div>
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                         <div className="cims-card p-3.5 space-y-1.5">
                           <div className="flex justify-between text-[11px]">
                             <span className="font-semibold text-slate-600">Collateral vs Exposure</span>
@@ -1008,11 +989,9 @@ export const CustomerManager: React.FC<CustomerManagerProps> = ({
                       <table className="w-full text-left text-xs min-w-[700px]">
                         <thead className="bg-[#EFF5FB] border-b border-[#E2E8F0] text-[#5B6472] font-semibold">
                           <tr>
-                            <th className="p-2.5">Line Code / Ref</th>
+                            <th className="p-2.5">Loan Ref</th>
                             <th className="p-2.5">Facility Type</th>
-                            <th className="p-2.5 text-right">Approved Limit</th>
                             <th className="p-2.5 text-right">Outstanding</th>
-                            <th className="p-2.5 text-right">Available</th>
                             <th className="p-2.5">Expiry Date</th>
                             <th className="p-2.5">Status</th>
                           </tr>
@@ -1020,7 +999,7 @@ export const CustomerManager: React.FC<CustomerManagerProps> = ({
                         <tbody className="divide-y divide-[#E2E8F0]">
                           {currentFacilities.length === 0 ? (
                             <tr>
-                              <td colSpan={7} className="p-6 text-center text-[#5B6472]">
+                              <td colSpan={5} className="p-6 text-center text-[#5B6472]">
                                 No credit facilities found for this customer.
                               </td>
                             </tr>
@@ -1037,21 +1016,15 @@ export const CustomerManager: React.FC<CustomerManagerProps> = ({
                                       }
                                     }}
                                     className="font-bold text-blue-700 hover:text-blue-900 underline inline-flex items-center gap-1 cursor-pointer text-left font-mono"
-                                    title="Open Facility 360"
+                                    title="Open Facility Details"
                                   >
-                                    <span>{f.lineCode || f.loanReference}</span>
+                                    <span>{f.loanReference || f.lineCode}</span>
                                     <ArrowUpRight className="w-3 h-3 opacity-60 group-hover:opacity-100" />
                                   </button>
                                 </td>
                                 <td className="p-2.5">{f.facilityType}</td>
-                                <td className="p-2.5 text-right tabular-nums font-semibold">
-                                  {f.lineCurrency || 'ETB'} {formatEtbNumber(f.approvedLimit)}
-                                </td>
                                 <td className="p-2.5 text-right tabular-nums">
                                   {f.lineCurrency || 'ETB'} {formatEtbNumber(f.outstandingBalance)}
-                                </td>
-                                <td className="p-2.5 text-right tabular-nums">
-                                  {f.lineCurrency || 'ETB'} {formatEtbNumber(f.availableAmount)}
                                 </td>
                                 <td className="p-2.5">{formatDateDisplay(f.lineExpiryDate || (f as any).maturityDate)}</td>
                                 <td className="p-2.5"><StatusChip label={f.status} /></td>
@@ -1250,80 +1223,6 @@ export const CustomerManager: React.FC<CustomerManagerProps> = ({
                           </tbody>
                         </table>
                       </div>
-
-                      {currentLinks.length > 0 && (
-                        <div className="cims-card p-4 space-y-2 bg-slate-50 border border-[#E2E8F0]">
-                          <h4 className="font-bold text-[#101828] text-xs">Facility-Collateral Allocations</h4>
-                          <div className="overflow-x-auto w-full max-w-full">
-                            <table className="w-full text-left text-xs min-w-[650px]">
-                              <thead className="text-[#5B6472] font-semibold border-b border-[#E2E8F0] pb-1">
-                                <tr>
-                                  <th className="p-1.5 whitespace-nowrap">Facility Ref / Line</th>
-                                  <th className="p-1.5 whitespace-nowrap">Collateral</th>
-                                  <th className="p-1.5 whitespace-nowrap">Linkage Type</th>
-                                  <th className="p-1.5 text-right whitespace-nowrap">Allocated Security Amount</th>
-                                  <th className="p-1.5 whitespace-nowrap">Status</th>
-                                </tr>
-                              </thead>
-                              <tbody className="divide-y divide-[#E2E8F0]">
-                                {currentLinks.map((lnk) => {
-                                  const facKey = (lnk.facilityId || lnk.loanAccountId || '').trim().toLowerCase();
-                                  const lnkCurrency =
-                                    (lnk as any).linkageCurrency ||
-                                    facilityCurrencyByKey.get(facKey) ||
-                                    'ETB';
-                                  return (
-                                    <tr key={lnk.id} className="hover:bg-white/80 group">
-                                      <td className="p-1.5 font-semibold whitespace-nowrap">
-                                        <button
-                                          type="button"
-                                          onClick={() => {
-                                            if (onNavigate) {
-                                              close360Modal();
-                                              onNavigate('facilities', {
-                                                facilityId: lnk.facilityId || lnk.loanAccountId,
-                                                id: lnk.facilityId || lnk.loanAccountId,
-                                              });
-                                            }
-                                          }}
-                                          className="font-bold text-blue-700 hover:text-blue-900 underline inline-flex items-center gap-1 cursor-pointer font-mono"
-                                          title="Open Facility 360"
-                                        >
-                                          <span>{lnk.facilityId || lnk.loanAccountId}</span>
-                                          <ArrowUpRight className="w-3 h-3 opacity-60" />
-                                        </button>
-                                      </td>
-                                      <td className="p-1.5 whitespace-nowrap">
-                                        <button
-                                          type="button"
-                                          onClick={() => {
-                                            if (onNavigate) {
-                                              close360Modal();
-                                              onNavigate('collateral', { collateralId: lnk.collateralId, id: lnk.collateralId });
-                                            }
-                                          }}
-                                          className="font-bold text-blue-700 hover:text-blue-900 underline inline-flex items-center gap-1 cursor-pointer font-mono"
-                                          title="Open Collateral 360"
-                                        >
-                                          <span>{lnk.collateralId}</span>
-                                          <ArrowUpRight className="w-3 h-3 opacity-60" />
-                                        </button>
-                                      </td>
-                                      <td className="p-1.5 whitespace-nowrap">{lnk.linkageType || 'Primary'}</td>
-                                      <td className="p-1.5 text-right tabular-nums font-semibold whitespace-nowrap">
-                                        {lnkCurrency} {formatEtbNumber(lnk.linkedAmount || lnk.allocatedAmount || 0)}
-                                      </td>
-                                      <td className="p-1.5 whitespace-nowrap">
-                                        <StatusChip label={lnk.status || 'Active'} />
-                                      </td>
-                                    </tr>
-                                  );
-                                })}
-                              </tbody>
-                            </table>
-                          </div>
-                        </div>
-                      )}
                     </div>
                   )}
 
@@ -1390,7 +1289,7 @@ export const CustomerManager: React.FC<CustomerManagerProps> = ({
                                         <ArrowUpRight className="w-3 h-3 opacity-60" />
                                       </button>
                                     ) : (
-                                      <span className="text-slate-500 font-mono text-[11px]">{p.collateralId || '—'}</span>
+                                      <span className="text-slate-500 text-xs">Matched Collateral</span>
                                     )}
                                   </td>
                                   <td className="p-2.5">{p.insurerName}</td>
@@ -1490,7 +1389,7 @@ export const CustomerManager: React.FC<CustomerManagerProps> = ({
                                       </button>
                                     ) : (
                                       <span className="text-slate-600 text-[11px]">
-                                        {d.entityType || 'Customer'}{d.entityId ? ` (${d.entityId})` : ''}
+                                        {formatEntityTypeLabel(d.entityType || 'Customer')}
                                       </span>
                                     )}
                                   </td>
@@ -1545,13 +1444,12 @@ export const CustomerManager: React.FC<CustomerManagerProps> = ({
                           ) : (
                             currentApprovals.map((a) => (
                               <tr key={a.id} className="hover:bg-[#EFF5FB]">
-                                <td className="p-2.5 font-semibold">{a.actionType}</td>
+                                <td className="p-2.5 font-semibold">{formatActionTypeLabel(a.actionType)}</td>
                                 <td className="p-2.5">
-                                  <span className="font-semibold text-slate-800">{a.entityType}</span>{' '}
-                                  <span className="font-mono text-[11px] text-slate-500">({a.entityId})</span>
+                                  <span className="font-semibold text-slate-800">{formatEntityTypeLabel(a.entityType)}</span>
                                 </td>
                                 <td className="p-2.5">{a.makerId}</td>
-                                <td className="p-2.5 font-semibold text-[#00205B]">{a.candidateRole}</td>
+                                <td className="p-2.5 font-semibold text-[#00205B]">{formatRoleLabel(a.candidateRole)}</td>
                                 <td className="p-2.5 font-mono text-[11px]">{formatDateTimeDisplay(a.submittedAt)}</td>
                                 <td className="p-2.5"><StatusChip label={a.status} /></td>
                                 <td className="p-2.5 text-right">
@@ -1602,7 +1500,7 @@ export const CustomerManager: React.FC<CustomerManagerProps> = ({
                                 <td className="p-2.5 font-semibold">{exc.exceptionType}</td>
                                 <td className="p-2.5"><StatusChip label={exc.severity} /></td>
                                 <td className="p-2.5">{exc.description}</td>
-                                <td className="p-2.5">{exc.assignedToRole}</td>
+                                <td className="p-2.5">{formatRoleLabel(exc.assignedToRole)}</td>
                                 <td className="p-2.5"><StatusChip label={exc.status} /></td>
                                 <td className="p-2.5 text-right whitespace-nowrap">
                                   {onNavigate && (
@@ -1666,10 +1564,10 @@ export const CustomerManager: React.FC<CustomerManagerProps> = ({
                                   </td>
                                   <td className="p-2.5 whitespace-nowrap">
                                     <span className="font-semibold text-slate-800">{aud.userId}</span>{' '}
-                                    <span className="text-[10px] text-slate-500">({aud.roleCode})</span>
+                                    <span className="text-[10px] text-slate-500">({formatRoleLabel(aud.roleCode)})</span>
                                   </td>
-                                  <td className="p-2.5 font-semibold whitespace-nowrap">{aud.actionType}</td>
-                                  <td className="p-2.5">{aud.fieldName || '—'}</td>
+                                  <td className="p-2.5 font-semibold whitespace-nowrap">{formatActionTypeLabel(aud.actionType)}</td>
+                                  <td className="p-2.5">{aud.fieldName ? formatFieldLabel(aud.fieldName) : '—'}</td>
                                   <td className="p-2.5 max-w-[160px] truncate text-[#5B6472]" title={aud.oldValue || ''}>
                                     {aud.oldValue || '—'}
                                   </td>
@@ -1957,11 +1855,11 @@ export const CustomerManager: React.FC<CustomerManagerProps> = ({
             </div>
 
             <div className="text-[11px] font-bold text-gray-700 uppercase tracking-wide pt-1">
-              CIMS-Maintained Relationship &amp; Contact Details
+              CBAIMS-Maintained Relationship &amp; Contact Details
             </div>
 
             <div>
-              <label className="block font-semibold text-[#101828] mb-1">Phone (CIMS Maintained)</label>
+              <label className="block font-semibold text-[#101828] mb-1">Phone (CBAIMS Maintained)</label>
               <input
                 value={maintainFields.phone || ''}
                 onChange={(e) => setMaintainFields({ ...maintainFields, phone: e.target.value })}
@@ -1969,7 +1867,7 @@ export const CustomerManager: React.FC<CustomerManagerProps> = ({
               />
             </div>
             <div>
-              <label className="block font-semibold text-[#101828] mb-1">Email (CIMS Maintained)</label>
+              <label className="block font-semibold text-[#101828] mb-1">Email (CBAIMS Maintained)</label>
               <input
                 value={maintainFields.email || ''}
                 onChange={(e) => setMaintainFields({ ...maintainFields, email: e.target.value })}
@@ -1977,7 +1875,7 @@ export const CustomerManager: React.FC<CustomerManagerProps> = ({
               />
             </div>
             <div>
-              <label className="block font-semibold text-[#101828] mb-1">Address (CIMS Maintained)</label>
+              <label className="block font-semibold text-[#101828] mb-1">Address (CBAIMS Maintained)</label>
               <textarea
                 value={maintainFields.address || ''}
                 onChange={(e) => setMaintainFields({ ...maintainFields, address: e.target.value })}
@@ -1987,7 +1885,7 @@ export const CustomerManager: React.FC<CustomerManagerProps> = ({
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="block font-semibold text-[#101828] mb-1">Risk Rating (CIMS Maintained)</label>
+                <label className="block font-semibold text-[#101828] mb-1">Risk Rating (CBAIMS Maintained)</label>
                 <select
                   value={maintainFields.riskRating || ''}
                   onChange={(e) => setMaintainFields({ ...maintainFields, riskRating: e.target.value })}
@@ -2001,7 +1899,7 @@ export const CustomerManager: React.FC<CustomerManagerProps> = ({
                 </select>
               </div>
               <div>
-                <label className="block font-semibold text-[#101828] mb-1">Segment (CIMS Maintained)</label>
+                <label className="block font-semibold text-[#101828] mb-1">Segment (CBAIMS Maintained)</label>
                 <select
                   value={maintainFields.segment || ''}
                   onChange={(e) => setMaintainFields({ ...maintainFields, segment: e.target.value })}
@@ -2016,7 +1914,7 @@ export const CustomerManager: React.FC<CustomerManagerProps> = ({
               </div>
             </div>
             <div>
-              <label className="block font-semibold text-[#101828] mb-1">Operating Branch (CIMS Maintained)</label>
+              <label className="block font-semibold text-[#101828] mb-1">Operating Branch (CBAIMS Maintained)</label>
               <select
                 value={maintainFields.branch || ''}
                 onChange={(e) => setMaintainFields({ ...maintainFields, branch: e.target.value })}

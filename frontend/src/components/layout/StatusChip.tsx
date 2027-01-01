@@ -1,4 +1,5 @@
 import React from 'react';
+import { formatStatusLabel } from '../../utils/formatters';
 
 export type StatusVariant =
   | 'success'
@@ -117,7 +118,7 @@ export const StatusChip: React.FC<StatusChipProps> = ({ label, variant, size = '
       }}
     >
       <span className="stamp-chip-dot" style={{ backgroundColor: current.color }} />
-      {label}
+      {formatStatusLabel(label)}
     </span>
   );
 };

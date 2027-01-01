@@ -1,5 +1,6 @@
 import React from 'react';
 import { RefreshCw, Calendar, Clock, Database, MapPin, ShieldCheck } from 'lucide-react';
+import { formatRoleLabel } from '../../../utils/formatters';
 
 interface EnterpriseScopeHeaderProps {
   scopeLevel: string;
@@ -62,7 +63,7 @@ export const EnterpriseScopeHeader: React.FC<EnterpriseScopeHeaderProps> = ({
               {friendlyLevel}
             </span>
             <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-white/12 text-blue-100 border border-white/15 backdrop-blur-xs">
-              {authorizedRole || 'Executive'}
+              {formatRoleLabel(authorizedRole || 'EXEC')}
             </span>
             <span className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-100/80">
               <MapPin className="w-3 h-3 text-[#FBBF24]" />

@@ -25,6 +25,7 @@ import {
   LoanCollateralLink,
 } from '../../types';
 import { cimsApi } from '../../api/cimsApi';
+import { toUserFriendlyError } from '../../utils/errorUtils';
 import { HierarchicalDashboard } from './HierarchicalDashboard';
 import { PaginatedPortfolioGrid } from './components/PaginatedPortfolioGrid';
 
@@ -53,7 +54,7 @@ interface DashboardContainerProps {
 export const DashboardContainer: React.FC<DashboardContainerProps> = ({
   currentUser,
   selectedSegment,
-  onSelectSegment = () => {},
+  onSelectSegment = () => { },
   segments = [],
   branches = [],
   taxonomies = [],
@@ -131,11 +132,11 @@ export const DashboardContainer: React.FC<DashboardContainerProps> = ({
       setWorkQueue(wqRes || []);
     } catch (err: any) {
       console.error('Failed to load dashboard data:', err);
-      const msg = err?.message || 'Unable to load dashboard data.';
-      if (msg.includes('403') || msg.toLowerCase().includes('authorized') || msg.toLowerCase().includes('permission')) {
+      const msg = toUserFriendlyError(err, 'Unable to load dashboard data.');
+      if (msg.toLowerCase().includes('authorized') || msg.toLowerCase().includes('permission')) {
         setErrorStatus('UNAUTHORIZED');
-        setErrorMessage('You are not authorized to view the requested dashboard scope.');
-      } else if (msg.includes('Failed to fetch') || msg.includes('NetworkError')) {
+        setErrorMessage('You are not authorized to view this dashboard view.');
+      } else if (msg.toLowerCase().includes('unreachable') || msg.toLowerCase().includes('unavailable')) {
         setErrorStatus('BACKEND_UNAVAILABLE');
         setErrorMessage('The service is temporarily unreachable. Please try again in a moment.');
       } else {
@@ -180,8 +181,8 @@ export const DashboardContainer: React.FC<DashboardContainerProps> = ({
               {errorStatus === 'UNAUTHORIZED'
                 ? 'Access Denied by Security Policy'
                 : errorStatus === 'BACKEND_UNAVAILABLE'
-                ? 'Service Temporarily Unavailable'
-                : 'Dashboard Data Load Error'}
+                  ? 'Service Temporarily Unavailable'
+                  : 'Dashboard Data Load Error'}
             </h3>
             <p className="text-xs sm:text-sm mt-1 mb-4 text-rose-800/90">{errorMessage}</p>
             <button
@@ -204,22 +205,20 @@ export const DashboardContainer: React.FC<DashboardContainerProps> = ({
         <div className="flex items-center gap-1.5 bg-slate-100/90 p-1 rounded-xl border border-slate-200/70">
           <button
             onClick={() => setActiveTab('hierarchy')}
-            className={`inline-flex items-center gap-2 px-4 py-2 text-xs font-bold rounded-lg transition-all select-none cursor-pointer ${
-              activeTab === 'hierarchy'
+            className={`inline-flex items-center gap-2 px-4 py-2 text-xs font-bold rounded-lg transition-all select-none cursor-pointer ${activeTab === 'hierarchy'
                 ? 'bg-[#00205B] text-white shadow-sm'
                 : 'text-slate-600 hover:text-[#00205B] hover:bg-white/80'
-            }`}
+              }`}
           >
             <LayoutGrid className="w-3.5 h-3.5" />
             <span>Management Dashboard</span>
           </button>
           <button
             onClick={() => setActiveTab('portfolio')}
-            className={`inline-flex items-center gap-2 px-4 py-2 text-xs font-bold rounded-lg transition-all select-none cursor-pointer ${
-              activeTab === 'portfolio'
+            className={`inline-flex items-center gap-2 px-4 py-2 text-xs font-bold rounded-lg transition-all select-none cursor-pointer ${activeTab === 'portfolio'
                 ? 'bg-[#00205B] text-white shadow-sm'
                 : 'text-slate-600 hover:text-[#00205B] hover:bg-white/80'
-            }`}
+              }`}
           >
             <Table2 className="w-3.5 h-3.5" />
             <span>Universal Portfolio Table</span>

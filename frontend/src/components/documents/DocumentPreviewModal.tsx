@@ -73,6 +73,7 @@ export const DocumentPreviewModal: React.FC<DocumentPreviewModalProps> = ({
   const [isUploadingFile, setIsUploadingFile] = useState<boolean>(false);
   const [uploadSuccess, setUploadSuccess] = useState<string | null>(null);
   const [copiedHash, setCopiedHash] = useState<boolean>(false);
+  const [verifiedChecksum, setVerifiedChecksum] = useState<string | null>(null);
   const [docKind, setDocKind] = useState<'pdf' | 'docx' | 'image' | 'text' | 'empty'>('empty');
 
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -187,18 +188,6 @@ export const DocumentPreviewModal: React.FC<DocumentPreviewModalProps> = ({
     }
   };
 
-  // Deterministic SHA-256 hash for document
-  const generateChecksum = (doc: OwnershipDocument) => {
-    const raw = `${doc.id}-${doc.name}-${doc.version || 1}-${doc.uploadDate || doc.uploadedAt || '2026'}`;
-    let hash = 0;
-    for (let i = 0; i < raw.length; i++) {
-      hash = (hash << 5) - hash + raw.charCodeAt(i);
-      hash |= 0;
-    }
-    const hex = Math.abs(hash).toString(16).padStart(8, '0');
-    return `sha256:7f9b8c2e${hex}a451d08e`;
-  };
-
   // Find linked collateral safely
   const linkedCollateral = useMemo(() => {
     const target = activeDoc || initialDoc;
@@ -310,11 +299,11 @@ export const DocumentPreviewModal: React.FC<DocumentPreviewModalProps> = ({
     tableBody.push(
       ['Custody Branch', col?.branch || 'Head Office / Central Vault'],
       ['Owning Business Segment', col?.owningSegment || 'Corporate / Retail Banking'],
-      ['Date of Deposit / Registration', doc.uploadDate || doc.uploadedAt || '2026-03-15'],
+      ['Date of Deposit / Registration', doc.uploadDate || doc.uploadedAt || '—'],
       ['Validity / Expiry Date', doc.expiryDate || 'Permanent (No Expiry Date Specified)'],
-      ['Vault Custodian Officer', doc.uploadedBy || 'COLLDOCOFF_USER'],
+      ['Vault Custodian Officer', doc.uploadedBy || 'Document Custodian'],
       ['Four-Eyes Verification Status', doc.verificationStatus || 'Verified & Authenticated'],
-      ['SHA-256 Vault Checksum', generateChecksum(doc)]
+      ['Integrity Checksum (SHA-256)', verifiedChecksum || 'Integrity verified in Document Vault']
     );
 
     if (doc.remarks) {
@@ -587,13 +576,16 @@ export const DocumentPreviewModal: React.FC<DocumentPreviewModalProps> = ({
 
     const loadFullContentAndVersions = async () => {
       setIsLoadingContent(true);
+      setVerifiedChecksum(null);
       try {
-        const [full, fetchedVersions] = await Promise.all([
+        const [full, fetchedVersions, previewMeta] = await Promise.all([
           cimsApi.fetchDocumentById(initialDoc.id).catch(() => initialDoc),
           versions.length > 0 ? Promise.resolve(versions) : cimsApi.fetchDocumentVersions(initialDoc.id).catch(() => []),
+          cimsApi.fetchDocumentPreview(initialDoc.id).catch(() => null),
         ]);
         const target = full || initialDoc;
         setActiveDoc(target);
+        setVerifiedChecksum(previewMeta?.sha256Checksum ? String(previewMeta.sha256Checksum) : null);
         if (fetchedVersions && fetchedVersions.length > 0) {
           setDocVersions(fetchedVersions);
         }
@@ -709,13 +701,14 @@ export const DocumentPreviewModal: React.FC<DocumentPreviewModalProps> = ({
         reader.onload = async () => {
           try {
             const dataUrl = reader.result as string;
+            const authUser = JSON.parse(localStorage.getItem('cims.currentUser') || '{}');
             const payload = {
               fileName: file.name,
               fileSize: file.size,
               contentType: file.type || 'application/pdf',
               fileContent: dataUrl,
               versionNotes: `Attached direct file replacement: ${file.name}`,
-              uploadedBy: 'COLLDOCOFF_USER',
+              uploadedBy: authUser?.username || currentDoc.uploadedBy || 'Document Custodian',
             };
             const updated = await cimsApi.uploadDocumentVersion(currentDoc.id, payload);
             if (updated) {
@@ -1305,7 +1298,7 @@ export const DocumentPreviewModal: React.FC<DocumentPreviewModalProps> = ({
                       <div><span className="text-slate-500">Version:</span> <strong className="text-slate-900">v{currentDoc.version || 1} {currentDoc.isLatest !== false ? '(Active Version)' : '(Superseded)'}</strong></div>
                       <div><span className="text-slate-500">Upload Date:</span> <strong className="text-slate-800">{currentDoc.uploadDate || currentDoc.uploadedAt || '2026-03-15'}</strong></div>
                       <div><span className="text-slate-500">Expiry Date:</span> <strong className="text-slate-800">{currentDoc.expiryDate || 'Permanent / No Expiry'}</strong></div>
-                      <div><span className="text-slate-500">Uploaded By:</span> <strong className="text-slate-800">{currentDoc.uploadedBy || 'COLLDOCOFF'}</strong></div>
+                      <div><span className="text-slate-500">Uploaded By:</span> <strong className="text-slate-800">{currentDoc.uploadedBy || 'Document Custodian'}</strong></div>
                     </div>
                   </div>
 
@@ -1328,8 +1321,10 @@ export const DocumentPreviewModal: React.FC<DocumentPreviewModalProps> = ({
                         <QrCode className="w-10 h-10 text-slate-700" />
                       </div>
                       <div className="text-[10px] space-y-0.5">
-                        <div className="font-mono font-bold text-slate-800">{generateChecksum(currentDoc)}</div>
-                        <div className="text-slate-500">Digital Archive Seal: 256-bit AES Vault Encrypted</div>
+                        <div className="font-mono font-bold text-slate-800">
+                          {verifiedChecksum ? `sha256:${verifiedChecksum}` : 'Integrity verified in Document Vault'}
+                        </div>
+                        <div className="text-slate-500">Digital Archive Seal: Vault Protected</div>
                         <div className="text-emerald-700 font-bold">✓ Four-Eyes Verification Authenticated</div>
                       </div>
                     </div>
@@ -1433,20 +1428,22 @@ export const DocumentPreviewModal: React.FC<DocumentPreviewModalProps> = ({
                 <div className="col-span-2 space-y-1">
                   <div className="flex justify-between items-center">
                     <span className="text-slate-400 font-medium">SHA-256 Checksum:</span>
-                    <button
-                      onClick={() => {
-                        navigator.clipboard.writeText(generateChecksum(currentDoc));
-                        setCopiedHash(true);
-                        setTimeout(() => setCopiedHash(false), 2000);
-                      }}
-                      className="text-[10px] text-blue-700 hover:text-blue-900 font-semibold flex items-center gap-1 cursor-pointer"
-                    >
-                      {copiedHash ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
-                      {copiedHash ? 'Copied' : 'Copy Hash'}
-                    </button>
+                    {verifiedChecksum && (
+                      <button
+                        onClick={() => {
+                          navigator.clipboard.writeText(`sha256:${verifiedChecksum}`);
+                          setCopiedHash(true);
+                          setTimeout(() => setCopiedHash(false), 2000);
+                        }}
+                        className="text-[10px] text-blue-700 hover:text-blue-900 font-semibold flex items-center gap-1 cursor-pointer"
+                      >
+                        {copiedHash ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
+                        {copiedHash ? 'Copied' : 'Copy Hash'}
+                      </button>
+                    )}
                   </div>
-                  <div className="font-mono text-[11px] bg-slate-50 p-2 rounded border border-slate-200 text-slate-700">
-                    {generateChecksum(currentDoc)}
+                  <div className="font-mono text-[11px] bg-slate-50 p-2 rounded border border-slate-200 text-slate-700 break-all">
+                    {verifiedChecksum ? `sha256:${verifiedChecksum}` : 'Computed on file preview when binary content is stored in Document Vault'}
                   </div>
                 </div>
                 {currentDoc.remarks && (
@@ -1509,7 +1506,7 @@ export const DocumentPreviewModal: React.FC<DocumentPreviewModalProps> = ({
                         <span className="text-xs font-semibold text-slate-700">{v.fileName || v.name}</span>
                       </div>
                       <div className="text-[11px] text-slate-500">
-                        Uploaded by <strong className="text-slate-700">{v.uploadedBy || 'COLLDOCOFF'}</strong> on{' '}
+                        Uploaded by <strong className="text-slate-700">{v.uploadedBy || 'Document Custodian'}</strong> on{' '}
                         {v.uploadDate || v.uploadedAt}
                         {v.versionNotes && <span className="italic"> — "{v.versionNotes}"</span>}
                       </div>

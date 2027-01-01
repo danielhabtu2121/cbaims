@@ -239,6 +239,7 @@ export interface LoanAccount {
   id: string;
   lineCode: string;
   loanReference: string;
+  accountNumber?: string;
   takedownAccountNumber?: string;
   customerId: string;
   facilityType: 'Term Loan' | 'Overdraft' | 'Revolving Credit' | 'Trade Finance' | 'Mortgage' | 'Working Capital' | string;
@@ -267,6 +268,8 @@ export interface LoanAccount {
   status: 'Active' | 'Frozen' | 'Closed' | 'Matured' | 'Default' | string;
   nextReviewDueDate?: string;
   source: 'CBS_SIM' | 'Manual' | string;
+  cbsSyncStatus?: string;
+  cbsSyncedAt?: string;
   recordStat?: string;
   authStat?: string;
 }
@@ -2391,6 +2394,12 @@ export interface FacilityCollateralSummaryDto {
   amount?: number;
   outstandingBalance: number;
   availableAmount: number;
+  revolvingLine?: boolean;
+  collateralContribution?: number;
+  collateralPct?: number;
+  cbsSyncStatus?: string;
+  cbsSyncedAt?: string;
+  source?: string;
   businessSegment: string;
   branch: string;
   status: string;
@@ -2408,6 +2417,7 @@ export interface FacilityCollateralSummaryDto {
   insuranceCoveragePct: number;
 
   securingCollaterals: CollateralFacilityLinkDto[];
+  securingPolicies?: InsurancePolicy[];
 }
 
 export interface RelationshipRequestDto {

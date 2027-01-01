@@ -2,7 +2,7 @@ import { showNotice } from '../../utils/feedback';
 import { formatEtbNumber } from '../../utils/format.ts';
 import { fetchAllPagedRecords } from '../../utils/gridExport';
 import React, { useState, useEffect } from 'react';
-import { CreditCard, Building2, Eye, ShieldCheck, AlertCircle, FileCheck, Layers, ArrowUpRight, Plus, X } from 'lucide-react';
+import { CreditCard, Building2, Eye, ShieldCheck, AlertCircle, FileCheck, Layers, ArrowUpRight, Plus, X, AlertTriangle } from 'lucide-react';
 import {
   LoanAccount,
   Customer,
@@ -59,6 +59,9 @@ export const FacilityManager: React.FC<FacilityManagerProps> = ({
   const [historyLinkId, setHistoryLinkId] = useState<string>('');
   const [historyRef, setHistoryRef] = useState<string>('');
   const [showReconcileModal, setShowReconcileModal] = useState<boolean>(false);
+  const [endingLinkTarget, setEndingLinkTarget] = useState<CollateralFacilityLinkDto | null>(null);
+  const [endingLinkReason, setEndingLinkReason] = useState<string>('Obligation settled or facility closed');
+  const [endingLinkSubmitting, setEndingLinkSubmitting] = useState<boolean>(false);
 
   const [pagedFacilities, setPagedFacilities] = useState<LoanAccount[]>(facilities);
   const [totalFacilities, setTotalFacilities] = useState<number>(facilities.length);
@@ -138,12 +141,12 @@ export const FacilityManager: React.FC<FacilityManagerProps> = ({
   };
 
   useEffect(() => {
-    if (selectedFacility) {
+    if (selectedFacility && showDetailModal) {
       loadSecuringCollaterals(selectedFacility.id);
-    } else {
+    } else if (!selectedFacility) {
       setSecuringSummary(null);
     }
-  }, [selectedFacility]);
+  }, [selectedFacility, showDetailModal]);
 
   useEffect(() => {
     if (!initialFacilityId) return;
@@ -177,9 +180,26 @@ export const FacilityManager: React.FC<FacilityManagerProps> = ({
     return () => { active = false; };
   }, [initialFacilityId, facilities]);
 
+  const isRevolvingFacilityType = (facType?: string): boolean => {
+    const ft = (facType || '').trim().toLowerCase();
+    return (
+      ft.includes('revolving') ||
+      ft.includes('overdraft') ||
+      ft.includes('line of credit') ||
+      ft.includes('credit line') ||
+      ft.endsWith(' od') ||
+      ft === 'od'
+    );
+  };
+
   const facilityColumns: ColumnDef<LoanAccount>[] = [
-    { header: 'Line Code', accessorKey: 'lineCode', sortable: true },
-    { header: 'Loan Ref No.', accessorKey: 'loanReference', sortable: true },
+    {
+      header: 'Loan Ref No.',
+      accessorKey: 'loanReference',
+      getValue: (r) => r.loanReference || r.lineCode || r.accountNumber || '',
+      cell: (r) => <span className="font-mono font-semibold text-[#00205B]">{r.loanReference || r.lineCode || r.accountNumber || '—'}</span>,
+      sortable: true,
+    },
     {
       header: 'Customer',
       getValue: (r) => {
@@ -208,16 +228,18 @@ export const FacilityManager: React.FC<FacilityManagerProps> = ({
     },
     { header: 'Facility Type', accessorKey: 'facilityType' },
     {
-      header: 'Approved Limit',
-      accessorKey: 'approvedLimit',
-      align: 'right',
-      cell: (r) => `${r.lineCurrency}${formatEtbNumber(r.approvedLimit)}`,
-    },
-    {
       header: 'Outstanding',
       accessorKey: 'outstandingBalance',
       align: 'right',
-      cell: (r) => `${r.lineCurrency}${formatEtbNumber(r.outstandingBalance)}`,
+      cell: (r) => {
+        const unsynced =
+          (!r.cbsSyncStatus || /not.?synced|unavailable/i.test(r.cbsSyncStatus)) &&
+          !r.cbsSyncedAt &&
+          (r.outstandingBalance ?? 0) === 0 &&
+          (r.approvedLimit ?? 0) === 0;
+        if (unsynced) return <span className="text-slate-400 italic">Not synced</span>;
+        return `${r.lineCurrency || 'ETB'} ${formatEtbNumber(r.outstandingBalance)}`;
+      },
     },
     {
       header: 'Pledged Collateral',
@@ -365,22 +387,92 @@ export const FacilityManager: React.FC<FacilityManagerProps> = ({
     linkedColIds.includes(c.id) || linkedColIds.includes(c.code)
   );
 
-  // Linked policies for all collaterals securing this facility
+  // Linked policies for all collaterals securing this facility (merging authoritative backend policies + props)
   const linkedColIdList = linkedCollaterals.map(c => c.id);
   const linkedColCodeList = linkedCollaterals.map(c => c.code);
-  const linkedPolicies = policies.filter(p =>
-    p.collateralId && (
-      linkedColIdList.includes(p.collateralId) ||
-      linkedColCodeList.includes(p.collateralId) ||
-      linkedColIds.includes(p.collateralId)
-    )
-  );
+  const summaryColIds = (securingSummary?.securingCollaterals || []).map((c) => c.collateralId).filter(Boolean);
+  const summaryColCodes = (securingSummary?.securingCollaterals || []).map((c) => c.collateralCode).filter(Boolean) as string[];
+  const mergedPolicyMap = new Map<string, InsurancePolicy>();
+  (securingSummary?.securingPolicies || []).forEach((p) => {
+    if (p?.id) mergedPolicyMap.set(p.id, p);
+  });
+  policies.forEach((p) => {
+    if (
+      p?.id &&
+      !mergedPolicyMap.has(p.id) &&
+      p.collateralId &&
+      (
+        linkedColIdList.includes(p.collateralId) ||
+        linkedColCodeList.includes(p.collateralId) ||
+        linkedColIds.includes(p.collateralId) ||
+        summaryColIds.includes(p.collateralId) ||
+        summaryColCodes.includes(p.collateralId)
+      )
+    ) {
+      mergedPolicyMap.set(p.id, p);
+    }
+  });
+  const linkedPolicies = Array.from(mergedPolicyMap.values());
 
-  // Compute aggregate metrics
-  const totalPledgedValue = linkedCollaterals.reduce((sum, c) => sum + (c.valuationAmount || 0), 0);
-  const totalAllocatedSecurity = facilityLinks.reduce((sum, l) => sum + (l.allocatedAmount || l.linkedAmount || 0), 0);
-  const totalInsuredAmount = linkedPolicies.reduce((sum, p) => sum + (p.insuredAmount || 0), 0);
-  const outstandingExposure = selectedFacility?.outstandingBalance || 0;
+  // Authoritative summary values: prefer live backend securingSummary over potentially truncated /api/state props
+  const effectiveCurrency = securingSummary?.currency || selectedFacility?.lineCurrency || 'ETB';
+  const effectiveLinkedCollateralCount =
+    securingSummary !== null
+      ? (securingSummary.linkedCollateralCount ?? securingSummary.securingCollaterals?.length ?? 0)
+      : linkedCollaterals.length;
+  const totalPledgedValue =
+    securingSummary !== null
+      ? Number(securingSummary.totalMarketValuation ?? 0)
+      : linkedCollaterals.reduce((sum, c) => sum + (c.valuationAmount || 0), 0);
+  const totalNetSecurityValue =
+    securingSummary !== null
+      ? Number(securingSummary.totalNetCollateralValue ?? 0)
+      : linkedCollaterals.reduce((sum, c) => sum + ((c.valuationAmount || 0) * (1 - (c.haircut || 0) / 100)), 0);
+  const totalAllocatedSecurity =
+    securingSummary !== null
+      ? Number(securingSummary.totalAllocatedCollateral ?? 0)
+      : facilityLinks.reduce((sum, l) => sum + (l.allocatedAmount || l.linkedAmount || 0), 0);
+  const totalInsuredAmount =
+    securingSummary !== null && securingSummary.totalRecognizedInsurance !== undefined
+      ? Number(securingSummary.totalRecognizedInsurance)
+      : linkedPolicies.reduce((sum, p) => sum + (p.insuredAmount || 0), 0);
+  const effectiveApprovedLimit =
+    securingSummary !== null && securingSummary.approvedLimit !== undefined
+      ? Number(securingSummary.approvedLimit)
+      : Number(selectedFacility?.approvedLimit ?? 0);
+  const outstandingExposure =
+    securingSummary !== null && securingSummary.outstandingBalance !== undefined
+      ? Number(securingSummary.outstandingBalance)
+      : Number(selectedFacility?.outstandingBalance ?? 0);
+  const effectiveRevolvingLine =
+    securingSummary !== null && securingSummary.revolvingLine !== undefined
+      ? Boolean(securingSummary.revolvingLine)
+      : (Boolean(selectedFacility?.revolvingLine) || isRevolvingFacilityType(selectedFacility?.facilityType));
+  const effectiveAvailableAmount = (() => {
+    if (securingSummary !== null && securingSummary.availableAmount !== undefined) {
+      return Number(securingSummary.availableAmount);
+    }
+    const storedAvail = Number(selectedFacility?.availableAmount ?? 0);
+    if (storedAvail > 0) return storedAvail;
+    if (effectiveRevolvingLine) {
+      return Math.max(0, effectiveApprovedLimit - Math.max(0, outstandingExposure));
+    }
+    if (outstandingExposure <= 0 && effectiveApprovedLimit > 0) {
+      return effectiveApprovedLimit;
+    }
+    return 0;
+  })();
+  const effectiveSyncStatus = securingSummary?.cbsSyncStatus ?? selectedFacility?.cbsSyncStatus;
+  const effectiveSyncedAt = securingSummary?.cbsSyncedAt ?? selectedFacility?.cbsSyncedAt;
+  const isCbsBalanceUnavailable =
+    (!effectiveSyncStatus || /not.?synced|unavailable/i.test(effectiveSyncStatus)) &&
+    !effectiveSyncedAt &&
+    effectiveApprovedLimit === 0 &&
+    outstandingExposure === 0;
+  const effectiveCollateralCoveragePct =
+    securingSummary !== null
+      ? Number(securingSummary.collateralCoveragePct ?? 0)
+      : (outstandingExposure > 0 ? (totalAllocatedSecurity / outstandingExposure) * 100 : (totalAllocatedSecurity > 0 ? 100 : 0));
   const coveragePct = outstandingExposure > 0 ? (totalInsuredAmount / outstandingExposure) * 100 : totalInsuredAmount > 0 ? 100 : 0;
 
   return (
@@ -435,43 +527,29 @@ export const FacilityManager: React.FC<FacilityManagerProps> = ({
             aria-label={`Facility 360: ${selectedFacility.lineCode || selectedFacility.loanReference}`}
             className="bg-white rounded-xl border border-slate-200 shadow-2xl max-w-6xl w-full max-h-[92vh] flex flex-col overflow-hidden text-xs"
           >
-            <div className="p-5 bg-gradient-to-r from-[#00205B] to-[#0E284E] text-white flex flex-wrap justify-between items-start gap-3 shrink-0 min-w-0">
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <h2 className="text-lg font-bold break-words">{selectedFacility.lineCode} — {selectedFacility.facilityType}</h2>
-                  <StatusChip label={selectedFacility.status} />
-                </div>
-                <div className="text-xs text-slate-300 mt-1 flex flex-wrap gap-x-4 gap-y-1">
-                  <span>Loan Ref: <strong className="text-white font-mono">{selectedFacility.loanReference}</strong></span>
-                  <span>Segment: <strong className="text-white">{selectedFacility.segment}</strong></span>
-                  <span>Branch: <strong className="text-white">{selectedFacility.branch}</strong></span>
-                  <span>Currency: <strong className="text-white">{selectedFacility.lineCurrency}</strong></span>
-                </div>
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setLinkToEdit(null);
-                    setLinkModalMode('create');
-                    setShowLinkModal(true);
-                  }}
-                  className="btn-primary py-1.5 px-3 text-xs bg-[#D48806] hover:bg-[#b87405] text-white rounded-lg inline-flex items-center gap-1.5 font-semibold shadow-xs transition-colors cursor-pointer"
-                  title="Allocate collateral security to this loan"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  Allocate Collateral
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowDetailModal(false)}
-                  aria-label="Close Facility 360"
-                  title="Close Facility 360"
-                  className="text-slate-300 hover:text-white hover:bg-white/10 p-1.5 rounded-lg transition-colors cursor-pointer"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
+            <div className="px-5 py-3.5 bg-gradient-to-r from-[#00205B] to-[#0E284E] text-white flex justify-end items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setLinkToEdit(null);
+                  setLinkModalMode('create');
+                  setShowLinkModal(true);
+                }}
+                className="btn-primary py-1.5 px-3.5 text-xs bg-[#D48806] hover:bg-[#b87405] text-white rounded-lg inline-flex items-center gap-1.5 font-semibold shadow-xs transition-colors cursor-pointer"
+                title="Allocate collateral security to this loan"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Allocate Collateral
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowDetailModal(false)}
+                aria-label="Close Facility Details"
+                title="Close Facility Details"
+                className="text-slate-300 hover:text-white hover:bg-white/10 p-1.5 rounded-lg transition-colors cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
             </div>
 
             {/* Tabs */}
@@ -481,14 +559,14 @@ export const FacilityManager: React.FC<FacilityManagerProps> = ({
                 className={`pb-2.5 px-3 font-semibold border-b-2 whitespace-nowrap transition-colors ${activeTab === 'details' ? 'border-[#D48806] text-[#00205B] font-bold' : 'border-transparent text-slate-500 hover:text-slate-800'
                   }`}
               >
-                Facility Details (CBS Core)
+                Facility Details
               </button>
               <button
                 onClick={() => setActiveTab('collateral')}
                 className={`pb-2.5 px-3 font-semibold border-b-2 whitespace-nowrap transition-colors ${activeTab === 'collateral' ? 'border-[#D48806] text-[#00205B] font-bold' : 'border-transparent text-slate-500 hover:text-slate-800'
                   }`}
               >
-                Linked Collateral Securities ({linkedCollaterals.length})
+                Linked Collateral Securities ({effectiveLinkedCollateralCount})
               </button>
               <button
                 onClick={() => setActiveTab('policies')}
@@ -531,36 +609,32 @@ export const FacilityManager: React.FC<FacilityManagerProps> = ({
                         <div className="grid grid-cols-2 gap-2 pt-1">
                           <div>
                             <span className="text-slate-500 block text-[11px]">Loan Reference:</span>
-                            <strong className="font-mono text-[#00205B]">{selectedFacility.loanReference}</strong>
+                            <strong className="font-mono text-[#00205B]">{selectedFacility.loanReference || selectedFacility.lineCode || '—'}</strong>
                           </div>
                           <div>
-                            <span className="text-slate-500 block text-[11px]">Line Code:</span>
-                            <strong className="font-mono text-[#00205B]">{selectedFacility.lineCode}</strong>
+                            <span className="text-[#5B6472] block text-[11px]">Facility Currency:</span>
+                            <strong className="font-semibold text-blue-800">{effectiveCurrency}</strong>
                           </div>
                         </div>
                         <div className="grid grid-cols-2 gap-2 pt-1">
                           <div>
                             <span className="text-[#5B6472] block text-[11px]">Facility Type:</span>
-                            <strong>{selectedFacility.facilityType}</strong>
+                            <strong>{selectedFacility.facilityType || '—'}</strong>
                           </div>
                           <div>
-                            <span className="text-[#5B6472] block text-[11px]">Facility Currency:</span>
-                            <strong className="font-semibold text-blue-800">{selectedFacility.lineCurrency || 'ETB'}</strong>
+                            <span className="text-[#5B6472] block text-[11px]">Relationship Manager:</span>
+                            <strong>{selectedFacility.rmUserId || 'Assigned via Portfolio'}</strong>
                           </div>
                         </div>
                         <div className="grid grid-cols-2 gap-2 pt-1">
                           <div>
                             <span className="text-[#5B6472] block text-[11px]">Business Segment:</span>
-                            <strong>{selectedFacility.segment}</strong>
+                            <strong>{selectedFacility.segment || '—'}</strong>
                           </div>
                           <div>
                             <span className="text-[#5B6472] block text-[11px]">Operating Branch:</span>
-                            <strong>{selectedFacility.branch}</strong>
+                            <strong>{selectedFacility.branch || '—'}</strong>
                           </div>
-                        </div>
-                        <div>
-                          <span className="text-[#5B6472] block text-[11px]">Relationship Manager (RM):</span>
-                          <strong>{selectedFacility.rmUserId || 'Assigned via Portfolio'}</strong>
                         </div>
                       </div>
 
@@ -570,27 +644,33 @@ export const FacilityManager: React.FC<FacilityManagerProps> = ({
                           Limits & Balances (Derived Exposure)
                         </h4>
                         <div>
-                          <span className="text-slate-500 block text-[11px]">Approved Limit:</span>
-                          <strong className="text-sm tabular-nums text-[#00205B]">
-                            {selectedFacility.lineCurrency} {formatEtbNumber(selectedFacility.approvedLimit)}
-                          </strong>
-                        </div>
-                        <div>
                           <span className="text-slate-500 block text-[11px]">Outstanding Balance (Current Exposure):</span>
-                          <strong className="text-sm tabular-nums text-[#00205B] font-bold">
-                            {selectedFacility.lineCurrency} {formatEtbNumber(selectedFacility.outstandingBalance)}
-                          </strong>
+                          {loadingSecuring && !securingSummary ? (
+                            <span className="text-slate-400">Loading balance...</span>
+                          ) : isCbsBalanceUnavailable ? (
+                            <span className="text-amber-700 font-semibold">Not synchronized from Core Banking</span>
+                          ) : (
+                            <strong className="text-sm tabular-nums text-[#00205B] font-bold">
+                              {effectiveCurrency} {formatEtbNumber(outstandingExposure)}
+                            </strong>
+                          )}
                         </div>
                         <div>
                           <span className="text-[#5B6472] block text-[11px]">Available Amount (Derived):</span>
-                          <strong className="text-sm tabular-nums text-emerald-700 font-bold">
-                            {selectedFacility.lineCurrency} {formatEtbNumber((selectedFacility.availableAmount !== undefined ? selectedFacility.availableAmount : Math.max(0, (selectedFacility.approvedLimit || 0) - (selectedFacility.outstandingBalance || 0))))}
-                          </strong>
+                          {loadingSecuring && !securingSummary ? (
+                            <span className="text-slate-400">Calculating...</span>
+                          ) : isCbsBalanceUnavailable ? (
+                            <span className="text-amber-700 font-semibold">Not synchronized from Core Banking</span>
+                          ) : (
+                            <strong className="text-sm tabular-nums text-emerald-700 font-bold">
+                              {effectiveCurrency} {formatEtbNumber(effectiveAvailableAmount)}
+                            </strong>
+                          )}
                         </div>
                         <div className="grid grid-cols-2 gap-2 pt-1">
                           <div>
                             <span className="text-[#5B6472] block text-[11px]">Revolving Line:</span>
-                            <strong>{selectedFacility.revolvingLine ? 'Yes (Revolving)' : 'No (Non-Revolving)'}</strong>
+                            <strong>{effectiveRevolvingLine ? 'Yes (Revolving)' : 'No (Non-Revolving)'}</strong>
                           </div>
                           <div>
                             <span className="text-[#5B6472] block text-[11px]">Limit Status:</span>
@@ -604,32 +684,46 @@ export const FacilityManager: React.FC<FacilityManagerProps> = ({
                         <h4 className="font-bold text-[#101828] text-xs border-b border-[#E2E8F0] pb-1 uppercase tracking-wide">
                           Collateral Requirements & Security
                         </h4>
-                        <div className="grid grid-cols-2 gap-2">
-                          <div>
-                            <span className="text-[#5B6472] block text-[11px]">Collateral Contribution:</span>
-                            <strong className="tabular-nums">
-                              {selectedFacility.lineCurrency} {formatEtbNumber((selectedFacility.collateralContribution || totalAllocatedSecurity))}
-                            </strong>
-                          </div>
-                          <div>
-                            <span className="text-[#5B6472] block text-[11px]">Collateral % Required:</span>
-                            <strong className="tabular-nums font-semibold text-blue-700">
-                              {selectedFacility.collateralPct !== undefined ? selectedFacility.collateralPct : 100}%
-                            </strong>
-                          </div>
-                        </div>
-                        <div>
-                          <span className="text-[#5B6472] block text-[11px]">Total Pledged Collateral Valuation:</span>
-                          <strong className="tabular-nums text-[#101828]">
-                            {selectedFacility.lineCurrency} {formatEtbNumber(totalPledgedValue)}
-                          </strong>
-                        </div>
-                        <div>
-                          <span className="text-[#5B6472] block text-[11px]">Allocated Security Limits:</span>
-                          <strong className="tabular-nums text-emerald-700">
-                            {selectedFacility.lineCurrency} {formatEtbNumber(totalAllocatedSecurity)}
-                          </strong>
-                        </div>
+                        {loadingSecuring && !securingSummary ? (
+                          <div className="text-slate-400 py-2">Loading linked collateral summary...</div>
+                        ) : (
+                          <>
+                            <div className="grid grid-cols-2 gap-2">
+                              <div>
+                                <span className="text-[#5B6472] block text-[11px]">Linked Collaterals:</span>
+                                <strong className="tabular-nums text-[#00205B] font-bold">
+                                  {effectiveLinkedCollateralCount} {effectiveLinkedCollateralCount === 1 ? 'Asset' : 'Assets'}
+                                </strong>
+                              </div>
+                              <div>
+                                <span className="text-[#5B6472] block text-[11px]">Collateral Coverage %:</span>
+                                <strong className="tabular-nums font-semibold text-blue-700">
+                                  {effectiveLinkedCollateralCount > 0 ? `${effectiveCollateralCoveragePct.toFixed(1)}%` : '0.0%'}
+                                </strong>
+                              </div>
+                            </div>
+                            <div className="grid grid-cols-2 gap-2">
+                              <div>
+                                <span className="text-[#5B6472] block text-[11px]">Total Pledged Valuation:</span>
+                                <strong className="tabular-nums text-[#101828]">
+                                  {effectiveCurrency} {formatEtbNumber(totalPledgedValue)}
+                                </strong>
+                              </div>
+                              <div>
+                                <span className="text-[#5B6472] block text-[11px]">Net Security Value (NSV):</span>
+                                <strong className="tabular-nums text-[#00205B]">
+                                  {effectiveCurrency} {formatEtbNumber(totalNetSecurityValue)}
+                                </strong>
+                              </div>
+                            </div>
+                            <div>
+                              <span className="text-[#5B6472] block text-[11px]">Allocated Security Amount:</span>
+                              <strong className="tabular-nums text-emerald-700 font-bold">
+                                {effectiveCurrency} {formatEtbNumber(totalAllocatedSecurity)}
+                              </strong>
+                            </div>
+                          </>
+                        )}
                       </div>
 
                       {/* Lifecycle & Review Schedule */}
@@ -671,7 +765,7 @@ export const FacilityManager: React.FC<FacilityManagerProps> = ({
                           Securing Collateral &amp; Relationship Security Allocation
                         </span>
                         <span className="text-[10px] px-2 py-0.5 rounded-full font-semibold bg-blue-100 text-blue-800">
-                          {securingSummary?.linkedCollateralCount ?? linkedCollaterals.length} Collaterals Pledged
+                          {effectiveLinkedCollateralCount} Collaterals Pledged
                         </span>
                       </div>
                       <div className="flex items-center gap-2">
@@ -688,10 +782,13 @@ export const FacilityManager: React.FC<FacilityManagerProps> = ({
                     <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
                       <div className="p-3 bg-white rounded-lg border border-slate-200 shadow-sm">
                         <span className="text-slate-500 block text-[10px] uppercase font-semibold">Facility Outstanding Exposure</span>
-                        <strong className="text-slate-900 font-bold tabular-nums text-sm">
-                          {selectedFacility.lineCurrency} {formatEtbNumber(outstandingExposure)}
-                        </strong>
-                        <span className="text-[10px] text-slate-400 block mt-0.5">Approved Limit: ETB {formatEtbNumber(selectedFacility.approvedLimit)}</span>
+                        {isCbsBalanceUnavailable ? (
+                          <span className="text-amber-700 font-semibold text-xs block mt-0.5">Not synchronized from Core Banking</span>
+                        ) : (
+                          <strong className="text-slate-900 font-bold tabular-nums text-sm">
+                            {effectiveCurrency} {formatEtbNumber(outstandingExposure)}
+                          </strong>
+                        )}
                       </div>
 
                       <div className="p-3 bg-white rounded-lg border border-slate-200 shadow-sm">
@@ -747,12 +844,20 @@ export const FacilityManager: React.FC<FacilityManagerProps> = ({
                       </div>
                       <div className="flex items-center gap-2">
                         <span
-                          className={`px-2.5 py-1 rounded-full text-xs font-bold ${(securingSummary?.adequacyStatus === 'ADEQUATE' || (!securingSummary && coveragePct >= 100))
+                          className={`px-2.5 py-1 rounded-full text-xs font-bold ${(securingSummary?.adequacyStatus === 'ADEQUATE' || securingSummary?.adequacyStatus === 'EXCESS' || (!securingSummary && coveragePct >= 100))
                             ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                             : 'bg-amber-50 text-amber-700 border border-amber-200'
                             }`}
                         >
-                          {securingSummary?.adequacyStatus || (coveragePct >= 100 ? 'Adequately Insured' : 'Underinsured')}
+                          {securingSummary?.adequacyStatus === 'ADEQUATE'
+                            ? 'Adequately Insured'
+                            : securingSummary?.adequacyStatus === 'EXCESS'
+                              ? 'Adequately Insured'
+                              : securingSummary?.adequacyStatus === 'UNDERINSURED'
+                                ? 'Underinsured'
+                                : securingSummary?.adequacyStatus === 'UNINSURED'
+                                  ? 'Uninsured'
+                                  : (coveragePct >= 100 ? 'Adequately Insured' : 'Underinsured')}
                         </span>
                       </div>
                     </div>
@@ -763,7 +868,7 @@ export const FacilityManager: React.FC<FacilityManagerProps> = ({
                     <div>
                       <h4 className="font-bold text-[#101828]">Securing Collateral Assets</h4>
                       <p className="text-[11px] text-[#5B6472]">
-                        Collateral assets pledged to secure this credit line with allocation breakdowns (Section 17 &amp; 19)
+                        Collateral assets pledged to secure this credit line with allocation breakdowns
                       </p>
                     </div>
                     <button
@@ -827,10 +932,9 @@ export const FacilityManager: React.FC<FacilityManagerProps> = ({
                                   title="Click to view this collateral asset"
                                 >
                                   <Building2 className="w-3.5 h-3.5 text-blue-600" />
-                                  <span>{c.collateralCode || c.collateralId}</span>
+                                  <span>{c.collateralCode || 'View Collateral'}</span>
                                   <ArrowUpRight className="w-3 h-3 opacity-60 group-hover:opacity-100" />
                                 </button>
-                                <div className="text-[10px] text-slate-500 font-mono mt-0.5">{c.collateralId}</div>
                               </td>
                               <td className="p-2.5">
                                 <div className="font-medium text-slate-900">{c.collateralType || c.collateralCategory}</div>
@@ -929,16 +1033,9 @@ export const FacilityManager: React.FC<FacilityManagerProps> = ({
                                   </button>
                                   <button
                                     type="button"
-                                    onClick={async () => {
-                                      const reason = prompt(`Enter change reason for ending link with ${c.collateralCode || c.collateralId}:`, 'Obligation settled or facility closed');
-                                      if (reason === null) return;
-                                      try {
-                                        await cimsApi.endCollateralFacilityLink(c.id, reason);
-                                        loadSecuringCollaterals(selectedFacility.id);
-                                        onRefreshData?.();
-                                      } catch (err: any) {
-                                        showNotice(`Failed to end relationship: ${err.message || 'Error'}`);
-                                      }
+                                    onClick={() => {
+                                      setEndingLinkTarget(c);
+                                      setEndingLinkReason('Obligation settled or facility closed');
                                     }}
                                     className="py-1 px-2 text-[10px] font-semibold text-red-600 hover:text-red-800 border border-red-200 rounded"
                                   >
@@ -1058,7 +1155,7 @@ export const FacilityManager: React.FC<FacilityManagerProps> = ({
                                       <ArrowUpRight className="w-3 h-3 opacity-60" />
                                     </button>
                                   ) : (
-                                    p.collateralId || '—'
+                                    <span className="text-slate-500">Matched Collateral</span>
                                   )}
                                 </td>
                                 <td className="p-2.5">{p.expiryDate}</td>
@@ -1125,6 +1222,75 @@ export const FacilityManager: React.FC<FacilityManagerProps> = ({
           isOpen={showReconcileModal}
           onClose={() => setShowReconcileModal(false)}
         />
+      )}
+
+      {endingLinkTarget && selectedFacility && (
+        <div className="fixed inset-0 bg-[#00205B]/60 backdrop-blur-xs flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-xl border border-slate-200 shadow-2xl max-w-md w-full p-5 space-y-4 text-xs">
+            <div className="flex items-start justify-between border-b border-slate-200 pb-3">
+              <div className="flex items-center gap-2.5">
+                <div className="p-2 rounded-lg bg-amber-50 text-amber-600">
+                  <AlertTriangle className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-[#00205B]">End Collateral-Facility Link</h3>
+                  <p className="text-[11px] text-slate-500">
+                    Collateral {endingLinkTarget.collateralCode || 'Asset'} ↔ {selectedFacility.loanReference || selectedFacility.lineCode}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEndingLinkTarget(null)}
+                className="text-slate-400 hover:text-slate-700"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">
+                Reason for ending relationship <span className="text-rose-600">*</span>
+              </label>
+              <textarea
+                rows={3}
+                value={endingLinkReason}
+                onChange={(e) => setEndingLinkReason(e.target.value)}
+                className="w-full p-2.5 border border-slate-300 rounded-lg focus:outline-hidden focus:border-[#00205B]"
+                placeholder="Provide business reason (e.g., Obligation settled or facility closed)"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setEndingLinkTarget(null)}
+                disabled={endingLinkSubmitting}
+                className="btn-secondary py-1.5 px-3 text-xs"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={endingLinkSubmitting || !endingLinkReason.trim()}
+                onClick={async () => {
+                  setEndingLinkSubmitting(true);
+                  try {
+                    await cimsApi.endCollateralFacilityLink(endingLinkTarget.id, endingLinkReason.trim());
+                    setEndingLinkTarget(null);
+                    loadSecuringCollaterals(selectedFacility.id);
+                    onRefreshData?.();
+                  } catch (err: any) {
+                    showNotice(`Unable to end this collateral link. ${err?.message || 'Please check permissions and try again.'}`);
+                  } finally {
+                    setEndingLinkSubmitting(false);
+                  }
+                }}
+                className="btn-primary py-1.5 px-3.5 text-xs bg-rose-600 hover:bg-rose-700 text-white rounded-lg font-semibold disabled:opacity-50"
+              >
+                {endingLinkSubmitting ? 'Submitting...' : 'Confirm End Link'}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

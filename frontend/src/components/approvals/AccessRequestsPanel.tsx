@@ -19,6 +19,7 @@ import {
 } from '../../types';
 import { cimsApi } from '../../api/cimsApi';
 import { UserFormFields, buildNormalizedUserPayload } from '../admin/UserFormFields';
+import { formatRoleLabel, formatStatusLabel } from '../../utils/formatters';
 
 interface AccessRequestsPanelProps {
   currentUser: UserSession;
@@ -233,7 +234,7 @@ export const AccessRequestsPanel: React.FC<AccessRequestsPanelProps> = ({
                   <div className="font-bold text-slate-900">{r.fullName}</div>
                   <div className="text-[11px] text-slate-500 font-mono">{r.adUsername}{r.employeeId ? ` • ID ${r.employeeId}` : ''}</div>
                 </td>
-                <td className="p-3 font-bold text-blue-900">{r.requestedRole}</td>
+                <td className="p-3 font-bold text-blue-900">{formatRoleLabel(r.requestedRole)}</td>
                 <td className="p-3">
                   <div>{r.requestedBranch || 'Head Office'}</div>
                   <div className="text-[11px] text-slate-500">
@@ -246,10 +247,10 @@ export const AccessRequestsPanel: React.FC<AccessRequestsPanelProps> = ({
                 </td>
                 <td className="p-3">
                   <span className="px-2 py-0.5 rounded bg-blue-100 text-blue-800 text-[10px] font-bold">
-                    {r.approvalTier}
+                    {formatStatusLabel(r.approvalTier)}
                   </span>
                   <div className="text-[10px] text-slate-500 mt-0.5">
-                    {r.assignedApproverName || `Awaiting ${r.requiredApproverRole}`}
+                    {r.assignedApproverName || `Awaiting ${formatRoleLabel(r.requiredApproverRole)}`}
                   </div>
                 </td>
                 <td className="p-3 text-right">
@@ -278,7 +279,7 @@ export const AccessRequestsPanel: React.FC<AccessRequestsPanelProps> = ({
                   Review Access Request — {selectedReq.requestNumber}
                 </h3>
                 <p className="text-[11px] text-slate-500">
-                  Tier: <strong>{selectedReq.approvalTier}</strong> • Approver: <strong>{selectedReq.assignedApproverName || selectedReq.requiredApproverRole}</strong> • AD User: <strong>{selectedReq.adUsername}</strong>
+                  Approval Level: <strong>{formatStatusLabel(selectedReq.approvalTier)}</strong> • Approver: <strong>{selectedReq.assignedApproverName || formatRoleLabel(selectedReq.requiredApproverRole)}</strong> • Account: <strong>{selectedReq.adUsername}</strong>
                 </p>
               </div>
               <button
